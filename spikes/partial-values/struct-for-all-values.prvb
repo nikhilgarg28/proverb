@@ -1,0 +1,19 @@
+use foundation::mem::{reinterpret, view_as, reinterprets, view_mut_from, layout_size, layout_align, layout_fits};
+use foundation::logical::{length, read_at, snapshots};
+use foundation::logical::{subst, sym};
+use std::heap::Slot;
+logic fn full_image<T: ?Discard + ?Send>(s: Snap<Slot<T>>, v: Snap<T>, e: @(s === Slot::Init(v)),
+    filled: @(forall |v: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(v), v))) -> @(reinterprets<Slot<T>, T>(s, v)) {
+    subst(sym(e), |q: Snap<Slot<T>>| reinterprets<Slot<T>, T>(q, v), filled(v))
+}
+
+#[attr(Erase)] fn show<X: ?Discard + ?Send, A: ?Discard + ?Send, B: ?Discard + ?Send>(get: Snap<X> -> Snap<A>, put: Snap<X> -> Snap<B>)
+    needs(h: @(forall |x: Snap<X>| reinterprets<A, B>(get(x), put(x)))) gives(@(forall |x: Snap<X>| reinterprets<A, B>(get(x), put(x)))) {}
+#[attr(Erase)] fn show1<A: ?Discard + ?Send, B: ?Discard + ?Send>(x: Snap<A>, y: Snap<B>) needs(@(reinterprets<A, B>(x, y))) gives(@(reinterprets<A, B>(x, y))) {}
+#[repr(C)] struct Pair<T: ?Discard + ?Send> { x: T, y: u32 }
+#[repr(C)] struct PairPartial<T: ?Discard + ?Send> { x: Slot<T>, y: Slot<u32> }
+#[attr(Erase)] fn im<T: ?Discard + ?Send>() needs(same: @(layout_size<Slot<T>>() === layout_size<T>()), al: @(layout_align<Slot<T>>() === layout_align<T>()), fits: @(layout_fits<Slot<T>>() ==> layout_fits<T>()), filled: @(forall |v: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(v), v)), b: @(forall |v: Snap<u32>| reinterprets<Slot<u32>, u32>(Slot::Init(v), v))) gives(@(forall |v: Snap<Pair<T>>| reinterprets<PairPartial<T>, Pair<T>>(PairPartial { x: Slot::Init(v.x), y: Slot::Init(v.y) }, v))) {
+  let hx: @(forall |v: Snap<Pair<T>>| reinterprets<Slot<T>, T>(Slot::Init(v.x), v.x)) = |v: Snap<Pair<T>>| filled(v.x);
+  let hy: @(forall |v: Snap<Pair<T>>| reinterprets<Slot<u32>, u32>(Slot::Init(v.y), v.y)) = |v: Snap<Pair<T>>| b(v.y);
+  show<Pair<T>, PairPartial<T>, Pair<T>>(|v: Snap<Pair<T>>| PairPartial { x: Slot::Init(v.x), y: Slot::Init(v.y) }, |v: Snap<Pair<T>>| v); }
+fn main() {}

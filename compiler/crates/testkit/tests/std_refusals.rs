@@ -156,6 +156,11 @@ fn shared_values_refuse_what_their_contracts_exclude() {
     each_is_refused("shared.prvb");
 }
 
+#[test]
+fn cells_refuse_what_their_contracts_exclude() {
+    each_is_refused("cells.prvb");
+}
+
 /// The proofs behind an atomic step go by what an order says of itself, so
 /// nobody else may declare one, with or without the trait that seals them.
 #[test]

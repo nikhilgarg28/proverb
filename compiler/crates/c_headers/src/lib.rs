@@ -131,6 +131,9 @@ pub struct Concern {
     blocks: Vec<u32>,
     /// Whether it has a declaration with the word `extern`.
     exports: bool,
+    /// Whether the compiler made the file for Rust crates. Only its functions
+    /// may return `&str` or `&[T]` (`rust.types.slices`).
+    pub lends: bool,
 }
 
 impl Concern {
@@ -177,10 +180,14 @@ pub fn probes(
     let items = importing(resolved, concerns);
     let mut probes = Vec::new();
     let mut errors = Vec::new();
-    let values = callback_values(resolved, sigs);
+    let values = match items.is_empty() {
+        true => CallbackValues::new(),
+        false => callback_values(resolved, sigs, &items),
+    };
     for (index, source) in world.files.iter().enumerate() {
         let file = FileId(index as u32);
-        if world.beside_std(file) {
+        let generic = proverb_resolve::generic_for_rust(&source.path);
+        if world.beside_std(file) || generic {
             continue;
         }
         let tree = &source.parsed.tree;
@@ -207,6 +214,7 @@ pub fn probes(
                 items: &items,
                 values: &values,
                 file,
+                lends: concerns[index].lends,
                 uses: resolved.files[file.0 as usize]
                     .uses
                     .iter()
@@ -311,6 +319,8 @@ struct Writer<'a> {
     /// [`callback_values`]
     values: &'a CallbackValues,
     file: FileId,
+    /// [`Concern::lends`]
+    lends: bool,
     /// What each name of the file refers to, by its token.
     uses: HashMap<u32, proverb_resolve::Def>,
     text: String,
@@ -407,6 +417,15 @@ impl Writer<'_> {
             Kind::FnPtr(params, ret, true) => {
                 Some(function_pointer(&self.callback(generics, at, params, ret)?))
             }
+            // what Rust lends for one of its lifetimes (`rust.references`)
+            Kind::Adt(id, _)
+                if self.lends
+                    && ["ref", "ref_mut"]
+                        .iter()
+                        .any(|lang| self.resolved.world.is_lang(id, lang)) =>
+            {
+                Some("void *".into())
+            }
             _ => self.c_type(ty),
         }
     }
@@ -448,6 +467,7 @@ impl Writer<'_> {
         Some(match kind {
             Kind::Int(int) => c_integer(int)?.into(),
             Kind::Bool => "bool".into(),
+            Kind::Char => "uint32_t".into(),
             // C sees no logical argument: `db<id>` is its `struct db`
             Kind::Adt(id, _)
                 if sigs.adts.get(&id).is_some_and(|adt| {
@@ -456,10 +476,24 @@ impl Writer<'_> {
                         .all(|g| g.logical || g.kind == GenericKind::Logical)
                 }) =>
             {
-                format!("struct {}", self.imported_struct(id)?)
+                match self.imported_struct(id) {
+                    Some(name) => format!("struct {name}"),
+                    None => self.c_type(self.held_for_rust(id)?)?,
+                }
             }
             _ => return None,
         })
+    }
+
+    /// What a struct of the bridge to Rust holds in its cell: the bytes of a
+    /// Rust value, which give it its size (`rust.generic.values`).
+    fn held_for_rust(&self, id: ItemId) -> Option<Ty> {
+        let adt = self.sigs.adts.get(&id).filter(|_| self.lends)?;
+        let cell = adt.fields.first()?.ty;
+        match self.sigs.interner.global_kind(cell) {
+            Kind::Adt(_, args) => self.sigs.interner.global_list(args).first().copied(),
+            _ => None,
+        }
     }
 
     /// The C tag of a struct declared in an import block.
@@ -538,6 +572,27 @@ impl Writer<'_> {
             Part::One(ret, ty) => self.slots(&f.generics, ret, f.ret_mode, ty, at, &mut slots),
             Part::Several => false,
         };
+        // The header has a struct for it, as one for an exported function does.
+        if self.lends && slots.len() > params + 1 {
+            let interner = &self.sigs.interner;
+            let named = match interner.global_kind(f.ret) {
+                Kind::Str => Some("Str".to_string()),
+                Kind::Slice(e) if f.ret_mode == Mode::Shr => match interner.global_kind(e) {
+                    Kind::Int(int) => Some(format!("Slice_{}", format!("{int:?}").to_lowercase())),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(c) = named {
+                slots.truncate(params);
+                slots.push(Slot {
+                    c,
+                    span: at,
+                    written: String::new(),
+                    role: Role::Exact,
+                });
+            }
+        }
         // Only an exported function returns these, in a struct that its
         // generated header declares (`foreign.borrow.result`, `foreign.result`).
         let refused = if slots.len() > params + 1 {
@@ -651,7 +706,11 @@ impl Writer<'_> {
             .filter(|n| type_node_kind(n.kind()))
             .collect();
         let mut out = Vec::new();
-        let params = interner.global_list(params);
+        // C passes nothing for what the callback needs
+        // (`foreign.callback.pointer`), and `written` has no type of it
+        let params: Vec<Ty> = (interner.global_list(params).iter().copied())
+            .filter(|&p| !matches!(interner.global_kind(p), Kind::Entry(..)))
+            .collect();
         for (i, &ty) in params.iter().chain([&ret]).enumerate() {
             let at = written.get(i).copied();
             let (mode, ty) = match interner.global_kind(ty) {
@@ -914,12 +973,22 @@ impl Writer<'_> {
 /// that are not the name of a function, `Some` of one or `None`.
 type CallbackValues = HashMap<(ItemId, usize), Vec<(usize, Span)>>;
 
-fn callback_values(resolved: &Resolved, sigs: &proverb_types::Sigs) -> CallbackValues {
+fn callback_values(
+    resolved: &Resolved,
+    sigs: &proverb_types::Sigs,
+    items: &HashMap<(u32, u32), ItemId>,
+) -> CallbackValues {
     let world = &resolved.world;
+    let beside_blocks: std::collections::HashSet<ItemId> = items.values().copied().collect();
     let mut out = CallbackValues::new();
     for (index, source) in world.files.iter().enumerate() {
         let file = FileId(index as u32);
         if world.beside_std(file) {
+            continue;
+        }
+        // Another file calls no imported function.
+        let of = |def: &Def| matches!(def, Def::Item(id) if beside_blocks.contains(id));
+        if !resolved.files[index].uses.iter().any(|u| of(&u.def)) {
             continue;
         }
         let uses: HashMap<u32, Def> = resolved.files[index]

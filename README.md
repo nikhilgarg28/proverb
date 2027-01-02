@@ -5,7 +5,8 @@ specification, the design record behind it, and a corpus of small programs
 that the specification must accept or reject.
 
 The compiler parses, resolves and type checks source, and compiles the
-modelled core fragment to C11 or Linux x86-64 objects through Cranelift or LLVM. The source elaborator and backend support a limited fragment;
+modelled core fragment to C11 or, through Cranelift or LLVM, to objects for
+Linux (x86-64 and 64-bit ARM) and macOS (Apple silicon). The source elaborator and backend support a limited fragment;
 the programs in `examples/` and `litmus/` are written against the
 specification. The Lean model in `lean/` checks and runs core programs;
 native executions are compared with it. The plan for the compiler is in
@@ -74,7 +75,8 @@ From `compiler/`, build the CLI with `cargo build -p proverb-driver`; the
 binary is `target/debug/proverb`. `cargo xtask tuned-build` makes a release
 binary that takes about 10% less time to compile a program than an ordinary
 one, `target/tuned/release/proverb`. Building it takes two to three times as
-long. For the currently supported source fragment:
+long. `cargo xtask rust-bridge` lets the binaries built here use Rust crates (it needs
+`rustup component add rustc-dev llvm-tools`). For the currently supported source fragment:
 
 ```sh
 proverb check path/to/package
@@ -84,8 +86,8 @@ proverb build path/to/package --backend c --emit c -o library.c
 proverb build path/to/package --emit header -o library.h
 ```
 
-Development builds default to Cranelift on Linux x86-64; release builds use
-LLVM at O3 on that host (C elsewhere). `--backend c|cranelift|llvm` selects explicitly. `build` emits an executable by
+On Linux (x86-64 and 64-bit ARM) and macOS (Apple silicon), development builds
+default to Cranelift and release builds to LLVM at O3. Elsewhere both use C. `--backend c|cranelift|llvm` selects explicitly. `build` emits an executable by
 default; `--emit obj|c|header|clif|llvm-ir` emits a library artifact without a launcher.
 Source paths default to `.` without searching parent directories.
 `b`, `c` and `r` are aliases for `build`, `check` and `run`.
@@ -132,7 +134,7 @@ thing. The word also has "prove" inside it.
 Source files end in `.prvb`. Packages and handles use `proverb-lang`.
 
 The LLVM backend needs the shared library of LLVM 23 or 19 (`libllvm19` on
-Debian/Ubuntu; a Rust toolchain for Linux x86-64 ships LLVM 23).
+Debian/Ubuntu, `llvm@23` in Homebrew; a Rust toolchain ships LLVM 23).
 See [its README](compiler/crates/backend_llvm/README.md) for installation,
 optimization policy, ABI support and limitations.
 

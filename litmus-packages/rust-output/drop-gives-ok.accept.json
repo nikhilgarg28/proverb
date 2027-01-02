@@ -1,0 +1,14 @@
+{
+  "question": "May this result's destructor return a permission?",
+  "spec": [
+    "rustout.drop"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn id(x: u32) -> u32 { x }\n",
+    "app/request.txt": "The result itself is not marked linear. Its destructor borrows only shared rights from Rust.\n",
+    "app/candidate.txt": "The destructor gives ().\n"
+  }
+}

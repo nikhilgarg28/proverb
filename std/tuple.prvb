@@ -39,9 +39,9 @@ impl Ord for () {
 
 impl<A0: ?Discard + ?Send + PartialOrd> PartialOrd for (A0,) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        match &self {
-            (a0,) => match &other {
-                (b0,) => a0.partial_cmp(&b0),
+        match &*self {
+            (a0,) => match &*other {
+                (b0,) => a0.partial_cmp(b0),
             },
         }
     }
@@ -72,10 +72,10 @@ impl<A0: ?Discard + ?Send + Ord> Ord for (A0,) {
 
 impl<A0: ?Discard + ?Send + PartialOrd, A1: ?Discard + ?Send + PartialOrd> PartialOrd for (A0, A1) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        match &self {
-            (a0, a1) => match &other {
-                (b0, b1) => match a0.partial_cmp(&b0) {
-                    Some(Ordering::Equal) => a1.partial_cmp(&b1),
+        match &*self {
+            (a0, a1) => match &*other {
+                (b0, b1) => match a0.partial_cmp(b0) {
+                    Some(Ordering::Equal) => a1.partial_cmp(b1),
                     c => c,
                 },
             },
@@ -112,11 +112,11 @@ impl<
     A2: ?Discard + ?Send + PartialOrd,
 > PartialOrd for (A0, A1, A2) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        match &self {
-            (a0, a1, a2) => match &other {
-                (b0, b1, b2) => match a0.partial_cmp(&b0) {
-                    Some(Ordering::Equal) => match a1.partial_cmp(&b1) {
-                        Some(Ordering::Equal) => a2.partial_cmp(&b2),
+        match &*self {
+            (a0, a1, a2) => match &*other {
+                (b0, b1, b2) => match a0.partial_cmp(b0) {
+                    Some(Ordering::Equal) => match a1.partial_cmp(b1) {
+                        Some(Ordering::Equal) => a2.partial_cmp(b2),
                         c => c,
                     },
                     c => c,
@@ -165,12 +165,12 @@ impl<
     A3: ?Discard + ?Send + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        match &self {
-            (a0, a1, a2, a3) => match &other {
-                (b0, b1, b2, b3) => match a0.partial_cmp(&b0) {
-                    Some(Ordering::Equal) => match a1.partial_cmp(&b1) {
-                        Some(Ordering::Equal) => match a2.partial_cmp(&b2) {
-                            Some(Ordering::Equal) => a3.partial_cmp(&b3),
+        match &*self {
+            (a0, a1, a2, a3) => match &*other {
+                (b0, b1, b2, b3) => match a0.partial_cmp(b0) {
+                    Some(Ordering::Equal) => match a1.partial_cmp(b1) {
+                        Some(Ordering::Equal) => match a2.partial_cmp(b2) {
+                            Some(Ordering::Equal) => a3.partial_cmp(b3),
                             c => c,
                         },
                         c => c,
@@ -233,13 +233,13 @@ impl<
     A4: ?Discard + ?Send + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        match &self {
-            (a0, a1, a2, a3, a4) => match &other {
-                (b0, b1, b2, b3, b4) => match a0.partial_cmp(&b0) {
-                    Some(Ordering::Equal) => match a1.partial_cmp(&b1) {
-                        Some(Ordering::Equal) => match a2.partial_cmp(&b2) {
-                            Some(Ordering::Equal) => match a3.partial_cmp(&b3) {
-                                Some(Ordering::Equal) => a4.partial_cmp(&b4),
+        match &*self {
+            (a0, a1, a2, a3, a4) => match &*other {
+                (b0, b1, b2, b3, b4) => match a0.partial_cmp(b0) {
+                    Some(Ordering::Equal) => match a1.partial_cmp(b1) {
+                        Some(Ordering::Equal) => match a2.partial_cmp(b2) {
+                            Some(Ordering::Equal) => match a3.partial_cmp(b3) {
+                                Some(Ordering::Equal) => a4.partial_cmp(b4),
                                 c => c,
                             },
                             c => c,
@@ -351,14 +351,14 @@ impl<
     A5: ?Discard + ?Send + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        match &self {
-            (a0, a1, a2, a3, a4, a5) => match &other {
-                (b0, b1, b2, b3, b4, b5) => match a0.partial_cmp(&b0) {
-                    Some(Ordering::Equal) => match a1.partial_cmp(&b1) {
-                        Some(Ordering::Equal) => match a2.partial_cmp(&b2) {
-                            Some(Ordering::Equal) => match a3.partial_cmp(&b3) {
-                                Some(Ordering::Equal) => match a4.partial_cmp(&b4) {
-                                    Some(Ordering::Equal) => a5.partial_cmp(&b5),
+        match &*self {
+            (a0, a1, a2, a3, a4, a5) => match &*other {
+                (b0, b1, b2, b3, b4, b5) => match a0.partial_cmp(b0) {
+                    Some(Ordering::Equal) => match a1.partial_cmp(b1) {
+                        Some(Ordering::Equal) => match a2.partial_cmp(b2) {
+                            Some(Ordering::Equal) => match a3.partial_cmp(b3) {
+                                Some(Ordering::Equal) => match a4.partial_cmp(b4) {
+                                    Some(Ordering::Equal) => a5.partial_cmp(b5),
                                     c => c,
                                 },
                                 c => c,
@@ -482,15 +482,15 @@ impl<
     A6: ?Discard + ?Send + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5, A6) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        match &self {
-            (a0, a1, a2, a3, a4, a5, a6) => match &other {
-                (b0, b1, b2, b3, b4, b5, b6) => match a0.partial_cmp(&b0) {
-                    Some(Ordering::Equal) => match a1.partial_cmp(&b1) {
-                        Some(Ordering::Equal) => match a2.partial_cmp(&b2) {
-                            Some(Ordering::Equal) => match a3.partial_cmp(&b3) {
-                                Some(Ordering::Equal) => match a4.partial_cmp(&b4) {
-                                    Some(Ordering::Equal) => match a5.partial_cmp(&b5) {
-                                        Some(Ordering::Equal) => a6.partial_cmp(&b6),
+        match &*self {
+            (a0, a1, a2, a3, a4, a5, a6) => match &*other {
+                (b0, b1, b2, b3, b4, b5, b6) => match a0.partial_cmp(b0) {
+                    Some(Ordering::Equal) => match a1.partial_cmp(b1) {
+                        Some(Ordering::Equal) => match a2.partial_cmp(b2) {
+                            Some(Ordering::Equal) => match a3.partial_cmp(b3) {
+                                Some(Ordering::Equal) => match a4.partial_cmp(b4) {
+                                    Some(Ordering::Equal) => match a5.partial_cmp(b5) {
+                                        Some(Ordering::Equal) => a6.partial_cmp(b6),
                                         c => c,
                                     },
                                     c => c,
@@ -626,16 +626,16 @@ impl<
     A7: ?Discard + ?Send + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5, A6, A7) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        match &self {
-            (a0, a1, a2, a3, a4, a5, a6, a7) => match &other {
-                (b0, b1, b2, b3, b4, b5, b6, b7) => match a0.partial_cmp(&b0) {
-                    Some(Ordering::Equal) => match a1.partial_cmp(&b1) {
-                        Some(Ordering::Equal) => match a2.partial_cmp(&b2) {
-                            Some(Ordering::Equal) => match a3.partial_cmp(&b3) {
-                                Some(Ordering::Equal) => match a4.partial_cmp(&b4) {
-                                    Some(Ordering::Equal) => match a5.partial_cmp(&b5) {
-                                        Some(Ordering::Equal) => match a6.partial_cmp(&b6) {
-                                            Some(Ordering::Equal) => a7.partial_cmp(&b7),
+        match &*self {
+            (a0, a1, a2, a3, a4, a5, a6, a7) => match &*other {
+                (b0, b1, b2, b3, b4, b5, b6, b7) => match a0.partial_cmp(b0) {
+                    Some(Ordering::Equal) => match a1.partial_cmp(b1) {
+                        Some(Ordering::Equal) => match a2.partial_cmp(b2) {
+                            Some(Ordering::Equal) => match a3.partial_cmp(b3) {
+                                Some(Ordering::Equal) => match a4.partial_cmp(b4) {
+                                    Some(Ordering::Equal) => match a5.partial_cmp(b5) {
+                                        Some(Ordering::Equal) => match a6.partial_cmp(b6) {
+                                            Some(Ordering::Equal) => a7.partial_cmp(b7),
                                             c => c,
                                         },
                                         c => c,
@@ -783,17 +783,17 @@ impl<
     A8: ?Discard + ?Send + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        match &self {
-            (a0, a1, a2, a3, a4, a5, a6, a7, a8) => match &other {
-                (b0, b1, b2, b3, b4, b5, b6, b7, b8) => match a0.partial_cmp(&b0) {
-                    Some(Ordering::Equal) => match a1.partial_cmp(&b1) {
-                        Some(Ordering::Equal) => match a2.partial_cmp(&b2) {
-                            Some(Ordering::Equal) => match a3.partial_cmp(&b3) {
-                                Some(Ordering::Equal) => match a4.partial_cmp(&b4) {
-                                    Some(Ordering::Equal) => match a5.partial_cmp(&b5) {
-                                        Some(Ordering::Equal) => match a6.partial_cmp(&b6) {
-                                            Some(Ordering::Equal) => match a7.partial_cmp(&b7) {
-                                                Some(Ordering::Equal) => a8.partial_cmp(&b8),
+        match &*self {
+            (a0, a1, a2, a3, a4, a5, a6, a7, a8) => match &*other {
+                (b0, b1, b2, b3, b4, b5, b6, b7, b8) => match a0.partial_cmp(b0) {
+                    Some(Ordering::Equal) => match a1.partial_cmp(b1) {
+                        Some(Ordering::Equal) => match a2.partial_cmp(b2) {
+                            Some(Ordering::Equal) => match a3.partial_cmp(b3) {
+                                Some(Ordering::Equal) => match a4.partial_cmp(b4) {
+                                    Some(Ordering::Equal) => match a5.partial_cmp(b5) {
+                                        Some(Ordering::Equal) => match a6.partial_cmp(b6) {
+                                            Some(Ordering::Equal) => match a7.partial_cmp(b7) {
+                                                Some(Ordering::Equal) => a8.partial_cmp(b8),
                                                 c => c,
                                             },
                                             c => c,
@@ -953,18 +953,18 @@ impl<
     A9: ?Discard + ?Send + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        match &self {
-            (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9) => match &other {
-                (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9) => match a0.partial_cmp(&b0) {
-                    Some(Ordering::Equal) => match a1.partial_cmp(&b1) {
-                        Some(Ordering::Equal) => match a2.partial_cmp(&b2) {
-                            Some(Ordering::Equal) => match a3.partial_cmp(&b3) {
-                                Some(Ordering::Equal) => match a4.partial_cmp(&b4) {
-                                    Some(Ordering::Equal) => match a5.partial_cmp(&b5) {
-                                        Some(Ordering::Equal) => match a6.partial_cmp(&b6) {
-                                            Some(Ordering::Equal) => match a7.partial_cmp(&b7) {
-                                                Some(Ordering::Equal) => match a8.partial_cmp(&b8) {
-                                                    Some(Ordering::Equal) => a9.partial_cmp(&b9),
+        match &*self {
+            (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9) => match &*other {
+                (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9) => match a0.partial_cmp(b0) {
+                    Some(Ordering::Equal) => match a1.partial_cmp(b1) {
+                        Some(Ordering::Equal) => match a2.partial_cmp(b2) {
+                            Some(Ordering::Equal) => match a3.partial_cmp(b3) {
+                                Some(Ordering::Equal) => match a4.partial_cmp(b4) {
+                                    Some(Ordering::Equal) => match a5.partial_cmp(b5) {
+                                        Some(Ordering::Equal) => match a6.partial_cmp(b6) {
+                                            Some(Ordering::Equal) => match a7.partial_cmp(b7) {
+                                                Some(Ordering::Equal) => match a8.partial_cmp(b8) {
+                                                    Some(Ordering::Equal) => a9.partial_cmp(b9),
                                                     c => c,
                                                 },
                                                 c => c,
@@ -1136,21 +1136,21 @@ impl<
     A10: ?Discard + ?Send + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        match &self {
-            (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10) => match &other {
-                (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10) => match a0.partial_cmp(&b0) {
-                    Some(Ordering::Equal) => match a1.partial_cmp(&b1) {
-                        Some(Ordering::Equal) => match a2.partial_cmp(&b2) {
-                            Some(Ordering::Equal) => match a3.partial_cmp(&b3) {
-                                Some(Ordering::Equal) => match a4.partial_cmp(&b4) {
-                                    Some(Ordering::Equal) => match a5.partial_cmp(&b5) {
-                                        Some(Ordering::Equal) => match a6.partial_cmp(&b6) {
-                                            Some(Ordering::Equal) => match a7.partial_cmp(&b7) {
-                                                Some(Ordering::Equal) => match a8.partial_cmp(&b8) {
+        match &*self {
+            (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10) => match &*other {
+                (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10) => match a0.partial_cmp(b0) {
+                    Some(Ordering::Equal) => match a1.partial_cmp(b1) {
+                        Some(Ordering::Equal) => match a2.partial_cmp(b2) {
+                            Some(Ordering::Equal) => match a3.partial_cmp(b3) {
+                                Some(Ordering::Equal) => match a4.partial_cmp(b4) {
+                                    Some(Ordering::Equal) => match a5.partial_cmp(b5) {
+                                        Some(Ordering::Equal) => match a6.partial_cmp(b6) {
+                                            Some(Ordering::Equal) => match a7.partial_cmp(b7) {
+                                                Some(Ordering::Equal) => match a8.partial_cmp(b8) {
                                                     Some(Ordering::Equal) => match a9
-                                                        .partial_cmp(&b9) {
+                                                        .partial_cmp(b9) {
                                                         Some(Ordering::Equal) => a10
-                                                            .partial_cmp(&b10),
+                                                            .partial_cmp(b10),
                                                         c => c,
                                                     },
                                                     c => c,
@@ -1334,23 +1334,23 @@ impl<
     A11: ?Discard + ?Send + PartialOrd,
 > PartialOrd for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        match &self {
-            (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11) => match &other {
-                (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11) => match a0.partial_cmp(&b0) {
-                    Some(Ordering::Equal) => match a1.partial_cmp(&b1) {
-                        Some(Ordering::Equal) => match a2.partial_cmp(&b2) {
-                            Some(Ordering::Equal) => match a3.partial_cmp(&b3) {
-                                Some(Ordering::Equal) => match a4.partial_cmp(&b4) {
-                                    Some(Ordering::Equal) => match a5.partial_cmp(&b5) {
-                                        Some(Ordering::Equal) => match a6.partial_cmp(&b6) {
-                                            Some(Ordering::Equal) => match a7.partial_cmp(&b7) {
-                                                Some(Ordering::Equal) => match a8.partial_cmp(&b8) {
+        match &*self {
+            (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11) => match &*other {
+                (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11) => match a0.partial_cmp(b0) {
+                    Some(Ordering::Equal) => match a1.partial_cmp(b1) {
+                        Some(Ordering::Equal) => match a2.partial_cmp(b2) {
+                            Some(Ordering::Equal) => match a3.partial_cmp(b3) {
+                                Some(Ordering::Equal) => match a4.partial_cmp(b4) {
+                                    Some(Ordering::Equal) => match a5.partial_cmp(b5) {
+                                        Some(Ordering::Equal) => match a6.partial_cmp(b6) {
+                                            Some(Ordering::Equal) => match a7.partial_cmp(b7) {
+                                                Some(Ordering::Equal) => match a8.partial_cmp(b8) {
                                                     Some(Ordering::Equal) => match a9
-                                                        .partial_cmp(&b9) {
+                                                        .partial_cmp(b9) {
                                                         Some(Ordering::Equal) => match a10
-                                                            .partial_cmp(&b10) {
+                                                            .partial_cmp(b10) {
                                                             Some(Ordering::Equal) => a11
-                                                                .partial_cmp(&b11),
+                                                                .partial_cmp(b11),
                                                             c => c,
                                                         },
                                                         c => c,
@@ -2706,17 +2706,17 @@ fn compare_2<A0: ?Discard + ?Send + Ord, A1: ?Discard + ?Send + Ord>(
 ) -> (r: Ordering)
     gives(@(compares<(ModelOf<A0>, ModelOf<A1>)>((a0, a1), (b0, b1), a0 == b0 && a1 == b1, r)))
 {
-    let first # h = a0.cmp(&b0);
+    let first # h = a0.cmp(b0);
     match first {
         less: Ordering::Less => {
             let decided =
                 prefix_less<ModelOf<A0>, ModelOf<A1>>(
-                    a0,
-                    b0,
-                    a1,
-                    b1,
-                    <ModelOf<A0> as PartialEquiv>::equiv(a0, b0),
-                    <ModelOf<A1> as PartialEquiv>::equiv(a1, b1),
+                    *a0,
+                    *b0,
+                    *a1,
+                    *b1,
+                    <ModelOf<A0> as PartialEquiv>::equiv(*a0, *b0),
+                    <ModelOf<A1> as PartialEquiv>::equiv(*a1, *b1),
                     first,
                     h,
                     less,
@@ -2724,15 +2724,15 @@ fn compare_2<A0: ?Discard + ?Send + Ord, A1: ?Discard + ?Send + Ord>(
             return Ordering::Less # (decided);
         },
         tie: Ordering::Equal => {
-            let second # k = a1.cmp(&b1);
+            let second # k = a1.cmp(b1);
             let decided =
                 last_decides<ModelOf<A0>, ModelOf<A1>>(
-                    a0,
-                    b0,
-                    a1,
-                    b1,
-                    <ModelOf<A0> as PartialEquiv>::equiv(a0, b0),
-                    <ModelOf<A1> as PartialEquiv>::equiv(a1, b1),
+                    *a0,
+                    *b0,
+                    *a1,
+                    *b1,
+                    <ModelOf<A0> as PartialEquiv>::equiv(*a0, *b0),
+                    <ModelOf<A1> as PartialEquiv>::equiv(*a1, *b1),
                     first,
                     second,
                     h,
@@ -2744,12 +2744,12 @@ fn compare_2<A0: ?Discard + ?Send + Ord, A1: ?Discard + ?Send + Ord>(
         greater: Ordering::Greater => {
             let decided =
                 prefix_greater<ModelOf<A0>, ModelOf<A1>>(
-                    a0,
-                    b0,
-                    a1,
-                    b1,
-                    <ModelOf<A0> as PartialEquiv>::equiv(a0, b0),
-                    <ModelOf<A1> as PartialEquiv>::equiv(a1, b1),
+                    *a0,
+                    *b0,
+                    *a1,
+                    *b1,
+                    <ModelOf<A0> as PartialEquiv>::equiv(*a0, *b0),
+                    <ModelOf<A1> as PartialEquiv>::equiv(*a1, *b1),
                     first,
                     h,
                     greater,
@@ -2798,17 +2798,17 @@ fn compare_3<A0: ?Discard + ?Send + Ord, A1: ?Discard + ?Send + Ord, A2: ?Discar
         ),
     )
 {
-    let first # h = compare_2(&a0, &b0, &a1, &b1);
+    let first # h = compare_2(a0, b0, a1, b1);
     match first {
         less: Ordering::Less => {
             let decided =
                 prefix_less<(ModelOf<A0>, ModelOf<A1>), ModelOf<A2>>(
-                    models_2<ModelOf<A0>, ModelOf<A1>>(a0, a1),
-                    models_2<ModelOf<A0>, ModelOf<A1>>(b0, b1),
-                    a2,
-                    b2,
-                    same_2<A0, A1>(a0, b0, a1, b1),
-                    <ModelOf<A2> as PartialEquiv>::equiv(a2, b2),
+                    models_2<ModelOf<A0>, ModelOf<A1>>(*a0, *a1),
+                    models_2<ModelOf<A0>, ModelOf<A1>>(*b0, *b1),
+                    *a2,
+                    *b2,
+                    same_2<A0, A1>(*a0, *b0, *a1, *b1),
+                    <ModelOf<A2> as PartialEquiv>::equiv(*a2, *b2),
                     first,
                     h,
                     less,
@@ -2816,15 +2816,15 @@ fn compare_3<A0: ?Discard + ?Send + Ord, A1: ?Discard + ?Send + Ord, A2: ?Discar
             return Ordering::Less # (decided);
         },
         tie: Ordering::Equal => {
-            let second # k = a2.cmp(&b2);
+            let second # k = a2.cmp(b2);
             let decided =
                 last_decides<(ModelOf<A0>, ModelOf<A1>), ModelOf<A2>>(
-                    models_2<ModelOf<A0>, ModelOf<A1>>(a0, a1),
-                    models_2<ModelOf<A0>, ModelOf<A1>>(b0, b1),
-                    a2,
-                    b2,
-                    same_2<A0, A1>(a0, b0, a1, b1),
-                    <ModelOf<A2> as PartialEquiv>::equiv(a2, b2),
+                    models_2<ModelOf<A0>, ModelOf<A1>>(*a0, *a1),
+                    models_2<ModelOf<A0>, ModelOf<A1>>(*b0, *b1),
+                    *a2,
+                    *b2,
+                    same_2<A0, A1>(*a0, *b0, *a1, *b1),
+                    <ModelOf<A2> as PartialEquiv>::equiv(*a2, *b2),
                     first,
                     second,
                     h,
@@ -2836,12 +2836,12 @@ fn compare_3<A0: ?Discard + ?Send + Ord, A1: ?Discard + ?Send + Ord, A2: ?Discar
         greater: Ordering::Greater => {
             let decided =
                 prefix_greater<(ModelOf<A0>, ModelOf<A1>), ModelOf<A2>>(
-                    models_2<ModelOf<A0>, ModelOf<A1>>(a0, a1),
-                    models_2<ModelOf<A0>, ModelOf<A1>>(b0, b1),
-                    a2,
-                    b2,
-                    same_2<A0, A1>(a0, b0, a1, b1),
-                    <ModelOf<A2> as PartialEquiv>::equiv(a2, b2),
+                    models_2<ModelOf<A0>, ModelOf<A1>>(*a0, *a1),
+                    models_2<ModelOf<A0>, ModelOf<A1>>(*b0, *b1),
+                    *a2,
+                    *b2,
+                    same_2<A0, A1>(*a0, *b0, *a1, *b1),
+                    <ModelOf<A2> as PartialEquiv>::equiv(*a2, *b2),
                     first,
                     h,
                     greater,
@@ -2896,17 +2896,17 @@ fn compare_4<
         ),
     )
 {
-    let first # h = compare_3(&a0, &b0, &a1, &b1, &a2, &b2);
+    let first # h = compare_3(a0, b0, a1, b1, a2, b2);
     match first {
         less: Ordering::Less => {
             let decided =
                 prefix_less<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>), ModelOf<A3>>(
-                    models_3<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>>(a0, a1, a2),
-                    models_3<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>>(b0, b1, b2),
-                    a3,
-                    b3,
-                    same_3<A0, A1, A2>(a0, b0, a1, b1, a2, b2),
-                    <ModelOf<A3> as PartialEquiv>::equiv(a3, b3),
+                    models_3<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>>(*a0, *a1, *a2),
+                    models_3<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>>(*b0, *b1, *b2),
+                    *a3,
+                    *b3,
+                    same_3<A0, A1, A2>(*a0, *b0, *a1, *b1, *a2, *b2),
+                    <ModelOf<A3> as PartialEquiv>::equiv(*a3, *b3),
                     first,
                     h,
                     less,
@@ -2914,15 +2914,15 @@ fn compare_4<
             return Ordering::Less # (decided);
         },
         tie: Ordering::Equal => {
-            let second # k = a3.cmp(&b3);
+            let second # k = a3.cmp(b3);
             let decided =
                 last_decides<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>), ModelOf<A3>>(
-                    models_3<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>>(a0, a1, a2),
-                    models_3<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>>(b0, b1, b2),
-                    a3,
-                    b3,
-                    same_3<A0, A1, A2>(a0, b0, a1, b1, a2, b2),
-                    <ModelOf<A3> as PartialEquiv>::equiv(a3, b3),
+                    models_3<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>>(*a0, *a1, *a2),
+                    models_3<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>>(*b0, *b1, *b2),
+                    *a3,
+                    *b3,
+                    same_3<A0, A1, A2>(*a0, *b0, *a1, *b1, *a2, *b2),
+                    <ModelOf<A3> as PartialEquiv>::equiv(*a3, *b3),
                     first,
                     second,
                     h,
@@ -2934,12 +2934,12 @@ fn compare_4<
         greater: Ordering::Greater => {
             let decided =
                 prefix_greater<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>), ModelOf<A3>>(
-                    models_3<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>>(a0, a1, a2),
-                    models_3<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>>(b0, b1, b2),
-                    a3,
-                    b3,
-                    same_3<A0, A1, A2>(a0, b0, a1, b1, a2, b2),
-                    <ModelOf<A3> as PartialEquiv>::equiv(a3, b3),
+                    models_3<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>>(*a0, *a1, *a2),
+                    models_3<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>>(*b0, *b1, *b2),
+                    *a3,
+                    *b3,
+                    same_3<A0, A1, A2>(*a0, *b0, *a1, *b1, *a2, *b2),
+                    <ModelOf<A3> as PartialEquiv>::equiv(*a3, *b3),
                     first,
                     h,
                     greater,
@@ -3001,17 +3001,27 @@ fn compare_5<
         ),
     )
 {
-    let first # h = compare_4(&a0, &b0, &a1, &b1, &a2, &b2, &a3, &b3);
+    let first # h = compare_4(a0, b0, a1, b1, a2, b2, a3, b3);
     match first {
         less: Ordering::Less => {
             let decided =
                 prefix_less<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>), ModelOf<A4>>(
-                    models_4<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>>(a0, a1, a2, a3),
-                    models_4<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>>(b0, b1, b2, b3),
-                    a4,
-                    b4,
-                    same_4<A0, A1, A2, A3>(a0, b0, a1, b1, a2, b2, a3, b3),
-                    <ModelOf<A4> as PartialEquiv>::equiv(a4, b4),
+                    models_4<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>>(
+                        *a0,
+                        *a1,
+                        *a2,
+                        *a3,
+                    ),
+                    models_4<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>>(
+                        *b0,
+                        *b1,
+                        *b2,
+                        *b3,
+                    ),
+                    *a4,
+                    *b4,
+                    same_4<A0, A1, A2, A3>(*a0, *b0, *a1, *b1, *a2, *b2, *a3, *b3),
+                    <ModelOf<A4> as PartialEquiv>::equiv(*a4, *b4),
                     first,
                     h,
                     less,
@@ -3019,15 +3029,25 @@ fn compare_5<
             return Ordering::Less # (decided);
         },
         tie: Ordering::Equal => {
-            let second # k = a4.cmp(&b4);
+            let second # k = a4.cmp(b4);
             let decided =
                 last_decides<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>), ModelOf<A4>>(
-                    models_4<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>>(a0, a1, a2, a3),
-                    models_4<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>>(b0, b1, b2, b3),
-                    a4,
-                    b4,
-                    same_4<A0, A1, A2, A3>(a0, b0, a1, b1, a2, b2, a3, b3),
-                    <ModelOf<A4> as PartialEquiv>::equiv(a4, b4),
+                    models_4<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>>(
+                        *a0,
+                        *a1,
+                        *a2,
+                        *a3,
+                    ),
+                    models_4<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>>(
+                        *b0,
+                        *b1,
+                        *b2,
+                        *b3,
+                    ),
+                    *a4,
+                    *b4,
+                    same_4<A0, A1, A2, A3>(*a0, *b0, *a1, *b1, *a2, *b2, *a3, *b3),
+                    <ModelOf<A4> as PartialEquiv>::equiv(*a4, *b4),
                     first,
                     second,
                     h,
@@ -3039,12 +3059,22 @@ fn compare_5<
         greater: Ordering::Greater => {
             let decided =
                 prefix_greater<(ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>), ModelOf<A4>>(
-                    models_4<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>>(a0, a1, a2, a3),
-                    models_4<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>>(b0, b1, b2, b3),
-                    a4,
-                    b4,
-                    same_4<A0, A1, A2, A3>(a0, b0, a1, b1, a2, b2, a3, b3),
-                    <ModelOf<A4> as PartialEquiv>::equiv(a4, b4),
+                    models_4<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>>(
+                        *a0,
+                        *a1,
+                        *a2,
+                        *a3,
+                    ),
+                    models_4<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>>(
+                        *b0,
+                        *b1,
+                        *b2,
+                        *b3,
+                    ),
+                    *a4,
+                    *b4,
+                    same_4<A0, A1, A2, A3>(*a0, *b0, *a1, *b1, *a2, *b2, *a3, *b3),
+                    <ModelOf<A4> as PartialEquiv>::equiv(*a4, *b4),
                     first,
                     h,
                     greater,
@@ -3124,7 +3154,7 @@ fn compare_6<
         ),
     )
 {
-    let first # h = compare_5(&a0, &b0, &a1, &b1, &a2, &b2, &a3, &b3, &a4, &b4);
+    let first # h = compare_5(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4);
     match first {
         less: Ordering::Less => {
             let decided =
@@ -3133,23 +3163,23 @@ fn compare_6<
                     ModelOf<A5>,
                 >(
                     models_5<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>>(
-                        a0,
-                        a1,
-                        a2,
-                        a3,
-                        a4,
+                        *a0,
+                        *a1,
+                        *a2,
+                        *a3,
+                        *a4,
                     ),
                     models_5<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>>(
-                        b0,
-                        b1,
-                        b2,
-                        b3,
-                        b4,
+                        *b0,
+                        *b1,
+                        *b2,
+                        *b3,
+                        *b4,
                     ),
-                    a5,
-                    b5,
-                    same_5<A0, A1, A2, A3, A4>(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4),
-                    <ModelOf<A5> as PartialEquiv>::equiv(a5, b5),
+                    *a5,
+                    *b5,
+                    same_5<A0, A1, A2, A3, A4>(*a0, *b0, *a1, *b1, *a2, *b2, *a3, *b3, *a4, *b4),
+                    <ModelOf<A5> as PartialEquiv>::equiv(*a5, *b5),
                     first,
                     h,
                     less,
@@ -3157,30 +3187,30 @@ fn compare_6<
             return Ordering::Less # (decided);
         },
         tie: Ordering::Equal => {
-            let second # k = a5.cmp(&b5);
+            let second # k = a5.cmp(b5);
             let decided =
                 last_decides<
                     (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>),
                     ModelOf<A5>,
                 >(
                     models_5<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>>(
-                        a0,
-                        a1,
-                        a2,
-                        a3,
-                        a4,
+                        *a0,
+                        *a1,
+                        *a2,
+                        *a3,
+                        *a4,
                     ),
                     models_5<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>>(
-                        b0,
-                        b1,
-                        b2,
-                        b3,
-                        b4,
+                        *b0,
+                        *b1,
+                        *b2,
+                        *b3,
+                        *b4,
                     ),
-                    a5,
-                    b5,
-                    same_5<A0, A1, A2, A3, A4>(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4),
-                    <ModelOf<A5> as PartialEquiv>::equiv(a5, b5),
+                    *a5,
+                    *b5,
+                    same_5<A0, A1, A2, A3, A4>(*a0, *b0, *a1, *b1, *a2, *b2, *a3, *b3, *a4, *b4),
+                    <ModelOf<A5> as PartialEquiv>::equiv(*a5, *b5),
                     first,
                     second,
                     h,
@@ -3196,23 +3226,23 @@ fn compare_6<
                     ModelOf<A5>,
                 >(
                     models_5<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>>(
-                        a0,
-                        a1,
-                        a2,
-                        a3,
-                        a4,
+                        *a0,
+                        *a1,
+                        *a2,
+                        *a3,
+                        *a4,
                     ),
                     models_5<ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>>(
-                        b0,
-                        b1,
-                        b2,
-                        b3,
-                        b4,
+                        *b0,
+                        *b1,
+                        *b2,
+                        *b3,
+                        *b4,
                     ),
-                    a5,
-                    b5,
-                    same_5<A0, A1, A2, A3, A4>(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4),
-                    <ModelOf<A5> as PartialEquiv>::equiv(a5, b5),
+                    *a5,
+                    *b5,
+                    same_5<A0, A1, A2, A3, A4>(*a0, *b0, *a1, *b1, *a2, *b2, *a3, *b3, *a4, *b4),
+                    <ModelOf<A5> as PartialEquiv>::equiv(*a5, *b5),
                     first,
                     h,
                     greater,
@@ -3307,7 +3337,7 @@ fn compare_7<
         ),
     )
 {
-    let first # h = compare_6(&a0, &b0, &a1, &b1, &a2, &b2, &a3, &b3, &a4, &b4, &a5, &b5);
+    let first # h = compare_6(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5);
     match first {
         less: Ordering::Less => {
             let decided =
@@ -3322,7 +3352,7 @@ fn compare_7<
                         ModelOf<A3>,
                         ModelOf<A4>,
                         ModelOf<A5>,
-                    >(a0, a1, a2, a3, a4, a5),
+                    >(*a0, *a1, *a2, *a3, *a4, *a5),
                     models_6<
                         ModelOf<A0>,
                         ModelOf<A1>,
@@ -3330,11 +3360,24 @@ fn compare_7<
                         ModelOf<A3>,
                         ModelOf<A4>,
                         ModelOf<A5>,
-                    >(b0, b1, b2, b3, b4, b5),
-                    a6,
-                    b6,
-                    same_6<A0, A1, A2, A3, A4, A5>(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5),
-                    <ModelOf<A6> as PartialEquiv>::equiv(a6, b6),
+                    >(*b0, *b1, *b2, *b3, *b4, *b5),
+                    *a6,
+                    *b6,
+                    same_6<A0, A1, A2, A3, A4, A5>(
+                        *a0,
+                        *b0,
+                        *a1,
+                        *b1,
+                        *a2,
+                        *b2,
+                        *a3,
+                        *b3,
+                        *a4,
+                        *b4,
+                        *a5,
+                        *b5,
+                    ),
+                    <ModelOf<A6> as PartialEquiv>::equiv(*a6, *b6),
                     first,
                     h,
                     less,
@@ -3342,7 +3385,7 @@ fn compare_7<
             return Ordering::Less # (decided);
         },
         tie: Ordering::Equal => {
-            let second # k = a6.cmp(&b6);
+            let second # k = a6.cmp(b6);
             let decided =
                 last_decides<
                     (ModelOf<A0>, ModelOf<A1>, ModelOf<A2>, ModelOf<A3>, ModelOf<A4>, ModelOf<A5>),
@@ -3355,7 +3398,7 @@ fn compare_7<
                         ModelOf<A3>,
                         ModelOf<A4>,
                         ModelOf<A5>,
-                    >(a0, a1, a2, a3, a4, a5),
+                    >(*a0, *a1, *a2, *a3, *a4, *a5),
                     models_6<
                         ModelOf<A0>,
                         ModelOf<A1>,
@@ -3363,11 +3406,24 @@ fn compare_7<
                         ModelOf<A3>,
                         ModelOf<A4>,
                         ModelOf<A5>,
-                    >(b0, b1, b2, b3, b4, b5),
-                    a6,
-                    b6,
-                    same_6<A0, A1, A2, A3, A4, A5>(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5),
-                    <ModelOf<A6> as PartialEquiv>::equiv(a6, b6),
+                    >(*b0, *b1, *b2, *b3, *b4, *b5),
+                    *a6,
+                    *b6,
+                    same_6<A0, A1, A2, A3, A4, A5>(
+                        *a0,
+                        *b0,
+                        *a1,
+                        *b1,
+                        *a2,
+                        *b2,
+                        *a3,
+                        *b3,
+                        *a4,
+                        *b4,
+                        *a5,
+                        *b5,
+                    ),
+                    <ModelOf<A6> as PartialEquiv>::equiv(*a6, *b6),
                     first,
                     second,
                     h,
@@ -3389,7 +3445,7 @@ fn compare_7<
                         ModelOf<A3>,
                         ModelOf<A4>,
                         ModelOf<A5>,
-                    >(a0, a1, a2, a3, a4, a5),
+                    >(*a0, *a1, *a2, *a3, *a4, *a5),
                     models_6<
                         ModelOf<A0>,
                         ModelOf<A1>,
@@ -3397,11 +3453,24 @@ fn compare_7<
                         ModelOf<A3>,
                         ModelOf<A4>,
                         ModelOf<A5>,
-                    >(b0, b1, b2, b3, b4, b5),
-                    a6,
-                    b6,
-                    same_6<A0, A1, A2, A3, A4, A5>(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5),
-                    <ModelOf<A6> as PartialEquiv>::equiv(a6, b6),
+                    >(*b0, *b1, *b2, *b3, *b4, *b5),
+                    *a6,
+                    *b6,
+                    same_6<A0, A1, A2, A3, A4, A5>(
+                        *a0,
+                        *b0,
+                        *a1,
+                        *b1,
+                        *a2,
+                        *b2,
+                        *a3,
+                        *b3,
+                        *a4,
+                        *b4,
+                        *a5,
+                        *b5,
+                    ),
+                    <ModelOf<A6> as PartialEquiv>::equiv(*a6, *b6),
                     first,
                     h,
                     greater,
@@ -3514,7 +3583,7 @@ fn compare_8<
         ),
     )
 {
-    let first # h = compare_7(&a0, &b0, &a1, &b1, &a2, &b2, &a3, &b3, &a4, &b4, &a5, &b5, &a6, &b6);
+    let first # h = compare_7(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6);
     match first {
         less: Ordering::Less => {
             let decided =
@@ -3538,7 +3607,7 @@ fn compare_8<
                         ModelOf<A4>,
                         ModelOf<A5>,
                         ModelOf<A6>,
-                    >(a0, a1, a2, a3, a4, a5, a6),
+                    >(*a0, *a1, *a2, *a3, *a4, *a5, *a6),
                     models_7<
                         ModelOf<A0>,
                         ModelOf<A1>,
@@ -3547,26 +3616,26 @@ fn compare_8<
                         ModelOf<A4>,
                         ModelOf<A5>,
                         ModelOf<A6>,
-                    >(b0, b1, b2, b3, b4, b5, b6),
-                    a7,
-                    b7,
+                    >(*b0, *b1, *b2, *b3, *b4, *b5, *b6),
+                    *a7,
+                    *b7,
                     same_7<A0, A1, A2, A3, A4, A5, A6>(
-                        a0,
-                        b0,
-                        a1,
-                        b1,
-                        a2,
-                        b2,
-                        a3,
-                        b3,
-                        a4,
-                        b4,
-                        a5,
-                        b5,
-                        a6,
-                        b6,
+                        *a0,
+                        *b0,
+                        *a1,
+                        *b1,
+                        *a2,
+                        *b2,
+                        *a3,
+                        *b3,
+                        *a4,
+                        *b4,
+                        *a5,
+                        *b5,
+                        *a6,
+                        *b6,
                     ),
-                    <ModelOf<A7> as PartialEquiv>::equiv(a7, b7),
+                    <ModelOf<A7> as PartialEquiv>::equiv(*a7, *b7),
                     first,
                     h,
                     less,
@@ -3574,7 +3643,7 @@ fn compare_8<
             return Ordering::Less # (decided);
         },
         tie: Ordering::Equal => {
-            let second # k = a7.cmp(&b7);
+            let second # k = a7.cmp(b7);
             let decided =
                 last_decides<
                     (
@@ -3596,7 +3665,7 @@ fn compare_8<
                         ModelOf<A4>,
                         ModelOf<A5>,
                         ModelOf<A6>,
-                    >(a0, a1, a2, a3, a4, a5, a6),
+                    >(*a0, *a1, *a2, *a3, *a4, *a5, *a6),
                     models_7<
                         ModelOf<A0>,
                         ModelOf<A1>,
@@ -3605,26 +3674,26 @@ fn compare_8<
                         ModelOf<A4>,
                         ModelOf<A5>,
                         ModelOf<A6>,
-                    >(b0, b1, b2, b3, b4, b5, b6),
-                    a7,
-                    b7,
+                    >(*b0, *b1, *b2, *b3, *b4, *b5, *b6),
+                    *a7,
+                    *b7,
                     same_7<A0, A1, A2, A3, A4, A5, A6>(
-                        a0,
-                        b0,
-                        a1,
-                        b1,
-                        a2,
-                        b2,
-                        a3,
-                        b3,
-                        a4,
-                        b4,
-                        a5,
-                        b5,
-                        a6,
-                        b6,
+                        *a0,
+                        *b0,
+                        *a1,
+                        *b1,
+                        *a2,
+                        *b2,
+                        *a3,
+                        *b3,
+                        *a4,
+                        *b4,
+                        *a5,
+                        *b5,
+                        *a6,
+                        *b6,
                     ),
-                    <ModelOf<A7> as PartialEquiv>::equiv(a7, b7),
+                    <ModelOf<A7> as PartialEquiv>::equiv(*a7, *b7),
                     first,
                     second,
                     h,
@@ -3655,7 +3724,7 @@ fn compare_8<
                         ModelOf<A4>,
                         ModelOf<A5>,
                         ModelOf<A6>,
-                    >(a0, a1, a2, a3, a4, a5, a6),
+                    >(*a0, *a1, *a2, *a3, *a4, *a5, *a6),
                     models_7<
                         ModelOf<A0>,
                         ModelOf<A1>,
@@ -3664,26 +3733,26 @@ fn compare_8<
                         ModelOf<A4>,
                         ModelOf<A5>,
                         ModelOf<A6>,
-                    >(b0, b1, b2, b3, b4, b5, b6),
-                    a7,
-                    b7,
+                    >(*b0, *b1, *b2, *b3, *b4, *b5, *b6),
+                    *a7,
+                    *b7,
                     same_7<A0, A1, A2, A3, A4, A5, A6>(
-                        a0,
-                        b0,
-                        a1,
-                        b1,
-                        a2,
-                        b2,
-                        a3,
-                        b3,
-                        a4,
-                        b4,
-                        a5,
-                        b5,
-                        a6,
-                        b6,
+                        *a0,
+                        *b0,
+                        *a1,
+                        *b1,
+                        *a2,
+                        *b2,
+                        *a3,
+                        *b3,
+                        *a4,
+                        *b4,
+                        *a5,
+                        *b5,
+                        *a6,
+                        *b6,
                     ),
-                    <ModelOf<A7> as PartialEquiv>::equiv(a7, b7),
+                    <ModelOf<A7> as PartialEquiv>::equiv(*a7, *b7),
                     first,
                     h,
                     greater,
@@ -3807,8 +3876,7 @@ fn compare_9<
         ),
     )
 {
-    let first # h =
-        compare_8(&a0, &b0, &a1, &b1, &a2, &b2, &a3, &b3, &a4, &b4, &a5, &b5, &a6, &b6, &a7, &b7);
+    let first # h = compare_8(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7);
     match first {
         less: Ordering::Less => {
             let decided =
@@ -3834,7 +3902,7 @@ fn compare_9<
                         ModelOf<A5>,
                         ModelOf<A6>,
                         ModelOf<A7>,
-                    >(a0, a1, a2, a3, a4, a5, a6, a7),
+                    >(*a0, *a1, *a2, *a3, *a4, *a5, *a6, *a7),
                     models_8<
                         ModelOf<A0>,
                         ModelOf<A1>,
@@ -3844,28 +3912,28 @@ fn compare_9<
                         ModelOf<A5>,
                         ModelOf<A6>,
                         ModelOf<A7>,
-                    >(b0, b1, b2, b3, b4, b5, b6, b7),
-                    a8,
-                    b8,
+                    >(*b0, *b1, *b2, *b3, *b4, *b5, *b6, *b7),
+                    *a8,
+                    *b8,
                     same_8<A0, A1, A2, A3, A4, A5, A6, A7>(
-                        a0,
-                        b0,
-                        a1,
-                        b1,
-                        a2,
-                        b2,
-                        a3,
-                        b3,
-                        a4,
-                        b4,
-                        a5,
-                        b5,
-                        a6,
-                        b6,
-                        a7,
-                        b7,
+                        *a0,
+                        *b0,
+                        *a1,
+                        *b1,
+                        *a2,
+                        *b2,
+                        *a3,
+                        *b3,
+                        *a4,
+                        *b4,
+                        *a5,
+                        *b5,
+                        *a6,
+                        *b6,
+                        *a7,
+                        *b7,
                     ),
-                    <ModelOf<A8> as PartialEquiv>::equiv(a8, b8),
+                    <ModelOf<A8> as PartialEquiv>::equiv(*a8, *b8),
                     first,
                     h,
                     less,
@@ -3873,7 +3941,7 @@ fn compare_9<
             return Ordering::Less # (decided);
         },
         tie: Ordering::Equal => {
-            let second # k = a8.cmp(&b8);
+            let second # k = a8.cmp(b8);
             let decided =
                 last_decides<
                     (
@@ -3897,7 +3965,7 @@ fn compare_9<
                         ModelOf<A5>,
                         ModelOf<A6>,
                         ModelOf<A7>,
-                    >(a0, a1, a2, a3, a4, a5, a6, a7),
+                    >(*a0, *a1, *a2, *a3, *a4, *a5, *a6, *a7),
                     models_8<
                         ModelOf<A0>,
                         ModelOf<A1>,
@@ -3907,28 +3975,28 @@ fn compare_9<
                         ModelOf<A5>,
                         ModelOf<A6>,
                         ModelOf<A7>,
-                    >(b0, b1, b2, b3, b4, b5, b6, b7),
-                    a8,
-                    b8,
+                    >(*b0, *b1, *b2, *b3, *b4, *b5, *b6, *b7),
+                    *a8,
+                    *b8,
                     same_8<A0, A1, A2, A3, A4, A5, A6, A7>(
-                        a0,
-                        b0,
-                        a1,
-                        b1,
-                        a2,
-                        b2,
-                        a3,
-                        b3,
-                        a4,
-                        b4,
-                        a5,
-                        b5,
-                        a6,
-                        b6,
-                        a7,
-                        b7,
+                        *a0,
+                        *b0,
+                        *a1,
+                        *b1,
+                        *a2,
+                        *b2,
+                        *a3,
+                        *b3,
+                        *a4,
+                        *b4,
+                        *a5,
+                        *b5,
+                        *a6,
+                        *b6,
+                        *a7,
+                        *b7,
                     ),
-                    <ModelOf<A8> as PartialEquiv>::equiv(a8, b8),
+                    <ModelOf<A8> as PartialEquiv>::equiv(*a8, *b8),
                     first,
                     second,
                     h,
@@ -3961,7 +4029,7 @@ fn compare_9<
                         ModelOf<A5>,
                         ModelOf<A6>,
                         ModelOf<A7>,
-                    >(a0, a1, a2, a3, a4, a5, a6, a7),
+                    >(*a0, *a1, *a2, *a3, *a4, *a5, *a6, *a7),
                     models_8<
                         ModelOf<A0>,
                         ModelOf<A1>,
@@ -3971,28 +4039,28 @@ fn compare_9<
                         ModelOf<A5>,
                         ModelOf<A6>,
                         ModelOf<A7>,
-                    >(b0, b1, b2, b3, b4, b5, b6, b7),
-                    a8,
-                    b8,
+                    >(*b0, *b1, *b2, *b3, *b4, *b5, *b6, *b7),
+                    *a8,
+                    *b8,
                     same_8<A0, A1, A2, A3, A4, A5, A6, A7>(
-                        a0,
-                        b0,
-                        a1,
-                        b1,
-                        a2,
-                        b2,
-                        a3,
-                        b3,
-                        a4,
-                        b4,
-                        a5,
-                        b5,
-                        a6,
-                        b6,
-                        a7,
-                        b7,
+                        *a0,
+                        *b0,
+                        *a1,
+                        *b1,
+                        *a2,
+                        *b2,
+                        *a3,
+                        *b3,
+                        *a4,
+                        *b4,
+                        *a5,
+                        *b5,
+                        *a6,
+                        *b6,
+                        *a7,
+                        *b7,
                     ),
-                    <ModelOf<A8> as PartialEquiv>::equiv(a8, b8),
+                    <ModelOf<A8> as PartialEquiv>::equiv(*a8, *b8),
                     first,
                     h,
                     greater,
@@ -4128,26 +4196,7 @@ fn compare_10<
     )
 {
     let first # h =
-        compare_9(
-            &a0,
-            &b0,
-            &a1,
-            &b1,
-            &a2,
-            &b2,
-            &a3,
-            &b3,
-            &a4,
-            &b4,
-            &a5,
-            &b5,
-            &a6,
-            &b6,
-            &a7,
-            &b7,
-            &a8,
-            &b8,
-        );
+        compare_9(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8);
     match first {
         less: Ordering::Less => {
             let decided =
@@ -4175,7 +4224,7 @@ fn compare_10<
                         ModelOf<A6>,
                         ModelOf<A7>,
                         ModelOf<A8>,
-                    >(a0, a1, a2, a3, a4, a5, a6, a7, a8),
+                    >(*a0, *a1, *a2, *a3, *a4, *a5, *a6, *a7, *a8),
                     models_9<
                         ModelOf<A0>,
                         ModelOf<A1>,
@@ -4186,30 +4235,30 @@ fn compare_10<
                         ModelOf<A6>,
                         ModelOf<A7>,
                         ModelOf<A8>,
-                    >(b0, b1, b2, b3, b4, b5, b6, b7, b8),
-                    a9,
-                    b9,
+                    >(*b0, *b1, *b2, *b3, *b4, *b5, *b6, *b7, *b8),
+                    *a9,
+                    *b9,
                     same_9<A0, A1, A2, A3, A4, A5, A6, A7, A8>(
-                        a0,
-                        b0,
-                        a1,
-                        b1,
-                        a2,
-                        b2,
-                        a3,
-                        b3,
-                        a4,
-                        b4,
-                        a5,
-                        b5,
-                        a6,
-                        b6,
-                        a7,
-                        b7,
-                        a8,
-                        b8,
+                        *a0,
+                        *b0,
+                        *a1,
+                        *b1,
+                        *a2,
+                        *b2,
+                        *a3,
+                        *b3,
+                        *a4,
+                        *b4,
+                        *a5,
+                        *b5,
+                        *a6,
+                        *b6,
+                        *a7,
+                        *b7,
+                        *a8,
+                        *b8,
                     ),
-                    <ModelOf<A9> as PartialEquiv>::equiv(a9, b9),
+                    <ModelOf<A9> as PartialEquiv>::equiv(*a9, *b9),
                     first,
                     h,
                     less,
@@ -4217,7 +4266,7 @@ fn compare_10<
             return Ordering::Less # (decided);
         },
         tie: Ordering::Equal => {
-            let second # k = a9.cmp(&b9);
+            let second # k = a9.cmp(b9);
             let decided =
                 last_decides<
                     (
@@ -4243,7 +4292,7 @@ fn compare_10<
                         ModelOf<A6>,
                         ModelOf<A7>,
                         ModelOf<A8>,
-                    >(a0, a1, a2, a3, a4, a5, a6, a7, a8),
+                    >(*a0, *a1, *a2, *a3, *a4, *a5, *a6, *a7, *a8),
                     models_9<
                         ModelOf<A0>,
                         ModelOf<A1>,
@@ -4254,30 +4303,30 @@ fn compare_10<
                         ModelOf<A6>,
                         ModelOf<A7>,
                         ModelOf<A8>,
-                    >(b0, b1, b2, b3, b4, b5, b6, b7, b8),
-                    a9,
-                    b9,
+                    >(*b0, *b1, *b2, *b3, *b4, *b5, *b6, *b7, *b8),
+                    *a9,
+                    *b9,
                     same_9<A0, A1, A2, A3, A4, A5, A6, A7, A8>(
-                        a0,
-                        b0,
-                        a1,
-                        b1,
-                        a2,
-                        b2,
-                        a3,
-                        b3,
-                        a4,
-                        b4,
-                        a5,
-                        b5,
-                        a6,
-                        b6,
-                        a7,
-                        b7,
-                        a8,
-                        b8,
+                        *a0,
+                        *b0,
+                        *a1,
+                        *b1,
+                        *a2,
+                        *b2,
+                        *a3,
+                        *b3,
+                        *a4,
+                        *b4,
+                        *a5,
+                        *b5,
+                        *a6,
+                        *b6,
+                        *a7,
+                        *b7,
+                        *a8,
+                        *b8,
                     ),
-                    <ModelOf<A9> as PartialEquiv>::equiv(a9, b9),
+                    <ModelOf<A9> as PartialEquiv>::equiv(*a9, *b9),
                     first,
                     second,
                     h,
@@ -4312,7 +4361,7 @@ fn compare_10<
                         ModelOf<A6>,
                         ModelOf<A7>,
                         ModelOf<A8>,
-                    >(a0, a1, a2, a3, a4, a5, a6, a7, a8),
+                    >(*a0, *a1, *a2, *a3, *a4, *a5, *a6, *a7, *a8),
                     models_9<
                         ModelOf<A0>,
                         ModelOf<A1>,
@@ -4323,30 +4372,30 @@ fn compare_10<
                         ModelOf<A6>,
                         ModelOf<A7>,
                         ModelOf<A8>,
-                    >(b0, b1, b2, b3, b4, b5, b6, b7, b8),
-                    a9,
-                    b9,
+                    >(*b0, *b1, *b2, *b3, *b4, *b5, *b6, *b7, *b8),
+                    *a9,
+                    *b9,
                     same_9<A0, A1, A2, A3, A4, A5, A6, A7, A8>(
-                        a0,
-                        b0,
-                        a1,
-                        b1,
-                        a2,
-                        b2,
-                        a3,
-                        b3,
-                        a4,
-                        b4,
-                        a5,
-                        b5,
-                        a6,
-                        b6,
-                        a7,
-                        b7,
-                        a8,
-                        b8,
+                        *a0,
+                        *b0,
+                        *a1,
+                        *b1,
+                        *a2,
+                        *b2,
+                        *a3,
+                        *b3,
+                        *a4,
+                        *b4,
+                        *a5,
+                        *b5,
+                        *a6,
+                        *b6,
+                        *a7,
+                        *b7,
+                        *a8,
+                        *b8,
                     ),
-                    <ModelOf<A9> as PartialEquiv>::equiv(a9, b9),
+                    <ModelOf<A9> as PartialEquiv>::equiv(*a9, *b9),
                     first,
                     h,
                     greater,
@@ -4493,28 +4542,7 @@ fn compare_11<
     )
 {
     let first # h =
-        compare_10(
-            &a0,
-            &b0,
-            &a1,
-            &b1,
-            &a2,
-            &b2,
-            &a3,
-            &b3,
-            &a4,
-            &b4,
-            &a5,
-            &b5,
-            &a6,
-            &b6,
-            &a7,
-            &b7,
-            &a8,
-            &b8,
-            &a9,
-            &b9,
-        );
+        compare_10(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9);
     match first {
         less: Ordering::Less => {
             let decided =
@@ -4544,7 +4572,7 @@ fn compare_11<
                         ModelOf<A7>,
                         ModelOf<A8>,
                         ModelOf<A9>,
-                    >(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9),
+                    >(*a0, *a1, *a2, *a3, *a4, *a5, *a6, *a7, *a8, *a9),
                     models_10<
                         ModelOf<A0>,
                         ModelOf<A1>,
@@ -4556,32 +4584,32 @@ fn compare_11<
                         ModelOf<A7>,
                         ModelOf<A8>,
                         ModelOf<A9>,
-                    >(b0, b1, b2, b3, b4, b5, b6, b7, b8, b9),
-                    a10,
-                    b10,
+                    >(*b0, *b1, *b2, *b3, *b4, *b5, *b6, *b7, *b8, *b9),
+                    *a10,
+                    *b10,
                     same_10<A0, A1, A2, A3, A4, A5, A6, A7, A8, A9>(
-                        a0,
-                        b0,
-                        a1,
-                        b1,
-                        a2,
-                        b2,
-                        a3,
-                        b3,
-                        a4,
-                        b4,
-                        a5,
-                        b5,
-                        a6,
-                        b6,
-                        a7,
-                        b7,
-                        a8,
-                        b8,
-                        a9,
-                        b9,
+                        *a0,
+                        *b0,
+                        *a1,
+                        *b1,
+                        *a2,
+                        *b2,
+                        *a3,
+                        *b3,
+                        *a4,
+                        *b4,
+                        *a5,
+                        *b5,
+                        *a6,
+                        *b6,
+                        *a7,
+                        *b7,
+                        *a8,
+                        *b8,
+                        *a9,
+                        *b9,
                     ),
-                    <ModelOf<A10> as PartialEquiv>::equiv(a10, b10),
+                    <ModelOf<A10> as PartialEquiv>::equiv(*a10, *b10),
                     first,
                     h,
                     less,
@@ -4589,7 +4617,7 @@ fn compare_11<
             return Ordering::Less # (decided);
         },
         tie: Ordering::Equal => {
-            let second # k = a10.cmp(&b10);
+            let second # k = a10.cmp(b10);
             let decided =
                 last_decides<
                     (
@@ -4617,7 +4645,7 @@ fn compare_11<
                         ModelOf<A7>,
                         ModelOf<A8>,
                         ModelOf<A9>,
-                    >(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9),
+                    >(*a0, *a1, *a2, *a3, *a4, *a5, *a6, *a7, *a8, *a9),
                     models_10<
                         ModelOf<A0>,
                         ModelOf<A1>,
@@ -4629,32 +4657,32 @@ fn compare_11<
                         ModelOf<A7>,
                         ModelOf<A8>,
                         ModelOf<A9>,
-                    >(b0, b1, b2, b3, b4, b5, b6, b7, b8, b9),
-                    a10,
-                    b10,
+                    >(*b0, *b1, *b2, *b3, *b4, *b5, *b6, *b7, *b8, *b9),
+                    *a10,
+                    *b10,
                     same_10<A0, A1, A2, A3, A4, A5, A6, A7, A8, A9>(
-                        a0,
-                        b0,
-                        a1,
-                        b1,
-                        a2,
-                        b2,
-                        a3,
-                        b3,
-                        a4,
-                        b4,
-                        a5,
-                        b5,
-                        a6,
-                        b6,
-                        a7,
-                        b7,
-                        a8,
-                        b8,
-                        a9,
-                        b9,
+                        *a0,
+                        *b0,
+                        *a1,
+                        *b1,
+                        *a2,
+                        *b2,
+                        *a3,
+                        *b3,
+                        *a4,
+                        *b4,
+                        *a5,
+                        *b5,
+                        *a6,
+                        *b6,
+                        *a7,
+                        *b7,
+                        *a8,
+                        *b8,
+                        *a9,
+                        *b9,
                     ),
-                    <ModelOf<A10> as PartialEquiv>::equiv(a10, b10),
+                    <ModelOf<A10> as PartialEquiv>::equiv(*a10, *b10),
                     first,
                     second,
                     h,
@@ -4691,7 +4719,7 @@ fn compare_11<
                         ModelOf<A7>,
                         ModelOf<A8>,
                         ModelOf<A9>,
-                    >(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9),
+                    >(*a0, *a1, *a2, *a3, *a4, *a5, *a6, *a7, *a8, *a9),
                     models_10<
                         ModelOf<A0>,
                         ModelOf<A1>,
@@ -4703,32 +4731,32 @@ fn compare_11<
                         ModelOf<A7>,
                         ModelOf<A8>,
                         ModelOf<A9>,
-                    >(b0, b1, b2, b3, b4, b5, b6, b7, b8, b9),
-                    a10,
-                    b10,
+                    >(*b0, *b1, *b2, *b3, *b4, *b5, *b6, *b7, *b8, *b9),
+                    *a10,
+                    *b10,
                     same_10<A0, A1, A2, A3, A4, A5, A6, A7, A8, A9>(
-                        a0,
-                        b0,
-                        a1,
-                        b1,
-                        a2,
-                        b2,
-                        a3,
-                        b3,
-                        a4,
-                        b4,
-                        a5,
-                        b5,
-                        a6,
-                        b6,
-                        a7,
-                        b7,
-                        a8,
-                        b8,
-                        a9,
-                        b9,
+                        *a0,
+                        *b0,
+                        *a1,
+                        *b1,
+                        *a2,
+                        *b2,
+                        *a3,
+                        *b3,
+                        *a4,
+                        *b4,
+                        *a5,
+                        *b5,
+                        *a6,
+                        *b6,
+                        *a7,
+                        *b7,
+                        *a8,
+                        *b8,
+                        *a9,
+                        *b9,
                     ),
-                    <ModelOf<A10> as PartialEquiv>::equiv(a10, b10),
+                    <ModelOf<A10> as PartialEquiv>::equiv(*a10, *b10),
                     first,
                     h,
                     greater,
@@ -4887,28 +4915,28 @@ fn compare_12<
 {
     let first # h =
         compare_11(
-            &a0,
-            &b0,
-            &a1,
-            &b1,
-            &a2,
-            &b2,
-            &a3,
-            &b3,
-            &a4,
-            &b4,
-            &a5,
-            &b5,
-            &a6,
-            &b6,
-            &a7,
-            &b7,
-            &a8,
-            &b8,
-            &a9,
-            &b9,
-            &a10,
-            &b10,
+            a0,
+            b0,
+            a1,
+            b1,
+            a2,
+            b2,
+            a3,
+            b3,
+            a4,
+            b4,
+            a5,
+            b5,
+            a6,
+            b6,
+            a7,
+            b7,
+            a8,
+            b8,
+            a9,
+            b9,
+            a10,
+            b10,
         );
     match first {
         less: Ordering::Less => {
@@ -4941,7 +4969,7 @@ fn compare_12<
                         ModelOf<A8>,
                         ModelOf<A9>,
                         ModelOf<A10>,
-                    >(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10),
+                    >(*a0, *a1, *a2, *a3, *a4, *a5, *a6, *a7, *a8, *a9, *a10),
                     models_11<
                         ModelOf<A0>,
                         ModelOf<A1>,
@@ -4954,34 +4982,34 @@ fn compare_12<
                         ModelOf<A8>,
                         ModelOf<A9>,
                         ModelOf<A10>,
-                    >(b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10),
-                    a11,
-                    b11,
+                    >(*b0, *b1, *b2, *b3, *b4, *b5, *b6, *b7, *b8, *b9, *b10),
+                    *a11,
+                    *b11,
                     same_11<A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10>(
-                        a0,
-                        b0,
-                        a1,
-                        b1,
-                        a2,
-                        b2,
-                        a3,
-                        b3,
-                        a4,
-                        b4,
-                        a5,
-                        b5,
-                        a6,
-                        b6,
-                        a7,
-                        b7,
-                        a8,
-                        b8,
-                        a9,
-                        b9,
-                        a10,
-                        b10,
+                        *a0,
+                        *b0,
+                        *a1,
+                        *b1,
+                        *a2,
+                        *b2,
+                        *a3,
+                        *b3,
+                        *a4,
+                        *b4,
+                        *a5,
+                        *b5,
+                        *a6,
+                        *b6,
+                        *a7,
+                        *b7,
+                        *a8,
+                        *b8,
+                        *a9,
+                        *b9,
+                        *a10,
+                        *b10,
                     ),
-                    <ModelOf<A11> as PartialEquiv>::equiv(a11, b11),
+                    <ModelOf<A11> as PartialEquiv>::equiv(*a11, *b11),
                     first,
                     h,
                     less,
@@ -4989,7 +5017,7 @@ fn compare_12<
             return Ordering::Less # (decided);
         },
         tie: Ordering::Equal => {
-            let second # k = a11.cmp(&b11);
+            let second # k = a11.cmp(b11);
             let decided =
                 last_decides<
                     (
@@ -5019,7 +5047,7 @@ fn compare_12<
                         ModelOf<A8>,
                         ModelOf<A9>,
                         ModelOf<A10>,
-                    >(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10),
+                    >(*a0, *a1, *a2, *a3, *a4, *a5, *a6, *a7, *a8, *a9, *a10),
                     models_11<
                         ModelOf<A0>,
                         ModelOf<A1>,
@@ -5032,34 +5060,34 @@ fn compare_12<
                         ModelOf<A8>,
                         ModelOf<A9>,
                         ModelOf<A10>,
-                    >(b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10),
-                    a11,
-                    b11,
+                    >(*b0, *b1, *b2, *b3, *b4, *b5, *b6, *b7, *b8, *b9, *b10),
+                    *a11,
+                    *b11,
                     same_11<A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10>(
-                        a0,
-                        b0,
-                        a1,
-                        b1,
-                        a2,
-                        b2,
-                        a3,
-                        b3,
-                        a4,
-                        b4,
-                        a5,
-                        b5,
-                        a6,
-                        b6,
-                        a7,
-                        b7,
-                        a8,
-                        b8,
-                        a9,
-                        b9,
-                        a10,
-                        b10,
+                        *a0,
+                        *b0,
+                        *a1,
+                        *b1,
+                        *a2,
+                        *b2,
+                        *a3,
+                        *b3,
+                        *a4,
+                        *b4,
+                        *a5,
+                        *b5,
+                        *a6,
+                        *b6,
+                        *a7,
+                        *b7,
+                        *a8,
+                        *b8,
+                        *a9,
+                        *b9,
+                        *a10,
+                        *b10,
                     ),
-                    <ModelOf<A11> as PartialEquiv>::equiv(a11, b11),
+                    <ModelOf<A11> as PartialEquiv>::equiv(*a11, *b11),
                     first,
                     second,
                     h,
@@ -5098,7 +5126,7 @@ fn compare_12<
                         ModelOf<A8>,
                         ModelOf<A9>,
                         ModelOf<A10>,
-                    >(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10),
+                    >(*a0, *a1, *a2, *a3, *a4, *a5, *a6, *a7, *a8, *a9, *a10),
                     models_11<
                         ModelOf<A0>,
                         ModelOf<A1>,
@@ -5111,34 +5139,34 @@ fn compare_12<
                         ModelOf<A8>,
                         ModelOf<A9>,
                         ModelOf<A10>,
-                    >(b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10),
-                    a11,
-                    b11,
+                    >(*b0, *b1, *b2, *b3, *b4, *b5, *b6, *b7, *b8, *b9, *b10),
+                    *a11,
+                    *b11,
                     same_11<A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10>(
-                        a0,
-                        b0,
-                        a1,
-                        b1,
-                        a2,
-                        b2,
-                        a3,
-                        b3,
-                        a4,
-                        b4,
-                        a5,
-                        b5,
-                        a6,
-                        b6,
-                        a7,
-                        b7,
-                        a8,
-                        b8,
-                        a9,
-                        b9,
-                        a10,
-                        b10,
+                        *a0,
+                        *b0,
+                        *a1,
+                        *b1,
+                        *a2,
+                        *b2,
+                        *a3,
+                        *b3,
+                        *a4,
+                        *b4,
+                        *a5,
+                        *b5,
+                        *a6,
+                        *b6,
+                        *a7,
+                        *b7,
+                        *a8,
+                        *b8,
+                        *a9,
+                        *b9,
+                        *a10,
+                        *b10,
                     ),
-                    <ModelOf<A11> as PartialEquiv>::equiv(a11, b11),
+                    <ModelOf<A11> as PartialEquiv>::equiv(*a11, *b11),
                     first,
                     h,
                     greater,

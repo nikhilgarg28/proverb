@@ -63,14 +63,14 @@ fn unpack<R: ?Discard + Charter>(record: Wrapped<R>) -> u32 {
 
 fn inspect<R: ?Discard + Charter>(record: &Wrapped<R>) -> u32 {
     let held = &record.owned;
-    let good = Share::validate(&held);
+    let good = Share::validate(held);
     record.value
 }
 
 fn inspect_twice<R: ?Discard + Charter>(left: &Wrapped<R>, right: &Wrapped<R>) -> u32 {
-    let left_ref = &left;
-    let first = inspect<R>(&left_ref);
-    let second = inspect<R>(&right);
+    let left_ref = &*left;
+    let first = inspect<R>(left_ref);
+    let second = inspect<R>(right);
     if first == second { first } else { 0 }
 }
 
@@ -81,7 +81,7 @@ fn inspect_across_regions<R: ?Discard + Charter>(record: Wrapped<R>, repeat: boo
     let mut again = repeat;
     loop {
         let held = &record.owned;
-        let valid = Share::validate(&held);
+        let valid = Share::validate(held);
         if !repeat { abort!(); }
         if again { again = false; continue; }
         break;
@@ -93,11 +93,11 @@ fn main() -> u32 {
     let wrapped = make_wrapped<Piece>(42);
     let observed = {
         let view = &wrapped;
-        let other = &view;
+        let other = &*view;
         let held_deed = &other.owned;
-        let reborrowed = &held_deed;
-        let directly = Share::validate(&reborrowed);
-        let via_aliases = inspect_twice<Piece>(&view, &other);
+        let reborrowed = &*held_deed;
+        let directly = Share::validate(reborrowed);
+        let via_aliases = inspect_twice<Piece>(view, other);
         if via_aliases == view.value { via_aliases } else { 0 }
     };
     let extracted = inspect_across_regions<Piece>(wrapped, true);

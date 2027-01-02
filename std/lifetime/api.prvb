@@ -91,13 +91,24 @@ impl<k: Lifetime, T: ?Discard + ?Send> Ref<k, T> {
     fn deref(self) -> (place: &T) needs(&Alive<k>) gives(@(place === self));
 }
 
-// Compiler-selected runtime bindings for the held lending rules.
-trusted "Lend held borrows the place and supplies a fresh lifetime"
-fn begin_shared<T: ?Discard + ?Send>(place: &T) -> (key: Lifetime, reference: Ref<key, T>)
-    gives(alive: Alive<key>, @(reference === place));
+// Compiler-selected runtime bindings for the lifetime rules, named only by
+// the implementations of `Period` and `During` below.
+trusted "New makes a lifetime no other value names, and its one capability"
+fn new() -> (key: Lifetime) gives(alive: Alive<key>);
 
-trusted "End consumes the capability before the place is released"
-fn end_shared<k: Lifetime, T: ?Discard + ?Send>(place: &T) needs(alive: Alive<k>) gives(@Dead(k));
+trusted "End consumes the capability, and nothing is lent for the lifetime any more"
+fn end<k: Lifetime>() needs(alive: Alive<k>) gives(@Dead(k));
+
+// The place is held until its scope is exited, which takes `Dead(k)`.
+trusted "Lend held borrows the place for a lifetime that ends before the hold"
+fn lend_shared<k: Lifetime, T: ?Discard + ?Send>(place: &T) -> (reference: Ref<k, T>)
+    needs(&Alive<k>)
+    gives(@(reference === place));
+
+trusted "Lend held borrows the place exclusively for a lifetime that ends before the hold"
+fn lend_exclusive<k: Lifetime, T: ?Discard + ?Send>(place: &mut T) -> (reference: RefMut<k, T>)
+    needs(&Alive<k>)
+    gives(@(reference === place));
 
 impl<k: Lifetime, T: ?Discard + ?Send> RefMut<k, T> {
     #[attr(Lang { item: "ref_mut.deref_mut" })]
@@ -149,16 +160,6 @@ impl<k: Lifetime, T: ?Discard + ?Send> DerefMut for RefMut<k, T> {
             @(<Self as Deref>::shows(snap!(final!(self)), snap!(final!(r)))),
         );
 }
-
-// The exclusive entry and exit borrow the same held place.
-trusted "Lend held supplies an exclusive reference and a fresh lifetime"
-fn begin_mutable<T: ?Discard + ?Send>(place: &mut T) -> (key: Lifetime, reference: RefMut<key, T>)
-    gives(alive: Alive<key>, @(reference === place));
-
-trusted "End consumes the capability before the exclusive place is restored"
-fn end_mutable<k: Lifetime, T: ?Discard + ?Send>(place: &mut T)
-    needs(alive: Alive<k>)
-    gives(@Dead(k));
 
 // Only the permission step End introduces this proposition.
 pub prop Dead(k: Lifetime);
@@ -281,6 +282,149 @@ pub trait ScopeMut: ?Send {
         );
 }
 
+// The time a `using` block takes, for the scopes entered during it
+// (`ops.using.period`). Begun and ended only by `using`.
+#[attr(Lang { item: "period" })]
+pub trait Period: ?Send + Logical {
+    // The permission held until the time ends (`ops.using.deed`).
+    type Held<k: Self>: ?Discard + ?Send + Fungible;
+
+    // That the time is over.
+    logic fn over(k: Self) -> Prop;
+
+    fn begin() -> (k: Self)
+        gives(
+            Self::Held<
+                {
+                    k
+                },
+            >,
+        );
+
+    fn end<k: Self>()
+        needs(
+            Self::Held<
+                {
+                    k
+                },
+            >,
+        )
+        gives(@(Self::over(k)));
+}
+
+// A scope entered for a time that has begun, and exited once it is over. The
+// scopes of one `using` head whose `Key` is the same type share that time
+// (`ops.using.period.one`).
+#[attr(Lang { item: "during" })]
+pub trait During: ?Send
+where
+    // repeats the bound of `Key`: the compiler doesn't yet let a contract call
+    // a logic function through a bound written on an associated type
+    Self::Key: Period,
+{
+    // What stands for the time spent inside.
+    type Key: ?Send + Period;
+
+    // What the pattern of `using` is bound to.
+    type Inside<k: Self::Key>: ?Send;
+
+    // What entering the scope `s` says of what is inside, `x`.
+    logic fn entered<k: Self::Key>(
+        s: ModelOf<Self>,
+        x: ModelOf<
+            Self::Inside<
+                {
+                    k
+                },
+            >,
+        >,
+    ) -> Prop;
+
+    fn enter<k: Self::Key>(&self) -> (
+        x: Self::Inside<
+            {
+                k
+            },
+        >,
+    )
+        needs(
+            &<
+                Self::Key as Period
+            >::Held<
+                {
+                    k
+                },
+            >,
+        )
+        gives(
+            @(
+                Self::entered<
+                    {
+                        k
+                    },
+                >(self, x)
+            ),
+        );
+
+    fn exit<k: Self::Key>(&self) needs(@(<Self::Key as Period>::over(k)));
+}
+
+// A scope of the same kind that needs its place exclusively, as `ScopeMut`
+// does (`ops.using.exclusive`).
+#[attr(Lang { item: "during_mut" })]
+pub trait DuringMut: ?Send
+where
+    // repeats the bound of `Key`: the compiler doesn't yet let a contract call
+    // a logic function through a bound written on an associated type
+    Self::Key: Period,
+{
+    // What stands for the time spent inside.
+    type Key: ?Send + Period;
+
+    // What the pattern of `using` is bound to.
+    type Inside<k: Self::Key>: ?Send;
+
+    // What entering the scope `s` says of what is inside, `x`.
+    logic fn entered<k: Self::Key>(
+        s: ModelOf<Self>,
+        x: ModelOf<
+            Self::Inside<
+                {
+                    k
+                },
+            >,
+        >,
+    ) -> Prop;
+
+    fn enter<k: Self::Key>(&mut self) -> (
+        x: Self::Inside<
+            {
+                k
+            },
+        >,
+    )
+        needs(
+            &<
+                Self::Key as Period
+            >::Held<
+                {
+                    k
+                },
+            >,
+        )
+        gives(
+            @(
+                Self::entered<
+                    {
+                        k
+                    },
+                >(self, x)
+            ),
+        );
+
+    fn exit<k: Self::Key>(&mut self) needs(@(<Self::Key as Period>::over(k)));
+}
+
 // A place seen as something to lend shared (`life.lend`): the same place,
 // at the same address, as the value it wraps.
 pub struct Lending<T: ?Discard + ?Send> {
@@ -292,59 +436,73 @@ pub struct LendingMut<T: ?Discard + ?Send> {
     value: T,
 }
 
-// Lending a held place for a fresh lifetime: the rule Lend held.
-impl<T: ?Discard + ?Send> Scope for Lending<T> {
+// A lifetime is the time of one `using` block (`life.block`).
+impl Period for Lifetime {
+    type Held<k: Lifetime> = Alive<k>;
+
+    logic fn over(k: Lifetime) -> Prop {
+        Dead(k)
+    }
+
+    fn begin() -> (k: Lifetime) gives(Alive<k>);
+
+    fn end<k: Lifetime>() needs(alive: Alive<k>) gives(@Dead(k));
+}
+
+// Lending a held place for the block's lifetime: the rule Lend held.
+impl<T: ?Discard + ?Send> During for Lending<T> {
     type Key = Lifetime;
 
     type Inside<k: Lifetime> = Ref<k, T>;
 
-    type Held<k: Lifetime> = Alive<k>;
-
-    // the reference reads the lent place
+    // the reference has the lent place's model
     logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<Ref<k, T>>) -> Prop {
         x === s.value
     }
 
     // the trait's contract with `entered` unfolded, which a caller at
     // this type sees
-    fn enter(&self) -> (k: Lifetime, x: Ref<k, T>) gives(Alive<k>, @(x === self.value));
+    fn enter<k: Lifetime>(&self) -> (x: Ref<k, T>) needs(&Alive<k>) gives(@(x === self.value));
 
-    fn exit<k: Lifetime>(&self) needs(alive: Alive<k>);
+    fn exit<k: Lifetime>(&self) needs(@Dead(k));
 }
 
-impl<T: ?Discard + ?Send> ScopeMut for LendingMut<T> {
+// The same of a place held exclusively.
+impl<T: ?Discard + ?Send> DuringMut for LendingMut<T> {
     type Key = Lifetime;
 
     type Inside<k: Lifetime> = RefMut<k, T>;
 
-    type Held<k: Lifetime> = Alive<k>;
-
-    // the reference began with the lent place's model
+    // the reference has the lent place's model
     logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<RefMut<k, T>>) -> Prop {
         x === s.value
     }
 
-    fn enter(&mut self) -> (k: Lifetime, x: RefMut<k, T>) gives(Alive<k>, @(x === self.value));
+    // the trait's contract with `entered` unfolded, which a caller at
+    // this type sees
+    fn enter<k: Lifetime>(&mut self) -> (x: RefMut<k, T>)
+        needs(&Alive<k>)
+        gives(@(x === self.value));
 
-    fn exit<k: Lifetime>(&mut self) needs(alive: Alive<k>);
+    fn exit<k: Lifetime>(&mut self) needs(@Dead(k));
 }
 
-// Every type lends shared, one way (`gen.impl.no-blanket`: a derived trait).
+#[attr(Lang { item: "lend" })]
 pub trait Lend: ?Send {
     fn lend(&self) -> (view: &Lending<Self>) gives(@(view.value === self));
 }
 
-derive impl<T: ?Discard + ?Send> Lend for T {
+impl<T: ?Discard + ?Send> Lend for T {
     trusted "Lend views the held place as a Lending of itself, at the same address"
     fn lend(&self) -> (view: &Lending<T>) gives(@(view.value === self));
 }
 
-// Every type lends exclusively, one way (a derived trait).
+#[attr(Lang { item: "lend_mut" })]
 pub trait LendMut: ?Send {
     fn lend_mut(&mut self) -> (view: &mut LendingMut<Self>) gives(@(view.value === self));
 }
 
-derive impl<T: ?Discard + ?Send> LendMut for T {
+impl<T: ?Discard + ?Send> LendMut for T {
     trusted "Lend views the held place as a LendingMut of itself, at the same address"
     fn lend_mut(&mut self) -> (view: &mut LendingMut<T>) gives(@(view.value === self));
 }
@@ -577,8 +735,8 @@ impl<T: ?Discard + ?Send> Split<[T]> for Cut {
 // like any other, and the core checks that what the selector returns
 // outlives the call. What is trusted is the last step, building the
 // reference: that the part is valid for as long as the whole is, `k`,
-// though the body saw it only within a shorter loan. These three are the
-// only functions the compiler lets build a `Ref` or a `RefMut`.
+// though the body saw it only within a shorter loan. The checked views
+// below carry the same obligation.
 
 #[attr(Lang { item: "lifetime.project_ref" })]
 pub trusted "Project: a part of a shared place is valid while the whole is"
@@ -590,17 +748,17 @@ fn project_ref<k: Lifetime, T: ?Discard + ?Send, P: ?Send + Part<T> + Copy>(
     gives(@(<P as Part<T>>::shows(part, whole, out)))
 {
     let given: @(<P as Part<T>>::ok(part, whole)) = _;
-    let s = &whole.deref();
+    let s = &*whole.deref();
     let link: @(s === whole) = _;
     let here: @(<P as Part<T>>::ok(part, s)) =
         subst(sym(link), |z: ModelOf<T>| <P as Part<T>>::ok(part, z), given);
-    let x = &part.get(&s);
+    let x = &*part.get(s);
     let shown: @(<P as Part<T>>::shows(part, s, x)) = _;
     let known: @(<P as Part<T>>::shows(part, whole, x)) =
         subst(link, |z: ModelOf<T>| <P as Part<T>>::shows(part, z, x), shown);
-    let view = &x.lend();
+    let view = &*x.lend();
     let lent: @(view.value === x) = _;
-    using view as r {
+    using *view as r {
         let entered: @(r === view.value) = _;
         let same: @(x === r) = sym(trans(entered, lent));
         let found: @(<P as Part<T>>::shows(part, whole, r)) =
@@ -637,10 +795,10 @@ fn project_mut<k: Lifetime, T: ?Discard + ?Send, P: ?Send + PartMut<T> + Copy>(
     needs(&Alive<k>)
 {
     {
-        let s = &mut whole.deref_mut();
-        if part.check(&s) {
-            let x = &mut part.get_mut(&mut s);
-            using x.lend_mut() as r {
+        let s = &mut *whole.deref_mut();
+        if part.check(s) {
+            let x = &mut *part.get_mut(s);
+            using *x.lend_mut() as r {
                 return Ok(RefMut { pointer: r.pointer, captured: r.captured })
             }
         }
@@ -657,11 +815,11 @@ fn split_mut<k: Lifetime, T: ?Discard + ?Send, P: ?Send + Split<T> + Copy>(
     needs(&Alive<k>)
 {
     {
-        let s = &mut whole.deref_mut();
-        if part.check(&s) {
-            let (x, y) = &mut part.split(&mut s);
-            using x.lend_mut() as a {
-                using y.lend_mut() as b {
+        let s = &mut *whole.deref_mut();
+        if part.check(s) {
+            let (x, y) = &mut part.split(s);
+            using *x.lend_mut() as a {
+                using *y.lend_mut() as b {
                     return Ok(
                         (
                             RefMut { pointer: a.pointer, captured: a.captured },
@@ -708,3 +866,349 @@ pub fn split_at_ref_mut<k: Lifetime, T: ?Discard + ?Send>(
     mid: usize,
 ) -> Option<(RefMut<k, [T]>, RefMut<k, [T]>)>
     needs(&Alive<k>);
+
+use foundation::mem::{
+    IntoBytes,
+    TryFromBytes,
+    FromBytes,
+    align_of,
+    layout_fits,
+    fits,
+    readable,
+    reading,
+    reading_at,
+    read_octets,
+};
+use foundation::logical::len;
+
+// The models needn't determine the snapshots, for instance for a NaN.
+#[attr(Lang { item: "lifetime.reads_model" })]
+pub logic fn reads_model<A: ?Discard + ?Send + IntoBytes, B: ?Discard + ?Send + TryFromBytes>(
+    a: ModelOf<A>,
+    b: ModelOf<B>,
+) -> Prop {
+    exists |x: Snap<A>|
+        exists |y: Snap<B>|
+            <A as Model>::model(x) === a && <B as Model>::model(y) === b && B::reads(A::bytes(x), y)
+}
+
+// An empty slice of nonempty elements has an address and a length.
+// A slice of empty elements has no length determined by its bytes.
+#[attr(Lang { item: "mem.view_stride" })]
+trusted "View rejects a source slice with zero stride before examining its bytes"
+fn view_stride<A: ?Discard + ?Send>() -> usize;
+
+#[attr(Lang { item: "mem.slice_address" })]
+trusted "View tests the address of the first byte, including at the end of a range"
+fn slice_address(b: &[u8]) -> usize;
+
+// The view rule checks the address, extent and live loan. Supply a
+// unique reading separately, also on release of an exclusive loan.
+#[attr(Lang { item: "mem.checked_view" })]
+trusted "View reborrows the shared bytes whose alignment and validity were tested"
+fn accepted<A: ?Discard + ?Send + IntoBytes, B: ?Discard + ?Send + TryFromBytes>(a: &A) -> (b: &B)
+    needs(@(fits<B>(len(A::bytes(snap!(a)))) ==> readable<B>(A::bytes(snap!(a)))))
+    gives(@(B::reads(A::bytes(snap!(a)), snap!(b))));
+
+#[attr(Lang { item: "mem.checked_view_mut" })]
+trusted "View reborrows the exclusive bytes whose alignment and validity were tested"
+fn accepted_mut<
+    A: ?Discard + ?Send + IntoBytes + FromBytes,
+    B: ?Discard + ?Send + IntoBytes + TryFromBytes,
+>(a: &mut A) -> (b: &mut B)
+    needs(
+        @(fits<B>(len(A::bytes(snap!(a)))) ==> readable<B>(A::bytes(snap!(a)))),
+        @(forall |y: Snap<B>| fits<A>(len(B::bytes(y))) ==> readable<A>(B::bytes(y))),
+    );
+
+#[attr(Lang { item: "lifetime.accepts" })]
+fn accepts<A: ?Discard + ?Send + IntoBytes, B: ?Discard + ?Send + TryFromBytes>(a: &A) -> (ok: bool)
+    gives(@(ok ==> (fits<B>(len(A::bytes(snap!(a)))) ==> readable<B>(A::bytes(snap!(a))))))
+{
+    let align = align_of<B>();
+    if align == 0 {
+        return false;
+    }
+    let b = &a.view<[u8]>();
+    if slice_address(&b) % align != 0 {
+        return false;
+    }
+    let x = snap!(b);
+    let bs = A::bytes(snap!(a));
+    let same = read_octets(bs, x, _);
+    let result = B::check(&b);
+    let tested: @(layout_fits<B>() ==> (result <==> B::valid(<[u8] as IntoBytes>::bytes(x)))) = _;
+    let checked: @(layout_fits<B>() ==> (result <==> B::valid(bs))) =
+        subst(same, |zs: List<Snap<u8>>| layout_fits<B>() ==> (result <==> B::valid(zs)), tested);
+    let ready: @(result ==> (fits<B>(len(bs)) ==> readable<B>(bs))) =
+        |yes: @(result)| |_n: @(fits<B>(len(bs)))| {
+            let valid: @(layout_fits<B>() ==> B::valid(bs)) =
+                |f: @(layout_fits<B>())| {
+                    let _known = checked(f);
+                    _
+                };
+            reading_at<B>(bs, valid)
+        };
+    result
+}
+
+impl<k: Lifetime, A: ?Discard + ?Send + IntoBytes> Ref<k, A> {
+    #[attr(Lang { item: "lifetime.view_shared" })]
+    pub trusted "View: the shared reference keeps the lifetime of the place whose bytes were tested"
+    fn try_view<B: ?Discard + ?Send + TryFromBytes>(self) -> (r: Option<Ref<k, B>>)
+        needs(&Alive<k>)
+        gives(
+            @(
+                match r {
+                    Some(b) => reads_model<A, B>(self, b),
+                    None => 0 === 0,
+                }
+            ),
+        )
+    {
+        if view_stride<A>() == 0 {
+            return None;
+        }
+        let s = &self.deref();
+        if accepts<A, B>(&s) {
+            let x = &accepted<A, B>(&s);
+            let view = &x.lend();
+            using view as r {
+                let a = snap!(s);
+                let b = snap!(x);
+                let lent: @(view.value === x) = _;
+                let entered: @(r === view.value) = _;
+                let same: @(x === r) = sym(trans(entered, lent));
+                let link: @(s === self) = _;
+                let accepted: @(B::reads(A::bytes(a), b)) = _;
+                let witnesses: @(
+                    exists |u: Snap<A>|
+                        exists |v: Snap<B>|
+                            <A as Model>::model(u) === self && <B as Model>::model(v) === r
+                                && B::reads(A::bytes(u), v)
+                ) = Exists::Witness(a) @ (Exists::Witness(b) @ _);
+                let valid: @(reads_model<A, B>(self, r)) = prove!(_)
+                    by |g: Goal| g.open(names!(reads_model)).check();
+                return Some(Ref { pointer: r.pointer, captured: r.captured })
+            }
+        }
+        None
+    }
+}
+
+impl<k: Lifetime, A: ?Discard + ?Send + IntoBytes + FromBytes> RefMut<k, A> {
+    #[attr(Lang { item: "lifetime.view_exclusive" })]
+    pub trusted "View: transfer the exclusive reference on success and return it intact on failure"
+    fn try_view<B: ?Discard + ?Send + IntoBytes + TryFromBytes>(self) -> Result<RefMut<k, B>, Self>
+        needs(&Alive<k>)
+    {
+        if view_stride<A>() == 0 {
+            return Err(self);
+        }
+        let mut whole = self;
+        {
+            let s = &mut whole.deref_mut();
+            if accepts<A, B>(&s) {
+                let back: @(
+                    forall |y: Snap<B>| fits<A>(len(B::bytes(y))) ==> readable<A>(B::bytes(y))
+                ) =
+                    |y: Snap<B>| |n: @(fits<A>(len(B::bytes(y))))| {
+                        let bs = B::bytes(y);
+                        let valid = A::any(bs, n);
+                        reading<A>(bs, valid)
+                    };
+                let x = &mut accepted_mut<A, B>(&mut s) # (_, back);
+                using x.lend_mut() as r {
+                    return Ok(RefMut { pointer: r.pointer, captured: r.captured })
+                }
+            }
+        }
+        Err(whole)
+    }
+}
+
+use foundation::mem::{layout_size, size_of};
+use foundation::logical::{Nat, congr, drop_zero, take_whole};
+
+// Witness the two cuts in source elements. The middle of the
+// original model need not be reconstructible from its bytes alone.
+pub logic fn cut_model<A: ?Send + IntoBytes, B: ?Send + FromBytes>(
+    all: ModelOf<[A]>,
+    front: ModelOf<[A]>,
+    mid: ModelOf<[B]>,
+    back: ModelOf<[A]>,
+) -> Prop {
+    exists |i: Nat|
+        exists |j: Nat|
+            i <= j && j <= length(all) && take_list<ModelOf<A>>(i, all) === front
+                && reads_model<[A], [B]>(
+                    drop_list<ModelOf<A>>(i, take_list<ModelOf<A>>(j, all)),
+                    mid,
+                )
+                && drop_list<ModelOf<A>>(j, all) === back
+}
+
+impl<k: Lifetime, A: ?Send + IntoBytes> Ref<k, [A]> {
+    #[attr(Lang { item: "lifetime.cut_shared" })]
+    pub trusted "View: two splits and a whole aligned run keep the original lifetime"
+    fn align_to<B: ?Send + FromBytes>(self) -> (
+        front: Ref<k, [A]>,
+        mid: Ref<k, [B]>,
+        back: Ref<k, [A]>,
+    )
+        needs(&Alive<k>, @(0 < layout_size<B>()))
+        gives(@(cut_model<A, B>(self, front, mid, back)))
+    {
+        let s = &self.deref();
+        let addr = slice_address(&s.view<[u8]>());
+        let i = aligned_front(addr, size_of<A>(), align_of<B>(), s.len());
+        let n = whole_groups(size_of<A>(), size_of<B>(), s.len() - i);
+        let j = i + n;
+        let left = &s[..i];
+        let source = &s[i..j];
+        let right = &s[j..];
+        let bs = <[A] as IntoBytes>::bytes(snap!(source));
+        let read: @(fits<[B]>(len(bs)) ==> readable<[B]>(bs)) =
+            |n: @(fits<[B]>(len(bs)))| reading<[B]>(bs, <[B] as FromBytes>::any(bs, n));
+        let dest = &accepted<[A], [B]>(&source) # (read);
+        let a = snap!(source);
+        let b = snap!(dest);
+        let l = &left.lend();
+        let m = &dest.lend();
+        let r = &right.lend();
+        using l as x {
+            using m as y {
+                using r as z {
+                    let link: @(s === self) = _;
+                    let before: @(left === x) =
+                        sym(trans(prove!(x === l.value), prove!(l.value === left)));
+                    let same: @(dest === y) =
+                        sym(trans(prove!(y === m.value), prove!(m.value === dest)));
+                    let after: @(right === z) =
+                        sym(trans(prove!(z === r.value), prove!(r.value === right)));
+                    let accepted: @(
+                        <[B] as TryFromBytes>::reads(<[A] as IntoBytes>::bytes(a), b)
+                    ) = _;
+                    let witnesses: @(unfold!(reads_model<[A], [B]>(source, y))) = Exists::Witness(
+                        a,
+                    ) @ (Exists::Witness(b) @ _);
+                    let valid: @(reads_model<[A], [B]>(source, y)) = prove!(_)
+                        by |g: Goal| g.open(names!(reads_model)).check();
+                    let xs = snapshots<A>(snap!(s));
+                    let ls = snapshots<A>(snap!(left));
+                    let ms = snapshots<A>(snap!(source));
+                    let rs = snapshots<A>(snap!(right));
+                    let p = model!(i);
+                    let q = model!(j);
+                    let first = cut_range<A>(xs, 0, p, ls, _, _, _);
+                    let run = cut_range<A>(xs, p, q, ms, _, _, _);
+                    let last = cut_range<A>(xs, q, length(xs), rs, _, _, _);
+                    let w: List<ModelOf<A>> = <Ref<k, [A]> as Model>::model(snap!(self));
+                    let u: List<ModelOf<A>> = project(xs, |v: Snap<A>| <A as Model>::model(v));
+
+                    let to_model: @(u === w) = _;
+                    let len_eq: @(length(u) === length(xs)) =
+                        project_length(xs, |v: Snap<A>| <A as Model>::model(v));
+                    let bound: @(j <= s.len()) = _;
+                    let b: @(q <= length(u)) = subst(sym(len_eq), |m: Nat| q <= m, bound);
+                    let extent: @(q <= length(w)) =
+                        subst(to_model, |t: List<ModelOf<A>>| q <= length(t), b);
+                    let prefix: @(
+                        take_list(p, u) === project(ls, |v: Snap<A>| <A as Model>::model(v))
+                    ) =
+                        trans(sym(drop_zero(take_list(p, u))), first);
+                    let last_all: @(take_list(length(xs), u) === u) =
+                        subst(len_eq, |n: Nat| take_list(n, u) === u, take_whole(u));
+                    let suffix: @(
+                        drop_list(q, u) === project(rs, |v: Snap<A>| <A as Model>::model(v))
+                    ) =
+                        trans(sym(congr(last_all, |t: List<ModelOf<A>>| drop_list(q, t))), last);
+                    let first_range: @(take_list(p, w) === left) =
+                        subst(to_model, |t: List<ModelOf<A>>| take_list(p, t) === left, prefix);
+                    let middle: @(
+                        drop_list(p, take_list(q, w))
+                            === project(ms, |v: Snap<A>| <A as Model>::model(v))
+                    ) =
+                        subst(
+                            to_model,
+                            |t: List<ModelOf<A>>| drop_list(p, take_list(q, t)) === source,
+                            run,
+                        );
+                    let last_range: @(drop_list(q, w) === right) =
+                        subst(to_model, |t: List<ModelOf<A>>| drop_list(q, t) === right, suffix);
+
+                    let read =
+                        subst(
+                            sym(middle),
+                            |t: List<ModelOf<A>>| reads_model<[A], [B]>(t, y),
+                            valid,
+                        );
+                    let first_ref: @(take_list(p, w) === x) = trans(first_range, before);
+                    let last_ref: @(drop_list(q, w) === z) = trans(last_range, after);
+                    let ordered: @(p <= q) = prove!(i <= j);
+                    let pieces: @(
+                        exists |lo: Nat|
+                            exists |hi: Nat|
+                                lo <= hi && hi <= length(w) && take_list<ModelOf<A>>(lo, w) === x
+                                    && reads_model<[A], [B]>(
+                                        drop_list<ModelOf<A>>(lo, take_list<ModelOf<A>>(hi, w)),
+                                        y,
+                                    )
+                                    && drop_list<ModelOf<A>>(hi, w) === z
+                    ) = Exists::Witness(p) @ (Exists::Witness(q) @ _);
+                    let cut: @(cut_model<A, B>(self, x, y, z)) = prove!(_)
+                        by |g: Goal| g.open(names!(cut_model)).check();
+                    return (
+                        Ref { pointer: x.pointer, captured: x.captured },
+                        Ref { pointer: y.pointer, captured: y.captured },
+                        Ref { pointer: z.pointer, captured: z.captured },
+                    )
+                }
+            }
+        }
+    }
+}
+
+impl<k: Lifetime, A: ?Send + IntoBytes + FromBytes> RefMut<k, [A]> {
+    #[attr(Lang { item: "lifetime.cut_exclusive" })]
+    pub trusted "View: split an exclusive run into disjoint references of its lifetime"
+    fn align_to<B: ?Send + IntoBytes + FromBytes>(self) -> (
+        RefMut<k, [A]>,
+        RefMut<k, [B]>,
+        RefMut<k, [A]>,
+    )
+        needs(&Alive<k>, @(0 < layout_size<B>()))
+    {
+        let mut whole = self;
+        let s = &mut whole.deref_mut();
+        let addr = slice_address(&s.view<[u8]>());
+        let i = aligned_front(addr, size_of<A>(), align_of<B>(), s.len());
+        let (left, rest) = &mut s.split_at_mut(i);
+        let n = whole_groups(size_of<A>(), size_of<B>(), rest.len());
+        let (source, right) = &mut rest.split_at_mut(n);
+        let bs = <[A] as IntoBytes>::bytes(snap!(source));
+        let read: @(fits<[B]>(len(bs)) ==> readable<[B]>(bs)) =
+            |n: @(fits<[B]>(len(bs)))| reading<[B]>(bs, <[B] as FromBytes>::any(bs, n));
+        let back: @(
+            forall |y: Snap<[B]>|
+                fits<[A]>(len(<[B] as IntoBytes>::bytes(y)))
+                    ==> readable<[A]>(<[B] as IntoBytes>::bytes(y))
+        ) =
+            |y: Snap<[B]>| |n: @(fits<[A]>(len(<[B] as IntoBytes>::bytes(y))))| {
+                let bs = <[B] as IntoBytes>::bytes(y);
+                reading<[A]>(bs, <[A] as FromBytes>::any(bs, n))
+            };
+        let dest = &mut accepted_mut<[A], [B]>(&mut source) # (read, back);
+        using left.lend_mut() as x {
+            using dest.lend_mut() as y {
+                using right.lend_mut() as z {
+                    return (
+                        RefMut { pointer: x.pointer, captured: x.captured },
+                        RefMut { pointer: y.pointer, captured: y.captured },
+                        RefMut { pointer: z.pointer, captured: z.captured },
+                    )
+                }
+            }
+        }
+    }
+}

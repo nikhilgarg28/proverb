@@ -1,0 +1,163 @@
+//~ exit 42
+// The tuple of places that an accessor yields is a place like any other
+// (`values.place`): it is lent, named, copied, compared, matched on and
+// assigned as a whole.
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+
+trait Tick {
+    fn peek(&self) -> u32;
+}
+
+impl Tick for u32 {
+    fn peek(&self) -> u32 { *self }
+}
+
+impl<A: Tick, B: Tick> Tick for (A, B) {
+    fn peek(&self) -> u32 { self.0.peek().wrapping_add(self.1.peek()) }
+}
+
+struct Pair {
+    a: u32,
+    b: u32,
+}
+
+impl Pair {
+    fn both(&self) -> (x: &u32, y: &u32)
+        gives(@(x === self.a), @(y === self.b))
+    {
+        (self.a, self.b)
+    }
+
+    fn both_mut(&mut self) -> (x: &mut u32, y: &mut u32)
+        gives(
+            @(x === self.a),
+            @(y === self.b),
+            @(final!(self).a === final!(x)),
+            @(final!(self).b === final!(y)),
+        )
+    {
+        (self.a, self.b)
+    }
+
+    // The first is only read, the second may be written.
+    fn mixed(&mut self) -> (&u32, &mut u32) { (self.a, self.b) }
+
+    // Yielded on through a name.
+    fn again(&self) -> (&u32, &u32) {
+        let t = &self.both();
+        t
+    }
+}
+
+fn peek<T: Tick>(t: &T) -> u32 { t.peek() }
+
+fn first(t: &(u32, u32)) -> (r: u32) gives(@(r === t.0)) { t.0 }
+
+fn sum(t: &(u32, u32)) -> u32 { t.0.wrapping_add(t.1) }
+
+fn set(t: &mut (u32, u32))
+    gives(@(final!(t).0 === 9), @(final!(t).1 === t.1))
+{
+    t.0 = 9;
+}
+
+fn lent() -> bool {
+    let p = Pair { a: 40, b: 2 };
+    let r = first(&p.both());
+    prove(r === 40);
+    r == 40
+        && sum(&p.both()) == 42
+        && peek(&p.both()) == 42
+        && p.both().peek() == 42
+        && peek((&p.both(), &p.a)) == 82
+        && sum(&p.again()) == 42
+}
+
+fn lent_to_write() -> bool {
+    let mut p = Pair { a: 40, b: 2 };
+    set(&mut p.both_mut());
+    prove(p.a === 9);
+    prove(p.b === 2);
+    p.a == 9 && p.b == 2 && sum(&p.mixed()) == 11
+}
+
+fn named() -> bool {
+    let mut p = Pair { a: 40, b: 2 };
+    let shared = {
+        let t = &p.both();
+        prove(t.0 === 40);
+        let u = &*t;
+        peek(t) == 42 && t.0 == 40 && sum(u) == 42 && sum((&u.0, &t.1)) == 42
+    };
+    {
+        let t = &mut p.both_mut();
+        set(t);
+        t.1 = 5;
+    }
+    shared && p.a == 9 && p.b == 5
+}
+
+fn read_and_matched() -> bool {
+    let p = Pair { a: 40, b: 2 };
+    let v = p.both();
+    prove(v.1 === 2);
+    let t = &p.both();
+    let w = *t;
+    let matched = match &p.both() {
+        (x, y) => *x == 40 && *y == 2,
+    };
+    matched && v == (40, 2) && w == v && p.both() == (40, 2)
+}
+
+fn assigned() -> bool {
+    let mut p = Pair { a: 40, b: 2 };
+    p.both_mut() = (30u32, 3u32);
+    prove(p.a === 30);
+    let one = p.a == 30 && p.b == 3;
+    let mut i = 0u32;
+    while i < 3 {
+        let t = &mut p.both_mut();
+        // the right side reads the old places
+        *t = (t.1, i);
+        i = i.wrapping_add(1);
+    }
+    one && p.a == 1 && p.b == 2
+}
+
+#[derive(Drop)]
+struct Boxes {
+    a: Box<u32, Malloc>,
+    b: Box<u32, Malloc>,
+}
+
+impl Boxes {
+    fn both(&self) -> (&Box<u32, Malloc>, &Box<u32, Malloc>) { (self.a, self.b) }
+
+    fn both_mut(&mut self) -> (&mut Box<u32, Malloc>, &mut Box<u32, Malloc>) {
+        (self.a, self.b)
+    }
+}
+
+fn sum_boxes(t: &(Box<u32, Malloc>, Box<u32, Malloc>)) -> u32 { (*t.0).wrapping_add(*t.1) }
+
+// What the places held before is dropped.
+fn with_cleanup() -> bool needs(&Heap, &Abort) {
+    let mut p = Boxes { a: Box::new(1).or_abort(), b: Box::new(2).or_abort() };
+    let one = sum_boxes(&p.both());
+    p.both_mut() = (Box::new(3).or_abort(), Box::new(4).or_abort());
+    let two = sum_boxes(&p.both());
+    {
+        let t = &mut p.both_mut();
+        *t = (Box::new(5).or_abort(), Box::new(6).or_abort());
+    }
+    one == 3 && two == 7 && sum_boxes(&p.both()) == 11
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    if lent() && lent_to_write() && named() && read_and_matched() && assigned() && with_cleanup() {
+        42
+    } else {
+        1
+    }
+}

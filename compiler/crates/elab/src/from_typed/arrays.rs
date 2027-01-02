@@ -11,7 +11,7 @@
 //! The kernel checks both; no lemma is assumed.
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::kernel::{self as k, array_list, array_range, list_ty};
+use proverb_core::chapter13::kernel::{self as k, Elems, array_list, array_range, list_ty};
 use proverb_core::chapter13::terms::{ShapeView, Terms, TmIds, View, mk};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Store};
@@ -22,17 +22,26 @@ use super::term::{
 };
 
 /// The list of an array's snapshot `x`, as [`array_list`] builds it: the
-/// element type, the length and `x`.
-fn list_of_array(st: &mut Store, t: Tm) -> Option<[Tm; 3]> {
+/// elements, the length and `x`.
+fn list_of_array(st: &mut Store, t: Tm) -> Option<(Elems, Tm, Tm)> {
     let [list, range, x] = args_of(st, t, "PSigma.fst")?;
-    let [e] = args_of(st, list, "List")?;
+    let ("List", levels, args) = spine(st, list)? else {
+        return None;
+    };
+    let ([ty], [level]) = (&args[..], &levels[..]) else {
+        return None;
+    };
+    let e = Elems {
+        ty: *ty,
+        level: *level,
+    };
     let View::Lam { body, .. } = st.tm_view(range) else {
         return None;
     };
     let [_, _, n] = mk::spine(st, body).1[..] else {
         return None;
     };
-    (array_list(st, e, n, x) == t).then_some([e, n, x])
+    (array_list(st, e, n, x) == t).then_some((e, n, x))
 }
 
 /// `len(M, xs) = n` where `xs` is an array's list or its elements mapped
@@ -55,8 +64,8 @@ pub(super) fn array_length(
         let len = tm!(st, ["List.length" @[v] m xs]);
         super::search::same(kern, st, l, t, len)
     };
-    if let Some([e, n, x]) = list_of_array(st, xs) {
-        return (m == e && is_length(st, 1)).then(|| (n, snd(st, e, n, x)));
+    if let Some((e, n, x)) = list_of_array(st, xs) {
+        return (m == e.ty && is_length(st, e.level)).then(|| (n, snd(st, e, n, x)));
     }
     if direct {
         let [u] = levels[..] else { return None };
@@ -97,10 +106,10 @@ pub(super) fn array_length(
     // a list that is no array's (a slice's elements): its mapped list
     // is as long as it is, the length a slice's `len` states
     // (`core.check.len`)
-    let Some([e2, n, x]) = list_of_array(st, inner) else {
+    let Some((array, n, x)) = list_of_array(st, inner) else {
         return Some((inner_len, kept));
     };
-    if e2 != e {
+    if array.ty != e {
         return None;
     }
     // then = n
@@ -109,7 +118,7 @@ pub(super) fn array_length(
         let t = c::terms::shift(st, t, 2);
         tm!(st, ["Eq" @[1] nat t {1}])
     };
-    let h = snd(st, e, n, x);
+    let h = snd(st, array, n, x);
     let proof = Along::new(nat, inner_len, n, h).forward(st, body, kept);
     Some((n, proof))
 }
@@ -245,7 +254,7 @@ fn within(st: &mut Store, elem: At, at: Tm, list: Tm) -> Option<((Tm, Tm), Tm)> 
 
 /// The numeral that an index written out is, itself or as the value of its
 /// snapshot.
-fn index_numeral(st: &Store, t: Tm) -> Option<u128> {
+pub(super) fn index_numeral(st: &Store, t: Tm) -> Option<u128> {
     let t = args_of(st, t, "PSigma.fst")
         .and_then(|[_, _, pair]| args_of(st, pair, "PSigma.mk"))
         .map_or(t, |[_, _, n, _]| n);
@@ -271,9 +280,9 @@ fn mapped_fn(st: &mut Store, cons: Tm) -> Option<Tm> {
 }
 
 /// `PSigma.snd`: an array snapshot's proof that its list has its length.
-fn snd(st: &mut Store, e: Tm, n: Tm, x: Tm) -> Tm {
+fn snd(st: &mut Store, e: Elems, n: Tm, x: Tm) -> Tm {
     let (list, range) = (list_ty(st, e), array_range(st, e, n));
-    tm!(st, ["PSigma.snd" @[1, 0] list range x])
+    tm!(st, ["PSigma.snd" @[e.level, 0] list range x])
 }
 
 /// `fun xs => _ : len M (map f xs) = len E xs`, by the list's recursor:

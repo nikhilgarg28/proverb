@@ -62,21 +62,22 @@ fn width_includes_indentation_and_brace() {
 
 #[test]
 fn permissions_and_logic() {
-    golden("logic fn sorted(s:Seq<Int>)->Prop{forall |i:Nat,j:Nat|0<=i<j&&j<s.len()==>s[i]<=s[j]}
-fn f(){let x#(a,b)=foo(1,2)#{a:b,c:d};prove!(1===1) by compute;rewrite a=>b by h;using <k> x as z{take Alive(k);}}",
-"logic fn sorted(s: Seq<Int>) -> Prop {
+    golden(
+        "logic fn sorted(s:Seq<Int>)->Prop{forall |i:Nat,j:Nat|0<=i<j&&j<s.len()==>s[i]<=s[j]}
+fn f(){let x#(a,b)=foo(1,2)#{a:b,c:d};prove!(1===1) by compute;using <k> x as z{take Alive(k);}}",
+        "logic fn sorted(s: Seq<Int>) -> Prop {
     forall |i: Nat, j: Nat| 0 <= i < j && j < s.len() ==> s[i] <= s[j]
 }
 
 fn f() {
     let x # (a, b) = foo(1, 2) # { a: b, c: d };
     prove!(1 === 1) by compute;
-    rewrite a => b by h;
     using <k> x as z {
         take Alive(k);
     }
 }
-");
+",
+    );
 }
 
 /// A strategy after `by` is a closure like any other, and `names!` a call
@@ -117,36 +118,48 @@ fn try_blocks() {
     );
 }
 
-/// A rewrite that fits stays on one line; one that does not breaks before
-/// `=>` and before the `by` of its proof (`logic.rewrite.by`).
+/// The inputs of an `asm` block stay on its line where they fit, and the
+/// block breaks as any other.
 #[test]
-fn rewrite_proof_after_by() {
+fn asm_blocks() {
     golden(
-        "fn f(){rewrite a=>b by h;}",
-        "fn f() {\n    rewrite a => b by h;\n}\n",
+        "fn f(a:u64,b:u64)->u64{asm aarch64{};asm x86_64[rax=a,rcx = b+1,]{mul(rcx);let mut spill:u64;rdx.get()}}",
+        r"fn f(a: u64, b: u64) -> u64 {
+    asm aarch64 {};
+    asm x86_64 [rax = a, rcx = b + 1] {
+        mul(rcx);
+        let mut spill: u64;
+        rdx.get()
+    }
+}
+",
     );
     golden(
-        "fn f(){rewrite State::join(State::Conflict, State::Ended)=>State::Conflict by State::conflict_left(State::Ended, a, a);}",
-        "fn f() {
-    rewrite State::join(State::Conflict, State::Ended)
-        => State::Conflict
-        by State::conflict_left(State::Ended, a, a);
+        "fn f(){asm x86_64[rax=first_operand_of_the_product,rcx=second_operand_of_the_product,rdx=carry_from_before]{nop();}}",
+        r"fn f() {
+    asm x86_64 [
+        rax = first_operand_of_the_product,
+        rcx = second_operand_of_the_product,
+        rdx = carry_from_before,
+    ] {
+        nop();
+    }
 }
 ",
     );
 }
 
-/// The formatter does not touch a rewrite still written with `using`, and
-/// says so first, whether or not a proof follows it.
+/// The formatter does not touch a file that still has a `rewrite`, whose
+/// proof came after `by` or `using`, and says so first (RFC 0120).
 #[test]
-fn rewrite_proof_after_using_is_reported() {
-    for proof in ["h", ""] {
-        let input = format!("fn f(){{rewrite a=>b using {proof};}}");
+fn the_old_rewrite_is_reported() {
+    for proof in [" by h", " using h", " using", ""] {
+        let input = format!("fn f(){{rewrite a=>b{proof};}}");
         let Err(FormatError::Syntax(diags)) = format_source(&input, SourceKind::Module) else {
             panic!("formatted {input}");
         };
         assert_eq!(
-            diags[0].message, "a rewrite takes its proof after `by`",
+            diags[0].message, "`rewrite` is no longer a statement: use `g.substitute()`",
             "{input}"
         );
     }
@@ -329,10 +342,12 @@ fn signature_reserves_the_return_type() {
 #[test]
 fn capture_headers_and_parenthesized_array_pipe_expressions() {
     golden(
-        "fn test(){let a=[x] | y | z;let b=([x]) | y | z;}",
+        "fn test(){let a=[x] | y | z;let b=([x]) | y | z;let c=[& x,& mut y,mut z,&Alive<k>]| q | q;let d=[x] <t,u :Id> | | x;}",
         "fn test() {
     let a = [x] |y| z;
     let b = ([x]) | y | z;
+    let c = [&x, &mut y, mut z, &Alive<k>] |q| q;
+    let d = [x]<t, u: Id> || x;
 }
 ",
     );
@@ -352,5 +367,58 @@ fn f(t: fn(u32) -> u32 needs(&Abort), u: u32) -> (fn() gives(Heap)) needs(&Abort
     g
 }
 ",
+    );
+}
+
+#[test]
+fn declared_variant_tags() {
+    golden(
+        "#[repr(C, i8)]enum Message<T>{Empty=-1,Data(T)=4,Done}",
+        "#[repr(C, i8)]
+enum Message<T> {
+    Empty = -1,
+    Data(T) = 4,
+    Done,
+}
+",
+    );
+}
+
+#[test]
+fn check_on_a_proof_field() {
+    golden(
+        "struct Span{lo:u32,hi:u32,#[check(lo <= hi)]ordered:@(lo<=hi)}",
+        "struct Span {
+    lo: u32,
+    hi: u32,
+    #[check(lo <= hi)]
+    ordered: @(lo <= hi),
+}
+",
+    );
+}
+
+#[test]
+fn a_prefix_star_stands_close() {
+    golden(
+        "fn f(n: &mut u32, b: &Box<u32, Malloc>) { * n = * n * * * b; g(& * n, &mut * n, (* b).x); h([& * n] |x| x); }",
+        "fn f(n: &mut u32, b: &Box<u32, Malloc>) {
+    *n = *n * **b;
+    g(&*n, &mut *n, (*b).x);
+    h([&*n] |x| x);
+}
+",
+    );
+}
+
+#[test]
+fn constant_function_headers() {
+    golden(
+        "pub const fn id(n:u32)->u32{n}",
+        "pub const fn id(n: u32) -> u32 {\n    n\n}\n",
+    );
+    golden(
+        "pub trusted \"layout\" const fn read<T>(n:T)->T needs(&Globals) gives(@(true)) where T:Copy {n}",
+        "pub trusted \"layout\"\nconst fn read<T>(n: T) -> T needs(&Globals) gives(@(true)) where T: Copy {\n    n\n}\n",
     );
 }

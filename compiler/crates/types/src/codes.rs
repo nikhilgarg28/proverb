@@ -70,6 +70,8 @@ pub const UNNAMED_OPERAND: Code = Code(324);
 /// (`logic.strategy.names`)
 pub const NAMES_PLACE: Code = Code(327);
 pub const DERIVE_ARGUMENT: Code = Code(240);
+/// a name in a derive list that says nothing there (`types.class.derive`)
+pub const DERIVE_NAME: Code = Code(339);
 pub const UNREACHABLE: Code = Code(241);
 pub const EMPTY_RANGE: Code = Code(242);
 pub const GUARD_CHANGES: Code = Code(243);
@@ -106,11 +108,18 @@ pub const LITERAL_FIELD: Code = Code(260);
 /// RFC 0052 `const.item`, `static.class`: a constant or a static of a type
 /// that is not `Literal`
 pub const NOT_LITERAL: Code = Code(262);
-/// `types.static`, `perm.merged`, `foreign.object.foreign`: an unsized type,
-/// or one of unknown size, where a value would stand
+/// `types.static`, `perm.merged`, `foreign.object.foreign`,
+/// `layout.repr.transparent`: an unsized type, or one of unknown size, where
+/// a value would stand
 pub const UNSIZED: Code = Code(263);
 /// `const.expr`: an initializer that is not a constant expression
 pub const NOT_CONSTANT: Code = Code(330);
+/// RFC 0138 `const.eval.order`: a constant or a static that needs its own
+/// value
+pub const CONSTANT_CIRCLE: Code = Code(337);
+/// RFC 0138 `const.eval`: a value that takes too many bytes, in a program
+/// that is not built
+pub const NOT_BUILT: Code = Code(901);
 /// RFC 0080 `types.class.phantom`: `Phantom` derived for a type with a
 /// runtime part
 pub const PHANTOM_FIELD: Code = Code(264);
@@ -151,8 +160,20 @@ pub const CONST_ARGUMENT_IN_HEAD: Code = Code(295);
 /// A `repr` that does not fit its declaration (`layout.repr.align`), also
 /// reported where the attribute is read.
 pub const REPR: Code = proverb_syntax::codes::REPR;
+/// A byte class declaration or proof field test (bytes.class.derive).
+pub const BYTE_DERIVE: Code = proverb_syntax::codes::BYTE_DERIVE;
+/// A duplicate, out-of-range or misplaced variant tag (`layout.repr.tag`).
+pub const VARIANT_TAG: Code = Code(342);
+/// An offset requires a visible field of a fixed layout.
+pub const OFFSET: Code = Code(329);
 /// A try block whose carrier type nothing says (`ops.try.target`).
 pub const TRY_CARRIER: Code = Code(287);
+/// A `Some` type written against `gen.some.type` or `gen.some.position`
+pub const SOME_TYPE: Code = Code(297);
+/// A function's `Some` result hidden against `gen.some.result`
+pub const SOME_RESULT: Code = Code(298);
+/// The signature or body of a constant function (const.fn).
+pub const CONST_FN: Code = Code(299);
 /// RFC 0063 `logic.fn.open.privacy`: the body of an `open` logic fn names
 /// something that not all of its callers can
 pub const OPEN_NAMES_HIDDEN: Code = Code(257);
@@ -218,6 +239,7 @@ pub const ALL: &[Code] = &[
     UNNAMED_OPERAND,
     NAMES_PLACE,
     DERIVE_ARGUMENT,
+    DERIVE_NAME,
     UNREACHABLE,
     EMPTY_RANGE,
     GUARD_CHANGES,
@@ -237,6 +259,9 @@ pub const ALL: &[Code] = &[
     UNUSED_LOCAL,
     BINDING_NAMED_AS_VARIANT,
     TRAIT_VALUE_TYPE,
+    SOME_TYPE,
+    SOME_RESULT,
+    CONST_FN,
     UNREACHABLE_STATEMENT,
     PHANTOM_FIELD,
     LITERAL_FIELD,
@@ -256,10 +281,14 @@ pub const ALL: &[Code] = &[
     COMPUTED_CONST_ARGUMENT,
     CONST_ARGUMENT_IN_HEAD,
     REPR,
+    BYTE_DERIVE,
+    VARIANT_TAG,
+    OFFSET,
     WITNESS_ESCAPES,
     PROOF_PARTS,
     UNSIZED,
     OPEN_NAMES_HIDDEN,
     OPEN_DIFFERS,
     OPEN_MISPLACED,
+    CONSTANT_CIRCLE,
 ];

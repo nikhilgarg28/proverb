@@ -58,8 +58,7 @@ structure PS where
   the pattern (`ops.using.as`) -/
   noCast : Bool := false
   /-- a `by` at this depth belongs to the construct around the expression
-  being read: after a rewrite's right side (`logic.rewrite.by`), and after a
-  proof that `by` gave (`ops.by.where`) -/
+  being read: after a proof that `by` gave (`ops.by.where`) -/
   outerBy : Bool := false
   /-- whether a type is read that ends the result of a function or of a
   function pointer type, whose contract a `needs` or `gives` after it is -/
@@ -365,20 +364,20 @@ def atExprStart : P Bool := do
   return (← atAny ["Ident", "Int", "Float", "Str", "FormatStart", "Char", "Underscore",
       "LParen", "LBrace", "LBracket", "Minus", "Bang", "Star", "Amp", "Pipe", "DotDot", "True",
       "False", "If", "Match", "While", "Loop", "For", "Return", "Break", "Continue", "Move",
-      "Forall", "Exists", "Prove", "Unfold", "Using", "Try", "SelfLower", "SelfUpper", "Lt"])
+      "Forall", "Exists", "Prove", "Unfold", "Using", "Try", "Asm", "SelfLower", "SelfUpper", "Lt"])
     || (← atAttribute) || ((← at_ "ColonColon") && (← nth 1) == "Ident")
 
 def atGenericArg : P Bool := do
   return (← atTypeStart) || (← atAny ["Int", "Str", "Char", "True", "False", "Minus", "LBrace"])
 
-def atBlockLike : P Bool := atAny ["If", "Match", "While", "Loop", "For", "LBrace", "Using", "Try"]
+def atBlockLike : P Bool := atAny ["If", "Match", "While", "Loop", "For", "LBrace", "Using", "Try", "Asm"]
 
 /-- `h: let`, a named `let .. else` (`ops.match.named.let`). -/
 def namedLet : P Bool := do
   return (← at_ "Ident") && (← nth 1) == "Colon" && (← nth 2) == "Let"
 
 def atStmtStart : P Bool := do
-  return (← atAny ["Let", "Rewrite"]) || (← namedLet) || (← atItemInBlock) || (← atExprStart)
+  return (← atAny ["Let", "OldRewrite"]) || (← namedLet) || (← atItemInBlock) || (← atExprStart)
 
 /-- Whether the current token cannot be inside a list closed by `c`. -/
 def givesUpList (c : String) : P Bool := do
@@ -457,16 +456,19 @@ def PREFIX := 29
 -- Built-in forms (`builtin.syntax`).
 
 /-- What a form takes in its parentheses: `none`, `exprs min max`, `format`
-or `predicate`, or `matchArgs` (an expression, a pattern, a guard). -/
+or `predicate`, `offset` (a type and field), or `matchArgs` (an expression,
+a pattern, a guard). -/
 inductive Args where
   | none
   | exprs (min max : Nat)
   | format
   | predicate
+  | offset
   | matchArgs
 
 def forms : List (String × String × Args) :=
-  [("snap", "SnapExpr", .exprs 1 1), ("model", "ModelExpr", .exprs 1 1),
+  [("offset_of", "OffsetExpr", .offset),
+   ("snap", "SnapExpr", .exprs 1 1), ("model", "ModelExpr", .exprs 1 1),
    ("final", "FinalExpr", .exprs 1 1), ("held", "HeldExpr", .exprs 1 1),
    ("assume", "AssumeExpr", .exprs 1 1), ("decide", "DecideExpr", .exprs 1 1),
    ("classical", "ClassicalExpr", .exprs 1 1),
@@ -568,11 +570,12 @@ partial def moduleVisibility : P Unit := do
 
 partial def item : P Unit := do
   let m ← openN
-  let mut derives := 0
+  -- where the declaration's derive list starts
+  let mut derives : Option Nat := none
   while ← atAttribute do
     if (← atWord 2 "derive") && (← nth 3) == "LParen" then
-      derives := derives + 1
-      if derives == 2 then expected
+      if derives.isSome then expected
+      derives := some (← tok 0).start
       derive
     else attr
   let vis ← at_ "Pub"
@@ -605,7 +608,8 @@ partial def item : P Unit := do
         pure "ImplModItem"
       else implementation
     | "Type" => typeItem
-    | "Const" | "Static" => constant
+    | "Const" => if (← nth 1) == "Fn" then function else constant
+    | "Static" => constant
     | "Prop" => proposition
     | "Ident" =>
       if (← atWord 0 "derive") && (← nth 1) == "Impl" then bump; implementation
@@ -622,6 +626,9 @@ partial def item : P Unit := do
       else if (← wordFromRust).isSome then fail RUST_WORD (← tok 0).start
       else expected
     | _ => expected
+  -- only a type has a derive list (`gen.derive`)
+  if let some start := derives then
+    if !["StructItem", "EnumItem", "UnionItem"].contains kind then fail EXPECTED start
   discard <| close m kind
 
 /-- The name and the inline body or `;` of a module declaration. -/
@@ -630,13 +637,24 @@ partial def moduleRest : P Unit := do
   if ← at_ "LBrace" then discard itemList else expect "Semi"
 
 /-- `#[...]`: its contents are kept as tokens, but for the measure of
-`#[decreases(e)]`, for `#[decidable(p)]` and for the alignment of
+`#[decreases(e)]`, for `#[check(c)]`, for `#[decidable(p)]` and for the alignment of
 `#[repr(align(e))]`. -/
 partial def attr : P Unit := do
   let m ← openN
   bump
   let o ← tok 0
   bump
+  -- A proof field's check sees the preceding fields, in declaration order.
+  if ← atWord 0 "check" then
+    let d ← openN
+    bump
+    expect "LParen"
+    expr
+    expect "RParen"
+    discard <| close d "FieldCheck"
+    expect "RBracket"
+    discard <| close m "Attr"
+    return
   -- `#[decreases(e)]`: the measure is an expression (logic.fn.total).
   if (← atWord 0 "decreases") && (← nth 1) == "LParen" then
     bumpN 2
@@ -644,8 +662,9 @@ partial def attr : P Unit := do
     expect "RParen"
   -- `#[repr(align(e))]`: a const argument, an expression of the struct's
   -- const parameters (layout.repr.align)
-  if (← atWord 0 "repr") && (← nth 1) == "LParen" && (← atWord 2 "align") && (← nth 3) == "LParen" then
-    bumpN 2
+  let pos := if (← atWord 2 "C") && (← nth 3) == "Comma" then 4 else 2
+  if (← atWord 0 "repr") && (← nth 1) == "LParen" && (← atWord pos "align") && (← nth (pos+1)) == "LParen" then
+    bumpN pos
     let align ← openN
     bumpN 2
     expr
@@ -781,7 +800,8 @@ partial def function : P String := do
     let m ← openN
     bump
     discard <| close m "OpenMark"
-  if !(← eat "Logic") then discard <| eat "Extern"
+  if !(← eat "Const") then
+    if !(← eat "Logic") then discard <| eat "Extern"
   expect "Fn"
   expect "Ident"
   if ← at_ "Lt" then generics
@@ -1000,6 +1020,9 @@ partial def enumeration : P String := do
       attributes
       expect "Ident"
       if ← at_ "LParen" then list "RParen" "TupleType" atTypeElement typeElement
+      if ← eat "Eq" then
+        discard <| eat "Minus"
+        expect "Int"
       discard <| close m "Variant"
   else expected
   return kind
@@ -1225,12 +1248,12 @@ partial def tyNoArrow : P Nat := do
       listHere "RParen" atTupleComponent tupleComponent
       pure "TupleType"
     | "Fn" | "Extern" =>
-      let foreign ← eat "Extern"
+      discard <| eat "Extern"
       expect "Fn"
       if ← at_ "LParen" then listHere "RParen" atTypeElement typeElement else expected
       if ← eat "Arrow" then resultTy
       -- after a result the contract is the outer signature's
-      if !foreign && !(← get).inResult then
+      if !(← get).inResult then
         let mut left := ["needs", "gives"]
         repeat
           let mut here := none
@@ -1582,15 +1605,6 @@ partial def proofAfterBy : P Unit := do
   if ← atAny ["Minus", "Bang", "Star", "Amp", "DotDot", "DotDotEq", "Move", "Pipe"] then expected
   else discard <| withOuterBy postfixExpr
 
-/-- A rewrite's proof after its right side (`logic.rewrite.by`): `by p`, or
-nothing for a hole. `using` there is a spelling Proverb no longer has. -/
-partial def rewriteProof : P Unit := do
-  if ← atWord 0 "by" then
-    bump
-    proofAfterBy
-    if ← atWord 0 "by" then fail PROOF_ENDS (← tok 0).start
-  else if ← at_ "Using" then fail OLD_SPELLING (← tok 0).start
-
 /-- The direction of the comparison at the current token: 0 up, 1 down,
 2 equal, 3 unequal (`ops.compare.chain`). -/
 partial def direction : P Nat := do
@@ -1625,10 +1639,15 @@ partial def comparisons (m : Nat) (first : Infix) (min : Nat) : P Nat := do
 partial def prefixExpr : P Nat := do
   let m ← openN
   let k ← nth 0
-  if k == "Minus" || k == "Bang" || k == "Star" then
+  if k == "Minus" || k == "Bang" then
     bump
     discard <| exprBp PREFIX
     close m "PrefixExpr"
+  else if k == "Star" then
+    -- the value that it leads to, as `x.*` (`ops.deref.star`)
+    bump
+    discard <| exprBp PREFIX
+    close m "DerefExpr"
   else if k == "Amp" then
     bump
     discard <| eat "Mut"
@@ -1701,6 +1720,14 @@ partial def postfixExpr : P Nat := do
         bump
         lhs ← close m "FieldExpr"
       else expected
+    | "DotStar" =>
+      -- the place that the value leads to (`ops.deref`)
+      let m ← openBefore lhs
+      bump
+      -- `.**` does not say which of its stars multiplies (`syntax.lex.tokens`)
+      if ["Star", "StarEq"].contains (← nth 0) && (← tok 0).start == (← prevEnd) then
+        fail EXPECTED (← tok 0).start
+      lhs ← close m "DerefExpr"
     | "Question" =>
       let m ← openBefore lhs
       bump
@@ -1855,6 +1882,19 @@ partial def atom : P Nat := do
     bump
     body
     close m "TryBlockExpr"
+  -- `asm x86_64 [rax = x] { .. }` (`syntax.asm`)
+  | "Asm" =>
+    bump
+    expect "Ident"
+    if ← at_ "LBracket" then
+      list "RBracket" "AsmInputs" (at_ "Ident") do
+        let i ← openN
+        bump
+        expect "Eq"
+        expr
+        discard <| close i "AsmInput"
+    body
+    close m "AsmExpr"
   | "Continue" => bump; close m "ContinueExpr"
   | "Unfold" =>
     bump
@@ -1867,8 +1907,8 @@ partial def atom : P Nat := do
     bump
     discard <| eat "Bang"
     if ← at_ "LParen" then parenExpr else expected
-    -- a `prove!` at the end of a rewrite's side, or that is a proof after
-    -- `by`, leaves the `by` after it to that construct
+    -- a `prove!` that is a proof after `by` leaves the `by` after it to that
+    -- construct
     if !(← outerBy) && (← atWord 0 "by") then
       bump
       discard <| exprBp 0
@@ -1888,6 +1928,12 @@ partial def bangForm : P String := do
     bump
     expect "RParen"
   | .predicate => cfgArgs
+  | .offset =>
+    bump
+    ty
+    expect "Comma"
+    if !(← eat "Int") then expect "Ident"
+    expect "RParen"
   | .matchArgs =>
     -- an expression, `,`, an arm's pattern and optional guard (`logic.matches`)
     let o ← tok 0
@@ -2160,15 +2206,7 @@ partial def stmt : P Unit := do
     else if named then fail EXPECTED nameAt
     endOfStmt
     discard <| close m "LetStmt"
-  | "Rewrite" =>
-    bump
-    expr
-    expect "FatArrow"
-    -- a `by` after the right side is the rewrite's
-    withOuterBy expr
-    rewriteProof
-    endOfStmt
-    discard <| close m "RewriteStmt"
+  | "OldRewrite" => fail OLD_SPELLING (← tok 0).start
   | _ =>
     if ← atExprStart then
       let blockLike ← atBlockLike

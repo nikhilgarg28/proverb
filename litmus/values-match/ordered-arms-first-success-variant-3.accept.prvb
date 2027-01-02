@@ -4,14 +4,14 @@
 enum Reading { Pair(u32, u32), Empty }
 
 fn inspect(r: &Reading) -> u32 {
-    match &r {
+    match &*r {
         empty: Reading::Empty => { prove(r === Reading::Empty) by empty; 0 },
         Reading::Pair(_, _) => 42
     }
 }
 
 fn replace(r: &mut Reading) -> u32 {
-    match &mut r {
+    match &mut *r {
         Reading::Empty if {
             false
         } => 1,
@@ -24,7 +24,7 @@ enum Packet<T: ?Discard> { Missing, Data(T, T) }
 
 fn loop_tag<T: ?Discard>(p: &Packet<T>) -> u32 {
     loop {
-        match &p {
+        match &*p {
             missing: Packet::Missing => { prove(p === Packet<T>::Missing) by missing; return 0; },
             Packet::Data(_, _) => { return 42; }
         }
@@ -33,7 +33,7 @@ fn loop_tag<T: ?Discard>(p: &Packet<T>) -> u32 {
 
 fn join(r: &Reading) -> u32 {
     let mut n: u32 = 0;
-    match &r {
+    match &*r {
         arm: Reading::Empty => { prove(r === Reading::Empty) by arm; n = 42; },
         Reading::Pair(_, _) => { n = 42; }
     }

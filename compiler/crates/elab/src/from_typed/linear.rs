@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 
-use c::terms::{Terms, TmIds, View, mk};
+use c::terms::{ShapeView, Terms, TmIds, View, mk};
 use num_bigint::BigInt;
 use num_traits::Zero;
 use proverb_core::chapter13 as c;
@@ -860,7 +860,21 @@ impl<'a, 'k> Scope<'a, 'k> {
             // the number itself. Any other model stays as written: the
             // facts in scope state models so, and the kernel's form of one
             // unfolds the fields under it.
-            View::Field { .. } | View::ShapeTy { .. } | View::Lam { .. } => self.as_read(st, t),
+            View::Field { .. } | View::ShapeTy { .. } => self.as_read(st, t),
+            // A function reads so too, its redexes reduced: a contract
+            // instantiated at a type whose model is made of its fields'
+            // models holds one for each field, a goal does not. Reducing
+            // `(fun x => model x) y` can write the model of a `y` whose
+            // binder the kernel reads as no snapshot. It is read first then,
+            // which leaves no model written.
+            View::Lam { .. } => {
+                let reduced = term::beta_all(st, t);
+                let read = self.k.as_read(st, self.l, &reduced);
+                match read.or_else(|| self.k.as_read(st, self.l, &t)) {
+                    Some(r) if r != reduced && r != t => self.normal(st, r),
+                    _ => reduced,
+                }
+            }
             View::Model { r, .. } if is_const(st, r, "Nat") => self.as_read(st, t),
             // A variable defined as another one, as a captured local is, is
             // that one: the kernel reads it so (zeta), and facts about either
@@ -884,9 +898,19 @@ impl<'a, 'k> Scope<'a, 'k> {
         }
     }
 
-    /// The application `t` of normal parts, its own projection or public
-    /// power of two computed.
+    /// The application `t` of normal parts, with projections, powers of
+    /// two and known layout measurements computed.
     fn computed(&mut self, st: &mut Store, t: Tm) -> Tm {
+        // A known size or alignment can be a coefficient (mach.value.size).
+        // Ask the kernel for its number, including the oversized case.
+        // Leave an open layout intact so it can still be a shared atom.
+        if let Some(("Layout.size" | "Layout.align", args)) = spine(st, t)
+            && args.len() == 2
+            && let Some(value) = self.k.whnf(st, self.l, &t)
+            && matches!(st.tm_view(value), View::Nat { .. })
+        {
+            return value;
+        }
         // ops.by.prop allows pow2 at a numeral, including the public std
         // wrapper. Its name only selects a candidate. Require conversion in
         // this context, without opening arbitrary client definitions.
@@ -912,7 +936,7 @@ impl<'a, 'k> Scope<'a, 'k> {
         let is_model = |a: &Tm| matches!(st.tm_view(*a), View::Model { .. });
         let (f, mut args) = mk::spine(st, t);
         let name = mk::as_const(st, f)?;
-        if !name.ends_with(".rec") || !args.iter().any(is_model) {
+        if c::snaps::eliminates(name).is_none() || !args.iter().any(is_model) {
             return None;
         }
         let of = Eliminator::named(self.k, st, name)?.of();
@@ -947,7 +971,7 @@ impl<'a, 'k> Scope<'a, 'k> {
             return Some(self.normal(st, value));
         }
         let (head, args) = spine(st, t)?;
-        let (number, field) = (head == "PSigma.fst", head.ends_with(".rec"));
+        let (number, field) = (head == "PSigma.fst", c::snaps::eliminates(head).is_some());
         if !number && !field {
             return None;
         }
@@ -984,6 +1008,34 @@ impl<'a, 'k> Scope<'a, 'k> {
         let Some((head, args)) = spine(st, a) else {
             return;
         };
+        // A generic layout need not reduce to a numeral. Its stored bound
+        // and power-of-two alignment still apply, including at stride zero.
+        if matches!(head, "Layout.size" | "Layout.align")
+            && let [max, layout] = args[..]
+        {
+            let size_query = head == "Layout.size";
+            let size = tm!(st, ["Layout.size" max layout]);
+            let align = tm!(st, ["Layout.align" max layout]);
+            let size_bound = tm!(st, ["Nat.le" size max]);
+            let end = tm!(st, ["Nat.succ" max]);
+            let align_bound = tm!(st, ["Nat.le" align end]);
+            // a slot is as large as its payload, and a record or an array of
+            // slots as one of the payloads
+            if let Some((plain, h)) = super::layouts::measured(st, size_query, max, layout) {
+                eq_facts(st, a, plain, h, taken);
+            }
+            let facts = tm!(st, ["Layout.fits" max layout]);
+            if size_query {
+                let proof = tm!(st, ["And.left" size_bound align_bound facts]);
+                taken.push(Fact::Le(a, max, proof));
+            } else {
+                let proof = tm!(st, ["And.right" size_bound align_bound facts]);
+                taken.push(Fact::Le(a, end, proof));
+                let positive = tm!(st, ["Nat.pow2_pos" ["Layout.log" max layout]]);
+                taken.push(Fact::Le(num(st, 1), a, positive));
+            }
+            return;
+        }
         let fst = head == "PSigma.fst";
         let to_nat = head == "Int.toNat";
         if fst && let [ty, fam, r] = args[..] {
@@ -1075,9 +1127,9 @@ pub(super) enum Eliminator<'p> {
     Part(usize),
     /// The field at a place of a struct's snapshot.
     Field(&'p c::snaps::SnapDecl, usize),
-    /// A match on a value of the type: its recursor, or for a snapshot type
-    /// that mentions itself (`cases`) a definition by that.
-    Match { of: &'p Inductive, cases: bool },
+    /// A match on a value of the type, whose cases may take what is known of
+    /// its parts.
+    Match { of: &'p Inductive, hypotheses: bool },
 }
 
 impl<'p> Eliminator<'p> {
@@ -1091,16 +1143,12 @@ impl<'p> Eliminator<'p> {
         {
             return Some(Self::Field(d, i));
         }
-        let cases = decl.filter(|d| d.cases_by(name)).map(|d| d.type_name());
-        let of = match &cases {
-            Some(name) => name,
-            None => name.strip_suffix(".rec")?,
-        };
+        let (of, by) = c::snaps::Eliminator::read(name)?;
         let of = k.inductive(of)?;
         // a type with indices is matched on after its value's
         (!indexed(of)).then_some(Self::Match {
             of,
-            cases: cases.is_some(),
+            hypotheses: by.hypotheses(),
         })
     }
 
@@ -1127,8 +1175,7 @@ fn indexed(ind: &Inductive) -> bool {
 /// `y`, and a recursor at a constructor of an inductive type of the program
 /// is that constructor's case at its fields (iota, which the kernel's
 /// conversion confirms). So is a field read from a struct's snapshot written
-/// out, and case analysis on a snapshot type that mentions itself, each by its
-/// definition.
+/// out, and case analysis that is a definition ([`c::snaps::Eliminator`]).
 /// `None` for a constructor with a field of the type itself, whose case
 /// also takes the recursor there.
 pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Option<Tm> {
@@ -1142,24 +1189,57 @@ pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Opt
         Eliminator::Field(d, i) => {
             (ctor == d.ctor("mk")).then(|| fields.get(d.params.len() + i).copied())??
         }
-        Eliminator::Match { of, cases } => {
+        Eliminator::Match { of, hypotheses } => {
             let j = of.ctors.iter().position(|c| c.name == ctor)?;
             let params = of.params as usize;
-            if fields.len() < params || !cases && recursive(of, j) {
+            if fields.len() < params || hypotheses && recursive(of, j) {
                 return None;
             }
             let mut case = args[params + 1 + j];
             for field in &fields[params..] {
-                let View::Lam { body, .. } = st.tm_view(case) else {
+                let View::Lam { domain, body } = st.tm_view(case) else {
                     return None;
                 };
-                case = c::terms::instantiate(st, body, *field);
+                let field = as_typed(st, domain, *field);
+                case = c::terms::instantiate(st, body, field);
             }
             case
         }
     };
     // what is read may be a function, and applied at once
     Some(mk::apps(st, read, args[by.of() + 1..].iter().copied()))
+}
+
+/// `value` as a value of the type `ty`. The kernel writes a tuple as nested
+/// pairs, and a term reads the fields only of a value whose type names them,
+/// so a tuple's pairs are written as its fields' values.
+fn as_typed(st: &mut Store, ty: Tm, value: Tm) -> Tm {
+    fn tuple(st: &mut Store, ty: Tm, value: Tm) -> Option<Tm> {
+        let View::ShapeTy { s } = st.tm_view(ty) else {
+            return None;
+        };
+        let ShapeView::Record { fields, .. } = st.shape_view(s) else {
+            return None;
+        };
+        let (mut values, mut pairs) = (vec![], value);
+        for (_, field) in st.parts_items(fields) {
+            let ("PSigma.mk", args) = spine(st, pairs)? else {
+                return None;
+            };
+            let [_, _, first, rest] = args[..] else {
+                return None;
+            };
+            let ty = mk::shape_ty(st, field);
+            // a type that names a field before it keeps its value's pairs
+            values.push(match term::has_loose(st, ty) {
+                true => first,
+                false => as_typed(st, ty, first),
+            });
+            pairs = rest;
+        }
+        Some(mk::record(st, s, &values))
+    }
+    tuple(st, ty, value).unwrap_or(value)
 }
 
 /// What the variable `x` is defined as, where its definition is a path:
@@ -1224,13 +1304,25 @@ fn sequence_length_facts(st: &mut Store, a: Tm, out: &mut Vec<Fact>) {
         matches!(spine(st, t), Some(("List.length", xs))
             if matches!(xs[..], [_, l] if is_bound_0(st, l)))
     };
-    match st.tm_view(body) {
+    // In a text snapshot the bound is paired with a UTF-8 proof.
+    let (length_fact, paired) = match spine(st, body) {
+        Some(("And", args)) if let [fits, valid] = args[..] => (fits, Some(valid)),
+        _ => (body, None),
+    };
+    match st.tm_view(length_fact) {
         View::App { f: fits, args }
             if let [len] = st.args_items(args)[..]
                 && of_bound(st, len) =>
         {
             if let Some(bound) = unsigned_range_bound(st, fits) {
                 let snd = second(st, s, [ty, fam, r]);
+                let snd = if let Some(valid) = paired {
+                    let p = c::terms::instantiate(st, length_fact, s);
+                    let q = c::terms::instantiate(st, valid, s);
+                    tm!(st, ["And.left" p q snd])
+                } else {
+                    snd
+                };
                 out.push(Fact::Le(a, bound, snd));
             }
         }
@@ -1689,6 +1781,11 @@ impl Scope<'_, '_> {
             let h = mk::var(st, NEGATED);
             let start = comparisons(st, h, domain);
             let body = self.absurd(st, start, fresh)?;
+            // Sharing an atom with an inconsistent pair puts both facts
+            // in reach. Their contradiction alone cannot deny the equality.
+            if !body.any_var(st, &|x| x == NEGATED) {
+                return Err(GaveUp::NotImplied);
+            }
             return lam(st, domain, NEGATED, body);
         }
         let Some((head, args)) = spine(st, goal) else {

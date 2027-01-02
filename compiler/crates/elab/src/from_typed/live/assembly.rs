@@ -4,17 +4,17 @@
 //! know already.
 use super::super::rows::{self, Declared, Rows};
 use super::super::said::{Withdrawn, model_name};
-use super::super::{FnOrigins, bound_name, computes, declarations_of, described};
+use super::super::{FnOrigins, bound_name, computes, declarations_of, described, has_cases, sizes};
 use super::admission::{Admission, Logic};
 use super::names::{Names, Reach, Trees};
 use super::*;
 use crate::entry::{self, Functions};
 use proverb_core::chapter13::lookup::{self, declared};
-use proverb_core::chapter13::snaps::{self, SnapDecl};
+use proverb_core::chapter13::snaps::{self, Eliminator, SnapDecl};
 use proverb_core::layered::LayeredVec;
 use proverb_types::Replacement;
 use proverb_types::identity::Identity;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// Where a session keeps each row of a table, by name. Later stages know a
 /// row by its position, so one that stays keeps its place when others are
@@ -237,14 +237,85 @@ impl Places {
     }
 }
 
+/// How many declarations give each row that several can give alike.
+#[derive(Default)]
+struct Givers(FxMap<String, u32>);
+
+impl Givers {
+    fn count<'a>(&mut self, names: impl Iterator<Item = &'a String>) {
+        for name in names {
+            match self.0.get_mut(name) {
+                Some(givers) => *givers += 1,
+                None => {
+                    self.0.insert(name.clone(), 1);
+                }
+            }
+        }
+    }
+
+    /// Bring the numbers in line with an edit, and have `change` say which
+    /// rows the program gains and loses by it. The library's stand in its
+    /// own. `row` makes the row of what is given under a name.
+    fn revise<Given, Row>(
+        &mut self,
+        by: Shared<Given>,
+        library: impl Fn(&str) -> bool,
+        row: impl Fn(&str, Given) -> Row,
+        change: &mut Change<Row>,
+    ) {
+        for (name, (by, given)) in by.0 {
+            let givers = self.0.entry(name.clone()).or_default();
+            let now = u32::try_from(i64::from(*givers) + by).expect("givers counted before");
+            let before = std::mem::replace(givers, now);
+            match (before, now) {
+                (0, 1..) if !library(&name) => {
+                    let given = given.expect("what a new declaration gives");
+                    let row = row(&name, given);
+                    change.now.push((name, row));
+                }
+                (1.., 0) if !library(&name) => change.old.push(name),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// By how much an edit makes the number of declarations that give a row
+/// grow, and the row where one that comes gives it.
+struct Shared<Row>(BTreeMap<String, (i64, Option<Row>)>);
+
+impl<Row> Default for Shared<Row> {
+    fn default() -> Self {
+        Shared(BTreeMap::new())
+    }
+}
+
+impl<Row> Shared<Row> {
+    fn left(&mut self, names: impl IntoIterator<Item = String>) {
+        for name in names {
+            self.0.entry(name).or_default().0 -= 1;
+        }
+    }
+
+    fn come(&mut self, rows: impl IntoIterator<Item = (String, Row)>) {
+        for (name, row) in rows {
+            let (by, known) = self.0.entry(name).or_default();
+            *by += 1;
+            *known = Some(row);
+        }
+    }
+}
+
 /// Unfilled assembly only. Admission is allowed to modify its own copy.
 /// The typed parent and the store lineage are independent requirements.
 pub(super) struct Assembly {
     library: c::Program,
     program: c::Program,
     origins: LayeredVec<FnOrigins>,
-    /// how many functions call each primitive operation
-    prims: FxMap<String, u32>,
+    /// by the functions that call each primitive operation
+    prims: Givers,
+    /// by the declarations with a handle to each constant
+    placed: Givers,
     /// The name of the host's entry in place of each function that has one.
     entries: FxMap<String, String>,
     /// what the declarations say of each other, once an edit needs it
@@ -294,8 +365,10 @@ struct Changes {
     /// the names of the old definitions and inductive types
     logic: Vec<String>,
     now: Logic,
-    /// by how much the number of functions that call each primitive grows
-    prims: BTreeMap<String, (i64, Option<Arc<c::FnSig>>)>,
+    /// the primitives that functions call
+    prims: Shared<Arc<c::FnSig>>,
+    /// the constants that handles lead to
+    placed: Shared<c::StaticDecl>,
     /// what the trait members that come give their traits
     members: FxMap<String, Declared>,
     /// how many declarations are elaborated for it
@@ -318,9 +391,8 @@ impl Changes {
         self.logic.extend(rows.restated.map(|adapter| adapter.name));
         self.logic
             .extend(rows.inductives.into_iter().map(|i| i.name));
-        for name in rows.prims.into_keys() {
-            self.prims.entry(name).or_default().0 -= 1;
-        }
+        self.prims.left(rows.prims.into_keys());
+        self.placed.left(rows.placed.into_keys());
     }
 
     fn come(&mut self, rows: Rows) {
@@ -334,11 +406,8 @@ impl Changes {
         self.origins.come(rows.origins, |o| &o.name);
         self.now.definitions.extend(rows.definitions);
         self.now.inductives.extend(rows.inductives);
-        for (name, sig) in rows.prims {
-            let (by, known) = self.prims.entry(name).or_default();
-            *by += 1;
-            *known = Some(sig);
-        }
+        self.prims.come(rows.prims);
+        self.placed.come(rows.placed);
     }
 
     /// Leave only what differs from the program. None if a name that comes
@@ -453,19 +522,24 @@ impl ElaborationCache {
         if !self.tables.cover(library, program, origins) {
             return;
         }
-        let mut prims = FxMap::default();
+        let (mut prims, mut placed) = (Givers::default(), Givers::default());
         for entry in old.items.values() {
-            let Elaborated::Fn(f) = &entry.output else {
-                continue;
-            };
-            for name in f.prims.keys() {
-                match prims.get_mut(name) {
-                    Some(calls) => *calls += 1,
-                    None => {
-                        prims.insert(name.clone(), 1);
+            let constants = match &entry.output {
+                Elaborated::Fn(f) => {
+                    // A function made for a pointer with proofs follows the
+                    // signature of the one it calls, which an edit of rows
+                    // would leave behind. Such a program is assembled whole
+                    // each time.
+                    if !f.pointers.is_empty() {
+                        return;
                     }
+                    prims.count(f.prims.keys());
+                    &f.placed
                 }
-            }
+                Elaborated::Static(_, constants) => constants,
+                _ => continue,
+            };
+            placed.count(constants.iter().map(|d| &d.name));
         }
         program.share_clients();
         origins.share_clients();
@@ -474,6 +548,7 @@ impl ElaborationCache {
             program: program.clone(),
             origins: origins.clone(),
             prims,
+            placed,
             entries,
             names: None,
             admission: None,
@@ -677,27 +752,17 @@ impl Assembly {
         let mut callable: Vec<String> = fns.old.clone();
         callable.extend(fns.now.iter().map(|(name, _)| name.clone()));
         let come: Vec<String> = fns.now.iter().map(|(name, _)| name.clone()).collect();
-        for (name, (by, sig)) in changes.prims {
-            let calls = self.prims.entry(name.clone()).or_default();
-            let before = std::mem::replace(
-                calls,
-                u32::try_from(i64::from(*calls) + by).expect("calls counted before"),
-            );
-            // The library's stand in its own rows.
-            let own = || self.library.fns.named(&name).is_none();
-            match (before, *calls) {
-                (0, 1..) if own() => {
-                    let sig = sig.expect("a primitive that a new body calls");
-                    let sig = Arc::unwrap_or_clone(sig);
-                    fns.now.push((name.clone(), (name, sig)));
-                }
-                (1.., 0) if own() => fns.old.push(name),
-                _ => {}
-            }
-        }
+        let library = &self.library;
+        let known = |name: &str| library.fns.named(name).is_some();
+        let row = |name: &str, sig| (name.to_owned(), Arc::unwrap_or_clone(sig));
+        self.prims.revise(changes.prims, known, row, &mut fns);
+        let mut statics = changes.statics;
+        let known = |name: &str| library.statics.iter().any(|d| d.name == name);
+        let row = |_: &str, constant| constant;
+        self.placed.revise(changes.placed, known, row, &mut statics);
         tables.fns.revise(&mut program.fns, fns);
         tables.bodies.revise(&mut program.bodies, changes.bodies);
-        tables.statics.revise(&mut program.statics, changes.statics);
+        tables.statics.revise(&mut program.statics, statics);
         tables.structs.revise(&mut program.structs, changes.structs);
         tables.enums.revise(&mut program.enums, changes.enums);
         tables.snaps.revise(&mut program.snaps, changes.snaps);
@@ -771,6 +836,21 @@ impl Snapshot {
         let old = trees.filter_map(|key| Some(&*self.items.get(key)?.input));
         let new = changed.iter().map(|change| &*change.tree);
         if !old.chain(new).all(|d| followed(base, d)) {
+            return None;
+        }
+        // Only a whole assembly defines the measures that a program names.
+        let measured = |d: &t::TypedDecl| -> BTreeSet<String> {
+            let paths = d.sized.iter();
+            paths.map(|path| d.path_of(*path).to_owned()).collect()
+        };
+        let before = |key| self.items.get(key).map(|entry| measured(&entry.input));
+        if changed
+            .iter()
+            .any(|c| before(&c.key).unwrap_or_default() != measured(&c.tree))
+            || gone
+                .iter()
+                .any(|key| before(key).is_some_and(|names| !names.is_empty()))
+        {
             return None;
         }
         Some(Edits {
@@ -942,7 +1022,7 @@ impl Snapshot {
                 rows.fns.clear();
                 rows.unfilled.signature.clear();
             }
-            if !rows.unfilled.is_empty() || !rows.bound.is_empty() {
+            if !rows.unfilled.is_empty() || !rows.bound.is_empty() || !rows.pointers.is_empty() {
                 return None;
             }
             // A decider can call it, and may not come to use `classical!`:
@@ -981,8 +1061,9 @@ impl Snapshot {
 
     /// The snapshot types of the structs, enums and unions that the edits
     /// reach, with what the kernel declares for each. None if one that
-    /// mentions itself is another one: its case analysis is written from the
-    /// type of its recursor, which a kernel gives that has admitted it.
+    /// mentions itself or one of its group is another one: its case analysis
+    /// is written from the type of its recursor, which a kernel gives that has
+    /// admitted it.
     fn snapshots(
         &self,
         st: &mut Store,
@@ -1031,13 +1112,14 @@ impl Snapshot {
                 return None;
             }
             d.recursive = read.recursive;
+            d.group.clone_from(&read.group);
             declare(&mut linked, &d);
             found.push(d);
         }
         let mut same = HashSet::new();
         for mut d in found {
             let made = d.inductive(st, linked.types(), None).ok()?;
-            d.recursive = snaps::mentions_itself(&made.inductive);
+            d.recursive = snaps::mentions_group(&made.inductive);
             declare(&mut linked, &d);
             let now = &made.inductive;
             let old = declared(&program.inductives, &now.name);
@@ -1049,7 +1131,9 @@ impl Snapshot {
             {
                 return None;
             }
-            let kept = old.is_some_and(|old| old.params == now.params && old.ctors == now.ctors);
+            let kept = old.is_some_and(|old| {
+                (old.params, &old.ctors, &old.group) == (now.params, &now.ctors, &now.group)
+            });
             if kept && declared(&program.snaps, &d.name) == Some(&d) {
                 same.insert(d.name);
                 continue;
@@ -1083,6 +1167,15 @@ impl Snapshot {
         let (library, program) = (&assembly.library, &mut assembly.program);
         let of = || Admission::of(library, program);
         let mut admission = assembly.admission.take().unwrap_or_else(of);
+        // What only a whole assembly writes for a type: its measure, and its
+        // case analysis when its recursor has more motives.
+        let written = |ty: &String| {
+            let defined = |name: &String| admission.has(name) && !old.contains(name);
+            defined(&sizes::by_name(ty)) || defined(&Eliminator::Cases.name(ty, true))
+        };
+        if old.iter().any(written) || now.inductives.iter().any(has_cases) {
+            return None;
+        }
         let names =
             (now.definitions.iter().map(|d| &d.name)).chain(now.inductives.iter().map(|i| &i.name));
         let mut come = HashSet::new();

@@ -101,7 +101,7 @@ impl<'p> Kernel<'p> {
             return Some(Declared {
                 params: &d.type_params,
                 phantom: d.phantom,
-                parts: d.fields.iter().map(|f| &f.1).collect(),
+                parts: d.parts().collect(),
             });
         }
         let d = declared(&program.enums, name)?;
@@ -327,6 +327,110 @@ impl<'p> Kernel<'p> {
                 && (q.maybe_local || self.send(st, t))
     }
 
+    /// Each type argument in `t` has the classes its parameter asks for
+    /// (`Kernel.argumentClasses`, `core.check.instance`), and so has each
+    /// that its evidence names. It is asked of every type that a
+    /// declaration or a body writes: a value has a type that is written
+    /// where it is made, and substitution keeps the classes of an argument.
+    pub fn argument_classes(&self, st: &mut Store, t: &Ty) -> bool {
+        let p = self.program;
+        match t {
+            Ty::Named {
+                name,
+                args,
+                evidence,
+                ..
+            } => {
+                let params = declared(&p.structs, name)
+                    .map(|d| &d.type_params)
+                    .or_else(|| declared(&p.enums, name).map(|d| &d.type_params));
+                params
+                    .is_none_or(|ps| (ps.iter().zip(args)).all(|(q, t)| self.has_classes(st, q, t)))
+                    && evidence.0.iter().all(|e| self.evidence_classes(st, e))
+                    && args.iter().all(|t| self.argument_classes(st, t))
+            }
+            Ty::Assoc { args, evidence, .. } => {
+                evidence.0.iter().all(|e| self.evidence_classes(st, e))
+                    && args.iter().all(|t| self.argument_classes(st, t))
+            }
+            Ty::Ptr { target: t }
+            | Ty::Static { target: t }
+            | Ty::Slice { elem: t }
+            | Ty::Array { elem: t, .. } => self.argument_classes(st, t),
+            Ty::Tuple { elems, .. } => elems.iter().all(|t| self.argument_classes(st, t)),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
+                (params.iter().chain([&**ret])).all(|t| self.argument_classes(st, t))
+            }
+            Ty::Any { binders, body, .. } => {
+                let under = self.under_any(binders);
+                let mut bounds = binders.iter().flat_map(|b| &b.0);
+                bounds.all(|b| b.types().all(|t| under.argument_classes(st, t)))
+                    && under.argument_classes(st, body)
+            }
+            _ => true,
+        }
+    }
+
+    /// What a struct, enum or union type gives to the parameters its
+    /// declaration bounds `Closed` (`Decls.markedArgs`).
+    pub fn marked_args(&self, st: &mut Store, t: &Ty, marked: &mut Marked) {
+        let Ty::Named {
+            name,
+            args,
+            indices,
+            evidence,
+        } = &self.norm_ty(st, t)
+        else {
+            return;
+        };
+        // its bounds are met by implementations too, which its methods and
+        // its destructor run
+        for e in &evidence.0 {
+            self.marked_evidence(st, e, marked);
+        }
+        let program = self.program;
+        if let Some(d) = declared(&program.structs, name) {
+            marked.types(
+                &d.closed,
+                d.type_params.iter().map(|q| q.name.as_str()),
+                args,
+            );
+            marked.terms(&d.closed, d.indices.iter().map(|q| q.0.as_str()), indices);
+        } else if let Some(d) = declared(&program.enums, name) {
+            marked.types(
+                &d.closed,
+                d.type_params.iter().map(|q| q.name.as_str()),
+                args,
+            );
+        }
+    }
+
+    /// What evidence gives to the parameters that the implementations it
+    /// names bound `Closed`, the implementations under it included
+    /// (`Decls.markedEvidence`).
+    pub fn marked_evidence(&self, st: &mut Store, e: &Ev, marked: &mut Marked) {
+        let Ev::Impl {
+            name,
+            types,
+            indices,
+            reqs,
+        } = e
+        else {
+            return;
+        };
+        if let Some(i) = self.impls().impl_named(st, name) {
+            marked.types(
+                &i.closed,
+                i.type_params.iter().map(|q| q.name.as_str()),
+                types,
+            );
+            marked.terms(&i.closed, i.indices.iter().map(|q| q.0.as_str()), indices);
+        }
+        for r in reqs.iter() {
+            self.marked_evidence(st, r, marked);
+        }
+    }
+
     /// The types an evidence gives to the parameters of the implementations
     /// it names have the classes those ask for (`core.check.evidence`).
     fn evidence_classes(&self, st: &mut Store, e: &Ev) -> bool {
@@ -347,5 +451,33 @@ impl<'p> Kernel<'p> {
     /// they need (`Kernel.provesBound`).
     pub fn proves_bound(&self, st: &mut Store, e: &Ev, t: &Ty, b: &Bound) -> bool {
         self.impls().check_evidence(st, e, t, b) && self.evidence_classes(st, e)
+    }
+}
+
+/// The types and terms given for `Closed` parameters.
+#[derive(Default)]
+pub struct Marked {
+    pub types: Vec<Ty>,
+    pub terms: Vec<super::Tm>,
+}
+
+impl Marked {
+    fn types<'a>(&mut self, closed: &[String], names: impl Iterator<Item = &'a str>, xs: &[Ty]) {
+        if !closed.is_empty() {
+            let marked = names.zip(xs).filter(|(n, _)| closed.iter().any(|c| c == n));
+            self.types.extend(marked.map(|(_, x)| x.clone()));
+        }
+    }
+
+    fn terms<'a>(
+        &mut self,
+        closed: &[String],
+        names: impl Iterator<Item = &'a str>,
+        xs: &[super::Tm],
+    ) {
+        if !closed.is_empty() {
+            let marked = names.zip(xs).filter(|(n, _)| closed.iter().any(|c| c == n));
+            self.terms.extend(marked.map(|(_, x)| *x));
+        }
     }
 }

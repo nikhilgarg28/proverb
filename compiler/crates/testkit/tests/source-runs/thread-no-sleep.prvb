@@ -1,0 +1,17 @@
+//~ exit 42
+// A wait for a value that has gone returns at once, and so does a wake that
+// finds nobody.
+use std::sync::Atomic;
+use std::task::{wait_until_woken, wake_all, wake_one};
+
+fn main() -> u32 needs(Deadlock, &mut Suspend) {
+    let n = Atomic::new(42u32);
+    wake_one(&n);
+    wake_all(&n);
+    let mut i = 0u32;
+    while i < 100 {
+        wait_until_woken(&n, 41);
+        i = i.wrapping_add(1);
+    }
+    n.into_inner()
+}

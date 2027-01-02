@@ -1,0 +1,40 @@
+//~ exit 42
+// `Cell` in the fields of a struct that is only lent with `&`
+// (`std.cell.local`).
+use std::cell::Cell;
+
+struct Node {
+    seen: Cell<bool>,
+    hits: Cell<u64>,
+    last: Cell<Option<u32>>,
+}
+
+fn visit(n: &Node, by: u32) -> bool {
+    n.hits.set(n.hits.get().wrapping_add(1));
+    let was = n.last.replace(Some(by));
+    let _ = was;
+    n.seen.replace(true)
+}
+
+fn main() -> u32 {
+    let n = Node { seen: Cell::new(false), hits: Cell::new(0), last: Cell::new(None) };
+    let first = visit(&n, 7);
+    let again = visit(&n, 9);
+    let a = Cell::new(10u32);
+    let b = Cell::new(20u32);
+    a.swap(&b);
+    a.swap(&a);
+    if first || !again || n.hits.get() != 2 || a.get() != 20 || b.into_inner() != 10 {
+        return 1;
+    }
+    let got = match n.last.take() {
+        Some(x) => x,
+        None => 0,
+    };
+    if let Some(_) = n.last.get() {
+        return 2;
+    }
+    let mut c = Cell::new(30u32);
+    *c.get_mut() = 33;
+    got.wrapping_add(c.get())
+}

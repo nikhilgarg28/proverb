@@ -108,8 +108,12 @@ partial def checkTargetWidth : Ty → Except String Unit
 
 /-- This pass validates all declarations, including unused implementations.
 Bodies and logical totality are separate passes; none is accepted merely
-because this pass establishes a dictionary's shape. -/
-def checkDeclarations (p : Program) : Except String Unit := do
+because this pass establishes a dictionary's shape. Without `definedClasses`
+it leaves out whether what types hold meets its declarations, and whether an
+implementation's types have the classes their trait asks for: a type may lead
+back to the declaration that holds it, and the question is then asked with the
+rest of the declarations in place. -/
+def checkDeclarations (p : Program) (definedClasses := true) : Except String Unit := do
   for f in p.fns do
     for t in f.ret :: ((f.params ++ f.needs).map (·.ty) ++ f.gives.map (·.2)) do checkTargetWidth t
   for d in p.structs do
@@ -149,15 +153,17 @@ def checkDeclarations (p : Program) : Except String Unit := do
     unique "struct field" (d.definition.fields.map (·.1))
     let s : Scope := {parameters := d.parameters,bounds := d.bounds}
     for b in d.bounds do applicationWellFormed p s b
-    for (_,t) in d.definition.fields do wellFormed p s t
+    if definedClasses then
+      for (_,t) in d.definition.fields do wellFormed p s t
   for d in p.genericEnums do
     unique "enum type parameter" (d.parameters.map (·.name))
     unique "enum logical parameter" d.indices
     unique "enum variant" (d.definition.variants.map (·.1))
     let s : Scope := {parameters := d.parameters,bounds := d.bounds}
     for b in d.bounds do applicationWellFormed p s b
-    for (_,ts) in d.definition.variants do
-      for t in ts do wellFormed p s t
+    if definedClasses then
+      for (_,ts) in d.definition.variants do
+        for t in ts do wellFormed p s t
   for t in p.traits do
     unique "trait type parameter" ((traitParameters t).map (·.name))
     unique "trait logical parameter" t.indices
@@ -169,8 +175,6 @@ def checkDeclarations (p : Program) : Except String Unit := do
     for b in t.bounds do applicationWellFormed p (traitScope t) b
     for m in t.members do checkMember p (traitScope t) m
   for d in p.impls do
-    if let .param _ := d.application.receiver then
-      throw s!"{d.name}: a general blanket implementation is not permitted"
     let some t := p.traits.find? (·.name == d.application.name) |
       throw s!"{d.name}: unknown trait {d.application.name}"
     unique "implementation type parameter" (d.parameters.map (·.name))
@@ -194,7 +198,7 @@ def checkDeclarations (p : Program) : Except String Unit := do
         throw s!"{d.name}::{a.name}: wrong logical parameter count"
       unique "associated logical parameter" (d.indices ++ value.indices)
       wellFormed p (implScope d) value.value
-      if a.copy || a.discard then
+      if definedClasses && (a.copy || a.discard) then
         let c ← classes p (implScope d) [] value.value
         if a.copy && !c.copy then throw s!"{d.name}::{a.name}: Copy is required"
         if a.discard && !c.discard then throw s!"{d.name}::{a.name}: Discard is required"

@@ -94,7 +94,7 @@
          if decide!(rank<K>(key, length(xs), j) < end) {
              let before = earlier_cells<K, V>(xs, key, true, end, earlier);
              let there = before(j, b, _);
-@@ -186,15 +177,9 @@
+@@ -186,22 +177,10 @@
      earlier: @(prefix<K, V>(xs, key, true, rank<K>(key, length(xs), i))),
      placed: @(Slot<K, V>::model(read_at(xs, i, b)) === Slot::Live(key, value)),
  ) -> @(visible<K, V>(xs, key, value)) {
@@ -104,10 +104,17 @@
 -                && Slot<K, V>::model(read_at(xs, i, c)) === Slot::Live(key, value)
 -    ) =
 -        |_c| _;
+-    let found: @(
+-        exists |i: Nat|
+-            i < length(xs)
+-                && forall |b: @(i < length(xs))|
+-                    prefix<K, V>(xs, key, true, rank<K>(key, length(xs), i))
+-                        && Slot<K, V>::model(read_at(xs, i, b)) === Slot::Live(key, value)
+-    ) = Exists::Witness(i) @ _;
++    let found: @Visible<K, V>(xs, key, value) = Visible::At(i) @ (b, earlier, placed);
      subst(
          sym(prove!(visible<K, V>(xs, key, value) === unfold!(visible<K, V>(xs, key, value)))),
          |p: Prop| p,
--        Exists::Witness(i) @ _,
-+        Visible::At(i) @ (b, earlier, placed),
+         found,
      )
  }

@@ -1,0 +1,14 @@
+{
+  "question": "May Rust keep a text that the program gives away?",
+  "spec": [
+    "rust.references.checked"
+  ],
+  "rfc": "0228",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "use std::borrow::Cow;\n\npub struct Notes { all: Vec<Cow<'static, str>> }\n\nimpl Notes {\n    pub fn new() -> Self { Notes { all: Vec::new() } }\n    pub fn note(&mut self, text: impl Into<Cow<'static, str>>) { self.all.push(text.into()); }\n    pub fn mark(&mut self, text: &'static str) { self.all.push(text.into()); }\n    pub fn len(&self) -> usize { self.all.len() }\n}\n",
+    "app/src/main.prvb": "use rust::helpers::Notes;\nuse rust::std::string::String;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let mut n = Notes::new();\n    n.note(String::new());\n   if n.len() == 1 { 0 } else { 1 }\n}\n"
+  }
+}

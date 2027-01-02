@@ -61,8 +61,8 @@ fn conv<T: ?Discard, U: ?Discard, a: Loc>(
     s: Snap<Slot<T>>,
     t: Snap<Slot<U>>,
 ) -> (kept: Grant<U, a, FULL>)
-    needs(at: @(g.slot() === s), same: @(cell_of<T>(a, s) === cell_of<U>(a, t)))
-    gives(@(kept.slot() === t))
+    needs(at: @(snap!(g).slot() === s), same: @(cell_of<T>(a, s) === cell_of<U>(a, t)))
+    gives(@(snap!(kept).slot() === t))
 {
     let claim = g.into_holding(s) # (at);
     let again =
@@ -73,8 +73,7 @@ fn conv<T: ?Discard, U: ?Discard, a: Loc>(
 logic fn present<T: ?Discard>(s: Snap<Slot<T>>, v: Snap<T>, at: @(s === Slot::Init(v))) -> @(
     matches!(s, Slot::Init(_))
 ) {
-    rewrite s => Slot::Init(v) by at;
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // one claim, two types
@@ -105,8 +104,8 @@ fn taking<T: ?Discard, a: Loc>(q: Ptr<T>, g: Grant<T, a, FULL>, v: Snap<T>) -> (
     w: T,
     empty: Grant<T, a, FULL>,
 )
-    needs(there: @(q.loc() === a), full: @(g.slot() === Slot::Init(v)))
-    gives(@(snap!(w) === v), @(empty.slot() === Slot::Uninit))
+    needs(there: @(q.loc() === a), full: @(snap!(g).slot() === Slot::Init(v)))
+    gives(@(snap!(w) === v), @(snap!(empty).slot() === Slot::Uninit))
 {
     let hb = Grant::slot(snap!(g));
     let live = present<T>(hb, v, full);
@@ -118,16 +117,15 @@ fn taking<T: ?Discard, a: Loc>(q: Ptr<T>, g: Grant<T, a, FULL>, v: Snap<T>) -> (
 }
 
 logic fn power(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
-    rewrite x => y by e;
-    h
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 fn exercise(a: Loc, n: Nat, block: Raw<a, n>, system: &mut Malloc) -> u64
     needs(
         @(n > 0),
         @(n === layout_size<Left>()),
-        @(layout_align<Left>() <= block.bytes.align()),
-        @(block.ticket.issuer() === Malloc::id()),
+        @(layout_align<Left>() <= snap!(block.bytes).align()),
+        @(snap!(block.ticket).issuer() === Malloc::id()),
     )
 {
     let Raw { ptr: raw, at, bytes, ticket, paired } = block;

@@ -37,7 +37,7 @@ witness fifth_let_call_moves_bad from fixture% "finish/fifth/let_call_moves_bad.
 witness fifth_let_call_ok from fixture% "finish/fifth/let_call_ok.prvb"
     expect none
 witness fifth_let_call_returns_struct from fixture% "finish/fifth/let_call_returns_struct.prvb"
-    expect (some (.gap "call initializer outside scalar fragment"))
+    expect none
 witness fifth_let_call_type from fixture% "finish/fifth/let_call_type.prvb"
     expect (some (.reject "types.primitive"))
 witness fifth_let_call_unit from fixture% "finish/fifth/let_call_unit.prvb"
@@ -136,9 +136,8 @@ fifth_break_drop_split_use,
   fifth_unknown_type,
   fifth_unknown_var]
 
--- This mixed element/value argument is outside the fixture syntax.
-#guard match Fixture.read (include_str "finish/fifth/swap_xs_i.prvb") with
-  | .error _ => true
-  | _ => false
+-- The reader now reaches the ill-typed second argument. The compiler
+-- reports both a mode error and a type error for this call.
+#guard verdict (fixture% "finish/fifth/swap_xs_i.prvb") == some (.reject "types.primitive")
 
 end Reference.Shared.Sample

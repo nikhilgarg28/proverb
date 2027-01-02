@@ -29,15 +29,15 @@ fn main() -> u32 {
     if !sized<Nested>(32, 8) { return 3; }
     if !sized<Empty>(0, 1) { return 4; }
     if !sized<Marked<u32>>(4, 4) { return 5; }
-    if !sized<Color>(4, 4) { return 6; }
-    if !sized<Shape>(24, 8) { return 7; }
-    if !sized<Small>(8, 4) { return 8; }
+    if !sized<Color>(1, 1) { return 6; }
+    if !sized<Shape>(16, 8) { return 7; }
+    if !sized<Small>(4, 2) { return 8; }
     if !sized<[Padded; 5]>(60, 4) { return 9; }
     if !sized<[u64; 0]>(0, 1) { return 10; }
     if !sized<(bool, char, f64)>(16, 8) { return 11; }
     if !sized<Option<u64>>(16, 8) { return 12; }
-    if !sized<Option<Snap<u64>>>(4, 4) { return 13; }
-    if !sized<[Option<(u8, Color)>; 3]>(36, 4) { return 14; }
+    if !sized<Option<Snap<u64>>>(1, 1) { return 13; }
+    if !sized<[Option<(u8, Color)>; 3]>(6, 1) { return 14; }
     if !same_as_usize<Link>() { return 15; }
     if !pointer_or_nothing<Link>() { return 16; }
     if !tagged_pointers<Link>() { return 17; }
@@ -52,24 +52,24 @@ fn same_as_usize<T>() -> bool {
 }
 
 // An enum of one pointer or nothing is that pointer, which is null for
-// nothing.
+// nothing, also with other fields beside the pointer.
 fn pointer_or_nothing<T>() -> bool {
     let bare: @(layout_size<Option<Ptr<T>>>() === layout_size<usize>()) = _;
     let wrapped: @(layout_size<Option<Id<T>>>() === layout_size<usize>()) = _;
     let place: @(layout_size<Place>() === layout_size<usize>()) = _;
+    let two: @(layout_size<Option<(Ptr<T>, Ptr<T>)>>() === layout_size<(usize, usize)>()) = _;
     size_of<Option<Ptr<T>>>() == size_of<usize>()
         && size_of<Option<Id<T>>>() == size_of<usize>()
         && size_of<Place>() == size_of<usize>()
+        && size_of<Option<(Ptr<T>, Ptr<T>)>>() == size_of<(usize, usize)>()
         && align_of<Option<Ptr<T>>>() == align_of<usize>()
 }
 
-// Every other enum around a pointer has a tag: one with a second pointer or
-// a third variant, and one around an enum that uses null already.
+// Null can stand for one variant only. An enum with a third one has a tag, and
+// so has one around an enum that uses null already.
 fn tagged_pointers<T>() -> bool {
     let twice: @(layout_size<Option<Option<Ptr<T>>>>() === layout_size<(usize, usize)>()) = _;
-    let two: @(layout_size<Option<(Ptr<T>, Ptr<T>)>>() === layout_size<[usize; 3]>()) = _;
     let three: @(layout_size<Ends>() === layout_size<[usize; 3]>()) = _;
     size_of<Option<Option<Ptr<T>>>>() == size_of<(usize, usize)>()
-        && size_of<Option<(Ptr<T>, Ptr<T>)>>() == size_of<[usize; 3]>()
         && size_of<Ends>() == size_of<[usize; 3]>()
 }

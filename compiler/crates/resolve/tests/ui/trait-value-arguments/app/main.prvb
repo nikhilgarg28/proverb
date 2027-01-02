@@ -1,0 +1,9 @@
+use std::any;
+use std::any::Some as Hidden;
+
+pub fn bare(_x: Some, _y: Any) {}
+pub fn nested(_x: Option<Hidden>, _y: any::Some) {}
+
+pub fn local<Some, Any>(_x: Some, _y: Any) -> Option<u32> {
+    Some(42)
+}

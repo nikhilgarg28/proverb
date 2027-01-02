@@ -470,7 +470,7 @@ fn read<T: ?Send + Copy + Magnitude>(
     ) = _;
     let b = s[i];
     let d = digit(b) as u32;
-    rest_opens<u8>(&s, i);
+    rest_opens<u8>(s, i);
     let opened: @(drop_list<Nat>(i, s) === List::Cons(b, drop_list<Nat>(i + 1, s))) = _;
     let worth: @(digit_value(b) === d) = _;
     if d >= radix {
@@ -541,7 +541,7 @@ fn digits<T: ?Send + Copy + Magnitude>(s: &[u8], from: usize, radix: u32, most: 
         );
     let mut fits: @(T::size(acc) <= T::size(most)) = _;
     while i < s.len() {
-        let next = match read<T>(&s, radix, base, most, acc, from, i) {
+        let next = match read<T>(s, radix, base, most, acc, from, i) {
             Ok(v) => v,
             Err(e) => return Err(e),
         };
@@ -551,7 +551,7 @@ fn digits<T: ?Send + Copy + Magnitude>(s: &[u8], from: usize, radix: u32, most: 
         so_far = _;
         fits = _;
     }
-    at_end<u8>(&s, i);
+    at_end<u8>(s, i);
     let _all: @(digits_value(drop_list<Nat>(from, s), radix, Some(0)) === Some(T::size(acc))) =
         ends(_, so_far);
     Ok(acc)
@@ -647,20 +647,20 @@ fn numeral<T: ?Send + Copy + Magnitude>(s: &[u8], from: usize, radix: u32, most:
     )
 {
     if from == s.len() {
-        at_end<u8>(&s, from);
+        at_end<u8>(s, from);
         let none: @(numeral_value(drop_list<Nat>(from, s), radix) === None) =
             none_left(model!(radix), _);
         let _above = no_numeral(T::size(most), none);
         return Err(IntErrorKind::InvalidDigit);
     }
-    rest_opens<u8>(&s, from);
+    rest_opens<u8>(s, from);
     let opened: @(drop_list<Nat>(from, s) === List::Cons(s[from], drop_list<Nat>(from + 1, s))) = _;
     let same: @(
         numeral_value(drop_list<Nat>(from, s), radix)
             === digits_value(drop_list<Nat>(from, s), radix, Some(0))
     ) =
         numeral_opens(model!(radix), opened);
-    match digits<T>(&s, from, radix, most) {
+    match digits<T>(s, from, radix, most) {
         Ok(v) => {
             let _value: @(numeral_value(drop_list<Nat>(from, s), radix) === Some(T::size(v))) =
                 trans(same, _);
@@ -727,17 +727,17 @@ fn unsigned<T: ?Send + Copy + Magnitude>(s: &[u8], radix: u32, most: T) -> (
     )
 {
     if s.len() == 0 {
-        whole_empty<u8>(&s);
+        whole_empty<u8>(s);
         let _above: @(above(unsigned_value(s, radix), T::size(most))) =
             no_unsigned(model!(radix), T::size(most), _);
         return Err(IntErrorKind::Empty);
     }
-    whole_opens<u8>(&s);
+    whole_opens<u8>(s);
     let opened: @(List::Cons(s[0], drop_list<Nat>(1, s)) === s) = _;
     if s[0] == 43 {
         let same: @(unsigned_value(s, radix) === numeral_value(drop_list<Nat>(1, s), radix)) =
             unsigned_plus(model!(radix), opened, _);
-        match numeral<T>(&s, 1, radix, most) {
+        match numeral<T>(s, 1, radix, most) {
             Ok(v) => {
                 let _value: @(unsigned_value(s, radix) === Some(T::size(v))) = trans(same, _);
                 Ok(v)
@@ -751,7 +751,7 @@ fn unsigned<T: ?Send + Copy + Magnitude>(s: &[u8], radix: u32, most: T) -> (
     } else {
         let same: @(unsigned_value(s, radix) === numeral_value(drop_list<Nat>(0, s), radix)) =
             unsigned_whole(model!(radix), opened, _);
-        match numeral<T>(&s, 0, radix, most) {
+        match numeral<T>(s, 0, radix, most) {
             Ok(v) => {
                 let _value: @(unsigned_value(s, radix) === Some(T::size(v))) = trans(same, _);
                 Ok(v)
@@ -889,17 +889,17 @@ fn signed<T: ?Send + Copy + Magnitude>(s: &[u8], radix: u32, least: T, most: T) 
     )
 {
     if s.len() == 0 {
-        whole_empty<u8>(&s);
+        whole_empty<u8>(s);
         let _outside: @(outside(signed_value(s, radix), -T::size(least), T::size(most))) =
             no_signed(model!(radix), T::size(least), T::size(most), _);
         return Err(IntErrorKind::Empty);
     }
-    whole_opens<u8>(&s);
+    whole_opens<u8>(s);
     let opened: @(List::Cons(s[0], drop_list<Nat>(1, s)) === s) = _;
     if s[0] == 45 {
         let same: @(signed_value(s, radix) === minus(numeral_value(drop_list<Nat>(1, s), radix))) =
             signed_minus(model!(radix), opened, _);
-        match numeral<T>(&s, 1, radix, least) {
+        match numeral<T>(s, 1, radix, least) {
             Ok(v) => {
                 let read: @(numeral_value(drop_list<Nat>(1, s), radix) === Some(T::size(v))) = _;
                 let _value: @(signed_value(s, radix) === minus(Some(T::size(v)))) =
@@ -923,7 +923,7 @@ fn signed<T: ?Send + Copy + Magnitude>(s: &[u8], radix: u32, least: T, most: T) 
     } else {
         let same: @(signed_value(s, radix) === plus(unsigned_value(s, radix))) =
             signed_plain(model!(radix), opened, _);
-        match unsigned<T>(&s, radix, most) {
+        match unsigned<T>(s, radix, most) {
             Ok(v) => {
                 let read: @(unsigned_value(s, radix) === Some(T::size(v))) = _;
                 let _value: @(signed_value(s, radix) === plus(Some(T::size(v)))) =
@@ -986,7 +986,7 @@ fn read_unsigned<T: ?Send + Model, W: ?Send + Copy + Reads<T>>(text: &[u8], radi
 {
     let most = W::most();
     let em: @(W::size(most) === W::greatest()) = _;
-    match unsigned<W>(&text, radix, most) {
+    match unsigned<W>(text, radix, most) {
         Ok(n) => {
             let _fits: @(W::size(n) <= W::greatest()) = _;
             let v = n.narrow();
@@ -1019,7 +1019,7 @@ fn read_signed<T: ?Send + Model, W: ?Send + Copy + ReadsSigned<T>>(text: &[u8], 
     let (least, most) = W::limits();
     let el: @(W::size(least) === W::least()) = _;
     let em: @(W::size(most) === W::greatest()) = _;
-    let read = signed<W>(&text, radix, least, most);
+    let read = signed<W>(text, radix, least, most);
     match read {
         Ok(Signed::Positive(m)) => {
             let v = m.positive();
@@ -1064,14 +1064,14 @@ impl<T: ?Send + Copy + Zeroable> NonZero<T> {
     }
 
     fn from_ascii(text: &[u8]) -> Result<Self, IntErrorKind> where T: ReadAscii {
-        Self::from_ascii_radix(&text, 10)
+        Self::from_ascii_radix(text, 10)
     }
 
     fn from_ascii_radix(text: &[u8], radix: u32) -> Result<Self, IntErrorKind>
     where T: ReadAscii
         needs(@(2 <= radix && radix <= 36))
     {
-        match T::read_ascii(&text, radix) {
+        match T::read_ascii(text, radix) {
             Ok(value) => match Self::new(value) {
                 Some(n) => Ok(n),
                 None => Err(IntErrorKind::Zero),

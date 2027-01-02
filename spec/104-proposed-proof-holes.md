@@ -105,6 +105,9 @@ terms as one atom; the named `by linear` reads what is written
 where they are the same only up to such terms, as `p(x)` and `!p(y)` do where
 `x === y`.
 
+A contradiction found through equal terms is used by a hole under
+the rules of [logic.hole.fact](05-logic.md). [RFC 0202](../design/rfcs/0202-inconsistent-facts-prove-false.md)
+
 Only the terms that occur in the goal, in a fact, or in such a result take part. For
 each fact and each goal, a hole stops after two terms that were not the same became so
 4,000 times. These things are not done:
@@ -133,13 +136,19 @@ r[logic.hole.ruled-out]
 Where one side of a fact `p || q` contradicts the other facts, the other side is a
 fact. Where a fact is `if c { p } else { q }`, and one branch with its condition
 contradicts the other facts, the other branch and its condition are facts. This
-is repeated with the facts it gives until there is nothing new. A side
-contradicts the facts when `_` proves `False` from it and them without this rule.
-A fact with neither side ruled out is not taken apart: `_` never proves a goal
-in one case and then in the other.
+is repeated with the facts it gives until there is nothing new.
+A side is ruled out if adding it makes `False` provable where the
+other facts alone did not prove `False`. A denial of a disjunct can
+also decide a disjunction by `logic.hole.fact` even when the scope
+already proves `False`. The proof of the disjunction must be independent
+of the disjunct being denied. The existing contradiction alone never
+rules out a side. [RFC 0255](../design/rfcs/0255-independent-facts.md)
+A fact with neither side ruled out is not taken
+apart: `_` never proves a goal in one case and then in the other.
 
-A `bool` value `b` that is in the goal and in a fact, and that no fact decides,
-counts as the fact `b === true || b === false`.
+A `bool` value `b` that is in the goal and in a fact, and that no
+fact decides, counts as the fact `b === true || b === false`. A value
+already decided both ways opens no case. [RFC 0202](../design/rfcs/0202-inconsistent-facts-prove-false.md)
 
 The programmer takes a fact apart with an `if` on its condition, or with a `match`
 on its proof (`logic.prop.match`), for which RFC 0070 makes `p || q` a declared

@@ -123,6 +123,7 @@ impl P<'_> {
             Unfold,
             Using,
             Try,
+            Asm,
             SelfLower,
             SelfUpper,
             Lt,
@@ -133,7 +134,7 @@ impl P<'_> {
     /// An expression that is complete at its closing brace when it starts a
     /// statement: `if c { a } else { b }` needs no `;` after it.
     fn at_block_like(&self) -> bool {
-        self.at_any(&[If, Match, While, Loop, For, LBrace, Using, Try])
+        self.at_any(&[If, Match, While, Loop, For, LBrace, Using, Try, Asm])
     }
 
     pub(crate) fn expr(&mut self) {
@@ -363,67 +364,6 @@ impl P<'_> {
         }
     }
 
-    /// The proof of a rewrite, after its right side (`logic.rewrite.by`):
-    /// `by p`, or nothing for a hole. `using p` is the spelling Proverb no
-    /// longer has: it is reported with a fix that writes `by`, and the
-    /// proof is read as any expression, so nothing else is reported.
-    fn rewrite_proof(&mut self) {
-        if self.at_word(0, "by") {
-            self.bump();
-            self.proof_after_by();
-            if self.at_word(0, "by") {
-                let span = self.tok(0).span();
-                self.report(|_| {
-                    Diagnostic::new(
-                        codes::PROOF_ENDS,
-                        "a rewrite's proof ends the statement, but another `by` follows it",
-                        span,
-                        "after the proof",
-                    )
-                    .note("the `by` after a rewrite's right side gives the rewrite its proof")
-                    .help("put a proof that has its own `by` in parentheses: `by (prove!(P) by h)`")
-                });
-            }
-            return;
-        }
-        if !self.at(Using) {
-            return;
-        }
-        let using = self.tok(0).span();
-        let at = self.pos;
-        self.bump();
-        let start = self.tok(0).start;
-        // a proof that `by` takes as written, or one that needs parentheses
-        let saved = self.save();
-        self.with_outer_by(P::postfix_expr);
-        let postfix = self.at(Semi);
-        if !postfix {
-            self.restore(saved);
-            self.expr();
-        }
-        let end = self.prev_end();
-        let text = self.text;
-        self.report_at(at, |_| {
-            let d = Diagnostic::new(
-                codes::OLD_SPELLING,
-                "a rewrite takes its proof after `by`",
-                using,
-                "not written so",
-            )
-            .note("`by` gives a proof; `using` enters a scope");
-            if postfix {
-                d.fix("write `by`", using, "by")
-            } else {
-                let proof = &text[start as usize..end as usize];
-                d.fix(
-                    "write `by`, with the proof in parentheses",
-                    Span::new(using.start, end),
-                    format!("by ({proof})"),
-                )
-            }
-        });
-    }
-
     /// The span of the operator of `tokens` tokens at the current token.
     fn op_span(&self, tokens: usize) -> Span {
         Span::new(self.tok(0).start, self.tok(tokens - 1).end)
@@ -505,10 +445,16 @@ impl P<'_> {
     fn prefix_expr(&mut self) -> Option<Closed> {
         let m = self.open();
         let kind = match self.nth(0) {
-            Minus | Bang | Star => {
+            Minus | Bang => {
                 self.bump();
                 self.expr_bp(PREFIX);
                 PrefixExpr
+            }
+            // the value that it leads to, as `x.*` (`ops.deref.star`)
+            Star => {
+                self.bump();
+                self.expr_bp(PREFIX);
+                DerefExpr
             }
             Amp => {
                 self.bump();
@@ -640,6 +586,30 @@ impl P<'_> {
                         self.expected("the name of a field or method after `.`");
                         (m, FieldExpr)
                     }
+                }
+                // the place that the value leads to (`ops.deref`)
+                DotStar => {
+                    let m = self.open_before(lhs);
+                    self.bump();
+                    // `n.**m`: a step and a product, or two steps?
+                    // (`syntax.lex.tokens`)
+                    if self.at_any(&[Star, StarEq]) && self.tok(0).start == self.prev_end() {
+                        self.report(|p| {
+                            let end = p.prev_end();
+                            Diagnostic::new(
+                                codes::EXPECTED,
+                                "write a space after `.*`",
+                                p.tok(0).span(),
+                                "touches the `.*` before it",
+                            )
+                            .fix(
+                                "write a space",
+                                Span::new(end, end),
+                                " ",
+                            )
+                        });
+                    }
+                    (m, DerefExpr)
                 }
                 Question => {
                     let m = self.open_before(lhs);
@@ -785,19 +755,13 @@ impl P<'_> {
                     RBracket,
                     CaptureList,
                     "the list of capture names",
-                    |p| p.at_any(&[Amp, Mut, Ident, SelfLower]),
-                    |p| {
-                        let entry = p.open();
-                        p.eat(Amp);
-                        p.eat(Mut);
-                        if p.at_any(&[Ident, SelfLower]) {
-                            p.bump();
-                        } else {
-                            p.expected("the name of a captured binding");
-                        }
-                        p.close(entry, Capture);
-                    },
+                    |p| p.at_any(&[Amp, Mut, SelfLower]) || p.at_type_start(),
+                    Self::capture,
                 );
+                // the names of the method's parameters (`fn.closure.generics`)
+                if self.at(Lt) {
+                    self.generics();
+                }
                 self.closure();
                 ClosureExpr
             }
@@ -899,6 +863,31 @@ impl P<'_> {
                 self.body("the body of the try block");
                 TryBlockExpr
             }
+            // `asm x86_64 [rax = x] { .. }` (`syntax.asm`)
+            Asm => {
+                self.bump();
+                self.expect(
+                    Ident,
+                    "the architecture that the `asm` block is for, such as `x86_64`",
+                );
+                if self.at(LBracket) {
+                    self.list(
+                        RBracket,
+                        AsmInputs,
+                        "the inputs of the `asm` block",
+                        |p| p.at(Ident),
+                        |p| {
+                            let input = p.open();
+                            p.bump();
+                            p.expect(Eq, "`=` and the value that the register starts with");
+                            p.expr();
+                            p.close(input, AsmInput);
+                        },
+                    );
+                }
+                self.body("the instructions of the `asm` block");
+                AsmExpr
+            }
             Using => {
                 self.using_head();
                 if self.at(Semi) {
@@ -936,9 +925,8 @@ impl P<'_> {
                 } else {
                     self.expected("`(` and the proposition to prove");
                 }
-                // a `prove!` at the end of a rewrite's side, or that is a
-                // proof after `by`, leaves the `by` after it to that
-                // construct (`logic.rewrite.by`, `ops.by.where`)
+                // a `prove!` that is a proof after `by` leaves the `by`
+                // after it to that construct (`ops.by.where`)
                 if !self.outer_by && self.at_word(0, "by") {
                     self.bump();
                     self.expr_bp(0);
@@ -1195,6 +1183,27 @@ impl P<'_> {
         self.leave_brackets(no_struct);
     }
 
+    /// An entry of a capture list (`syntax.capture.entry`): a mode, and
+    /// `self` or a type. A single name parses as a type also where it is a
+    /// local's; resolution tells the two apart (`fn.capture.entry`).
+    fn capture(&mut self) {
+        let entry = self.open();
+        let borrows = self.eat(Amp);
+        self.eat(Mut);
+        // `&*x` borrows what the borrow `x` leads to
+        if borrows {
+            self.eat(Star);
+        }
+        if self.at(SelfLower) {
+            self.bump();
+        } else if self.at_type_start() {
+            self.ty();
+        } else {
+            self.expected("a name or a type");
+        }
+        self.close(entry, Capture);
+    }
+
     // Commit only after a complete parameter header. Checking the entries
     // afterwards lets us diagnose invalid captures rather than parse them
     // as array elements. Skip nested bracket groups with the parser's table.
@@ -1203,11 +1212,18 @@ impl P<'_> {
         let toks = self.toks;
         let tables = self.generic.get_or_insert_with(|| GenericTables::new(toks));
         let close = tables.pairs[self.pos];
-        if close == NO_PAIR || toks[close as usize + 1].kind != Pipe {
+        if close == NO_PAIR || !matches!(toks[close as usize + 1].kind, Pipe | Lt) {
             return false;
         }
         let before = self.save();
         self.pos = close as usize + 1;
+        if self.at(Lt) {
+            self.generics();
+            if self.errors_since(&before) || !self.at(Pipe) {
+                self.restore(before);
+                return false;
+            }
+        }
         self.closure_params();
         let complete = !self.errors_since(&before);
         self.restore(before);
@@ -1538,7 +1554,9 @@ impl P<'_> {
                     self.skip_until(|p| {
                         p.at(Semi)
                             || p.at_item_in_block()
-                            || p.at_any(&[Let, Return, If, While, For, Loop, Match, Using, Rewrite])
+                            || p.at_any(&[
+                                Let, Return, If, While, For, Loop, Match, Using, OldRewrite,
+                            ])
                     });
                     self.eat(Semi);
                 }
@@ -1566,8 +1584,75 @@ impl P<'_> {
         self.close(m, Block)
     }
 
+    /// `rewrite t => u by p;`, a statement Proverb no longer has
+    /// (`syntax.lex.rewrite`): reported with the step of a strategy that
+    /// does its work, and passed over up to its `;`.
+    fn old_rewrite(&mut self) {
+        let at = self.pos;
+        self.bump();
+        let side = self.pos;
+        self.skip_until(|p| p.at_any(&[Semi, Let, Return, OldRewrite]));
+        let step = match self.unfolded_in(side, self.pos) {
+            Some(name) => format!("g.open(names!({name}))"),
+            None => "g.substitute()".into(),
+        };
+        self.report_at(at, |p| {
+            Diagnostic::new(
+                codes::OLD_SPELLING,
+                format!("`rewrite` is no longer a statement: use `{step}`"),
+                p.tok(0).span(),
+                "not written so",
+            )
+            .note(format!(
+                "a strategy replaces equals in what it proves: `prove!(_) by |g: Goal| {step}.check()`"
+            ))
+            .help("`g.learn(names!(..))` replaces them in the facts, and `g.search(names!(..))` in both")
+        });
+    }
+
+    /// The function that the first `unfold!(f(..))` between two tokens
+    /// opens, as `names!` takes it: its path with no type arguments. The
+    /// type of a method's receiver is not known here, so that is `..`.
+    fn unfolded_in(&self, from: usize, to: usize) -> Option<String> {
+        let toks = &self.toks[from..to];
+        let closed = |open: usize| {
+            let mut depth = 0usize;
+            toks[open..].iter().position(|t| {
+                match t.kind {
+                    Lt => depth += 1,
+                    Gt => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            })
+        };
+        let mut at = toks
+            .windows(3)
+            .position(|w| [w[0].kind, w[1].kind, w[2].kind] == [Unfold, Bang, LParen])?
+            + 3;
+        let mut path = String::new();
+        // `<T as Tr>::f`: the brackets are part of the path
+        if toks.get(at)?.kind == Lt {
+            let end = at + closed(at)?;
+            path += &self.text[toks[at].start as usize..toks[end].end as usize];
+            at = end + 1;
+        }
+        loop {
+            let t = toks.get(at)?;
+            match t.kind {
+                Ident | SelfUpper | ColonColon => {
+                    path += &self.text[t.start as usize..t.end as usize];
+                }
+                Lt => at += closed(at)?,
+                LParen => return Some(path),
+                _ => return Some("..".into()),
+            }
+            at += 1;
+        }
+    }
+
     fn at_stmt_start(&self) -> bool {
-        self.at_any(&[Let, Rewrite])
+        self.at_any(&[Let, OldRewrite])
             || (self.at(Ident) && self.nth(1) == Colon && self.nth(2) == Let)
             || self.at_item_in_block()
             || self.at_expr_start()
@@ -1643,15 +1728,10 @@ impl P<'_> {
                 self.end_of_stmt("after a `let`");
                 self.close(m, LetStmt);
             }
-            Rewrite => {
-                self.bump();
-                self.expr();
-                self.expect(FatArrow, "`=>` and what to rewrite it to");
-                // a `by` after the right side is the rewrite's
-                self.with_outer_by(P::expr);
-                self.rewrite_proof();
-                self.end_of_stmt("after a `rewrite`");
-                self.close(m, RewriteStmt);
+            OldRewrite => {
+                self.old_rewrite();
+                self.eat(Semi);
+                self.close(m, Error);
             }
             _ if self.at_expr_start() => {
                 let block_like = self.at_block_like();

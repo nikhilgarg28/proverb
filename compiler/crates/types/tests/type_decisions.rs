@@ -56,6 +56,18 @@ fn integer_methods_use_declared_signatures() {
     assert!(errors("fn f(x: u8) -> u8 { x.leading_zeros() }").contains("P0200"));
 }
 
+/// `std::integers` gives each slice of integers a `count` of its own; a call
+/// takes the one for its receiver's elements (`mod.method.clash`).
+#[test]
+fn slice_methods_are_found_by_their_element() {
+    assert!(errors("fn f(xs: &[u16]) -> usize { xs.count(7u16) }").is_empty());
+    assert!(errors("fn f(xs: &[i64]) -> usize { xs.count(-7i64) }").is_empty());
+    assert!(errors("fn f() -> usize { [7i8, 7][..].count(7) }").is_empty());
+    assert!(errors("fn f(xs: &[u16]) -> usize { xs.count(7u8) }").contains("P0200"));
+    assert!(errors("fn f(xs: &[bool]) -> usize { xs.count(true) }").contains("P0203"));
+    assert!(errors("fn f(xs: &[u32]) -> u64 { xs.wrapping_sum() }").contains("P0203"));
+}
+
 #[test]
 fn operators_retain_only_their_selected_dictionaries() {
     let source = "use std::cmp::PartialEq as Equal;
@@ -579,6 +591,44 @@ fn a_let_names_only_the_entries_that_leave_a_block() {
             None => assert!(!found.contains("P0201"), "{body}: {found}"),
         }
     }
+}
+
+#[test]
+fn declaration_lengths_and_tags_use_the_target_pointer_width() {
+    let r = resolve(PackageSource::from_example(
+        "#[repr(C)] struct Big { a: [u8; 9223372036854775807], b: u32 }
+         #[repr(usize)] enum Large { A = 4294967296 }
+         #[repr(isize)] enum Small { A = -2147483649 }",
+    ));
+    assert_eq!(r.errors(), 0, "{}", r.render());
+    for width in [PointerWidth::W32, PointerWidth::W64] {
+        let t = Target::new(width, Target::host().endian);
+        let c = check_for_target(&r, 2, true, t);
+        let out = c.render(&r);
+        if width == PointerWidth::W32 {
+            assert_eq!(out.matches("P0207").count(), 1, "{out}");
+            assert_eq!(out.matches("P0342").count(), 2, "{out}");
+            assert_eq!(c.errors(), 3, "{out}");
+        } else {
+            assert_eq!(c.errors(), 0, "{out}");
+        }
+    }
+}
+
+#[test]
+fn trait_const_slots_share_the_receivers_parameter_history() {
+    let declarations = "struct Buf<const N:usize> { items:[u8;N] } trait Tag<T,const N:usize> {}";
+    for head in [
+        "impl Tag<u8,4> for u16 {}",
+        "impl<const N:usize> Tag<u8,N> for Buf<N> {}",
+        "impl<const N:usize> Tag<Buf<N>,N> for u16 {}",
+        "impl<const N:usize,const M:usize> Tag<Buf<4>,M> for Buf<N> {}",
+    ] {
+        let diagnostics = errors(&format!("{declarations} {head}"));
+        assert!(diagnostics.contains("P0295"), "{head}: {diagnostics}");
+    }
+    let head = "impl<const N:usize,const M:usize> Tag<u8,M> for Buf<N> {}";
+    assert!(errors(&format!("{declarations} {head}")).is_empty());
 }
 
 #[test]

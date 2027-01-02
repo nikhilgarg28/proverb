@@ -1,0 +1,19 @@
+//~ question: Does the first argument fix its index before the second argument changes it?
+//~ spec: values.exclusive.extent
+//~ rfc: 0224
+
+fn set(x: &mut u32, v: u32) {
+    *x = v;
+}
+
+fn main() -> u32 {
+    let mut xs: [u32; 3] = [0, 0, 0];
+    let mut i: usize = 1;
+    set(&mut xs[i], {
+        i = 2;
+        7
+    });
+    xs[1]
+}
+
+//~ run: main() => 7

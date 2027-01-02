@@ -1,0 +1,20 @@
+//~ question: Is nothing on the left evaluated where the right side returns?
+//~ spec: ops.assign.order
+//~ rfc: 0161
+
+fn index(n: &mut u32) -> (i: usize) gives(@(i === 0)) {
+    *n = 7;
+    0
+}
+
+fn write(stop: bool, n: &mut u32) {
+    let mut a = [1u32, 2];
+    a[index(n)] = if stop { return } else { 5 };
+}
+
+fn main() -> u32 {
+    let mut stopped = 1u32;
+    write(true, &mut stopped);
+    stopped
+}
+//~ run: main() => 1

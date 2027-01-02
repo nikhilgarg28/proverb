@@ -1,0 +1,95 @@
+//~ exit 42
+use std::boxed::Box;
+use std::perm::{Heap, Abort};
+
+trait Visitor { fn visit(&mut self, n: u32); }
+struct Count { n: u32 }
+impl Visitor for Count { fn visit(&mut self, n: u32) { self.n = n; } }
+
+trait Show {
+    fn show(&self) -> u32;
+    fn same(&self, other: &Self) -> bool;
+    fn walk<V: Visitor>(&self, v: &mut V);
+}
+trait Pretty: Show { fn pretty(&self) -> u32; }
+
+struct Num { n: u32 }
+struct Pair { a: u64, b: u32 }
+impl Show for Num {
+    fn show(&self) -> u32 { self.n }
+    fn same(&self, other: &Self) -> bool { self.show() == other.show() }
+    fn walk<V: Visitor>(&self, v: &mut V) { v.visit(self.show()); }
+}
+impl Show for Pair {
+    fn show(&self) -> u32 { self.b & 255u32 }
+    fn same(&self, other: &Self) -> bool { self.show() == other.show() }
+    fn walk<V: Visitor>(&self, v: &mut V) { v.visit(self.show()); }
+}
+impl Pretty for Pair { fn pretty(&self) -> u32 { 17 } }
+
+type Fancy = Any<|S: Pretty| -> Box<S, Malloc>>;
+type Message = Any<|S: Show| -> Box<S, Malloc>>;
+
+fn take<T: Show>(b: Box<T, Malloc>) -> u32 {
+    let x = b.into_inner();
+    let mut c = Count { n: 0 };
+    x.walk(&mut c);
+    if x.same(&x) { c.n } else { 0 }
+}
+
+fn forward(m: Fancy) -> Message {
+    let Any::<T>(b) = m;
+    Any(b)
+}
+
+fn read(m: Message) -> u32 {
+    let Any::<T>(b) = m;
+    take(b)
+}
+
+fn look(m: &Message) -> u32 {
+    let Any(b) = &*m;
+    b.get().show()
+}
+
+fn direct(m: Message) -> u32 {
+    let Any(b) = m;
+    let x = b.into_inner();
+    x.show()
+}
+
+#[derive(!Discard)]
+struct Held<T> { b: Box<T, Malloc> }
+type Wrapped = Any<|T: Show| -> Held<T>>;
+type Maybe = Any<|T: Show| -> Option<Box<T, Malloc>>>;
+
+fn from_option<T: Show>(o: Option<Box<T, Malloc>>) -> u32 {
+    match o { Some(b) => take(b), None => 0u32 }
+}
+
+fn optional(m: Maybe) -> u32 {
+    let Any(o) = m;
+    from_option(o)
+}
+
+fn wrapped(m: Wrapped) -> u32 {
+    let Any(Held { b }) = m;
+    take(b)
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let z: Box<Num, Malloc> = Box::new(Num { n: 42 }).or_abort();
+    let m: Message = Any(z);
+    let seen = look(&m);
+    let taken = direct(m);
+    if seen != 42u32 || taken != 42u32 { return 2u32; }
+    let z1: Box<Num, Malloc> = Box::new(Num { n: 41 }).or_abort();
+    if wrapped(Any(Held { b: z1 })) != 41u32 { return 3u32; }
+    let z2: Box<Num, Malloc> = Box::new(Num { n: 40 }).or_abort();
+    if optional(Any(Some(z2))) != 40u32 { return 4u32; }
+    let x: Box<Num, Malloc> = Box::new(Num { n: 258 }).or_abort();
+    let y: Box<Pair, Malloc> = Box::new(Pair { a: 7, b: 298 }).or_abort();
+    let a = read(Any(x));
+    let b = read(forward(Any(y)));
+    if a == 258u32 { b } else { 1u32 }
+}

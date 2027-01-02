@@ -1,0 +1,20 @@
+{
+  "question": "May a closure take a permission by value where the method lends a group?",
+  "spec": [
+    "fn.closure.needs.one"
+  ],
+  "rfc": "0245",
+  "issue": "issues/one-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Borrows, Fungible, Merged};\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\n#[derive(Phantom, Fungible)]\npub struct Cache { _seal: () }\n\npub trait Step {\n    type Needs<'a>: ?Send + Borrows<'a>;\n    fn step(&mut self, x: u32) -> u32 needs(Self::Needs<'_>);\n}\nfn feed<F: Step>(mut f: F) -> u32 needs(F::Needs<'_>) { f.step(1) }\n\npub fn client(j: Journal) -> u32 { feed(|x| needs(Journal) { x }) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "by value"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}

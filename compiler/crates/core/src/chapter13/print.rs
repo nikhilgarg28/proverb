@@ -8,10 +8,12 @@
 //! file follows it line for line, including the hashing of long closed
 //! terms (`@h`, listed after the text).
 
+use super::conditions::{BoundOp, Condition, NumBound};
 use super::terms::{unfold, unfold_shape};
 use super::*;
 use crate::proof_kernel::Term;
 use proverb_store::terms::Store;
+use proverb_target::layout::Compare;
 use std::sync::Arc;
 type TTm = super::TmTree;
 type TShape = super::ShapeTree;
@@ -151,7 +153,7 @@ fn t_raw(t: &TTm) -> String {
             "cases {} : {}{} {{{}}}",
             t_atom(t),
             t_atom(r),
-            if *u == 1 {
+            if *u == 1.into() {
                 String::new()
             } else {
                 format!(" in Sort {u}")
@@ -301,6 +303,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
         Ty::Char => "char".into(),
         Ty::Float { width } => format!("f{width}"),
         Ty::Ptr { target } => format!("Ptr<{}>", ty(st, target)),
+        Ty::Static { target } => format!("static {}", ty(st, target)),
         Ty::Array { elem, len } => format!("[{}; {}]", ty(st, elem), const_arg(len)),
         Ty::Const { arg } => const_arg(arg),
         Ty::Slice { elem } => format!("[{}]", ty(st, elem)),
@@ -350,13 +353,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
                 .into_iter()
                 .filter(|m| m.0)
                 .map(|m| m.1.to_string())
-                .chain(bounds.iter().map(|(i, args)| {
-                    if args.is_empty() {
-                        i.to_string()
-                    } else {
-                        format!("{i}<{}>", commas(args.iter().map(|x| ty(st, x))))
-                    }
-                }))
+                .chain(bounds.iter().map(|b| bound(st, &b.clone().bound())))
                 .collect();
                 let name = super::any_binder(0, i);
                 if bs.is_empty() {
@@ -396,7 +393,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
     }
 }
 
-fn datum(d: &Datum) -> String {
+pub fn datum(d: &Datum) -> String {
     let all = |xs: &[Datum]| xs.iter().map(datum).collect::<Vec<_>>().join(", ");
     match d {
         Datum::Const { c } => constant(c),
@@ -405,6 +402,7 @@ fn datum(d: &Datum) -> String {
         Datum::Array { xs } => format!("[{}]", all(xs)),
         Datum::Repeated { x } => format!("[{}; _]", datum(x)),
         Datum::Within { m, x } => format!("{m}{{{}}}", datum(x)),
+        Datum::Address { x } => format!("&static {x}"),
     }
 }
 
@@ -436,6 +434,12 @@ pub fn place(st: &Store, p: &Place) -> String {
                 term(st, proof)
             )
         }
+        Place::Fixed { p, width, proof } => format!(
+            "{}[; {}; {}]",
+            place(st, p),
+            const_arg(width),
+            term(st, proof)
+        ),
         Place::Range { p, lo, hi, proof } => {
             format!(
                 "{}[{}..{}; {}]",
@@ -455,7 +459,9 @@ pub fn operand(st: &Store, o: &Operand) -> String {
         Operand::Copy { p } => format!("copy {}", place(st, p)),
         Operand::Move { p } => format!("move {}", place(st, p)),
         Operand::Const { c } => constant(c),
+        Operand::OffsetOf { record, field } => format!("offset_of!({}, {field})", ty(st, record)),
         Operand::Param { n } => n.clone(),
+        Operand::StaticAddr { p } => format!("&static {}", place(st, p)),
         Operand::FnAddr {
             g, types, indices, ..
         } => format!(
@@ -762,8 +768,18 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 line(out, d, "}");
                 return;
             }
-            Stmt::Select { p, v, proof, rest } => (
-                format!("select {} as {v} using {};", place(st, p), term(st, proof)),
+            Stmt::Select {
+                p,
+                v,
+                proof,
+                h,
+                rest,
+            } => (
+                format!(
+                    "select {} as {v} using {} as {h};",
+                    place(st, p),
+                    term(st, proof)
+                ),
                 rest,
             ),
             Stmt::SelectVal {
@@ -911,18 +927,18 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 v,
                 f,
                 x,
-                key,
-                facts,
+                args,
+                binds: bs,
                 rest,
             } => (
                 format!(
-                    "enter {v} := {}(&{x}) -> ({});",
+                    "enter {v} := {}({}) -> ({});",
                     target(st, f),
-                    std::iter::once(key)
-                        .chain(facts)
-                        .cloned()
+                    std::iter::once(format!("&{x}"))
+                        .chain(args.iter().map(|a| arg(st, a)))
                         .collect::<Vec<_>>()
                         .join(", "),
+                    bs.join(", "),
                 ),
                 rest,
             ),
@@ -1082,20 +1098,45 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::Move => "move",
             MemOp::WriteBytes => "write_bytes",
             MemOp::Offset => "offset",
+            MemOp::PtrAddress => "ptr_address",
+            MemOp::TagSet => "tag_set",
+            MemOp::TagClear => "tag_clear",
+            MemOp::TagBits => "tag_bits",
+            MemOp::GrantsAligned => "grants_aligned",
+            MemOp::CoerceCells => "coerce_cells",
+            MemOp::Recast => "recast",
             MemOp::PtrCast => "ptr_cast",
+            MemOp::View => "view",
+            MemOp::ViewMut => "view_mut",
+            MemOp::Zeroed => "zeroed",
+            MemOp::Common => "common",
+            MemOp::Transmute => "transmute",
+            MemOp::Coerce => "coerce",
+            MemOp::CoerceRef => "coerce_ref",
+            MemOp::CoerceMut => "coerce_mut",
+            MemOp::StaticGet => "static_get",
+            MemOp::SharedStatic { x } => return format!("shared_static {x}"),
             MemOp::FreshEmpty => "fresh_empty",
             MemOp::ReserveSystem => "reserve_system",
             MemOp::ReturnSystem => "return_system",
             MemOp::EnterInline => "enter_inline",
+            MemOp::SliceBound => "slice_bound",
             MemOp::LeaveInline => "leave_inline",
             MemOp::InlineBytes => "inline_bytes",
             MemOp::InlineBlock => "inline_block",
             MemOp::StaticMark => "static_mark",
             MemOp::StaticStorage => "static_storage",
             MemOp::StaticUnmark => "static_unmark",
+            MemOp::CellNew => "cell_new",
+            MemOp::CellInto => "cell_into",
+            MemOp::CellAt => "cell_at",
+            MemOp::CellGet => "cell_get",
+            MemOp::CellGetMut => "cell_get_mut",
             MemOp::Via => "via",
             MemOp::ViaMut => "via_mut",
             MemOp::SizeOf => "size_of",
+            MemOp::SameType => "same_type",
+            MemOp::ViewStride => "view_stride",
             MemOp::AlignOf => "align_of",
         }
         .into(),
@@ -1192,9 +1233,45 @@ fn drop_attr(drop: &Option<String>) -> String {
         .map_or(String::new(), |f| format!("#[drop({f})]\n"))
 }
 
+fn num_bound(b: &NumBound) -> String {
+    match b {
+        NumBound::Lit { n } => n.to_string(),
+        NumBound::Param { name } => name.to_string(),
+        NumBound::Neg { a } => format!("-{}", num_bound(a)),
+        NumBound::Op { o, a, b } => {
+            let o = match o {
+                BoundOp::Add => "+",
+                BoundOp::Sub => "-",
+                BoundOp::Mul => "*",
+                BoundOp::Div => "/",
+                BoundOp::Rem => "%",
+                BoundOp::Shl => "<<",
+            };
+            format!("({} {o} {})", num_bound(a), num_bound(b))
+        }
+    }
+}
+
+/// `#[number(n < 5)]`: a proof of the struct bounds its field `n`.
+fn condition(st: &Store, k: &Condition) -> String {
+    let at = (k.given.as_ref()).map_or(String::new(), |t| format!(": {}", ty(st, t)));
+    let o = match k.compare {
+        Compare::Lt => "<",
+        Compare::Le => "<=",
+        Compare::Gt => ">",
+        Compare::Ge => ">=",
+        Compare::Eq => "==",
+        Compare::Ne => "!=",
+    };
+    format!("#[number({}{at} {o} {})]\n", k.field, num_bound(&k.bound))
+}
+
 fn struct_decl(st: &Store, s: &StructDecl) -> String {
     format!(
-        "{}{}{}{}{}struct {}{} {{ {} }}\n",
+        "{}{}{}{}{}{}struct {}{} {{ {} }}\n",
+        (s.conditions.iter())
+            .map(|k| condition(st, k))
+            .collect::<String>(),
         if s.plain { "#[plain]\n" } else { "" },
         if s.linear { "#[linear]\n" } else { "" },
         if s.copy { "#[copy]\n" } else { "" },
@@ -1324,7 +1401,11 @@ fn impl_decl(st: &Store, i: &Impl) -> String {
 fn static_decl(st: &Store, s: &StaticDecl) -> String {
     format!(
         "static {}{}: {} = {};\n",
-        if s.mutable { "mut " } else { "" },
+        match (s.mutable, s.shared) {
+            (true, _) => "mut ",
+            (_, true) => "shared ",
+            _ => "",
+        },
         s.name,
         ty(st, &s.ty),
         datum(&s.init)

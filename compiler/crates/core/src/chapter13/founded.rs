@@ -10,7 +10,7 @@ use super::kernel::logical_names;
 use super::lookup::declared;
 use super::naming::{Row, Table};
 
-use crate::chapter13::{EnumDecl, Impl, Name, Program, StructDecl, Ty, TyParam};
+use crate::chapter13::{EnumDecl, Impl, Name, Program, StructDecl, Ty, TyParam, any_binder_depth};
 use crate::intern::FxSet;
 use proverb_store::terms::Store;
 
@@ -46,6 +46,7 @@ impl<'a> Measure<'a> {
 
     fn add(&mut self, terms: Terms<'a>, t: &'a Ty) {
         if let Ty::Logical { ty, .. } = t {
+            self.associated |= names_assoc(t);
             let before = self.params.len();
             let params = terms.params.iter().filter(|q| !q.r#const);
             let params = params.map(|q| q.name.as_str());
@@ -63,9 +64,11 @@ impl<'a> Measure<'a> {
         match t {
             Ty::Param { name } => self.params.push(name),
             Ty::Assoc { .. } => self.associated = true,
-            Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-                self.add(terms, t)
-            }
+            Ty::Any { .. } => self.associated |= names_assoc(t),
+            Ty::Ptr { target: t }
+            | Ty::Static { target: t }
+            | Ty::Slice { elem: t }
+            | Ty::Array { elem: t, .. } => self.add(terms, t),
             Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => {
                 self.extend(terms, ts);
             }
@@ -129,13 +132,33 @@ impl<'a> Goal<'a> {
     }
 }
 
-/// The goals, receiver first, of the projections a type names, outermost.
-fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
+/// The goals, receiver first, of the projections a type names, outermost,
+/// wherever in it they stand. One whose receiver a trait value type hides, such
+/// as `S::Item` in `Any<|S: Src| -> ..>`, is none: no implementation is ever
+/// known for it (`Ty::is_abstract`, `Kernel.assocGoals`).
+fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<(&'t str, &'t [Ty])>) {
     match t {
-        Ty::Assoc { args, .. } => out.push(args),
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            assoc_goals(t, out)
-        }
+        Ty::Assoc {
+            args,
+            r#trait,
+            evidence,
+            ..
+        } => match &**args {
+            [r, rest @ ..]
+                if hidden(r)
+                    && !evidence
+                        .0
+                        .iter()
+                        .any(|e| matches!(e, super::Ev::Impl { .. })) =>
+            {
+                rest.iter().for_each(|t| assoc_goals(t, out))
+            }
+            _ => out.push((r#trait, args)),
+        },
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Slice { elem: t }
+        | Ty::Array { elem: t, .. } => assoc_goals(t, out),
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => {
             ts.iter().for_each(|t| assoc_goals(t, out))
         }
@@ -143,8 +166,33 @@ fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
             assoc_goals(ret, out);
             params.iter().for_each(|t| assoc_goals(t, out))
         }
-        _ => {}
+        Ty::Any { binders, body, .. } => {
+            let bounds = binders.iter().flat_map(|b| &b.0);
+            bounds
+                .flat_map(|e| e.types())
+                .for_each(|t| assoc_goals(t, out));
+            assoc_goals(body, out);
+        }
+        Ty::Logical { form, .. } => form.each(&mut |t| assoc_goals(t, out)),
+        Ty::Int { .. }
+        | Ty::Bool
+        | Ty::Char
+        | Ty::Float { .. }
+        | Ty::Str
+        | Ty::Never
+        | Ty::Param { .. }
+        | Ty::Const { .. } => {}
     }
+}
+
+/// The type is one that a trait value type hides, or an associated type of one:
+/// evidence computes any deeper one.
+fn hidden(t: &Ty) -> bool {
+    let of = match t {
+        Ty::Assoc { args, .. } => args.first(),
+        t => Some(t),
+    };
+    t.is_abstract() && matches!(of, Some(Ty::Param { name }) if any_binder_depth(name).is_some())
 }
 
 /// The type parameters of an implementation that only a binding fixes, `X`
@@ -195,111 +243,190 @@ pub(super) fn fixed_params(st: &Store, i: &Impl) -> Vec<Name> {
 /// that only a binding fixes, may be any size: Core follows the evidence it
 /// is given and looks for no implementation.
 pub fn founded_ok(st: &Store, p: &Program) -> Chk<()> {
-    check_impls(st, p.impls.iter())
+    Graph::default().extend(st, p, 0, 0)
 }
 
-// The only input to this judgment is the implementation itself, with the
-// terms it writes. In particular it cannot resolve associated types against
-// later impls.
-pub(super) fn check_impls<'a>(st: &'a Store, impls: impl Iterator<Item = &'a Impl>) -> Chk<()> {
-    for i in impls {
-        let terms = Terms {
-            st,
-            params: &i.type_params,
-        };
-        // the error is the implementation's first member's, as the trait
-        // checks name it (`CoreError.orDecl`)
-        let owner = i
-            .members
-            .first()
-            .map_or(i.r#trait.as_str(), |(_, f)| f.as_str());
-        let bad = |rule, detail: String| {
-            Err(CoreError::new(
-                rule,
-                format!("the implementation of {}: {detail}", i.r#trait),
-            )
-            .or_decl(owner))
-        };
-        let head = Goal::new(terms, &i.ty, &i.args);
-        if head.full.associated {
-            return bad(
-                Rule::CheckImplFounded,
-                "its type or arguments name an associated type".into(),
-            );
+/// Keep only interned edge endpoints from an admitted prefix. Every
+/// client still checks the union, since either graph may close a cycle.
+#[derive(Clone, Default)]
+pub(super) struct Graph {
+    steps: Vec<(Name, Name, bool)>,
+    witnesses: Vec<(Name, Name, bool)>,
+}
+
+impl Graph {
+    pub(super) fn extend(
+        &mut self,
+        st: &Store,
+        p: &Program,
+        traits: usize,
+        impls: usize,
+    ) -> Chk<()> {
+        let Self { steps, witnesses } = self;
+        for t in p.traits.iter().skip(traits) {
+            for b in t
+                .supers
+                .iter()
+                .chain(t.param_decls.iter().flat_map(|q| &q.bounds))
+            {
+                steps.push((Name::new(&t.name), Name::new(&b.r#trait), false));
+            }
         }
-        let fixed = fixed_params(st, i);
-        let mut known = head.full.clone();
-        known.params.extend(fixed.iter().map(|a| a.as_str()));
-        let names_fixed = |m: &Measure<'_>| fixed.iter().any(|a| m.params.contains(&a.as_str()));
-        for q in &i.type_params {
-            for b in &q.bounds {
-                let goal = Goal::with_receiver(
-                    terms,
-                    Measure {
-                        size: 1,
-                        params: vec![&q.name],
-                        ..Measure::default()
-                    },
-                    &b.args,
+        for i in p.impls.iter().skip(impls) {
+            let src = i.r#trait.as_str();
+            // Each supertrait has a different identity (checked independently).
+            // Naming this very impl at the root is therefore malformed evidence.
+            // Leave its specific diagnosis to impl_ok. A nested occurrence can
+            // have the right trait and must still take part in the cycle test.
+            let supers = i.supers.iter().filter(
+                |e| !matches!(e, super::Ev::Impl{name,..} if name.as_str() == i.name.as_str()),
+            );
+            let mut pending: Vec<_> = supers.chain(&i.argument_evidence).collect();
+            while let Some(ev) = pending.pop() {
+                if let super::Ev::Impl { name, reqs, .. } = ev {
+                    witnesses.push((Name::new(&i.name), *name, true));
+                    pending.extend(reqs.iter());
+                }
+            }
+            let terms = Terms {
+                st,
+                params: &i.type_params,
+            };
+            // the error is the implementation's first member's, as the trait
+            // checks name it (`CoreError.orDecl`)
+            let owner = i
+                .members
+                .first()
+                .map_or(i.r#trait.as_str(), |(_, f)| f.as_str());
+            let bad = |rule, detail: String| {
+                Err(CoreError::new(
+                    rule,
+                    format!("the implementation of {}: {detail}", i.r#trait),
+                )
+                .or_decl(owner))
+            };
+            if matches!(i.ty, Ty::Param { .. })
+                && (super::kernel::drop_trait(p).is_some_and(|t| t.name == src)
+                    || p.scope_trait.as_deref() == Some(src)
+                    || p.scope_trait_mut.as_deref() == Some(src)
+                    || src == super::typeid::TYPED)
+            {
+                return bad(
+                    Rule::CheckTrait,
+                    "a blanket overlaps a compiler-supplied implementation".into(),
                 );
-                let shown = format!("{}: {}", q.name, b.r#trait);
-                if !goal.full.parameters_in(&known) {
-                    return bad(
-                        Rule::CheckImplFounded,
-                        format!("the bound {shown} names a parameter not in its type or arguments"),
+            }
+            let head = Goal::new(terms, &i.ty, &i.args);
+            if head.full.associated {
+                return bad(
+                    Rule::CheckImplFounded,
+                    "its type or arguments name an associated type".into(),
+                );
+            }
+            let fixed = fixed_params(st, i);
+            let mut known = head.full.clone();
+            known.params.extend(fixed.iter().map(|a| a.as_str()));
+            let names_fixed =
+                |m: &Measure<'_>| fixed.iter().any(|a| m.params.contains(&a.as_str()));
+            for q in &i.type_params {
+                for b in &q.bounds {
+                    let goal = Goal::with_receiver(
+                        terms,
+                        Measure {
+                            size: 1,
+                            params: vec![&q.name],
+                            ..Measure::default()
+                        },
+                        &b.args,
                     );
-                }
-                let projected = goal.full.associated || names_fixed(&goal.full);
-                if !projected && !goal.below(&head) {
-                    return bad(
-                        Rule::CheckImplFounded,
-                        format!("the bound {shown} is not below the implemented type"),
-                    );
-                }
-                // a binding `N = U` names no associated type, and only
-                // parameters of the head or that a binding fixes
-                for (n, u) in &b.bindings {
-                    let binding = Measure::of(terms, u);
-                    if binding.associated {
-                        return bad(
-                            Rule::CheckImplFounded,
-                            format!("the binding {n} of {shown} names an associated type"),
-                        );
-                    }
-                    if !binding.parameters_in(&known) {
+                    let shown = format!("{}: {}", q.name, b.r#trait);
+                    if !goal.full.parameters_in(&known) {
                         return bad(
                             Rule::CheckImplFounded,
                             format!(
-                                "the binding {n} of {shown} names a parameter not in its type or arguments"
+                                "the bound {shown} names a parameter not in its type or arguments"
+                            ),
+                        );
+                    }
+                    let projected = goal.full.associated || names_fixed(&goal.full);
+                    if !projected && goal.receiver.size >= head.receiver.size {
+                        let marked = !goal.below(&head);
+                        steps.push((Name::new(src), Name::new(&b.r#trait), marked));
+                    }
+                    if !projected
+                        && !goal.below(&head)
+                        && !matches!(&i.ty,Ty::Param{name} if *name == q.name)
+                    {
+                        return bad(
+                            Rule::CheckImplFounded,
+                            format!("the bound {shown} is not below the implemented type"),
+                        );
+                    }
+                    // a binding `N = U` names no associated type, and only
+                    // parameters of the head or that a binding fixes
+                    for (n, u) in &b.bindings {
+                        let binding = Measure::of(terms, u);
+                        if binding.associated {
+                            return bad(
+                                Rule::CheckImplFounded,
+                                format!("the binding {n} of {shown} names an associated type"),
+                            );
+                        }
+                        if !binding.parameters_in(&known) {
+                            return bad(
+                                Rule::CheckImplFounded,
+                                format!(
+                                    "the binding {n} of {shown} names a parameter not in its type or arguments"
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+            for (n, t) in &i.assoc_tys {
+                let mut goals = vec![];
+                assoc_goals(t, &mut goals);
+                for (dst, g) in goals {
+                    let goal = g.split_first().map(|(t, args)| Goal::new(terms, t, args));
+                    if (goal.as_ref()).is_some_and(|x| x.full.associated || names_fixed(&x.full)) {
+                        return bad(
+                            Rule::CheckImplFoundedAssoc,
+                            format!("{n} names an associated type of an associated type"),
+                        );
+                    }
+                    if let Some(x) = &goal
+                        && x.receiver.size >= head.receiver.size
+                    {
+                        steps.push((Name::new(src), Name::new(dst), !x.below(&head)));
+                    }
+                    if !goal.is_some_and(|x| {
+                        x.below(&head)
+                            || (matches!(i.ty, Ty::Param { .. }) && g.first() == Some(&i.ty))
+                    }) {
+                        return bad(
+                            Rule::CheckImplFoundedAssoc,
+                            format!(
+                                "{n} names an associated type of a type not below the implemented type"
                             ),
                         );
                     }
                 }
             }
         }
-        for (n, t) in &i.assoc_tys {
-            let mut goals = vec![];
-            assoc_goals(t, &mut goals);
-            for g in goals {
-                let goal = g.split_first().map(|(t, args)| Goal::new(terms, t, args));
-                if (goal.as_ref()).is_some_and(|x| x.full.associated || names_fixed(&x.full)) {
-                    return bad(
-                        Rule::CheckImplFoundedAssoc,
-                        format!("{n} names an associated type of an associated type"),
-                    );
-                }
-                if !goal.is_some_and(|x| x.below(&head)) {
-                    return bad(
-                        Rule::CheckImplFoundedAssoc,
-                        format!(
-                            "{n} names an associated type of a type not below the implemented type"
-                        ),
-                    );
-                }
-            }
+        if proverb_work::graph::marked_cycle(steps).is_some() {
+            return Err(CoreError::new(
+                Rule::CheckImplFounded,
+                "a blanket step lies on a cycle of trait requirements",
+            ));
         }
+        if proverb_work::graph::marked_cycle(witnesses).is_some() {
+            return Err(CoreError::new(
+                Rule::CheckTraitAcyclic,
+                "an implementation supplies its own requirement",
+            ));
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 /// Which parameters each declaration holds inline, by name.
@@ -360,7 +487,7 @@ fn inline_struct(d: &StructDecl) -> InlineDecl<'_> {
     (
         &d.name,
         d.type_params.iter().map(|q| q.name.as_str()).collect(),
-        d.fields.iter().map(|f| &f.1).collect(),
+        d.parts().collect(),
     )
 }
 
@@ -510,7 +637,10 @@ fn mentioned<'t>(t: &'t Ty, out: &mut Vec<&'t str>) {
         Ty::Tuple { elems: args, .. } | Ty::Assoc { args, .. } => {
             args.iter().for_each(|t| mentioned(t, out));
         }
-        Ty::Array { elem: t, .. } | Ty::Slice { elem: t } | Ty::Ptr { target: t } => {
+        Ty::Array { elem: t, .. }
+        | Ty::Slice { elem: t }
+        | Ty::Ptr { target: t }
+        | Ty::Static { target: t } => {
             mentioned(t, out);
         }
         Ty::Any { body, .. } => mentioned(body, out),
@@ -559,7 +689,7 @@ fn reaches<'p>(
     let mut next = vec![name];
     while let Some(n) = next.pop() {
         let fields: Vec<&Ty> = if let Some(d) = declared(&p.structs, n) {
-            d.fields.iter().map(|f| &f.1).collect()
+            d.parts().collect()
         } else if let Some(d) = declared(&p.enums, n) {
             d.variants.iter().flat_map(|v| &v.1).collect()
         } else {
@@ -732,6 +862,70 @@ mod tests {
                 founded_ok(st, &invalid)
             );
         }
+    }
+
+    #[test]
+    #[ignore = "timing comparison, run explicitly"]
+    fn admitted_prefix_cost() {
+        let st = &mut crate::chapter13::new_store();
+        let rows = (0..3000)
+            .map(|i| {
+                imp(
+                    wrap(param("T")),
+                    &format!("Trait{i}"),
+                    json!([{"name":"T","bounds":[{"trait":"A","args":[]}]}]),
+                    json!([]),
+                )
+            })
+            .collect::<Vec<_>>();
+        let base = program_in(st, json!({"impls":rows}));
+        let checks = super::super::kernel::LibraryKernel::admit(st, &base)
+            .ok()
+            .unwrap();
+        let mut client = base.clone();
+        client.impls.extend(program_in(st,json!({"impls":[imp(param("T"),"Client",json!([{"name":"T","bounds":[]}]),json!([]))]})).impls);
+        checks.founded_ok(st, &base).unwrap();
+        for cached in [false, true] {
+            let start = std::time::Instant::now();
+            for _ in 0..100 {
+                let p = std::hint::black_box(&client);
+                if cached {
+                    checks.founded_ok(st, p).unwrap();
+                } else {
+                    founded_ok(st, p).unwrap();
+                }
+            }
+            eprintln!(
+                "3000 prefix + 1 client, cached={cached}: {:?} per check",
+                start.elapsed() / 100
+            );
+        }
+    }
+
+    #[test]
+    fn client_closes_a_blanket_cycle() {
+        let st = &mut crate::chapter13::new_store();
+        let step = |src: &str, dst: &str| {
+            imp(
+                param("T"),
+                src,
+                json!([{"name":"T","bounds":[{"trait":dst,"args":[]}]}]),
+                json!([]),
+            )
+        };
+        let base = program_in(st, json!({"impls":[step("B","A")]}));
+        let checks = super::super::kernel::LibraryKernel::admit(st, &base)
+            .ok()
+            .unwrap();
+        assert!(checks.founded_ok(st, &base).is_ok());
+        let mut client = base.clone();
+        let extra = program_in(st, json!({"impls":[step("A","C"),step("C","B")]}));
+        client.impls.extend(extra.impls);
+        assert_eq!(
+            rule(checks.founded_ok(st, &client)),
+            "core.check.impl.founded"
+        );
+        assert!(checks.founded_ok(st, &base).is_ok());
     }
 
     #[test]

@@ -199,8 +199,9 @@ impl<'r> Fcx<'_, 'r> {
             ));
             return vec![];
         };
-        if self.cx.impl_equalities {
-            self.impl_equalities(span, &found);
+        crate::record::record(crate::record::Dep::Derived(4));
+        if self.cx.impl_conditions {
+            self.impl_conditions(span, &found);
         }
         self.check_associated_equalities(span, &of.name, &sig.equalities, types);
         if self.cx.locals {

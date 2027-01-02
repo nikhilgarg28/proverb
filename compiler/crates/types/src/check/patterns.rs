@@ -856,6 +856,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .children()
                 .find(|c| !c.is_token())
                 .is_some_and(|c| self.states_prop(c)),
+            K::DerefExpr if self.same_place(n) => {
+                super::first_expr(n).is_some_and(|c| self.states_prop(c))
+            }
             K::BinExpr => match self.operator(n).0.as_str() {
                 "<" | "<=" | ">" | ">=" | "==" | "!=" | "===" | "!==" => true,
                 "&&" | "||" => n
@@ -965,11 +968,58 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// Only the positions that affect Discard carry an opaque obligation.
+    /// In particular a pointer to a linear witness is still discardable.
+    pub(super) fn opaque_linear(&self, ty: Ty) -> bool {
+        match self.kind(ty) {
+            Kind::Opaque(f, k, _) => {
+                self.cx.sigs.fns[f.0 as usize].opaques[k as usize].maybe_linear
+            }
+            Kind::Param(i) => {
+                self.local_witness(i).is_some() && self.f.generics[i as usize].maybe_linear
+            }
+            Kind::Associated(id, member, l, _) => {
+                let mut receiver = self.tys.list(l).first().copied();
+                while let Some(t) = receiver {
+                    match self.kind(t) {
+                        Kind::Associated(_, _, args, _) => {
+                            receiver = self.tys.list(args).first().copied()
+                        }
+                        Kind::Opaque(..) | Kind::Param(_) => {
+                            if let Kind::Param(i) = self.kind(t)
+                                && self.local_witness(i).is_none()
+                            {
+                                return false;
+                            }
+                            return self.cx.sigs.traits.get(&id).is_some_and(|tr| {
+                                tr.associated
+                                    .iter()
+                                    .any(|a| a.token == member && !a.discard)
+                            });
+                        }
+                        _ => return false,
+                    }
+                }
+                false
+            }
+            Kind::Tuple(l) => self.tys.list(l).iter().any(|&t| self.opaque_linear(t)),
+            Kind::Array(e, _) | Kind::Slice(e) => self.opaque_linear(e),
+            Kind::Adt(id, l) => self.cx.sigs.adts.get(&id).is_some_and(|a| {
+                a.generics
+                    .iter()
+                    .zip(self.tys.list(l))
+                    .any(|(g, &t)| g.maybe_linear && self.opaque_linear(t))
+            }),
+            _ => false,
+        }
+    }
+
     /// Whether values of `ty` must be used exactly once: nothing lets one
     /// go (`values.drop.discard`).
     pub(super) fn linear_ty(&mut self, ty: Ty) -> bool {
         let ty = self.final_type(ty);
-        ending(&mut self.tys, self.cx.sigs, &self.f.bounds, ty) == Some(Ending::Linear)
+        self.opaque_linear(ty)
+            || ending(&mut self.tys, self.cx.sigs, &self.f.bounds, ty) == Some(Ending::Linear)
     }
 
     /// Whether values of `ty` are copied rather than moved.
@@ -992,17 +1042,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         })
     }
 
-    /// A pattern that consumes its scrutinee leaves no part of a linear
-    /// type under `_` or `..`, which would drop it (`ops.pat.linear`). It
-    /// consumes a value that is not a place, and a place when the pattern
-    /// (or an arm of its `match`) moves a part out of it
-    /// (`values.match.move`). One error, at the first such part.
-    pub(super) fn require_kept(&mut self, p: Node<'r>, ty: Ty, consumed: bool) {
-        // logical values are models, copied and dropped freely
-        if !consumed || self.logic {
+    /// Report the first immediate loss under `_` or `..` (`ops.pat.linear`).
+    /// A temporary or loop item disappears. Moving a field from a struct
+    /// or tuple place leaves its siblings available and still owed at exit.
+    pub(super) fn require_kept(&mut self, p: Node<'r>, ty: Ty, temporary: bool) {
+        if self.logic || (!temporary && !self.binds_owned(p)) {
             return;
         }
-        if let Some((what, at)) = self.dropped_part(p, ty) {
+        if let Some((what, at)) = self.dropped_part(p, ty, temporary) {
             self.report(
                 Diagnostic::new(
                     codes::LINEAR_UNBOUND,
@@ -1010,37 +1057,42 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     at,
                     "left unbound here",
                 )
-                .note("a value of a `!Discard` type must be used exactly once, and a part a pattern taken by value does not bind is dropped")
+                .note("a value of a `!Discard` type must be used exactly once, and this part will no longer be available")
                 .help("bind it and use it, or match by `&` to leave it in place"),
             );
         }
     }
 
-    /// The first linear part a by-value pattern leaves under `_` or `..`:
-    /// how to name it, and where.
-    fn dropped_part(&mut self, p: Node<'r>, ty: Ty) -> Option<(String, Span)> {
+    /// When `lost` is false, look only for nested patterns that consume
+    /// their own value, such as a move out of a variant.
+    fn dropped_part(&mut self, p: Node<'r>, ty: Ty, lost: bool) -> Option<(String, Span)> {
         let subs: Vec<Node<'r>> = p.children().filter(|c| is_pattern(c.kind())).collect();
         match p.kind() {
-            K::WildPat => self
+            K::WildPat if lost => self
                 .linear_ty(ty)
                 .then(|| (format!("the `{}`", self.show(ty)), p.span())),
-            K::ParenPat | K::WitnessPat => subs.first().and_then(|s| self.dropped_part(*s, ty)),
-            K::OrPat => subs.iter().find_map(|s| self.dropped_part(*s, ty)),
+            K::ParenPat | K::WitnessPat => {
+                subs.first().and_then(|s| self.dropped_part(*s, ty, lost))
+            }
+            K::OrPat => subs.iter().find_map(|s| self.dropped_part(*s, ty, lost)),
             K::TuplePat => {
                 let Kind::Tuple(l) = self.kind(ty) else {
                     return None;
                 };
                 let parts = self.tys.list(l).to_vec();
-                self.positional_dropped(&subs, &parts, |i| format!("part {i}"))
+                self.positional_dropped(&subs, &parts, lost, |i| format!("part {i}"))
             }
             K::TupleStructPat | K::PathPat => match self.shape(ty) {
                 Shape::Variants(vs) => {
+                    let lost = lost || self.binds_owned(p);
                     let (_, i) = self.variant_of(p)?;
                     let parts = vs.get(i)?.clone();
-                    self.positional_dropped(&subs, &parts, |i| format!("part {i} of the payload"))
+                    self.positional_dropped(&subs, &parts, lost, |i| {
+                        format!("part {i} of the payload")
+                    })
                 }
                 Shape::Single(parts) => {
-                    self.positional_dropped(&subs, &parts, |i| format!("`{i}`"))
+                    self.positional_dropped(&subs, &parts, lost, |i| format!("`{i}`"))
                 }
                 _ => None,
             },
@@ -1066,10 +1118,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     };
                     named[i] = true;
                     if let Some(sub) = f.children().find(|c| is_pattern(c.kind()))
-                        && let Some(found) = self.dropped_part(sub, parts[i])
+                        && let Some(found) = self.dropped_part(sub, parts[i], lost)
                     {
                         return Some(found);
                     }
+                }
+                if !lost {
+                    return None;
                 }
                 let rest = p.children().find(|c| c.kind() == K::RestPat)?;
                 (0..parts.len())
@@ -1089,7 +1144,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             return Some((format!("each `{shown}` under `..`"), s.span()));
                         }
                     } else if s.kind() != K::BindPat
-                        && let Some(found) = self.dropped_part(*s, elem)
+                        && let Some(found) = self.dropped_part(*s, elem, true)
                     {
                         return Some(found);
                     }
@@ -1107,6 +1162,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         &mut self,
         subs: &[Node<'r>],
         parts: &[Ty],
+        lost: bool,
         name: impl Fn(usize) -> String,
     ) -> Option<(String, Span)> {
         let rest = subs.iter().position(|s| s.kind() == K::RestPat);
@@ -1117,6 +1173,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         for (i, s) in subs.iter().enumerate() {
             match rest {
                 Some(r) if i == r => {
+                    if !lost {
+                        continue;
+                    }
                     let covered = r..r + (parts.len() - written);
                     if let Some(k) = covered.clone().find(|&k| self.linear_ty(parts[k])) {
                         return Some((name(k), s.span()));
@@ -1127,7 +1186,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         Some(r) if i > r => parts.len() - (subs.len() - i),
                         _ => i,
                     };
-                    if let Some(found) = self.dropped_part(*s, parts[at]) {
+                    if let Some(found) = self.dropped_part(*s, parts[at], lost) {
                         return Some(found);
                     }
                 }

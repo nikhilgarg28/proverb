@@ -3,7 +3,7 @@
   "paths": [
     "generics::A"
   ],
-  "file": 79,
+  "file": 87,
   "module": "generics",
   "node": 22,
   "tys": [
@@ -39,7 +39,7 @@
   "paths": [
     "generics::W"
   ],
-  "file": 79,
+  "file": 87,
   "module": "generics",
   "node": 35,
   "tys": [
@@ -84,7 +84,7 @@
     "generics::Show",
     "generics::Show::show"
   ],
-  "file": 79,
+  "file": 87,
   "module": "generics",
   "node": 1,
   "tys": [],
@@ -106,12 +106,12 @@
 {
   "path": 0,
   "paths": [
-    "generics::impl#825f399f2cad340208b6aad0e3e00297b8bb411d722f046a36025e2e024333e5",
+    "generics::impl#a46209f934421b60dc3c882a55bf1e5bb8ebd9dd1af63261c0196dfebfdc6bf6",
     "generics::Show",
     "generics::A",
-    "generics::impl#825f399f2cad340208b6aad0e3e00297b8bb411d722f046a36025e2e024333e5::show"
+    "generics::impl#a46209f934421b60dc3c882a55bf1e5bb8ebd9dd1af63261c0196dfebfdc6bf6::show"
   ],
-  "file": 79,
+  "file": 87,
   "module": "generics",
   "node": 53,
   "tys": [
@@ -145,12 +145,12 @@
 {
   "path": 0,
   "paths": [
-    "generics::impl#c4912f2dc4b1093b9a12d1cf0267f8243a8dc14d5cf49391eb60cd5016d7a88d",
+    "generics::impl#3f028247d62f23b952d4b11d9f1f8481b4e31a2714596b87293effd0efdbeffc",
     "generics::Show",
     "generics::W",
-    "generics::impl#c4912f2dc4b1093b9a12d1cf0267f8243a8dc14d5cf49391eb60cd5016d7a88d::show"
+    "generics::impl#3f028247d62f23b952d4b11d9f1f8481b4e31a2714596b87293effd0efdbeffc::show"
   ],
-  "file": 79,
+  "file": 87,
   "module": "generics",
   "node": 89,
   "tys": [
@@ -205,7 +205,7 @@
     "generics::Show::show",
     "generics::Show"
   ],
-  "file": 79,
+  "file": 87,
   "module": "generics",
   "node": 6,
   "tys": [
@@ -266,10 +266,10 @@
 {
   "path": 0,
   "paths": [
-    "generics::impl#825f399f2cad340208b6aad0e3e00297b8bb411d722f046a36025e2e024333e5::show",
+    "generics::impl#a46209f934421b60dc3c882a55bf1e5bb8ebd9dd1af63261c0196dfebfdc6bf6::show",
     "generics::A"
   ],
-  "file": 79,
+  "file": 87,
   "module": "generics",
   "node": 64,
   "tys": [
@@ -353,12 +353,12 @@
 {
   "path": 0,
   "paths": [
-    "generics::impl#c4912f2dc4b1093b9a12d1cf0267f8243a8dc14d5cf49391eb60cd5016d7a88d::show",
+    "generics::impl#3f028247d62f23b952d4b11d9f1f8481b4e31a2714596b87293effd0efdbeffc::show",
     "generics::Show",
     "generics::W",
     "generics::Show::show"
   ],
-  "file": 79,
+  "file": 87,
   "module": "generics",
   "node": 117,
   "tys": [
@@ -515,7 +515,7 @@
     "generics::Show",
     "generics::Show::show"
   ],
-  "file": 79,
+  "file": 87,
   "module": "generics",
   "node": 152,
   "tys": [
@@ -631,7 +631,7 @@
     "generics::Show",
     "generics::total"
   ],
-  "file": 79,
+  "file": 87,
   "module": "generics",
   "node": 195,
   "tys": [
@@ -730,7 +730,7 @@
                             "borrow": {
                               "mode": "shr",
                               "place": {
-                                "node": 237,
+                                "node": 235,
                                 "ty": 0,
                                 "role": "runtime",
                                 "kind": {
@@ -745,7 +745,7 @@
                   }
                 },
                 {
-                  "node": 242,
+                  "node": 240,
                   "ty": 1,
                   "role": "runtime",
                   "kind": {
@@ -770,14 +770,14 @@
                       },
                       "args": [
                         {
-                          "node": 248,
+                          "node": 246,
                           "ty": 0,
                           "role": "runtime",
                           "kind": {
                             "borrow": {
                               "mode": "shr",
                               "place": {
-                                "node": 250,
+                                "node": 246,
                                 "ty": 0,
                                 "role": "runtime",
                                 "kind": {
@@ -806,12 +806,12 @@
     "generics::A",
     "generics::W",
     "generics::twice",
-    "generics::impl#c4912f2dc4b1093b9a12d1cf0267f8243a8dc14d5cf49391eb60cd5016d7a88d",
-    "generics::impl#825f399f2cad340208b6aad0e3e00297b8bb411d722f046a36025e2e024333e5"
+    "generics::impl#3f028247d62f23b952d4b11d9f1f8481b4e31a2714596b87293effd0efdbeffc",
+    "generics::impl#a46209f934421b60dc3c882a55bf1e5bb8ebd9dd1af63261c0196dfebfdc6bf6"
   ],
-  "file": 79,
+  "file": 87,
   "module": "generics",
-  "node": 255,
+  "node": 251,
   "tys": [
     {
       "int": "u32"
@@ -854,17 +854,17 @@
           "name": "w",
           "ty": 2,
           "mutable": false,
-          "node": 271
+          "node": 267
         }
       ],
       "body": {
-        "node": 266,
+        "node": 262,
         "ty": 0,
         "stmts": [
           {
             "let": {
               "pat": {
-                "node": 270,
+                "node": 266,
                 "ty": 2,
                 "kind": {
                   "bind": {
@@ -875,7 +875,7 @@
                 }
               },
               "init": {
-                "node": 273,
+                "node": 269,
                 "ty": 2,
                 "role": "runtime",
                 "kind": {
@@ -884,7 +884,7 @@
                       [
                         "v",
                         {
-                          "node": 281,
+                          "node": 277,
                           "ty": 1,
                           "role": "runtime",
                           "kind": {
@@ -893,7 +893,7 @@
                                 [
                                   "n",
                                   {
-                                    "node": 289,
+                                    "node": 285,
                                     "ty": 0,
                                     "role": "runtime",
                                     "kind": {
@@ -919,7 +919,7 @@
           }
         ],
         "tail": {
-          "node": 295,
+          "node": 291,
           "ty": 0,
           "role": "runtime",
           "kind": {
@@ -952,14 +952,14 @@
               },
               "args": [
                 {
-                  "node": 301,
+                  "node": 297,
                   "ty": 2,
                   "role": "runtime",
                   "kind": {
                     "borrow": {
                       "mode": "shr",
                       "place": {
-                        "node": 303,
+                        "node": 299,
                         "ty": 2,
                         "role": "runtime",
                         "kind": {

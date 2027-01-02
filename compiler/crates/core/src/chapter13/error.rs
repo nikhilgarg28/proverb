@@ -65,6 +65,8 @@ pub enum Rule {
     CheckDropDef,
     #[serde(rename = "core.check.element")]
     CheckElement,
+    #[serde(rename = "core.check.array-loan")]
+    CheckArrayLoan,
     #[serde(rename = "core.check.end")]
     CheckEnd,
     #[serde(rename = "core.check.enter")]
@@ -73,6 +75,8 @@ pub enum Rule {
     CheckEnterPinned,
     #[serde(rename = "core.check.fn-address")]
     CheckFnAddress,
+    #[serde(rename = "core.check.static-addr")]
+    CheckStaticAddr,
     #[serde(rename = "core.check.hold")]
     CheckHold,
     #[serde(rename = "core.check.instance")]
@@ -111,6 +115,8 @@ pub enum Rule {
     CheckSelect,
     #[serde(rename = "core.check.foreign")]
     CheckForeign,
+    #[serde(rename = "core.check.spare")]
+    CheckSpare,
     #[serde(rename = "core.check.static")]
     CheckStatic,
     #[serde(rename = "core.check.static-mut")]
@@ -121,6 +127,8 @@ pub enum Rule {
     CheckTake,
     #[serde(rename = "core.check.trait")]
     CheckTrait,
+    #[serde(rename = "core.check.trait.acyclic")]
+    CheckTraitAcyclic,
     #[serde(rename = "core.check.evidence")]
     CheckEvidence,
     #[serde(rename = "core.check.impl.founded")]
@@ -165,8 +173,14 @@ pub enum Rule {
     LogicTransport,
     #[serde(rename = "foreign.object.foreign")]
     ForeignObject,
+    #[serde(rename = "cell.primitive")]
+    CellPrimitive,
     #[serde(rename = "perm.struct")]
     PermStruct,
+    #[serde(rename = "layout.repr.common")]
+    LayoutReprCommon,
+    #[serde(rename = "layout.repr.tag")]
+    LayoutReprTag,
     #[serde(rename = "types.class.phantom")]
     TypesClassPhantom,
     #[serde(rename = "types.tuple.dependent")]
@@ -197,12 +211,14 @@ impl Rule {
             Rule::CheckCopy => "core.check.copy",
             Rule::CheckDestruct => "core.check.destruct",
             Rule::CheckDropDef => "core.check.drop-def",
+            Rule::CheckArrayLoan => "core.check.array-loan",
             Rule::CheckElement => "core.check.element",
             Rule::CheckEnd => "core.check.end",
             Rule::CheckEnter => "core.check.enter",
             Rule::CheckInstance => "core.check.instance",
             Rule::CheckEnterPinned => "core.check.enter.pinned",
             Rule::CheckFnAddress => "core.check.fn-address",
+            Rule::CheckStaticAddr => "core.check.static-addr",
             Rule::CheckHold => "core.check.hold",
             Rule::CheckHoldExit => "core.check.hold.exit",
             Rule::CheckJoin => "core.check.join",
@@ -221,10 +237,12 @@ impl Rule {
             Rule::CheckReturn => "core.check.return",
             Rule::CheckSelect => "core.check.select",
             Rule::CheckForeign => "core.check.foreign",
+            Rule::CheckSpare => "core.check.spare",
             Rule::CheckStatic => "core.check.static",
             Rule::CheckStaticMut => "core.check.static-mut",
             Rule::StaticAlign => "static.align",
             Rule::CheckTake => "core.check.take",
+            Rule::CheckTraitAcyclic => "core.check.trait.acyclic",
             Rule::CheckTrait => "core.check.trait",
             Rule::CheckEvidence => "core.check.evidence",
             Rule::CheckImplFounded => "core.check.impl.founded",
@@ -255,7 +273,10 @@ impl Rule {
             Rule::MemBlockUninit => "mem.block.uninit",
             Rule::LogicTransport => "logic.transport",
             Rule::ForeignObject => "foreign.object.foreign",
+            Rule::CellPrimitive => "cell.primitive",
             Rule::PermStruct => "perm.struct",
+            Rule::LayoutReprCommon => "layout.repr.common",
+            Rule::LayoutReprTag => "layout.repr.tag",
             Rule::TypesClassPhantom => "types.class.phantom",
             Rule::TypesTupleDependent => "types.tuple.dependent",
         }
@@ -284,6 +305,8 @@ pub enum Cause {
     UnavailableCopy,
     UnavailableMove,
     MoveFromShared,
+    /// An argument is lent by `&` while its place is held by `&mut`.
+    LentExclusively,
     PartlyMoved,
     InconsistentMove,
     IncompleteReturn,
@@ -297,6 +320,7 @@ pub enum Cause {
     SealedOpen,
     OverlappingResults,
     HeldResult,
+    HeldPayload,
     BindingType,
     LogicalBinding(usize),
     NestedBinding(Box<crate::proof_kernel::Term>),
@@ -304,6 +328,11 @@ pub enum Cause {
     ReturnGuarantee,
     PermissionType,
     RecordIndices,
+    /// Function pointer types that differ only in the proofs that a call
+    /// takes and gives.
+    PointerProofs,
+    /// A proof named after a form with branches that they do not give alike.
+    BranchProofs,
     /// An erased function that can reach a cycle, possibly indirectly.
     ErasedCycle(String),
     FieldIndex(Box<FieldIndex>),

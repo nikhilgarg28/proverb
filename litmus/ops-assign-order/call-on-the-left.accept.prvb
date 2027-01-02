@@ -1,0 +1,17 @@
+//~ question: Is an argument of a call on the left read after the right side has written it?
+//~ spec: ops.assign.order, elab.accessor-extent
+//~ rfc: 0161
+
+struct Pair { a: u32, b: u32 }
+
+fn pick(p: &mut Pair, second: bool) -> (r: &mut u32) {
+    if second { &mut p.b } else { &mut p.a }
+}
+
+fn main() -> u32 {
+    let mut p = Pair { a: 1, b: 2 };
+    let mut second = false;
+    *pick(&mut p, second) = { second = true; 9 };
+    p.b
+}
+//~ run: main() => 9

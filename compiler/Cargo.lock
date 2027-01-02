@@ -885,6 +885,7 @@ dependencies = [
  "proverb-codegen",
  "proverb-core",
  "proverb-erase",
+ "proverb-source-print",
  "proverb-target",
  "serde_json",
 ]
@@ -901,6 +902,7 @@ dependencies = [
  "proverb-codegen",
  "proverb-erase",
  "proverb-target",
+ "target-lexicon",
 ]
 
 [[package]]
@@ -929,6 +931,7 @@ name = "proverb-codegen"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "libc",
  "proverb-core",
  "proverb-erase",
  "proverb-target",
@@ -984,6 +987,7 @@ dependencies = [
  "proverb-fmt",
  "proverb-package",
  "proverb-resolve",
+ "proverb-source-print",
  "proverb-store",
  "proverb-syntax",
  "proverb-sysroot",
@@ -1038,6 +1042,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "proverb-eval"
+version = "0.0.0"
+dependencies = [
+ "proverb-codegen",
+ "proverb-erase",
+ "proverb-target",
+]
+
+[[package]]
 name = "proverb-fmt"
 version = "0.0.0"
 dependencies = [
@@ -1082,6 +1095,13 @@ dependencies = [
  "proverb-target",
  "proverb-work",
  "serde",
+]
+
+[[package]]
+name = "proverb-source-print"
+version = "0.0.0"
+dependencies = [
+ "proverb-syntax",
 ]
 
 [[package]]
@@ -1136,6 +1156,8 @@ dependencies = [
 name = "proverb-target"
 version = "0.0.0"
 dependencies = [
+ "num-bigint",
+ "num-traits",
  "postcard",
  "serde",
  "serde_json",
@@ -1153,6 +1175,7 @@ dependencies = [
  "proverb-core",
  "proverb-elab",
  "proverb-erase",
+ "proverb-eval",
  "proverb-resolve",
  "proverb-store",
  "proverb-syntax",
@@ -1178,6 +1201,7 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "bytes",
+ "num-bigint",
  "postcard",
  "proverb-intern",
  "proverb-layered",
@@ -1683,6 +1707,7 @@ dependencies = [
 name = "xtask"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "mimalloc",
  "proverb-backend-c",
  "proverb-backend-cranelift",
@@ -1692,6 +1717,7 @@ dependencies = [
  "proverb-core",
  "proverb-elab",
  "proverb-erase",
+ "proverb-eval",
  "proverb-fmt",
  "proverb-resolve",
  "proverb-std",

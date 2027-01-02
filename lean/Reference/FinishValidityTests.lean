@@ -36,7 +36,8 @@ private def renamedTree : Tree :=
 
 private def renamedPlan : Plan Term SortOf :=
   .bind "answer" (.int 32 false false) (.const (.int 7 32 false false))
-    (.ret (.copy (.loc "answer")) [])
+    (.ret (.copy (.loc "answer")) [] ((initial logic localInput.header).addLocal "answer"
+      {ty := .int 32 false false, content := .whole (.value (.int 7 32 false false))}) (.value (.int 7 32 false false)))
 
 example : TypingStage.Valid localInput renamedTree := ⟨rfl,rfl⟩
 
@@ -107,7 +108,7 @@ private def contraryLiteral : Rule (SourceInput Term SortOf) (SourceAnswer Term 
 
 example : LoweringStage.Valid logic localInput.header renamedPlan
     (renameSingleReturn "answer" (bodyOf localInput)) :=
-  .bind rfl (by decide) (.direct rfl)
+  .bind rfl (by decide) (.direct (search := search) ⟨rfl, by trivial⟩ rfl)
 
 private def swapHeader : Header :=
   {params := [("a",.mut,.int 32 false),("b",.mut,.int 32 false)],
@@ -158,7 +159,7 @@ example : CoreStage.Valid logic swapping.world swapping.header
 example : LoweringStage.Valid logic swapping.header (planOf swapping)
     (replaceSeparationProof (bodyOf swapping)) :=
   .elements rfl rfl rfl ⟨true,rfl,rfl⟩ ⟨true,rfl,rfl⟩ ⟨false,rfl,rfl⟩
-    (by decide) (.direct rfl)
+    (by decide) (.direct (search := search) ⟨rfl, by trivial⟩ rfl)
 
 private def renameUnitCall (name : String) : Body Term SortOf → Body Term SortOf
   | .var _ ty (.assign _ rhs (.endE _ rest)) =>
@@ -228,7 +229,7 @@ example : CoreStage.Valid logic withDrop.world withDrop.header (bodyOf withDrop)
     change "$tmp" ∉ start.names
     decide
   · intro s related
-    exact related.returnStep logic fragmentLogicLaws withDrop.world withDrop.header rfl (.const .unit)
+    exact related.returnStep logic fragmentLogicLaws withDrop.world withDrop.header ⟨rfl,rfl⟩ (.const .unit)
       (by intro _ impossible; cases impossible)
       (by
         intro e mem _
@@ -254,10 +255,29 @@ example : ¬ CoreStage.Valid logic withDrop.world withDrop.header (.ret (.const 
         have impossible : true = false := h
         cases impossible
 
+private def linearTuple : Input :=
+  ⟨{records := [("L",{fields := []})], linearNames := ["L"]},
+   {params := [("p",.val,.tuple [.record "L", .int 32 false])]}, .ret .unit⟩
+
+example : linearTuple.world.nonPlain (T := Term) (L := SortOf)
+    (Ty.array (.record "L") 2).core = true := rfl
+
+example : ¬ CoreStage.Valid logic linearTuple.world linearTuple.header (.ret (.const .unit) []) := by
+  intro checked
+  cases checked.2 with
+  | ret _ _ _ _ operand _ _ discarded _ _ _ _ _ =>
+    cases operand with
+    | const valid =>
+      have bad := discarded _ (List.mem_cons_self ..) rfl rfl
+      cases bad with
+      | plain h =>
+        have impossible : true = false := h
+        cases impossible
+
 private def pickedUnit : Selected Term SortOf :=
   ⟨.tuple [],.const .unit,.value .unit,initial logic withDrop.header,none⟩
 
-example : ¬ SourceStage.Valid logic withDrop (.ret (.const .unit) []) := by
+example : ¬ SourceStage.Valid logic withDrop (.ret (.const .unit) [] (initial logic withDrop.header) (.value .unit)) := by
   intro accepted
   cases accepted with
   | ret picked cleanup shape =>
@@ -269,7 +289,7 @@ example : ¬ SourceStage.Valid logic withDrop (.ret (.const .unit) []) := by
     cases bad
 
 example : ¬ SourceStage.ValidWith logic (contraryLiteral :: sourceRules logic)
-    withDrop (.ret (.const .unit) []) := by
+    withDrop (.ret (.const .unit) [] (initial logic withDrop.header) (.value .unit)) := by
   intro accepted
   cases accepted with
   | ret picked _ _ => contradiction

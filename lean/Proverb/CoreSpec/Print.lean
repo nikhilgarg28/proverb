@@ -139,6 +139,7 @@ partial def ty : CTy KTm KTy → String
   | .char => "char"
   | .float w => "f" ++ toString w
   | .ptr t => "Ptr<" ++ ty t ++ ">"
+  | .static t => "static " ++ ty t
   | .array t n => "[" ++ ty t ++ "; " ++ len n ++ "]"
   | .slice t => "[" ++ ty t ++ "]"
   | .str => "str"
@@ -158,7 +159,9 @@ partial def ty : CTy KTm KTy → String
   | .any bs ls body =>
       let tys := bs.mapIdx fun i (bounds, marks) =>
         let bs' := (if marks.maybeLinear then ["?Discard"] else []) ++ (if marks.maybeLocal then ["?Send"] else [])
-          ++ bounds.map fun (I, args) => if args.isEmpty then I else I ++ "<" ++ commas (args.map ty) ++ ">"
+          ++ bounds.map fun (I, args, fixed) =>
+            let shown := args.map ty ++ fixed.map fun (n,t) => n ++ " = " ++ ty t
+            if shown.isEmpty then I else I ++ "<" ++ commas shown ++ ">"
         anyBinder 0 i ++ (if bs'.isEmpty then "" else ": " ++ " + ".intercalate bs')
       let logicals := ls.mapIdx fun j A => anyLogical 0 j ++ ": " ++ kty A
       let binders := match logicals with
@@ -179,6 +182,7 @@ partial def datum : Datum → String
   | .variant v xs => v ++ "(" ++ commas (xs.map datum) ++ ")"
   | .array xs => "[" ++ commas (xs.map datum) ++ "]"
   | .repeated x => "[" ++ datum x ++ "; _]"
+  | .address x => "&static " ++ x
   | .within m x => m ++ "{" ++ datum x ++ "}"
 
 mutual
@@ -187,6 +191,7 @@ partial def place : Place KTm KTy → String
   | .stat x => "static " ++ x
   | .field p f => place p ++ "." ++ f
   | .elem p o t => place p ++ "[" ++ operand o ++ "; " ++ term t ++ "]"
+  | .fixed p n t => place p ++ "[; " ++ len n ++ "; " ++ term t ++ "]"
   | .range p lo hi t => place p ++ "[" ++ operand lo ++ ".." ++ operand hi ++ "; " ++ term t ++ "]"
   | .payload p v => place p ++ "@" ++ v
   | .anyPayload p => place p ++ "@any"
@@ -195,7 +200,9 @@ partial def operand : Operand KTm KTy → String
   | .move p => "move " ++ place p
   | .const c => const c
   | .param n => n
+  | .offsetOf record field => "offset_of!(" ++ ty record ++ ", " ++ field ++ ")"
   | .fnAddr g tys is _ => "fn " ++ g ++ generics (tys.map ty) (is.map term)
+  | .staticAddr p => "&static " ++ place p
 end
 
 def places (ps : List (Place KTm KTy)) : String := "(" ++ commas (ps.map place) ++ ")"
@@ -294,7 +301,8 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .openAny p t xs ls body =>
       indent d ++ "open " ++ place p ++ ": " ++ ty t ++ " as <" ++ commas (xs ++ ls) ++ "> {\n"
         ++ stmt (d + 1) body ++ indent d ++ "}\n"
-  | .select p v t s => line ("select " ++ place p ++ " as " ++ v ++ " using " ++ term t ++ ";") s
+  | .select p v t h s =>
+    line ("select " ++ place p ++ " as " ++ v ++ " using " ++ term t ++ " as " ++ h ++ ";") s
   | .selectVal o v t h xs s =>
     line ("select " ++ operand o ++ " as " ++ v ++ "(" ++ commas xs ++ ") using " ++
       term t ++ " as " ++ h ++ ";") s
@@ -318,8 +326,8 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .holdCall x f args largs bs ap s =>
       line ("hold " ++ x ++ " = " ++ call f args largs bs ap ++ ";") s
   | .release x bs s => line ("release " ++ x ++ binds bs ++ ";") s
-  | .enter v f x k facts s =>
-      line ("enter " ++ v ++ " := " ++ target f ++ "(&" ++ x ++ ") -> (" ++ commas (k :: facts) ++ ");") s
+  | .enter v f x args bs s =>
+      line ("enter " ++ v ++ " := " ++ target f ++ "(" ++ commas (("&" ++ x) :: args.map arg) ++ ") -> (" ++ commas bs ++ ");") s
 where
   line (text : String) (s : Stmt KTm KTy) : String := indent d ++ text ++ "\n" ++ stmt d s
   arm (head : String) (s : Stmt KTm KTy) : String :=
@@ -369,13 +377,25 @@ def intrinsic : CoreSpec.Intrinsic → String
   | .mem op => match op with
       | .load => "load" | .take => "take" | .store => "store" | .copy => "copy"
       | .move => "move" | .writeBytes => "write_bytes" | .via => "via" | .viaMut => "via_mut" | .offset => "offset"
-      | .ptrCast => "ptr_cast"
+      | .ptrCast => "ptr_cast" | .ptrAddress => "ptr_address"
+      | .tagSet => "tag_set" | .tagClear => "tag_clear" | .tagBits => "tag_bits"
+      | .transmute => "transmute"
+      | .common => "common"
+      | .grantsAligned => "grants_aligned"
+      | .coerceCells => "coerce_cells" | .recast => "recast"
+      | .coerce => "coerce" | .coerceRef => "coerce_ref" | .coerceMut => "coerce_mut"
+      | .view => "view" | .viewMut => "view_mut"
+      | .zeroed => "zeroed"
+      | .staticGet => "static_get" | .sharedStatic x => "shared_static " ++ x
       | .reserveSystem => "reserve_system" | .returnSystem => "return_system"
-      | .enterInline => "enter_inline" | .leaveInline => "leave_inline"
+      | .enterInline => "enter_inline" | .leaveInline => "leave_inline" | .sliceBound => "slice_bound"
       | .inlineBytes => "inline_bytes" | .inlineBlock => "inline_block"
       | .staticMark => "static_mark" | .staticStorage => "static_storage" | .staticUnmark => "static_unmark"
       | .freshEmpty => "fresh_empty"
-      | .sizeOf => "size_of" | .alignOf => "align_of"
+      | .cellNew => "cell_new" | .cellInto => "cell_into" | .cellAt => "cell_at"
+      | .cellGet => "cell_get" | .cellGetMut => "cell_get_mut"
+      | .sizeOf => "size_of" | .alignOf => "align_of" | .viewStride => "view_stride"
+      | .sameType => "same_type"
   | .atomic op => "atomic " ++ match op with
       | .load => "load" | .store => "store" | .swap => "swap" | .compareExchange => "compare_exchange"
       | .add => "add" | .sub => "sub" | .and => "and" | .or => "or" | .xor => "xor"
@@ -416,8 +436,22 @@ def dropAttr : Option String → String
   | some f => "#[drop(" ++ f ++ ")]\n"
   | none => ""
 
+def numBound : NumBound → String
+  | .lit n => toString n
+  | .param a => a
+  | .neg a => "-" ++ numBound a
+  | .op o a b =>
+    let o := match o with | .add => "+" | .sub => "-" | .mul => "*" | .div => "/" | .rem => "%" | .shl => "<<"
+    "(" ++ numBound a ++ " " ++ o ++ " " ++ numBound b ++ ")"
+
+/-- `#[number(n < 5)]`: a proof of the struct bounds its field `n`. -/
+def condition (k : Condition) : String :=
+  let o := match k.compare with | .lt => "<" | .le => "<=" | .gt => ">" | .ge => ">=" | .eq => "==" | .ne => "!="
+  let at_ := match k.given with | some t => ": " ++ ty t | none => ""
+  "#[number(" ++ k.field ++ at_ ++ " " ++ o ++ " " ++ numBound k.bound ++ ")]\n"
+
 def structDecl (s : Kernel.StructDecl) : String :=
-  (if s.plain then "#[plain]\n" else "") ++ (if s.linear then "#[linear]\n" else "")
+  String.join (s.conditions.map condition) ++ (if s.plain then "#[plain]\n" else "") ++ (if s.linear then "#[linear]\n" else "")
     ++ (if s.copy then "#[copy]\n" else "") ++ dropAttr s.drop
     ++ (if s.cAbi then "#[c_abi]\n" else "") ++ "struct " ++ s.name ++ generics (s.typeParams.map tyParam) (s.indices.map fun (i, A) => i ++ ": " ++ kty A) ++ " { "
     ++ commas (s.fields.map fun (f, t) => f ++ ": " ++ ty t) ++ " }\n"
@@ -454,7 +488,7 @@ def implDecl (i : Kernel.Impl) : String :=
     ++ "}\n"
 
 def staticDecl (s : Kernel.StaticDecl) : String :=
-  "static " ++ (if s.mutable then "mut " else "") ++ s.name ++ ": " ++ ty s.ty ++ " = " ++ datum s.init ++ ";\n"
+  "static " ++ (if s.mutable then "mut " else if s.shared then "shared " else "") ++ s.name ++ ": " ++ ty s.ty ++ " = " ++ datum s.init ++ ";\n"
 
 /-- FNV-1a, 64 bits, over the UTF-8 bytes of `s`; its low 32 bits as 8
 hex digits. -/

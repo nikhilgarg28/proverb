@@ -2,7 +2,7 @@
 //~ spec: ops.for.lend
 
 fn bad(xs: &mut Vec<u32, Malloc>) {
-    using xs.lend() as r {
+    using *xs.lend() as r {
         for x in r.iter() {
             let _ = xs.push(*x); //~ error[P0307]: xs is held for the block
         }

@@ -1,0 +1,47 @@
+// Waiting (chapter 150 of the specification): the spec. The bodies are in
+// task_impl.prvb.
+//
+// Whatever waits in std is written with `wait_until_woken`. Who waits looks
+// again after each return, and who changes what others wait for wakes them:
+//
+//     while a.load(Acquire {}) == 0 {
+//         wait_until_woken(&a, 0);
+//     }
+
+use foundation::corp::atomic::steps_at;
+use foundation::corp::{Corp, Holding};
+use std::cell::{AtomicRight, CellId, Free};
+use std::perm::Charter;
+use std::sync::Atomic;
+
+// Stops the caller until another thread wakes it, if `a` holds `old`. So no
+// wake is lost when `a` is changed before it. It may also return without a
+// cause (`suspend.primitive`).
+pub fn wait_until_woken(a: &Atomic<u32>, old: u32) needs(&mut Suspend, &Deadlock);
+
+// Wakes one of those that wait at `a`, if there are any.
+pub fn wake_one(a: &Atomic<u32>);
+
+// Wakes all that wait at `a`.
+pub fn wake_all(a: &Atomic<u32>);
+
+// What the system does for these, at a word in any memory for which the
+// caller has a claim that allows atomic steps.
+pub(crate) trusted "The system stops the caller only if the word holds `old`, and until it is woken"
+fn sleep<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S>(
+    p: Ptr<u32>,
+    old: u32,
+    by: &Holding<S, K, x>,
+)
+    needs(here: @(steps_at<K, u32>(x, p.loc())), &mut Suspend, &Deadlock);
+
+// The same at the word of a cell `i`, which is lent for as long as it takes.
+pub(crate) trusted "The system stops the caller only if the word holds `old`, and until it is woken"
+fn sleep_at<i: CellId>(p: Ptr<u32>, old: u32, by: &AtomicRight<i, Free>)
+    needs(&mut Suspend, &Deadlock);
+
+pub(crate) trusted "The system wakes a thread that waits at this address, and reads nothing there"
+fn wake_first(p: Ptr<u32>);
+
+pub(crate) trusted "The system wakes the threads that wait at this address, and reads nothing there"
+fn wake_every(p: Ptr<u32>);

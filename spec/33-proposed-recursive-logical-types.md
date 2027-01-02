@@ -69,26 +69,40 @@ P0239.
 
 r[types.logical.size]
 Every logical struct and enum `T<A1, .., An>` has a pure logic fn
-`T::size_by(t: T<A1, .., An>, s1: A1 -> Nat, .., sn: An -> Nat) -> Nat`,
-and with no type parameters `T::size(t: T) -> Nat`, equal to `size_by`
-with none, given by the compiler. A value's size is one more than the sum
-over its fields of: `si` of a field of type `Ai`; `D::size_by` of a field
-of a logical struct or enum type `D<B..>`, given the size of each `B`; the
-sum of the components of a tuple; and 0 for any other field. For each
-variant `V` the compiler gives `T::size_eq_V`, the equation stating that
-sum for a value built with `V`. `size_by` and `size` are public; each
-equation is visible where `V`'s fields are. A source declaration named
-`size_by`, `size` or `size_eq_V` on `T` clashes (P0219).
+`T::measure_by(t: T<A1, .., An>, s1: A1 -> Nat, .., sm: Am -> Nat) -> Nat`,
+given by the compiler, with one function `si` for each type parameter that `T`
+counts, in the order of the parameters. What a type counts is in
+[types.snapshot.size](108-proposed-recursive-types-in-proofs.md). A parameter that
+only names something, as an allocator's does, has none. A type that counts none also
+has `T::measure(t: T<A1, .., An>) -> Nat`, equal to `measure_by` with no function.
+The measure of a value is one more than the sum over its fields of: `si` of a field
+of type `Ai`; `D::measure_by` of a field of a logical struct or enum type `D<B..>`,
+given the measure of each `B` it counts; the measure of the list of its elements for
+an array or a slice; the sum of the components of a tuple; and nothing for any other
+field. For each variant `V` the compiler gives `T::measure_eq_V`, and for a struct
+`T::measure_eq_T`: the equation stating that sum for a value built from the given
+fields, in which a field that counts nothing does not appear. `measure_by` and
+`measure` are public; each equation is visible where the fields it names are. A type
+may declare a function with one of these names itself, and the name then means the
+declared one, as [types.snapshot.size](108-proposed-recursive-types-in-proofs.md)
+says.
 
 r[logic.fn.total.nested]
-In [logic.fn.total](05-logic.md), a recursive call is structural when its
-argument, at one parameter that is the same for every recursive call, is
-a variable bound by a `match` on that parameter, at any depth of nested
-patterns, at a field of a constructor of the parameter's type whose
-declared type, before instantiation, is that type itself. A variable
-reached through a nested container or a tuple is not. Every other
-recursive call needs `#[decreases(e)]`. A recursive call that is neither
-is P0312.
+For [logic.fn.total](05-logic.md), there must be one ordering of the
+parameters that works for all recursive calls. At each call, skip the
+parameters passed unchanged in that order. There must be a first
+parameter passed a different argument. That argument must be a
+structurally smaller part of the parameter. Later arguments may be
+anything of the required types. The order of the matches in the body
+does not matter.
+
+An unchanged argument is the parameter itself. A smaller part is a
+variable bound by matching the parameter and following one or more
+direct recursive fields, in a nested pattern or successive matches.
+At each step the field’s declared type before instantiation must be the
+constructor’s own type. A path through a container or tuple does not
+count. If no order works, the function needs `#[decreases(e)]`.
+Without either justification the error is P0312. [RFC 0257](../design/rfcs/0257-structural-order.md)
 
 r[core.decl.inductive]
 Each logical struct and enum of a program is an inductive declaration of

@@ -70,6 +70,30 @@ fn a_contract_can_return_its_own_premise() {
 }
 
 #[test]
+fn a_logical_associated_type_can_be_a_record() {
+    accepted(
+        "use foundation::typed::Rec;
+        trait Mine { type A: Logical; }
+        impl Mine for bool { type A = Rec; }",
+    );
+}
+
+#[test]
+fn only_the_logical_associated_type_can_hold_records() {
+    let source = "use foundation::typed::Rec;
+        use foundation::logical::List;
+        trait Pair<T> { type First; type Second: Logical; }
+        impl Pair<u32> for bool { type First = u32; type Second = List<Rec>; }";
+    accepted(source);
+    let report = litmus::report(&source.replace("First = u32", "First = Rec"));
+    let error = report
+        .all()
+        .next()
+        .expect("accepted an ordinary record binding");
+    assert_eq!(error.code, "P0336", "{}", error.rendered);
+}
+
+#[test]
 fn a_contract_can_quantify_over_an_associated_type() {
     accepted(
         "trait Machine { type State: Logical + Copy; logic fn start() -> Self::State; }
@@ -607,4 +631,40 @@ fn types_that_name_a_logical_parameter_are_type_arguments() {
             fn read(&self, v: &Vec<u8, Arena<k, Malloc>>) -> u32 { 1 }
         }",
     );
+}
+
+/// A function pointer has no snapshot type, nor does what holds one. Each may
+/// stand for a type parameter all the same.
+#[test]
+fn types_that_hold_a_function_pointer_are_type_arguments() {
+    for held in [
+        "(fn(u32) -> u32, u32)",
+        "((), (S, u32))",
+        "[fn(u32) -> u32; 2]",
+        "(fn(u32) -> u32, n: Nat)",
+        "Option<(fn(u32) -> u32, u32)>",
+        "G<(fn(u32) -> u32, u32)>",
+        "Vec<fn(u32) -> u32, Malloc>",
+        "Vec<(fn(u32) -> u32, u32), Malloc>",
+    ] {
+        accepted(&format!(
+            "use std::alloc::Malloc;
+            use std::vec::Vec;
+            fn id<T: ?Discard>(t: T) -> T {{ t }}
+            struct S {{ f: fn(u32) -> u32 }}
+            struct G<T> {{ t: T }}
+            fn take(p: {held}) -> {held} {{ id(p) }}"
+        ));
+    }
+}
+
+/// A record in such a type keeps its level.
+#[test]
+fn a_record_beside_a_function_pointer_is_not_ordinary() {
+    let report = litmus::report(
+        "use foundation::typed::Rec;
+        fn id<T>(t: T) -> T { t }
+        fn take(p: (fn(u32) -> u32, r: Rec)) -> (fn(u32) -> u32, r: Rec) { id(p) }",
+    );
+    assert!(report.all().next().is_some());
 }

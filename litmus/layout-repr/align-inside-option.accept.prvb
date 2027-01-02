@@ -1,0 +1,17 @@
+//~ question: Does an enum of nothing and a pointer in an aligned struct have room for the whole struct?
+//~ spec: layout.repr.align, mach.value.size
+//~ rfc: 0111
+
+use foundation::mem::{layout_align, layout_size};
+
+#[repr(align(64))]
+struct Line {
+    p: Ptr<u32>,
+}
+
+// the size of the struct, whose pointer is null for nothing
+logic fn size() -> @(layout_size<Option<Line>>() === 64 && layout_align<Option<Line>>() === 64) {
+    _
+}
+
+fn main() {}

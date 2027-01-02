@@ -1,0 +1,27 @@
+//~ question: Is the tag of a variant enough when its payload has no bytes but a proof?
+//~ spec: transmute.proof, bytes.value
+//~ rfc: 0111
+
+use foundation::mem::{IntoBytes, TryFromBytes};
+
+#[repr(C)]
+#[derive(TryFromBytes)]
+struct Guard {
+    #[check(false)]
+    h: @(1 === 2),
+}
+
+#[repr(u8)]
+#[derive(TryFromBytes)]
+enum Gate {
+    Open,
+    Blocked(Guard),
+}
+
+fn make(n: u8) -> Gate
+    needs(@(n < 2))
+{
+    n.transmute() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

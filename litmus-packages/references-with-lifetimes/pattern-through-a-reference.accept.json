@@ -1,0 +1,12 @@
+{
+  "question": "Does a pattern go through a reference?",
+  "spec": [
+    "refs.value"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn add(x: &mut Option<u32>) {\n    match x { Some(n) => { *n = 42; } None => {} }\n}\n\nfn f() -> u32 {\n    let mut x = Some(1u32);\n    add(&mut x);\n    match x { Some(n) => n, None => 0 }\n}\n\n// f() => 42\n"
+  }
+}

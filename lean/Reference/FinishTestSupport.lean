@@ -6,7 +6,7 @@ namespace Reference.Shared.Sample
 set_option maxHeartbeats 1200000
 set_option maxRecDepth 8000
 
-abbrev task (p : Input) := program logic search p
+abbrev task (p : Input) := program (logicFor p.world) search p
 
 def File : List Input → Prop
   | [] => True
@@ -38,8 +38,28 @@ elab "nextEvidence" : tactic => withMainContext do
     g.assign (mkApp4 (mkConst ``And.intro) a b x y)
     replaceMainGoal [x.mvarId!,y.mvarId!]
 
-macro "deriveFile" : tactic => `(tactic| (
-  repeat' first | nextEvidence | coreSteps))
+open Lean Meta Elab Tactic in
+partial def proveFile : TacticM Unit := do
+  unless (← getGoals).isEmpty do
+    let goal ← getMainGoal
+    let rest := (← getGoals).drop 1
+    setGoals [goal]
+    let type ← instantiateMVars (← goal.getType)
+    if type.isAppOf ``Proverb.CoreSpec.FnChecks then
+      evalTactic (← `(tactic| coreSteps))
+    else
+      evalTactic (← `(tactic| nextEvidence))
+    setGoals ((← getGoals) ++ rest)
+    proveFile
+
+open Lean Elab Tactic in
+elab "deriveFile" : tactic => do
+  -- Generated constructor applications have no source locations of their
+  -- own. Retain the outer tactic's info without saving every intermediate goal.
+  let enabled := (← getInfoState).enabled
+  modifyInfoState fun s => {s with enabled := false}
+  try proveFile
+  finally modifyInfoState fun s => {s with enabled}
 
 open Lean in
 elab "compilerFixture% " path:str index:num : term => do
@@ -92,7 +112,7 @@ theorem File.ready {p : Input} {ps : List Input} (h : File ps) (m : p ∈ ps) :
     · exact ih h.2 t
 
 theorem Case.derivation (c : Case) (m : p ∈ c.inputs) :
-    Pipeline logic search allRules p (task p).result :=
+    Pipeline (logicFor p.world) search allRules p (task p).result :=
   Work.derive (File.ready c.checked m) allRules
 
 theorem Case.traceKnockout (c : Case) (m : p ∈ c.inputs) (hit : tag ∈ (task p).used) :

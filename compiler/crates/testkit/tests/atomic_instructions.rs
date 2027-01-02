@@ -147,6 +147,7 @@ fn program(steps: &[Step]) -> Program {
             has_erased_fields: false,
             align: None,
             shared_writes: true,
+            numbers: vec![],
             fields: vec![Field {
                 name: "value".into(),
                 ty: TypeId(0),
@@ -180,9 +181,32 @@ fn through_c(triple: &str, flags: &[&str], steps: &[Step]) -> Vec<String> {
     (0..steps.len()).map(of).collect()
 }
 
+/// The C name of a symbol: macOS writes `_name` for `name`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn symbol(name: &str) -> &str {
+    match cfg!(target_os = "macos") {
+        true => name.strip_prefix('_').unwrap_or(name),
+        false => name,
+    }
+}
+
+/// The function that a line of `objdump -dr` calls: in a relocation, or already
+/// in the instruction.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn callee(line: &str) -> Option<&str> {
+    let calls = ["R_X86_64_PLT32", "R_AARCH64_CALL26", "ARM64_RELOC_BRANCH26"];
+    if let Some((_, name)) = calls.iter().find_map(|r| line.split_once(r)) {
+        let name = name.trim();
+        return Some(symbol(name.strip_suffix("-0x4").unwrap_or(name)));
+    }
+    let words: Vec<_> = line.split_whitespace().collect();
+    let name = words.last()?.strip_prefix('<')?.strip_suffix('>')?;
+    (words.iter().any(|w| matches!(*w, "call" | "bl"))).then_some(symbol(name))
+}
+
 /// The code of each step in the object file: its exported function and the
 /// functions that this one calls.
-#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn disassembled(steps: &[Step], object: &[u8]) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("steps.o");
@@ -194,27 +218,24 @@ fn disassembled(steps: &[Step], object: &[u8]) -> Vec<String> {
         .expect("objdump reads object files");
     assert!(out.status.success());
     let text = String::from_utf8(out.stdout).unwrap();
+    // LLVM gives the start of a section on macOS a name, which hides the one of
+    // the first function.
+    let first = match text.contains("<_step_0>:") {
+        true => "<_pv_f0>",
+        false => "<_step_0>",
+    };
+    let text = text.replace("<ltmp0>", first);
     // `0000000000000000 <name>:` and its lines, up to an empty one
     let functions: std::collections::BTreeMap<_, _> = (text.split("\n\n"))
         .filter_map(|f| f.split_once(" <")?.1.split_once(">:\n"))
+        .map(|(name, code)| (symbol(name), code))
         .collect();
     let of = |i: usize| {
-        let mut code = functions[name(i).as_str()].to_owned();
+        let code = functions[name(i).as_str()];
         let called = (code.lines())
-            .filter_map(|l| match l.split_once("R_X86_64_PLT32") {
-                Some((_, callee)) => Some(callee.trim().rsplit_once("-0x4")?.0),
-                None => l
-                    .split_once("call")?
-                    .1
-                    .rsplit_once('<')?
-                    .1
-                    .strip_suffix('>'),
-            })
-            .filter_map(|callee| functions.get(callee))
-            .copied()
-            .collect::<String>();
-        code.push_str(&called);
-        code
+            .filter_map(callee)
+            .filter_map(|callee| functions.get(callee).copied());
+        std::iter::once(code).chain(called).collect()
     };
     (0..steps.len()).map(of).collect()
 }
@@ -363,66 +384,131 @@ fn reads_first((op, order, failed): Step) -> bool {
     !matches!(op, AtomicOp::Store | AtomicOp::Fence) && !(acquires(order) && acquires(failed))
 }
 
-#[test]
-fn arm_has_the_form_of_each_order() {
+/// ARM's forms of a step without the single instructions of Armv8.1. `mark`
+/// stands before the branch that keeps later stores behind the step. It is on
+/// all 64 bits, so `cbnz x`: `cbnz w` tests whether a store went through.
+fn arm_pairs(step: Step, code: &str, mark: &[&str]) -> Option<String> {
     use AtomicOp as A;
-    // without the single instructions of Armv8.1
-    let pairs = |step: Step, code: &str| {
-        let (op, order, failed) = covering(step);
-        let load = if acquires(order) || (op == A::CompareExchange && acquires(failed)) {
-            "ldaxr"
-        } else {
-            "ldxr"
-        };
-        let store = if releases(order) { "stlxr" } else { "stxr" };
-        let step_code = match op {
-            A::Load if acquires(order) => missing(code, &[&["ldar w"]]),
-            A::Load => missing(code, &[&["ldr w"]]),
-            A::Store if releases(order) => missing(code, &[&["stlr w"]]),
-            A::Store => missing(code, &[&["str w"]]),
-            A::Fence if order == Order::Acquire => missing(code, &[&["dmb ishld"]]),
-            A::Fence => missing(code, &[&["dmb ish\n"]]),
-            _ => missing(code, &[&[load, store]]),
-        };
-        // the branch is on all 64 bits, so `cbnz x`: `cbnz w` tests whether a
-        // store went through
-        step_code.or_else(|| {
-            reads_first(covering(step)).then(|| missing(code, &[&["APP", "cbnz x"]]))?
-        })
+    let (op, order, failed) = covering(step);
+    let load = if acquires(order) || (op == A::CompareExchange && acquires(failed)) {
+        "ldaxr"
+    } else {
+        "ldxr"
     };
-    let steps = steps();
-    let triple = "aarch64-unknown-linux-gnu";
-    let codes = through_c(triple, &["-march=armv8-a", "-mno-outline-atomics"], &steps);
-    check("Armv8", &steps, &codes, pairs);
+    let store = if releases(order) { "stlxr" } else { "stxr" };
+    let step_code = match op {
+        // `ldapr`, where the CPU has it, is an acquire and no more
+        A::Load if order == Order::Acquire => missing(code, &[&["ldar w"], &["ldapr w"]]),
+        A::Load if acquires(order) => missing(code, &[&["ldar w"]]),
+        A::Load => missing(code, &[&["ldr w"]]),
+        A::Store if releases(order) => missing(code, &[&["stlr w"]]),
+        A::Store => missing(code, &[&["str w"]]),
+        A::Fence if order == Order::Acquire => missing(code, &[&["dmb ishld"]]),
+        A::Fence => missing(code, &[&["dmb ish\n"]]),
+        _ => missing(code, &[&[load, store]]),
+    };
+    step_code.or_else(|| arm_branches(step, code, mark))
+}
 
-    let single = |step: Step, code: &str| {
-        let (op, order, failed) = covering(step);
-        let takes = acquires(order) || (op == A::CompareExchange && acquires(failed));
-        let form = match (takes, releases(order)) {
-            (false, false) => "",
-            (true, false) => "a",
-            (false, true) => "l",
-            (true, true) => "al",
-        };
-        let name = match op {
-            A::Load | A::Store | A::Fence => return pairs(step, code),
-            A::Swap => "swp",
-            // the C backend makes the last two of exchanges
-            A::CompareExchange | A::Min | A::Max => "cas",
-            A::Add | A::Sub => "ldadd",
-            A::And => "ldclr",
-            A::Or => "ldset",
-            A::Xor => "ldeor",
-        };
-        missing(code, &[&[&format!("{name}{form} w")]]).or_else(|| {
-            reads_first(covering(step)).then(|| missing(code, &[&["APP", "cbnz x"]]))?
-        })
+fn arm_branches(step: Step, code: &str, mark: &[&str]) -> Option<String> {
+    let branch = [mark, &["cbnz x"]].concat();
+    reads_first(covering(step)).then(|| missing(code, &[&branch]))?
+}
+
+/// The same with those instructions. `least` and `most` are what the backend
+/// makes the smaller and the larger of two numbers with.
+fn arm_single(step: Step, code: &str, mark: &[&str], [least, most]: [&str; 2]) -> Option<String> {
+    use AtomicOp as A;
+    let (op, order, failed) = covering(step);
+    let takes = acquires(order) || (op == A::CompareExchange && acquires(failed));
+    let form = match (takes, releases(order)) {
+        (false, false) => "",
+        (true, false) => "a",
+        (false, true) => "l",
+        (true, true) => "al",
     };
-    let codes = through_c(triple, &["-march=armv8.1-a"], &steps);
-    check("Armv8.1", &steps, &codes, single);
+    let name = match op {
+        A::Load | A::Store | A::Fence => return arm_pairs(step, code, mark),
+        A::Swap => "swp",
+        A::CompareExchange => "cas",
+        A::Min => least,
+        A::Max => most,
+        A::Add | A::Sub => "ldadd",
+        A::And => "ldclr",
+        A::Or => "ldset",
+        A::Xor => "ldeor",
+    };
+    missing(code, &[&[&format!("{name}{form} w")]]).or_else(|| arm_branches(step, code, mark))
 }
 
 #[test]
+fn arm_has_the_form_of_each_order() {
+    let steps = steps();
+    let triple = "aarch64-unknown-linux-gnu";
+    let codes = through_c(triple, &["-march=armv8-a", "-mno-outline-atomics"], &steps);
+    check("Armv8", &steps, &codes, |step, code| {
+        arm_pairs(step, code, &["APP"])
+    });
+    let codes = through_c(triple, &["-march=armv8.1-a"], &steps);
+    // the C backend makes the smaller and the larger of exchanges
+    check("Armv8.1", &steps, &codes, |step, code| {
+        arm_single(step, code, &["APP"], ["cas", "cas"])
+    });
+}
+
+/// Every step of Cranelift's is the one for `SeqCst`, which reads with an
+/// acquire, so it needs no branch.
+#[cfg(all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos")))]
+#[test]
+fn the_native_backends_have_the_same_forms_on_arm() {
+    let steps = steps();
+    let p = program(&steps);
+    let minmax = ["ldumin", "ldumax"];
+    let strongest = |(op, ..): Step| (op, Order::SeqCst, Order::SeqCst);
+    for optimize in [false, true] {
+        let native = proverb_backend_cranelift::NativeOptions {
+            optimize,
+            ..Default::default()
+        };
+        let out = proverb_backend_cranelift::emit(&p, &Default::default(), &native).unwrap();
+        let codes = disassembled(&steps, &out.object);
+        check("Cranelift", &steps, &codes, |step, code| {
+            let step = strongest(step);
+            let single = arm_single(step, code, &[], minmax)?;
+            Some(format!("{single} and {}", arm_pairs(step, code, &[])?))
+        });
+        for cpu in [
+            proverb_backend_llvm::TargetCpu::default(),
+            proverb_backend_llvm::TargetCpu::Native,
+        ] {
+            let native = proverb_backend_llvm::NativeOptions {
+                optimize,
+                cpu,
+                ..Default::default()
+            };
+            let out = proverb_backend_llvm::emit(&p, &Default::default(), &native).unwrap();
+            let codes = disassembled(&steps, &out.object);
+            // every ARM processor of Apple's for macOS has these
+            let single = cfg!(target_os = "macos") || codes.iter().any(|c| c.contains("ldadd"));
+            check("LLVM", &steps, &codes, |step, code| match single {
+                true => arm_single(step, code, &[], minmax),
+                false => {
+                    let error = arm_pairs(step, code, &[])?;
+                    // unoptimized, each is the loop for `SeqCst`
+                    let strong = arm_pairs(strongest(step), code, &[])
+                        .or_else(|| arm_branches(step, code, &[]));
+                    (optimize || strong.is_some()).then_some(error)
+                }
+            });
+        }
+    }
+}
+
+#[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "Apple's clang does not build for this processor"
+)]
 fn risc_v_has_the_form_of_each_order() {
     use AtomicOp as A;
     let form = |step: Step, code: &str| {
@@ -482,6 +568,10 @@ fn risc_v_has_the_form_of_each_order() {
 /// A CPU for which no branch is known to keep a later store behind a load
 /// reads with an acquire instead.
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "Apple's clang does not build for this processor"
+)]
 fn another_cpu_reads_with_an_acquire() {
     let steps = steps();
     let codes = through_c("powerpc64le-unknown-linux-gnu", &[], &steps);

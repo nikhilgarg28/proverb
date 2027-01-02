@@ -1,0 +1,24 @@
+//~ question: Are bytes viewed as a slice of larger elements after a test of the length?
+//~ spec: transmute.view, transmute.proof
+//~ rfc: 0111
+
+use foundation::mem::{FromBytes, IntoBytes};
+
+#[repr(C)]
+#[derive(Copy, FromBytes, IntoBytes)]
+struct Rgb {
+    r: u8,
+    g: u8,
+    b: u8,
+}
+
+fn count(raw: &[u8]) -> Option<usize> {
+    if raw.len() % 3 == 0 {
+        let px = &raw.view<[Rgb]>();
+        Some(px.len())
+    } else {
+        None
+    }
+}
+
+fn main() {}

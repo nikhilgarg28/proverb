@@ -1,0 +1,17 @@
+{
+  "question": "Is a constant refused if the compiler can't find the proof field of its value?",
+  "spec": [
+    "const.fn.value"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "mod lucky;\nuse lucky::Lucky;\n\nconst SEVEN: Lucky = Lucky::new();\n",
+    "app/lucky.prvb": "pub logic fn good(n: Nat) -> Prop { n == 7 }\n#[derive(Literal)]\npub struct Lucky { n: u32, ok: @(good(n)) }\nimpl Lucky {\n    pub const fn new() -> Lucky {\n        let e = prove!(good(7) === unfold!(good(7)));\n        Lucky { n: 7, ok: _ }\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "proof"
+  }
+}

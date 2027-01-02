@@ -161,13 +161,47 @@ pub(super) fn classify(table: &mut Table, input: &[impl Borrow<t::TypedDecl>]) {
     // The typed tree records a direct Logical class on an associated
     // type separately from its trait bounds. A bound giving Logical
     // through a supertrait counts too, e.g. Corp.Stake: Charter.
+    // A language item's interface takes an ordinary receiver, as does that
+    // of a trait with such a supertrait; `Charter` is the one that takes a
+    // level. A dictionary's receiver has the sort of its interface's first
+    // argument, so an associated type bounded by one of them stays ordinary.
+    // This is a limit of the compiler, not `logic.level.param`: `Self` of a
+    // `Period` cannot be a type that holds a `Rec`.
+    let mut closed: BTreeSet<&str> = ds
+        .iter()
+        .filter(|d| matches!(d.kind, D::Trait(_)))
+        .filter(|d| d.lang.as_deref().is_some_and(|l| l != "charter"))
+        .map(|d| d.path_of(d.path))
+        .collect();
+    loop {
+        let more: Vec<&str> = ds
+            .iter()
+            .filter_map(|d| match &d.kind {
+                D::Trait(tr)
+                    if !closed.contains(d.path_of(d.path))
+                        && tr
+                            .supertraits
+                            .iter()
+                            .any(|s| closed.contains(d.path_of(s.r#trait))) =>
+                {
+                    Some(d.path_of(d.path))
+                }
+                _ => None,
+            })
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        closed.extend(more);
+    }
     for &d in &ds {
         let D::Trait(tr) = &d.kind else { continue };
         for a in &tr.assoc_decls {
             if a.bounds.iter().any(|b| {
-                table
-                    .get(d.path_of(b.r#trait))
-                    .is_some_and(|t| t.params.first().is_some_and(|(_, marked)| *marked))
+                !closed.contains(d.path_of(b.r#trait))
+                    && table
+                        .get(d.path_of(b.r#trait))
+                        .is_some_and(|t| t.params.first().is_some_and(|(_, marked)| *marked))
             }) {
                 table
                     .get_mut(d.path_of(d.path))
@@ -636,7 +670,7 @@ impl<'a> Visit<'a> for Walk<'a, '_> {
                 self.expr(value);
             }
             K::FreshField { value, .. } | K::Repeat { value, .. } => self.expr(value),
-            K::PlaceTuple { places, .. } => self.exprs(places),
+            K::PlaceTuple { parts, .. } => self.exprs(parts),
             K::Closure(c) => {
                 self.expr(&c.body);
             }
@@ -722,7 +756,15 @@ impl<'a> Visit<'a> for Walk<'a, '_> {
                 }
                 self.entries(else_entries);
             }
-            K::Using { heads, pat, body } => {
+            K::Using {
+                periods,
+                heads,
+                pat,
+                body,
+            } => {
+                for p in periods {
+                    self.tys(&[p.ty, p.held]);
+                }
                 for h in heads {
                     self.expr(&h.place);
                     self.tys(&[h.inside, h.held]);

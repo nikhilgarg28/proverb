@@ -1,0 +1,27 @@
+//~ question: Does an enum of a cell or nothing have a tag, also where the cell holds a pointer?
+//~ spec: mach.value.size, cell.bytes
+
+use foundation::mem::{layout_size, size_of};
+use std::cell::PrimitiveCell;
+
+// a cell takes as many bytes as what it holds
+logic fn alone<T>() -> @(layout_size<PrimitiveCell<T>>() === layout_size<T>()) {
+    _
+}
+
+logic fn tagged<T>() -> @(layout_size<Option<PrimitiveCell<Ptr<T>>>>() === 2 * layout_size<usize>()) {
+    _
+}
+
+struct Slot {
+    at: PrimitiveCell<Ptr<u8>>,
+}
+
+const SLOT: usize = size_of<Option<Slot>>();
+
+fn main() -> u32 {
+    let size = size_of<Option<Slot>>();
+    let _same: @(size === 2 * layout_size<usize>()) = _;
+    if size == SLOT { 42 } else { 1 }
+}
+//~ run: main() => 42

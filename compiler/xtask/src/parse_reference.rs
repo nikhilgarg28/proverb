@@ -236,11 +236,10 @@ pub fn compare(root: &Path, filter: Option<&str>, verbose: bool) -> bool {
     }
     let dir = root.join("compiler/target/reference");
     let mut texts = corpus(root);
+    let selected = |(name, _): &(String, String)| filter.is_none_or(|only| name.contains(only));
+    texts.retain(selected);
     let from_repository = texts.len();
-    texts.extend(generated(4000));
-    if let Some(only) = filter {
-        texts.retain(|(name, _)| name.contains(only));
-    }
+    texts.extend(generated(4000).into_iter().filter(selected));
     let result = (|| -> Result<bool, Box<dyn std::error::Error>> {
         fs::create_dir_all(&dir)?;
         let input = dir.join("lex.in.json");
@@ -285,7 +284,7 @@ pub fn compare(root: &Path, filter: Option<&str>, verbose: bool) -> bool {
         println!(
             "lex: {agree} texts agree, {differ} differ, {uncovered} not covered by the reference \
              ({from_repository} from the repository, {} generated)",
-            texts.len().saturating_sub(from_repository).min(4000)
+            texts.len() - from_repository
         );
         Ok(differ == 0 && trees_agree)
     })();
@@ -362,8 +361,12 @@ fn compare_trees(
 ) -> Result<bool, Box<dyn std::error::Error>> {
     let mut all: Vec<(String, String)> = texts.to_vec();
     all.extend(mutants(texts, 2));
+    let changed = all.len() - texts.len();
     let generated = programs(6000);
-    all.extend(mutants(&generated, 1));
+    let program_count = generated.len();
+    let variants = mutants(&generated, 1);
+    let variant_count = variants.len();
+    all.extend(variants);
     all.extend(generated);
     let input = dir.join("parse.in.json");
     let output = dir.join("parse.out.json");
@@ -431,11 +434,10 @@ fn compare_trees(
     }
     println!(
         "parse: {trees} trees agree, {errors} rejections agree, {differ} differ, \
-         {uncovered} left to the lexer ({} texts: {} the lexer's, {} one step from a repository \
-         text, and 6000 programs built from the grammar with one mutant each)",
+         {uncovered} left to the lexer ({} texts: {} lexer inputs, {changed} mutants of those, \
+         {program_count} generated programs and {variant_count} mutants of those)",
         all.len(),
-        texts.len(),
-        all.len() - texts.len() - 12000
+        texts.len()
     );
     Ok(differ == 0)
 }
@@ -665,7 +667,7 @@ impl Gen {
     }
 
     fn stmt(&mut self) -> String {
-        match self.pick(12) {
+        match self.pick(11) {
             0 => format!(
                 "let {}{}{} = {};",
                 self.pat(),
@@ -679,7 +681,13 @@ impl Gen {
             ),
             1 => format!("let {} # {{ p: q }} = {};", self.name(), self.expr()),
             2 => format!("using {} as {} {}", self.cond(), self.pat(), self.block()),
-            3 => format!("rewrite {} => {} by h;", self.expr(), self.expr()),
+            3 => format!(
+                "{}{} by {}{};",
+                self.one(&["let s = ", "x = ", "x += ", "return ", ""]),
+                self.expr(),
+                self.one(&["h", "_", "linear", "lem(a, b)", "h.0", "(h)", "-h"]),
+                self.one(&["", "", " > c", " by g"])
+            ),
             4 => ";".into(),
             5 if !self.shallow() => self.deeper(|g| g.item()),
             6 => format!(
@@ -689,13 +697,6 @@ impl Gen {
                 self.block()
             ),
             7 => format!("while {} {}", self.condition(), self.block()),
-            11 => format!(
-                "{}{} by {}{};",
-                self.one(&["let s = ", "x = ", "x += ", "return ", ""]),
-                self.expr(),
-                self.one(&["h", "_", "linear", "lem(a, b)", "h.0", "(h)", "-h"]),
-                self.one(&["", "", " > c", " by g"])
-            ),
             10 => format!(
                 "let {} = {} else {};",
                 self.pat(),
@@ -810,7 +811,19 @@ impl Gen {
                 });
                 format!("match {} {{ {} }}", g.cond(), arms.join(" "))
             }
-            11 => format!("{} {}", g.one(&["loop", "try"]), g.block()),
+            11 => match g.pick(3) {
+                0 => {
+                    let inputs = match g.pick(3) {
+                        0 => String::new(),
+                        _ => format!(
+                            " [{}]",
+                            g.list(3, |g| format!("rax = {}", g.expr())).join(", ")
+                        ),
+                    };
+                    format!("asm x86_64{inputs} {}", g.block())
+                }
+                _ => format!("{} {}", g.one(&["loop", "try"]), g.block()),
+            },
             12 => format!("for {} in {} {}", g.pat(), g.cond(), g.block()),
             13 => format!(
                 "using{} {}{} {}",

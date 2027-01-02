@@ -1,19 +1,19 @@
 error[P0200]: expected `T`, found `<[T] as Index<usize>>::Output`
-    --> std/vec_impl.prvb:4289:9
+    --> std/vec_impl.prvb:4604:9
      |
-4256 |     fn index<S: Assurance>(&self, i: usize) -> (r: &Self::Output)
-     |                                                ------------------ the function returns `T`
+4571 |     fn index<S: ?Send + Assurance>(&self, i: usize) -> (r: &Self::Output)
+     |                                                        ------------------ the function returns `T`
 ...
-4289 |         r # (valid, read(valid))
+4604 |         r # (valid, read(valid))
      |         ^ this is `<[T] as Index<usize>>::Output`
 
 error[P0200]: expected `<Vec<T, A> as Index<usize>>::Output`, found `<[T] as Index<usize>>::Output`
-    --> std/vec_impl.prvb:4396:9
+    --> std/vec_impl.prvb:4713:9
      |
-4294 |     fn index_mut<S: Assurance>(&mut self, i: usize) -> (r: &mut <Self as Index<usize>>::Output)
-     |                                                        ---------------------------------------- the function returns `<Vec<T, A> as Index<usize>>::Output`
+4609 |     fn index_mut<S: ?Send + Assurance>(&mut self, i: usize) -> (
+     |                                                                - the function returns `<Vec<T, A> as Index<usize>>::Output`
 ...
-4396 |         r
+4713 |         r
      |         ^ this is `<[T] as Index<usize>>::Output`
 
 error[P0259]: this `Drop` implementation adds the bound `Show`
@@ -33,6 +33,12 @@ error[P0259]: this `Drop` implementation's bounds differ from those `Missing` de
    |
    = every value of a type is dropped by the same `drop`, so it is written for the type's parameters, in order, each with the bounds the type declares; only a parameter marked `?Discard` may have the bound `Drop` or `Drop<Gives = ()>` besides
 help: write the implementation's parameters and bounds as `Missing` declares them
+
+error[P0225]: `T` does not satisfy `Show` required by `Missing`
+  --> app/main.prvb:24:18
+   |
+24 | impl<T> Drop for Missing<T> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
+   |                  ^^^^^^^^^^ `Missing<T>` requires `T: Show`
 
 error[P0259]: this `Drop` implementation's bounds differ from those `Linear` declares
   --> app/main.prvb:27:18

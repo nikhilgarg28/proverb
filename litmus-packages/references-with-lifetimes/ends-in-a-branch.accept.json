@@ -1,0 +1,13 @@
+{
+  "question": "Does a borrow that only one branch uses end at the start of the other?",
+  "spec": [
+    "refs.end",
+    "core.check.join.release"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn find(n: &u32, wanted: u32) -> Option<&u32> {\n    if *n == wanted { Some(*n) } else { None }\n}\n\nfn f(wanted: u32) -> u32 {\n    let mut n = 1u32;\n    match find(&n, wanted) {\n        Some(r) => { return *r; }\n        None => { n = wanted; }\n    }\n    n\n}\n\n// f(42) => 42\n"
+  }
+}

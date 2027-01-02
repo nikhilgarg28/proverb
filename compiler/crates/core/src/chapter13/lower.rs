@@ -162,12 +162,12 @@ enum Kept {
     Product((Shape, Ctx, At)),
 }
 
-/// Whether a name `x` added to a scope of `names` can change what a term
-/// lowered there becomes: it hides one of them, or it is the reader of a
-/// type variable's model, which a value of that type is lowered with where
-/// there is one.
-pub fn changes_meaning<'a>(mut names: impl Iterator<Item = &'a String>, x: &String) -> bool {
-    is_model_fn_name(x) || names.any(|y| y == x)
+/// Whether a name `x` added to a scope, which has it already if it is `taken`,
+/// can change what a term lowered there becomes: it hides the other one, or it
+/// is the reader of a type variable's model, which a value of that type is
+/// lowered with where there is one.
+pub fn changes_meaning(taken: bool, x: &str) -> bool {
+    taken || is_model_fn_name(x)
 }
 
 /// See [`Memo::closed`].
@@ -178,7 +178,12 @@ struct Closed {
     /// The declaration of each named shape, by its place in the program, with
     /// its variants at the shape's arguments.
     snaps: FxMap<Shape, Named>,
+    /// The name and the fields of each record shape.
+    records: FxMap<Shape, (Sym, Fields)>,
 }
+
+/// The fields of a record shape, shared by all that read them.
+type Fields = Rc<[(Sym, Shape)]>;
 
 /// See [`Closed::snaps`].
 #[derive(Clone)]
@@ -505,11 +510,17 @@ impl<'a> Lo<'a> {
     // -- Shapes of terms --------------------------------------------------
 
     /// The fields of a record shape, by name; `None` for another shape.
-    fn record(&self, s: Shape) -> Option<(Sym, Vec<(Sym, Shape)>)> {
-        match self.st.shape_view(s) {
-            ShapeView::Record { name, fields } => Some((name, self.st.parts_items(fields))),
-            _ => None,
+    fn record(&self, s: Shape) -> Option<(Sym, Fields)> {
+        if let Some(known) = self.memo.closed.borrow().records.get(&s) {
+            return Some(known.clone());
         }
+        let ShapeView::Record { name, fields } = self.st.shape_view(s) else {
+            return None;
+        };
+        let record = (name, Fields::from(self.st.parts_items(fields)));
+        let mut closed = self.memo.closed.borrow_mut();
+        closed.records.insert(s, record.clone());
+        Some(record)
     }
 
     fn is_proof(&self, s: Shape) -> bool {
@@ -592,7 +603,7 @@ impl<'a> Lo<'a> {
             // Element reads carry their snapshot type explicitly. The
             // kernel still checks the list, index and bound of the read.
             View::App { .. }
-                if let Some([of, _, _, _]) = self.args_of(t, "List.get", &[1])
+                if let Some((_, [of, _, _, _])) = self.args_of(t, "List.get")
                     && let View::ShapeTy { s } = self.st.tm_view(of) =>
             {
                 Ok((s, At::HERE))
@@ -639,7 +650,7 @@ impl<'a> Lo<'a> {
     }
 
     /// The fields of the struct or tuple shape `s`; `None` for another shape.
-    fn parts(&mut self, s: Shape) -> Option<Vec<(Sym, Shape)>> {
+    fn parts(&mut self, s: Shape) -> Option<Fields> {
         let record = match self.named(s) {
             Some(n) if self.decl(&n).is_struct => n.variants[0].1,
             Some(_) => return None,
@@ -654,7 +665,7 @@ impl<'a> Lo<'a> {
     }
 
     /// The fields of the struct shape `s`, to read or write its field `f`.
-    fn fields_of(&mut self, s: Shape, f: Sym) -> Result<Vec<(Sym, Shape)>, String> {
+    fn fields_of(&mut self, s: Shape, f: Sym) -> Result<Fields, String> {
         self.parts(s).ok_or_else(|| {
             format!(
                 "a field {} of a value that is not a struct",
@@ -758,13 +769,9 @@ impl<'a> Lo<'a> {
             // Snapshot declarations are available while their inductives
             // are still being constructed. Their result includes every
             // level argument, including the model slots.
-            if snaps::declared_as(self.scope.types.snaps, name).is_some() {
-                return self
-                    .st
-                    .items(levels)
-                    .to_vec()
-                    .into_iter()
-                    .try_fold(1, |u, v| self.st.level_max(u, v));
+            if let Some(d) = snaps::declared_as(self.scope.types.snaps, name) {
+                let us = self.st.items(levels).to_vec();
+                return d.level_at(self.st, us);
             }
             return Ok(1);
         };
@@ -1008,6 +1015,28 @@ impl<'a> Lo<'a> {
         Ok(r)
     }
 
+    /// Puts `Nat` for each argument that proofs can't describe, such as a
+    /// function's model type, where the declaration of an inductive type
+    /// says nothing about it: any type may stand there (`Kernel.fillIdle`).
+    fn fill_idle(&mut self, f: Tm, args: &mut [Tm]) {
+        let unknown = |st: &Store, a: Tm| matches!(st.tm_view(a), View::Unrepresented { .. });
+        if !args.iter().any(|a| unknown(self.st, *a)) {
+            return;
+        }
+        let View::Const { name, .. } = self.st.tm_view(f) else {
+            return;
+        };
+        let all = self.scope.types.inductives;
+        let Some(d) = super::idle::params_of(all, self.st.name(name)) else {
+            return;
+        };
+        for (i, a) in args.iter_mut().enumerate() {
+            if unknown(self.st, *a) && super::idle::idle_param(all, &mut vec![], d, i) {
+                *a = mk::c(self.st, "Nat", &[]);
+            }
+        }
+    }
+
     fn lower(&mut self, ctx: Ctx, t: Tm) -> Result<Tm, String> {
         let v = match self.st.tm_view(t) {
             View::Var { x } => {
@@ -1022,8 +1051,9 @@ impl<'a> Lo<'a> {
                 View::Bound { i }
             }
             View::App { f, args } => {
-                let f = self.tm(ctx, f)?;
                 let mut args = self.st.args_items(args);
+                self.fill_idle(f, &mut args);
+                let f = self.tm(ctx, f)?;
                 for a in &mut args {
                     *a = self.tm(ctx, *a)?;
                 }
@@ -1067,17 +1097,16 @@ impl<'a> Lo<'a> {
             View::SetField { t: inner, f, v } => {
                 let (s, k) = self.shape_of(ctx, inner)?;
                 let fields = self.fields_of(s, f)?;
-                self.position(&fields, f)?;
-                let mut values = Vec::with_capacity(fields.len());
-                for &(g, _) in &fields {
-                    let part = if g == f {
-                        v
-                    } else {
-                        self.st.tm(View::Field { t: inner, f: g })
-                    };
-                    values.push(self.tm(ctx, part)?);
-                }
+                let written = self.position(&fields, f)?;
                 let p = self.struct_at(ctx, k, s)?;
+                let (v, value) = (self.tm(ctx, v)?, self.tm(ctx, inner)?);
+                // the other fields as `View::Field` reads them
+                let values = (0..fields.len())
+                    .map(|i| match i == written {
+                        true => Ok(v),
+                        false => self.project(&p, value, i),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
                 return self.construct(&p, &values);
             }
             View::Record { s, values } => {
@@ -1135,7 +1164,7 @@ impl<'a> Lo<'a> {
                 args.extend(self.tms(ctx, &arms)?);
                 args.push(self.tm(ctx, t)?);
                 let us = self.snap_levels(ctx, self.decl(&of), &args)?;
-                let cases = self.decl(&of).cases(self.st, u, us);
+                let cases = self.decl(&of).cases(self.st, u, &us);
                 return Ok(mk::apps(self.st, cases, args));
             }
             View::Model { t: inner, r } => {
@@ -1180,6 +1209,15 @@ fn outside(st: &mut Store, t: Tm, by: u32) -> Result<Tm, String> {
 // ---------------------------------------------------------------------------
 // Models of snapshots
 
+/// The type of a tuple's models, taken apart.
+struct TupleModel {
+    /// The components' types, each with its level.
+    parts: Vec<(Tm, u32)>,
+    /// The marker's type and its value.
+    marker: Tm,
+    unit: Tm,
+}
+
 /// The constructors of an inductive type at its arguments, each with its
 /// field types there, and those arguments.
 struct CtorsAt {
@@ -1213,13 +1251,16 @@ impl Lo<'_> {
         }
     }
 
-    /// The arguments of `t` where it is `name` at `levels` applied to `N`.
-    fn args_of<const N: usize>(&self, t: Tm, name: &str, levels: &[u32]) -> Option<[Tm; N]> {
+    /// The levels and the arguments of `name` applied in `t`.
+    fn args_of<const N: usize>(&self, t: Tm, name: &str) -> Option<(Vec<u32>, [Tm; N])> {
         let (head, args) = mk::spine(self.st, t);
-        if !self.is_const(head, name, levels) {
+        let View::Const { name: of, levels } = self.st.tm_view(head) else {
+            return None;
+        };
+        if self.st.name(of) != name {
             return None;
         }
-        args[..].try_into().ok()
+        Some((self.st.items(levels).to_vec(), args[..].try_into().ok()?))
     }
 
     /// The constructors of the inductive type that `r` names.
@@ -1277,23 +1318,26 @@ impl Lo<'_> {
 
     /// The components of `r` where it is the type of a tuple's models, pairs
     /// ending in the tuple's marker (`runtime_model::product_type`), when no
-    /// component's type depends on those before it; and the marker's type
-    /// and value.
-    fn tuple_parts(&mut self, r: Tm) -> Option<(Vec<Tm>, Tm, Tm)> {
+    /// component's type depends on those before it.
+    fn tuple_parts(&mut self, r: Tm) -> Option<TupleModel> {
         let mut parts = vec![];
         let mut at = r;
-        while let Some([first, family]) = self.args_of(at, "PSigma", &[1, 1]) {
+        while let Some((us, [first, family])) = self.args_of(at, "PSigma") {
             let View::Lam { body, .. } = self.st.tm_view(family) else {
                 return None;
             };
-            parts.push(first);
+            parts.push((first, *us.first()?));
             at = unshift(self.st, body, 1)?;
         }
         if parts.is_empty() {
             return None;
         }
         let unit = self.marker_value(at)?;
-        Some((parts, at, unit))
+        Some(TupleModel {
+            parts,
+            marker: at,
+            unit,
+        })
     }
 
     /// The one value of a marker type (`runtime_model::marker`), functions
@@ -1324,8 +1368,8 @@ impl Lo<'_> {
     /// `E` of a sequence's snapshot type `PSigma (List E) R` (`seqTy`), as a
     /// shape.
     fn seq_elem(&mut self, t: Tm) -> Option<Shape> {
-        let [list, _] = self.args_of(t, "PSigma", &[1, 0])?;
-        let [e] = self.args_of(list, "List", &[1])?;
+        let (_, [list, _]) = self.args_of(t, "PSigma")?;
+        let (_, [e]) = self.args_of(list, "List")?;
         Some(match self.st.tm_view(e) {
             View::ShapeTy { s } => s,
             _ => mk::scalar(self.st, e),
@@ -1426,9 +1470,20 @@ impl Lo<'_> {
                 let p = self.struct_at(ctx, k, s)?;
                 // a tuple of models (`Kernel::model_of_ty`): the product of
                 // its components' models
-                if let Some((rs, tail, unit)) = self.tuple_parts(r) {
-                    let parts = self.field_models(ctx, k, &p, &fields, value, &rs)?;
-                    return runtime_model::product_value(self.st, &rs, tail, &parts, unit);
+                if let Some(tuple) = self.tuple_parts(r) {
+                    let types: Vec<Tm> = tuple.parts.iter().map(|r| r.0).collect();
+                    let parts = self.field_models(ctx, k, &p, &fields, value, &types)?;
+                    // each component's type under the binders of those before it
+                    let types: Vec<_> = (tuple.parts.into_iter().enumerate())
+                        .map(|(i, (t, u))| (shift(self.st, t, i as u32), u))
+                        .collect();
+                    return runtime_model::telescope_value(
+                        self.st,
+                        &types,
+                        tuple.marker,
+                        &parts,
+                        tuple.unit,
+                    );
                 }
                 let ctors = self.ctors_at(r)?;
                 let (ctor, rs) = ctors.only()?;
@@ -1489,7 +1544,7 @@ impl Lo<'_> {
         args.push(value);
         let us = self.snap_levels(ctx, self.decl(of), &args)?;
         let level = self.field_level(r, ctx)?;
-        let cases = self.decl(of).cases(self.st, level, us);
+        let cases = self.decl(of).cases(self.st, level, &us);
         Ok(mk::apps(self.st, cases, args))
     }
 
@@ -1562,10 +1617,13 @@ impl Lo<'_> {
         value: Tm,
         r: Tm,
     ) -> Result<Tm, String> {
-        let Some([carrier, fits]) = self.args_of(ty, "PSigma", &[1, 0]) else {
+        let Some((us, [carrier, fits])) = self.args_of(ty, "PSigma") else {
             return Ok(value);
         };
-        let fst = mk::c(self.st, "PSigma.fst", &[1, 0]);
+        if us.last() != Some(&0) {
+            return Ok(value);
+        }
+        let fst = mk::c(self.st, "PSigma.fst", &us);
         let list = mk::apps(self.st, fst, [carrier, fits, value]);
         if carrier == r {
             return Ok(list);
@@ -1573,10 +1631,10 @@ impl Lo<'_> {
         // an array's or a slice's list of its elements' models
         // (`types.logical.model.structural`): each element mapped to its
         // model by the list's recursor
-        let (Some(elem), Some([e]), Some([m])) = (
+        let (Some(elem), Some((from, [e])), Some((to, [m]))) = (
             self.seq_elem(written),
-            self.args_of(carrier, "List", &[1]),
-            self.args_of(r, "List", &[1]),
+            self.args_of(carrier, "List"),
+            self.args_of(r, "List"),
         ) else {
             return Ok(value);
         };
@@ -1588,24 +1646,23 @@ impl Lo<'_> {
         );
         let mapped = self.model(inner, k.under_more(3), elem, item, m3)?;
         let st = &mut *self.st;
-        let list_of = |st: &mut Store, t: Tm, by: u32| {
-            let (list, t) = (mk::c(st, "List", &[1]), shift(st, t, by));
+        let list_of = |st: &mut Store, us: &[u32], t: Tm, by: u32| {
+            let (list, t) = (mk::c(st, "List", us), shift(st, t, by));
             mk::app(st, list, t)
         };
-        let from = list_of(st, e, 0);
         let motive = {
-            let to = list_of(st, m, 1);
+            let (from, to) = (list_of(st, &from, e, 0), list_of(st, &to, m, 1));
             mk::lam(st, from, to)
         };
-        let nil = mk::c(st, "List.Nil", &[1]);
+        let nil = mk::c(st, "List.Nil", &to);
         let nil = mk::app(st, nil, m);
-        let cons = mk::c(st, "List.Cons", &[1]);
+        let cons = mk::c(st, "List.Cons", &to);
         let mut step = mk::apps(st, cons, [m3, mapped, near]);
-        let (rest, done) = (list_of(st, e, 1), list_of(st, m, 2));
+        let (rest, done) = (list_of(st, &from, e, 1), list_of(st, &to, m, 2));
         for domain in [done, rest, e] {
             step = mk::lam(st, domain, step);
         }
-        let rec = mk::c(st, "List.rec", &[1, 1]);
+        let rec = mk::c(st, "List.rec", &[from, to].concat());
         Ok(mk::apps(st, rec, [e, motive, nil, step, list]))
     }
 }
@@ -1831,7 +1888,7 @@ mod tests {
             }
             memos.last_mut().unwrap().1.cut(to.min(length));
             for at in length.min(to)..to {
-                if changes_meaning(names[..at].iter(), &names[at]) {
+                if changes_meaning(names[..at].contains(&names[at]), &names[at]) {
                     let memo = memos[0].1.beside();
                     memos.push((at + 1, memo));
                 }

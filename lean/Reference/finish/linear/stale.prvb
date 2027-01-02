@@ -1,0 +1,6 @@
+fn f(n: u32) needs(@(n > 3)) {
+    let mut x = n;
+    prove!(x > 2);
+    x = 1;
+    prove!(x > 2);
+}

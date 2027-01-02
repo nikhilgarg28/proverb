@@ -8,6 +8,9 @@
 //! rules turn known facts into more facts, and three prove an `==` goal,
 //! each one step.
 
+mod bytes;
+pub(super) use bytes::validity;
+
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel::Relations;
 use proverb_core::chapter13::terms::{Terms, TmIds, View, instantiate, mk, shift, unshift};
@@ -75,15 +78,35 @@ pub(super) fn relations<'a>(
 ) -> Relations {
     let mut out = Relations::default();
     for m in program.impls.iter() {
-        if [PARTIAL, EQUIV, EXACT].contains(&format!("{}.interface", m.r#trait).as_str()) {
-            relation_of(st, m.witness, &mut out);
+        if [PARTIAL, EQUIV, EXACT, bytes::INTO, bytes::FROM, bytes::TRY]
+            .contains(&format!("{}.interface", m.r#trait).as_str())
+        {
+            relation_of(st, program, m.witness, &mut out);
         }
     }
     for d in program.definitions.iter().chain(more) {
+        // Index the derived numeric rule by its conclusion. Its type is
+        // checked again at use, just like that of a dictionary member.
+        if let Some(local) = d.name.rsplit("::").next()
+            && local.starts_with("ProverbComparison")
+            && local
+                .split('#')
+                .next()
+                .is_some_and(|n| n.ends_with("ValidTag"))
+            && let Ok(id) = d.r#type.intern(st)
+            && let (_, result) = pis(st, c::terms::TmId(id))
+            && let Some(valid) = head_const(st, result)
+            && valid.ends_with("::valid")
+        {
+            out.entry(valid.to_owned())
+                .or_default()
+                .laws
+                .push(("valid_tag", d.name.clone()));
+        }
         if d.name.ends_with(".witness")
             && let Ok(id) = d.value.intern(st)
         {
-            relation_of(st, c::terms::TmId(id), &mut out);
+            relation_of(st, program, c::terms::TmId(id), &mut out);
         }
     }
     out
@@ -91,13 +114,17 @@ pub(super) fn relations<'a>(
 
 /// Adds to `out` what the witness `w`, open or a function of what it is
 /// open over, gives of the relation it is about.
-fn relation_of(st: &Store, mut w: Tm, out: &mut Relations) {
+fn relation_of(st: &Store, program: &c::Program, mut w: Tm, out: &mut Relations) {
     while let View::Lam { body, .. } = st.tm_view(w) {
         w = body;
     }
     let Some(interface) = head_const(st, w).and_then(|f| f.strip_suffix(".mk")) else {
         return;
     };
+    if matches!(interface, bytes::INTO | bytes::FROM | bytes::TRY) {
+        bytes::record(st, program, out, interface, w);
+        return;
+    }
     let Some((laws, _)) = members(interface) else {
         return;
     };
@@ -280,6 +307,9 @@ impl Known<'_, '_> {
                 return Some(mk::var(st, x));
             }
         }
+        if name == bytes::FROM {
+            return bytes::from_evidence(self, st, params, depth);
+        }
         let mut fields = vec![];
         if let (EQUIV | EXACT, [_, partial]) = (&*name, &params[..]) {
             let r = self.relation(st, *partial)?;
@@ -313,7 +343,7 @@ impl Known<'_, '_> {
 /// The parameters and the fields of the written dictionary `dict` of the
 /// interface `name`.
 fn literal(st: &Store, dict: Tm, name: &str) -> Option<(TmIds, TmIds)> {
-    let (_, count) = members(name)?;
+    let count = members(name)?.1;
     let (f, _, args) = spine(st, dict)?;
     if f.strip_suffix(".mk") != Some(name) {
         return None;
@@ -415,7 +445,7 @@ fn fields(
 /// Whether the field `at` of a relation's interface holds a proof: every
 /// field but `PartialEquiv`'s relation itself.
 fn proof_field(name: &str, at: usize) -> bool {
-    !(name == PARTIAL && at == 0)
+    !(matches!(name, PARTIAL | bytes::INTO) && at == 0)
 }
 
 /// The type of the field `at` of `dict`, its earlier fields projected
@@ -495,7 +525,10 @@ fn relation_at(st: &mut Store, t: Tm, i: u32, j: u32, under: u32) -> Option<Tm> 
 
 impl Laws {
     /// The law entries of `l`, each read from its proposition.
-    pub(super) fn of(st: &mut Store, l: &[(String, c::LogicalTy)]) -> Laws {
+    pub(super) fn of<'a>(
+        st: &mut Store,
+        l: impl IntoIterator<Item = &'a (String, c::LogicalTy)>,
+    ) -> Laws {
         let mut out = Laws::default();
         for (x, a) in l {
             let Some(member) = x.strip_prefix(LAW).and_then(|r| r.split('.').next()) else {

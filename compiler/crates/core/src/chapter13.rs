@@ -121,7 +121,7 @@ pub enum TmTree {
         t: Arc<TmTree>,
         r: Arc<TmTree>,
         #[serde(default = "terms::sort_one", skip_serializing_if = "terms::omit_one")]
-        u: u32,
+        u: crate::proof_kernel::Level,
         arms: Vec<TmTree>,
     },
     /// `model t : r`, the model of `t`, a snapshot of a struct or enum
@@ -257,6 +257,12 @@ pub enum Ty {
     Ptr {
         target: Box<Ty>,
     },
+    /// The address of a value of type `target` that is in the compiled
+    /// program, which may be `str` or a slice. Its snapshot is the value's
+    /// (`types.static`).
+    Static {
+        target: Box<Ty>,
+    },
     Array {
         elem: Box<Ty>,
         len: Len,
@@ -338,7 +344,7 @@ pub enum Ty {
 }
 
 /// A type binder of a trait value type: its bounds and its marks.
-pub type AnyBinder = (List<(Name, List<Ty>)>, BinderMarks);
+pub type AnyBinder = (List<AnyBound>, BinderMarks);
 
 /// The classes a type binder of a trait value type does not ask for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -442,6 +448,15 @@ impl Form {
         }
     }
 
+    /// Calls `f` with each type in it.
+    pub fn each<'t>(&'t self, f: &mut dyn FnMut(&'t Ty)) {
+        match self {
+            Form::Plain => {}
+            Form::Snap { ty } | Form::Model { ty } | Form::Itself { ty } => f(ty),
+            Form::Parts { forms } => forms.iter().for_each(|g| g.each(f)),
+        }
+    }
+
     /// Whether `p` holds of some type in it.
     pub fn any(&self, p: &mut dyn FnMut(&Ty) -> bool) -> bool {
         match self {
@@ -457,6 +472,38 @@ impl Ty {
     pub fn logical(ty: LogicalTy) -> Ty {
         let form = Form::Plain;
         Ty::Logical { ty, form }
+    }
+}
+
+/// A trait, its arguments after Self, and associated types in declaration
+/// order. Keep the two-element JSON form for bounds without equalities.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AnyBound(
+    pub Name,
+    pub List<Ty>,
+    #[serde(default, skip_serializing_if = "terms::omit_empty")] pub List<(Name, Ty)>,
+);
+
+impl AnyBound {
+    pub fn types(&self) -> impl Iterator<Item = &Ty> {
+        self.1.iter().chain(self.2.iter().map(|(_, t)| t))
+    }
+
+    pub fn map(&self, mut f: impl FnMut(&Ty) -> Ty) -> Self {
+        Self(
+            self.0,
+            self.1.iter().map(&mut f).collect(),
+            self.2.iter().map(|(n, t)| (*n, f(t))).collect(),
+        )
+    }
+
+    pub fn bound(self) -> Bound {
+        Bound {
+            r#trait: self.0,
+            args: self.1,
+            indices: List::new(),
+            bindings: self.2,
+        }
     }
 }
 
@@ -605,7 +652,8 @@ pub enum Datum {
     Const {
         c: Const,
     },
-    /// A tuple's components or a struct's fields, in the type's order.
+    /// A tuple's components or a struct's fields, in the type's order. In a
+    /// shared static, also the one content of a cell.
     Fields {
         xs: Vec<Datum>,
     },
@@ -627,6 +675,11 @@ pub enum Datum {
         m: String,
         x: Box<Datum>,
     },
+    /// The address of the static `x`, declared before the static this is in.
+    /// At the type `static [T]`, of an array as a slice of all its elements.
+    Address {
+        x: String,
+    },
 }
 
 impl Datum {
@@ -635,6 +688,18 @@ impl Datum {
             c: Const::Str {
                 value: value.into(),
             },
+        }
+    }
+
+    /// The statics whose addresses the data holds.
+    pub fn addresses(&self) -> Vec<&str> {
+        match self {
+            Datum::Const { .. } => vec![],
+            Datum::Fields { xs } | Datum::Variant { xs, .. } | Datum::Array { xs } => {
+                xs.iter().flat_map(Datum::addresses).collect()
+            }
+            Datum::Repeated { x } | Datum::Within { x, .. } => x.addresses(),
+            Datum::Address { x } => vec![x],
         }
     }
 
@@ -682,6 +747,12 @@ pub enum Place {
     AnyPayload {
         p: Box<Place>,
     },
+    /// A slice of exactly the requested width, borrowed as an array.
+    Fixed {
+        p: Box<Place>,
+        width: Len,
+        proof: Tm,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -700,6 +771,11 @@ pub enum Operand {
     Param {
         n: String,
     },
+    /// An offset computed from the layout arguments (`layout.offset`).
+    OffsetOf {
+        record: Box<Ty>,
+        field: String,
+    },
     FnAddr {
         g: String,
         types: List<Ty>,
@@ -708,6 +784,11 @@ pub enum Operand {
         /// (`core.check.evidence`).
         #[serde(default)]
         evidence: List<Ev>,
+    },
+    /// `&static p`, the address of a place in a static that is not a
+    /// `static mut` (`core.check.static-addr`).
+    StaticAddr {
+        p: Place,
     },
 }
 
@@ -1289,10 +1370,14 @@ pub enum Stmt {
         h: String,
         arms: Vec<(String, Stmt)>,
     },
+    /// `select p as V using t as h; s`: `t` fixes that the union at `p` is
+    /// `V`, and `h` names its payload as an arm of a `case` on the tag of a
+    /// place does.
     Select {
         p: Place,
         v: String,
         proof: Tm,
+        h: String,
         #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
@@ -1397,14 +1482,15 @@ pub enum Stmt {
         #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
-    /// `v := f[key](&x) gives(facts..); s` (`core.check.enter`): the
-    /// `Scope::enter` call for the hold `x`.
+    /// `enter v := f(&x, args..) -> (binds..); s` (`core.check.enter`): the
+    /// call of a scope trait's `enter` for the hold `x`. `binds` name its
+    /// logical results: its key, if it gives one, and then its facts.
     Enter {
         v: String,
         f: Target,
         x: String,
-        key: String,
-        facts: Vec<String>,
+        args: Vec<Arg>,
+        binds: Vec<String>,
         #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
@@ -1627,6 +1713,11 @@ pub struct TyParam {
     /// runtime representation.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub phantom: bool,
+    /// A byte view borrows the contents of a slice or text as well as
+    /// sized values. Its contract is generic in the extent of those
+    /// contents, independent of the size of the descriptor.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub byte_extent: bool,
     /// May stand for a foreign object (`foreign.object.foreign`), so a value
     /// of it is only ever behind a borrow or a pointer.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
@@ -1829,6 +1920,58 @@ pub enum MemOp {
     StaticMark,
     StaticStorage,
     StaticUnmark,
+    /// Copy a shared source's representation into fresh target storage.
+    /// The source can be an unaligned byte slice.
+    Transmute,
+    /// Copy a common range out of a fixed-layout union.
+    Common,
+    /// Rename parts without interpreting their bytes (RFC 0111).
+    Coerce,
+    CoerceRef,
+    CoerceMut,
+    /// Erased changes of full cell permissions (RFC 0111).
+    CoerceCells,
+    Recast,
+    /// The first cell of a nonempty borrowed grant is aligned.
+    GrantsAligned,
+    /// Reborrow the same region, retaining its mode.
+    View,
+    ViewMut,
+    /// Initialize a value whose class admits the all-zero representation.
+    Zeroed,
+    /// Only memory, as witnessed by a real borrow, has this bound.
+    SliceBound,
+    /// Element stride of a slice. One for other sources, which do not
+    /// have the zero-stride ambiguity of a slice.
+    ViewStride,
+    /// Equality of the two structural type keys (types.same).
+    SameType,
+    /// Observe the address of a pointer, or of the first byte of a slice.
+    PtrAddress,
+    /// Encode and inspect a single word without discarding its provenance.
+    TagSet,
+    TagClear,
+    TagBits,
+    /// `static_get<T>(h: static T) -> &T` (`types.static.read`): the place
+    /// that `h` is the address of. No permission is needed to read it.
+    StaticGet,
+    /// `X() -> &T`, with what it needs (`static.shared`): the place of the
+    /// shared static `x`. Its contract says nothing, so two calls are not
+    /// known to give places with one value.
+    SharedStatic {
+        x: Name,
+    },
+    /// A cell's content (`cell.primitive`): a value put into one, taken out
+    /// again, and the address of the one that a place lent with `&` holds.
+    /// The first two change no byte. What may be done at the address is for
+    /// a right to say (`cell.right`), not for the borrow. The last two lend
+    /// the content as a place, for as long as the cell and the right are both
+    /// lent.
+    CellNew,
+    CellInto,
+    CellAt,
+    CellGet,
+    CellGetMut,
 }
 
 impl MemOp {
@@ -2007,6 +2150,13 @@ impl Intrinsic {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnumDecl {
+    /// Its representation is fixed by the source (layout.repr.common).
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub fixed_layout: bool,
+    /// The parameters, type and logical, that it bounds `Closed`
+    /// (`gen.any.closed`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub closed: Vec<String>,
     /// Declared `!Discard` independently of the payloads.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub linear: bool,
@@ -2041,11 +2191,17 @@ pub struct EnumDecl {
     /// (`core.check.select`) and holds no tag at run time.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub union: bool,
-    /// The type of an `extern enum`'s tag, an integer (`layout.repr.tag`): a
+    /// A checked observation of the active variant (layout.repr.common).
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub storage: Option<Tm>,
+    /// The type of a declared tag, an integer (`layout.repr.tag`): a
     /// value is a struct of C of the tag and a union of the payloads. Any other
     /// enum has a tag of the compiler's choice, or none.
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub tag: Option<Ty>,
+    /// The tag bit patterns in variant order. Empty for a compiler-chosen tag.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub tag_values: Vec<u64>,
     /// Declared `Phantom` (`types.class.phantom`): no runtime
     /// representation. It has at most one variant, and every payload is
     /// Phantom (`core.check.phantom`).
@@ -2076,6 +2232,17 @@ impl EnumDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructDecl {
+    /// Its representation is fixed by the source (layout.repr.common).
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub fixed_layout: bool,
+    /// The unique field with bytes of a transparent newtype (coerce.match).
+    /// Classified before substitution, even for a zero-size instantiation.
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub coerce_field: Option<usize>,
+    /// The parameters, type and logical, that it bounds `Closed`
+    /// (`gen.any.closed`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub closed: Vec<String>,
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub c_abi: bool,
     pub name: String,
@@ -2094,6 +2261,9 @@ pub struct StructDecl {
     /// (`types.logical.snapshot`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub proofs: Vec<String>,
+    /// What its proof fields say of its numbers (`core.check.spare`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub conditions: Vec<conditions::Condition>,
     /// Declared with no cleanup of its own: not `!Discard`, and no `Drop`
     /// but a derived one. The struct is
     /// plain when this holds and every field is plain.
@@ -2155,9 +2325,30 @@ pub struct StructDecl {
     /// has no type parameters, indices or fields.
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub order: Option<Order>,
+    /// What the content of a cell is (`cell.primitive`), its type parameter:
+    /// a value has the bytes of one and no field, so nothing in the logic
+    /// tells its content. Only a trusted function builds one, opens it or
+    /// reaches a part.
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub cell: Option<Ty>,
 }
 
 impl StructDecl {
+    /// The types of what a value holds: its fields, and what a cell hides
+    /// (`StructDecl.parts`). A question about size, cleanup, `Send` or
+    /// ownership goes over these, and one about its snapshot over the
+    /// fields alone.
+    pub fn parts(&self) -> impl Iterator<Item = &Ty> + Clone {
+        self.fields.iter().map(|f| &f.1).chain(&self.cell)
+    }
+
+    /// The fields of a value at run time: a cell's content is one
+    /// (`StructDecl.stored`).
+    pub fn stored(&self) -> impl Iterator<Item = (&str, &Ty)> {
+        let fields = self.fields.iter().map(|(f, t)| (f.as_str(), t));
+        fields.chain(self.cell.iter().map(|t| ("content", t)))
+    }
+
     /// The logical parameters that are no proofs, as positions
     /// (`Kernel.valueArgs`).
     pub fn values(&self) -> Vec<usize> {
@@ -2338,6 +2529,10 @@ pub struct TraitDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Impl {
+    /// The parameters, type and logical, that it bounds `Closed`
+    /// (`gen.any.closed`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub closed: Vec<String>,
     /// Evidence of the bounds of the trait's arguments, in parameter order.
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub argument_evidence: Vec<Ev>,
@@ -2403,18 +2598,35 @@ pub fn prelude() -> &'static Program {
     &prelude_parts().0
 }
 
-/// The prelude with the store its terms are in, read once.
-fn prelude_parts() -> &'static (Program, std::sync::Arc<proverb_store::terms::Store>) {
-    static PRELUDE: std::sync::OnceLock<(Program, std::sync::Arc<proverb_store::terms::Store>)> =
-        std::sync::OnceLock::new();
-    PRELUDE.get_or_init(|| {
+type Prelude = (Program, std::sync::Arc<proverb_store::terms::Store>);
+static CHECKED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+/// The embedded prelude as it is read, before its check. The check itself
+/// looks definitions up here (`prelude::defines_list_operation`), which
+/// therefore must not wait for [`prelude`].
+pub(crate) fn read_prelude() -> &'static Prelude {
+    static READ: std::sync::OnceLock<Prelude> = std::sync::OnceLock::new();
+    READ.get_or_init(|| {
         let mut st = proverb_store::terms::Store::new();
-        let program: Program = terms::with_store(&mut st, || {
+        let mut program: Program = terms::with_store(&mut st, || {
             serde_json::from_str(include_str!("../../../../litmus-chapter13/prelude.json"))
         })
         .expect("the exported prelude reads as a program");
+        program.inductives.freeze();
+        program.definitions.freeze();
         (program, std::sync::Arc::new(st))
     })
+}
+
+/// Read and check the embedded terms once. A private store for the
+/// admission keeps the term numbering of the exported program intact.
+fn prelude_parts() -> &'static Prelude {
+    let parts = read_prelude();
+    CHECKED.get_or_init(|| {
+        let mut scratch = proverb_store::terms::Store::over_sealed(parts.1.clone());
+        kernel::check_prelude(&mut scratch, &parts.0).expect("the exported prelude checks");
+    });
+    parts
 }
 
 /// The store of the prelude's terms, sealed.
@@ -2438,6 +2650,9 @@ pub struct Program {
     /// How the target aligns scalars (`Kernel.ScalarAlign`).
     #[serde(default, skip_serializing_if = "terms::omit_natural")]
     pub scalar_align: proverb_target::ScalarAlign,
+    /// Omitted on the original little-endian targets.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub big_endian: bool,
     /// The logical inductive types (RFC 0031), admitted before the
     /// definitions.
     #[serde(default)]
@@ -2486,6 +2701,13 @@ pub struct Program {
     /// through an exclusive hold (`core.check.enter`), if the program has it.
     #[serde(default)]
     pub scope_trait_mut: Option<String>,
+    /// The traits that are `std`'s language items `during` and
+    /// `during_mut`: scopes entered for a key that already exists
+    /// (`core.check.enter.key`), if the program has them.
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub during_trait: Option<String>,
+    #[serde(default, skip_serializing_if = "terms::omit_none")]
+    pub during_trait_mut: Option<String>,
     /// The struct that is `std`'s language item `one_thread`: a type that
     /// reaches it has no `Send` (`types.class.send`).
     #[serde(default)]
@@ -2515,6 +2737,11 @@ pub struct StaticDecl {
     pub init: Datum,
     #[serde(default)]
     pub mutable: bool,
+    /// `static X: T = c` where `T` holds a cell (`static.shared`): its value
+    /// may change while it is lent with `&`. Only the function that gives its
+    /// place names it ([`MemOp::SharedStatic`]), and no proof knows its value.
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub shared: bool,
 }
 
 impl Program {
@@ -2628,6 +2855,7 @@ impl Program {
         Some(Program {
             pointer_width: self.pointer_width,
             scalar_align: self.scalar_align,
+            big_endian: self.big_endian,
             inductives: self.inductives.into_suffix(base.inductives.len()).collect(),
             definitions: self.definitions.suffix(base.definitions.len()),
             snaps: self.snaps.into_suffix(base.snaps.len()).collect(),
@@ -2649,6 +2877,12 @@ impl Program {
             scope_trait_mut: self
                 .scope_trait_mut
                 .filter(|i| base.scope_trait_mut.as_ref() != Some(i)),
+            during_trait: self
+                .during_trait
+                .filter(|i| base.during_trait.as_ref() != Some(i)),
+            during_trait_mut: self
+                .during_trait_mut
+                .filter(|i| base.during_trait_mut.as_ref() != Some(i)),
             one_thread: self
                 .one_thread
                 .filter(|i| base.one_thread.as_ref() != Some(i)),
@@ -2678,6 +2912,7 @@ impl Program {
         let Program {
             pointer_width: _,
             scalar_align: _,
+            big_endian: _,
             inductives,
             definitions,
             snaps,
@@ -2694,6 +2929,8 @@ impl Program {
             open,
             scope_trait: _,
             scope_trait_mut: _,
+            during_trait: _,
+            during_trait_mut: _,
             one_thread: _,
         } = self;
         inductives.share_clients();
@@ -2720,9 +2957,12 @@ impl Program {
             // a base that names no width, as the prelude, is for every target
             (base.pointer_width.is_none()
                 || (self.pointer_width == base.pointer_width
-                    && self.scalar_align == base.scalar_align))
+                    && self.scalar_align == base.scalar_align
+                    && self.big_endian == base.big_endian))
                 && keeps(&self.scope_trait, &base.scope_trait)
                 && keeps(&self.scope_trait_mut, &base.scope_trait_mut)
+                && keeps(&self.during_trait, &base.during_trait)
+                && keeps(&self.during_trait_mut, &base.during_trait_mut)
                 && keeps(&self.one_thread, &base.one_thread)
                 && self.inductives.starts_with(&base.inductives)
                 && self.definitions.starts_with(&base.definitions)
@@ -2760,6 +3000,7 @@ impl Program {
         Program {
             pointer_width: self.pointer_width.or(prelude.pointer_width),
             scalar_align: self.scalar_align,
+            big_endian: self.big_endian,
             inductives: self.inductives.after(&prelude.inductives),
             definitions: self.definitions.after(&prelude.definitions),
             snaps: self.snaps.after(&prelude.snaps),
@@ -2779,6 +3020,10 @@ impl Program {
             scope_trait_mut: self
                 .scope_trait_mut
                 .or_else(|| prelude.scope_trait_mut.clone()),
+            during_trait: self.during_trait.or_else(|| prelude.during_trait.clone()),
+            during_trait_mut: self
+                .during_trait_mut
+                .or_else(|| prelude.during_trait_mut.clone()),
             one_thread: self.one_thread.or_else(|| prelude.one_thread.clone()),
         }
     }
@@ -2961,17 +3206,22 @@ impl<'de> Deserialize<'de> for Integer {
 
 pub mod any;
 pub mod check;
+pub mod coerce;
+mod common;
+pub mod conditions;
 mod consts;
 pub mod context;
 pub mod erase;
 pub mod error;
 pub mod exact;
 pub mod fill;
+pub mod followed;
 mod foreign;
 pub mod form;
 pub mod founded;
 mod functions;
 pub use functions::Functions;
+mod idle;
 pub mod ids;
 pub mod kernel;
 pub mod layout;
@@ -2982,7 +3232,9 @@ pub mod lower;
 pub mod mentions;
 mod names;
 mod naming;
+mod overlap;
 pub mod print;
+pub mod protection;
 mod retyped;
 mod send;
 pub mod snaps;

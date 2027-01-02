@@ -43,7 +43,7 @@ fn range_runs_backward<k: Lifetime>(s: Ref<k, [u32]>) needs(&Alive<k>) {
 }
 
 fn iterator_starts_done(s: &mut [u32]) {
-    using s.lend_mut() as r {
+    using *s.lend_mut() as r {
         let it = r.iter_mut();
         let _wrong: @(model!(it).source.done === true) = _; //~ error[P0312]
     }
@@ -102,14 +102,14 @@ fn mutable_range_past_the_end(s: &mut [u32]) {
 }
 
 fn iterator_starts_at_one(s: &[u32]) {
-    using s.lend() as r {
+    using *s.lend() as r {
         let it = r.iter();
         let _wrong: @(it.source.pos === 1) = _; //~ error[P0312]
     }
 }
 
 fn step_stays_at_zero(s: &[u32]) {
-    using s.lend() as r {
+    using *s.lend() as r {
         let mut it = r.iter();
         let _item = it.next();
         let _wrong: @(it.source.pos === 0) = _; //~ error[P0312]
@@ -122,7 +122,7 @@ fn first_after_the_end(s: &[u32]) {
 }
 
 fn loan_changes_nothing(s: &mut [u32]) -> (r: &mut [u32]) gives(@(final!(s) === s)) {
-    s[0..] //~ error[P0312]
+    &mut s[0..] //~ error[P0312]
 }
 
 fn view_changes_nothing(a: &mut [u32; 2]) -> (s: &mut [u32]) gives(@(final!(a) === a)) {
@@ -142,55 +142,55 @@ fn read_up_to_any(s: &[u32], n: usize) {
 }
 
 fn windows_of_nothing(s: &[u32]) {
-    using s.lend() as r {
+    using *s.lend() as r {
         let _it = r.windows(0); //~ error[P0312]
     }
 }
 
 fn chunks_of_nothing(s: &[u32]) {
-    using s.lend() as r {
+    using *s.lend() as r {
         let _it = r.chunks(0); //~ error[P0312]
     }
 }
 
 fn rchunks_of_nothing(s: &[u32]) {
-    using s.lend() as r {
+    using *s.lend() as r {
         let _it = r.rchunks(0); //~ error[P0312]
     }
 }
 
 fn chunks_exact_of_nothing(s: &[u32]) {
-    using s.lend() as r {
+    using *s.lend() as r {
         let _it = r.chunks_exact(0); //~ error[P0312]
     }
 }
 
 fn rchunks_exact_of_nothing(s: &[u32]) {
-    using s.lend() as r {
+    using *s.lend() as r {
         let _it = r.rchunks_exact(0); //~ error[P0312]
     }
 }
 
 fn chunks_mut_of_nothing(s: &mut [u32]) {
-    using s.lend_mut() as r {
+    using *s.lend_mut() as r {
         let _it = r.chunks_mut(0); //~ error[P0312]
     }
 }
 
 fn rchunks_mut_of_nothing(s: &mut [u32]) {
-    using s.lend_mut() as r {
+    using *s.lend_mut() as r {
         let _it = r.rchunks_mut(0); //~ error[P0312]
     }
 }
 
 fn chunks_exact_mut_of_nothing(s: &mut [u32]) {
-    using s.lend_mut() as r {
+    using *s.lend_mut() as r {
         let _it = r.chunks_exact_mut(0); //~ error[P0312]
     }
 }
 
 fn rchunks_exact_mut_of_nothing(s: &mut [u32]) {
-    using s.lend_mut() as r {
+    using *s.lend_mut() as r {
         let _it = r.rchunks_exact_mut(0); //~ error[P0312]
     }
 }
@@ -208,7 +208,7 @@ fn range_past_the_end(a: &[u32]) {
 }
 
 fn index_mut_without_a_bound(a: &mut [u32; 2], i: usize) needs(&()) {
-    <[u32; 2] as IndexMut<usize>>::index_mut(&mut a, i) = 42; //~ error[P0312]
+    *<[u32; 2] as IndexMut<usize>>::index_mut(a, i) = 42; //~ error[P0312]
 }
 
 fn index_without_a_bound<T: Index<I>, I>(a: &T, i: I) -> &T::Output needs(&T::Needs, &()) {
@@ -223,7 +223,7 @@ fn index_mut_by_any<T: IndexMut<I>, I>(a: &mut T, i: I) -> &mut <T as Index<I>>:
 
 // Making an exclusive iterator uses the reference up.
 fn iterate_twice(s: &mut [u32]) {
-    using s.lend_mut() as r {
+    using *s.lend_mut() as r {
         let _first = r.iter_mut();
         let _second = r.iter_mut(); //~ error[P0310]
     }
@@ -231,7 +231,7 @@ fn iterate_twice(s: &mut [u32]) {
 
 // Taking what is left uses the iterator up, even before its first step.
 fn take_the_rest_twice(s: &mut [u32]) {
-    using s.lend_mut() as r {
+    using *s.lend_mut() as r {
         let it = r.iter_mut();
         let _first = it.into_slice();
         let _second = it.into_slice(); //~ error[P0310]

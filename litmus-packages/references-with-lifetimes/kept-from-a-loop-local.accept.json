@@ -1,0 +1,13 @@
+{
+  "question": "May a loop keep a borrow that goes through a reference of its own?",
+  "spec": [
+    "refs.early",
+    "refs.part"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct User { age: u32, id: u32 }\n\nfn oldest(us: &[User; 2]) -> u32 {\n    let mut best = None;\n    let mut most = 0u32;\n    let mut i = 0usize;\n    while i < 2 {\n        let u = &us[i];\n        if u.age > most { most = u.age; best = Some(&u.id); }\n        i += 1;\n    }\n    match best { Some(r) => *r, None => 0 }\n}\n\nfn f() -> u32 { oldest(&[User { age: 1, id: 7 }, User { age: 2, id: 42 }]) }\n\n// f() => 42\n"
+  }
+}

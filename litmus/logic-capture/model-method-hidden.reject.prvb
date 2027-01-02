@@ -1,0 +1,9 @@
+//~ question: Is the model's method looked for on a snapshot?
+//~ spec: logic.method.lookup
+//~ rfc: 0218
+
+fn check(v: &Vec<u32, Malloc>)
+    needs(@(snap!(v).len() === 0)) //~ error[P0203]: has no method `len`
+{}
+
+fn main() {}

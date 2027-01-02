@@ -1,5 +1,5 @@
 //! Runs of whole images, in processes of the `jitter-worker` executable.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use jitter::{
     Client, Function, Initializer, Origin, Program, Revision, Snapshot, Source, Timings, Zeroed,
     demo,
@@ -8,8 +8,8 @@ use jitter::{
 };
 use std::{
     collections::BTreeMap,
-    path::Path,
-    process::Command,
+    io::{BufRead, BufReader},
+    process::{Command, Stdio},
     sync::{
         Arc, LazyLock,
         atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
@@ -53,7 +53,14 @@ impl jitter::Codegen for C {
         let dir = tempfile::tempdir()?;
         let (source_path, object) = (dir.path().join("f.c"), dir.path().join("f.o"));
         std::fs::write(&source_path, function.source())?;
-        let status = Command::new("cc")
+        let mut compiler = Command::new("cc");
+        // Linux's object format, with Apple's calls. It has no way to say where
+        // Apple's check of large frames is.
+        #[cfg(target_os = "macos")]
+        compiler
+            .args(["-target", "arm64-apple-macosx14-elf"])
+            .args(["-fno-stack-check", "-fno-common"]);
+        let status = compiler
             .args(["-c", "-O1", "-fPIC", "-fno-stack-protector", "-o"])
             .args([&object, &source_path])
             .status()?;
@@ -261,22 +268,39 @@ fn a_later_compiler_takes_the_objects_of_an_earlier_one() -> Result<()> {
     Ok(())
 }
 
-/// How many processes a worker has forked that still run.
-fn children(parent: u32) -> Result<usize> {
-    let of_parent = |status: String| {
+/// The processes that a worker has forked and that still run.
+#[cfg(target_os = "macos")]
+fn children(parent: u32) -> Result<Vec<u32>> {
+    let found = Command::new("pgrep")
+        .args(["-P", &parent.to_string()])
+        .output()?;
+    let found = String::from_utf8(found.stdout)?;
+    Ok(found.lines().map(str::parse).collect::<Result<_, _>>()?)
+}
+
+/// The processes that a worker has forked and that still run.
+#[cfg(target_os = "linux")]
+fn children(parent: u32) -> Result<Vec<u32>> {
+    let of_parent = |process: std::fs::DirEntry| {
+        let status = std::fs::read_to_string(process.path().join("status")).ok()?;
         let mut lines = status.lines().filter_map(|l| l.strip_prefix("PPid:"));
-        lines.any(|id| id.trim() == parent.to_string())
+        let ours = lines.any(|id| id.trim() == parent.to_string());
+        ours.then(|| process.file_name().to_str()?.parse().ok())?
     };
     Ok(std::fs::read_dir("/proc")?
         .flatten()
-        .filter_map(|p| std::fs::read_to_string(p.path().join("status")).ok())
-        .filter(|status| of_parent(status.clone()))
-        .count())
+        .filter_map(of_parent)
+        .collect())
+}
+
+fn exists(process: u32) -> bool {
+    // SAFETY: Only asks whether there is such a process.
+    unsafe { libc::kill(process as i32, 0) == 0 }
 }
 
 fn wait_children(parent: u32, n: usize) -> Result<()> {
     let started = Instant::now();
-    while children(parent)? != n {
+    while children(parent)?.len() != n {
         ensure!(started.elapsed() < Duration::from_secs(4), "not {n} runs");
         thread::sleep(Duration::from_millis(5));
     }
@@ -340,27 +364,37 @@ fn state_is_private_and_no_end_of_a_run_leaves_its_process() -> Result<()> {
 fn a_call_that_waits_for_its_body_keeps_every_argument() -> Result<()> {
     let client = c_client()?;
     let factory = factory();
+    // More than there are registers for on any CPU. `z` needs all of its
+    // register, and the result goes where a hidden argument says.
     let parameters = "long a, long b, long c, long d, long e, long f, double p, double q, \
-         double r, double s, double t, double u, double v, double w, long g, double x";
+         double r, double s, double t, double u, double v, pair z, long g, long h, long i, \
+         double x";
+    let types = "typedef double pair __attribute__((vector_size(16)));
+         typedef struct { double sum; long more[7]; } large;";
     let program = Fixture::new(&[
         (
             "main",
             &format!(
-                "double jitter_call_mix({parameters});
+                "{types}
+                large jitter_call_mix({parameters});
                 unsigned long jitter_body_main(unsigned long x) {{
-                    return jitter_call_mix(x, 2, 3, 4, 5, 6, .5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5,
-                        7, 8.5) == x + 1234567.0;
+                    pair z = {{ 7.5, 9.5 }};
+                    large result = jitter_call_mix(x, 2, 3, 4, 5, 6, .5, 1.5, 2.5, 3.5, 4.5, 5.5,
+                        6.5, z, 7, 8, 9, 8.5);
+                    return result.sum == x + 1234567.0 && result.more[6] == 8;
                 }}"
             ),
         ),
         (
             "mix",
             &format!(
-                "double jitter_body_mix({parameters}) {{
-                    int kept = b == 2 && c == 3 && d == 4 && e == 5 && f == 6 && g == 7
-                        && p == .5 && q == 1.5 && r == 2.5 && s == 3.5 && t == 4.5 && u == 5.5
-                        && v == 6.5 && w == 7.5 && x == 8.5;
-                    return kept ? a + 1234567.0 : 0;
+                "{types}
+                large jitter_body_mix({parameters}) {{
+                    int kept = b == 2 && c == 3 && d == 4 && e == 5 && f == 6 && g == 7 && h == 8
+                        && i == 9 && p == .5 && q == 1.5 && r == 2.5 && s == 3.5 && t == 4.5
+                        && u == 5.5 && v == 6.5 && z[0] == 7.5 && z[1] == 9.5 && x == 8.5;
+                    large result = {{ kept ? a + 1234567.0 : 0, {{ [6] = h }} }};
+                    return result;
                 }}"
             ),
         ),
@@ -368,6 +402,163 @@ fn a_call_that_waits_for_its_body_keeps_every_argument() -> Result<()> {
     let (image, _) = factory.prepare(&client, program, &[])?;
     let run = image.run("main", 1, BUDGET)?;
     assert_eq!((run.value, run.materialized.len()), (1, 2));
+    Ok(())
+}
+
+/// `count` functions that add their number to what they get.
+fn adders(count: usize) -> Vec<(String, String)> {
+    let adder = |i| (format!("f{i}"), adds(&format!("f{i}"), i as u32));
+    (0..count).map(adder).collect()
+}
+
+/// C that calls each of them once, from `first` on, and adds up the results.
+fn sum_of_adders(first: usize, count: usize) -> String {
+    let calls = (0..count).map(|i| format!("sum += jitter_call_f{}(n);", (first + i) % count));
+    calls.collect()
+}
+
+fn declared(count: usize) -> String {
+    let declare = |i| format!("unsigned long jitter_call_f{i}(unsigned long);");
+    (0..count).map(declare).collect()
+}
+
+/// The threads of a run get to functions that others of them are waiting for,
+/// or just got.
+#[test]
+fn threads_of_a_run_share_what_it_asks_for() -> Result<()> {
+    const COUNT: usize = 40;
+    const THREADS: usize = 4;
+    let client = c_client()?;
+    let mut functions = adders(COUNT);
+    let mut main = format!(
+        "{} void *jitter_thread_start(void (*)(void **, void **), void *);
+        void *jitter_thread_join(void *);",
+        declared(COUNT)
+    );
+    for thread in 0..THREADS {
+        main += &format!("void jitter_call_work{thread}(void **, void **);");
+        let work = format!(
+            "{} void jitter_body_work{thread}(void **result, void **argument) {{
+                unsigned long n = (unsigned long)*argument, sum = 0;
+                for (int i = 0; i < 100; i++) {{ {} }}
+                *result = (void *)sum;
+            }}",
+            declared(COUNT),
+            sum_of_adders(thread * 7, COUNT)
+        );
+        functions.push((format!("work{thread}"), work));
+    }
+    let each = |f: fn(usize) -> String| (0..THREADS).map(f).collect::<String>();
+    main += &format!(
+        "unsigned long jitter_body_main(unsigned long n) {{
+            void *threads[{THREADS}];
+            unsigned long sum = jitter_call_f0(n);
+            {} {}
+            return sum;
+        }}",
+        each(|i| format!("threads[{i}] = jitter_thread_start(jitter_call_work{i}, (void *)n);")),
+        each(|i| format!("sum += (unsigned long)jitter_thread_join(threads[{i}]);")),
+    );
+    functions.push(("main".into(), main));
+    let functions: Vec<_> = functions.iter().map(|(n, s)| (&n[..], &s[..])).collect();
+    let expected = |n| {
+        let once = COUNT as u64 * n + (COUNT * (COUNT - 1) / 2) as u64;
+        n + THREADS as u64 * 100 * once
+    };
+    let factory = factory();
+    // The second image finds all bodies, but its first run still asks for them.
+    for _ in 0..2 {
+        let (image, _) = factory.prepare(&client, Fixture::new(&functions)?, &[])?;
+        for n in [3, 4] {
+            assert_eq!(image.run("main", n, BUDGET)?.value, expected(n));
+        }
+    }
+    assert_eq!(count(&client.stats().emitted), functions.len() as u64);
+    Ok(())
+}
+
+/// Runs that started before a function was linked for another one of them.
+#[test]
+fn runs_that_go_on_get_what_others_asked_for() -> Result<()> {
+    const COUNT: usize = 60;
+    let client = c_client()?;
+    let main = format!(
+        "{} unsigned long jitter_body_main(unsigned long n) {{
+            unsigned long sum = 0;
+            {}
+            return sum;
+        }}",
+        declared(COUNT),
+        // Longer than linking takes, so that the runs meet again and again.
+        sum_of_adders(0, COUNT).replace(';', "; for (volatile int i = 0; i < 20000; i++) {}")
+    );
+    let mut functions = adders(COUNT);
+    functions.push(("main".into(), main));
+    let functions: Vec<_> = functions.iter().map(|(n, s)| (&n[..], &s[..])).collect();
+    let (image, _) = factory().prepare(&client, Fixture::new(&functions)?, &[])?;
+    let linked = thread::scope(|scope| {
+        let runs: Vec<_> = (0..8u64)
+            .map(|n| {
+                let image = &image;
+                scope.spawn(move || {
+                    let run = image.run("main", n, BUDGET).unwrap();
+                    assert_eq!(
+                        run.value,
+                        COUNT as u64 * n + (COUNT * (COUNT - 1) / 2) as u64
+                    );
+                    run.materialized.len()
+                })
+            })
+            .collect();
+        runs.into_iter()
+            .map(|run| run.join().unwrap())
+            .sum::<usize>()
+    });
+    assert_eq!(linked, functions.len());
+    Ok(())
+}
+
+/// Each new body is next to the one that ran just before it, so a CPU may have
+/// fetched what was there earlier.
+#[test]
+fn new_code_next_to_code_that_ran_is_what_runs() -> Result<()> {
+    const COUNT: u64 = 400;
+    let calls: Vec<_> = (0..COUNT).map(|i| format!("call f{i}")).collect();
+    let mut text = format!("main = {}\n", calls.join(" | "));
+    for i in 0..COUNT {
+        text += &format!("f{i} = add {i}\n");
+    }
+    let (image, _) = factory().prepare(&client()?, demo::program(&text)?, &[])?;
+    for n in [1, 7] {
+        assert_eq!(
+            image.run("main", n, BUDGET)?.value,
+            n + COUNT * (COUNT - 1) / 2
+        );
+    }
+    Ok(())
+}
+
+/// A `bl` of 64-bit ARM reaches 128 MiB.
+#[test]
+fn a_call_can_go_farther_than_one_instruction_reaches() -> Result<()> {
+    let client = c_client()?;
+    let source = "extern const unsigned char jitter_data_wide[];
+        unsigned long jitter_call_near(unsigned long);
+        void *memset(void *, int, unsigned long);
+        unsigned long jitter_body_main(unsigned long n) {
+            volatile unsigned long size = 8;
+            unsigned long all;
+            memset(&all, 1, size);
+            return jitter_call_near(n) + jitter_data_wide[n] + (all & 1);
+        }";
+    let near = adds("near", 1);
+    let mut program = Fixture::new(&[("main", source), ("near", &near)])?;
+    let mut wide = vec![0; 130 << 20];
+    wide[5] = 30;
+    let wide = Initializer::new(8, wide, vec![]);
+    program.initialized.insert("wide".into(), wide.into());
+    let (image, _) = factory().prepare(&client, program, &[])?;
+    assert_eq!(image.run("main", 5, BUDGET)?.value, 37);
     Ok(())
 }
 
@@ -574,22 +765,48 @@ fn an_early_worker_serves_the_first_image() -> Result<()> {
     Ok(())
 }
 
+/// What a process has open as this descriptor.
+fn open_file(pid: u32, fd: u32) -> Result<String> {
+    if cfg!(target_os = "linux") {
+        let to = std::fs::read_link(format!("/proc/{pid}/fd/{fd}"))?;
+        return Ok(to.display().to_string());
+    }
+    let (pid, fd) = (pid.to_string(), fd.to_string());
+    let found = Command::new("/usr/sbin/lsof")
+        .args(["-a", "-p", &pid, "-d", &fd, "-Fn"])
+        .output()?;
+    let found = String::from_utf8(found.stdout)?;
+    let name = found.lines().find_map(|line| line.strip_prefix('n'));
+    Ok(name.unwrap_or_default().to_string())
+}
+
 #[test]
 fn a_run_writes_its_errors_where_its_host_does_and_the_worker_keeps_no_stream() -> Result<()> {
-    use std::os::unix::fs::MetadataExt;
+    // `fstat`, without the C library
     let source = "unsigned long jitter_body_inode(unsigned long fd) {
         unsigned long stat[18], result;
+    #ifdef __APPLE__
+        register unsigned long x0 __asm__(\"x0\") = fd, x16 __asm__(\"x16\") = 339;
+        register unsigned long *x1 __asm__(\"x1\") = stat;
+        __asm__ volatile(\"svc #0x80\" : \"+r\"(x0) : \"r\"(x1), \"r\"(x16) : \"memory\", \"cc\");
+        result = x0;
+    #elif defined(__aarch64__)
+        register unsigned long x0 __asm__(\"x0\") = fd, x8 __asm__(\"x8\") = 80;
+        register unsigned long *x1 __asm__(\"x1\") = stat;
+        __asm__ volatile(\"svc #0\" : \"+r\"(x0) : \"r\"(x1), \"r\"(x8) : \"memory\");
+        result = x0;
+    #else
         __asm__ volatile(\"syscall\" : \"=a\"(result)
             : \"0\"(5ul), \"D\"(fd), \"S\"(stat) : \"rcx\", \"r11\", \"memory\");
+    #endif
         return result ? 0 : stat[1];
     }";
     let program = Fixture::new(&[("inode", source)])?;
     let (image, _) = factory().prepare(&c_client()?, program, &[])?;
-    let host = std::fs::metadata("/proc/self/fd/2")?.ino();
+    let host = rustix::fs::fstat(std::io::stderr())?.st_ino;
     assert_eq!(image.run("inode", 2, BUDGET)?.value, host);
     for stream in 0..3 {
-        let to = std::fs::read_link(format!("/proc/{}/fd/{stream}", image.pid()))?;
-        assert_eq!(to, Path::new("/dev/null"));
+        assert_eq!(open_file(image.pid(), stream)?, "/dev/null");
     }
     Ok(())
 }
@@ -602,12 +819,8 @@ fn a_worker_that_died_is_replaced() -> Result<()> {
     let (image, _) = factory.prepare(&client, program.clone(), &[])?;
     assert_eq!(image.run("main", 1, BUDGET)?.value, 2);
     let pid = image.pid();
-    assert!(
-        Command::new("kill")
-            .args(["-9", &pid.to_string()])
-            .status()?
-            .success()
-    );
+    // SAFETY: Ends the worker, a process of this test.
+    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGKILL) }, 0);
     while image.is_live() {
         thread::sleep(Duration::from_millis(1));
     }
@@ -616,7 +829,67 @@ fn a_worker_that_died_is_replaced() -> Result<()> {
     assert!(!worker.reused && image.pid() != pid);
     assert_eq!(image.run("main", 1, BUDGET)?.value, 2);
     drop((image, factory));
-    assert!(!Path::new(&format!("/proc/{pid}")).exists());
+    assert!(!exists(pid));
+    Ok(())
+}
+
+const ENDLESS: &str = "unsigned long jitter_body_main(unsigned long x) { for (;;) {} }";
+
+#[test]
+fn a_run_ends_with_its_worker() -> Result<()> {
+    let program = Fixture::new(&[("main", ENDLESS)])?;
+    let (image, _) = factory().prepare(&c_client()?, program, &["main".into()])?;
+    thread::scope(|scope| {
+        let started = Instant::now();
+        let run = scope.spawn(|| image.run("main", 0, BUDGET));
+        wait_children(image.pid(), 1)?;
+        // SAFETY: Ends the worker, a process of this test.
+        assert_eq!(unsafe { libc::kill(image.pid() as i32, libc::SIGKILL) }, 0);
+        let e = run.join().unwrap().unwrap_err();
+        assert!(!e.is::<TestTimeout>(), "{e:#}");
+        ensure!(started.elapsed() < BUDGET / 2, "it went on");
+        Ok(())
+    })
+}
+
+/// This test starts itself as a compiler that runs something without an end.
+#[test]
+fn no_process_outlives_a_compiler_that_is_killed() -> Result<()> {
+    const COMPILER: &str = "JITTER_TEST_COMPILER";
+    const NAME: &str = "no_process_outlives_a_compiler_that_is_killed";
+    if std::env::var_os(COMPILER).is_some() {
+        let program = Fixture::new(&[("main", ENDLESS)])?;
+        let (image, _) = factory().prepare(&c_client()?, program, &["main".into()])?;
+        println!("\nworker {}", image.pid());
+        image.run("main", 0, BUDGET)?;
+    }
+    let mut compiler = Command::new(std::env::current_exe()?)
+        .args(["--exact", NAME, "--nocapture"])
+        .env(COMPILER, "")
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let lines = BufReader::new(compiler.stdout.take().unwrap()).lines();
+    let worker = lines
+        .map_while(Result::ok)
+        .find_map(|line| line.strip_prefix("worker ")?.parse().ok());
+    let worker = worker.context("no worker")?;
+    wait_children(worker, 1)?;
+    let run = children(worker)?[0];
+    assert!(exists(worker) && exists(run));
+    compiler.kill()?;
+    compiler.wait()?;
+    let started = Instant::now();
+    while exists(worker) || exists(run) {
+        if started.elapsed() > BUDGET / 2 {
+            // SAFETY: Ends the two processes that should have ended.
+            unsafe {
+                libc::kill(worker as i32, libc::SIGKILL);
+                libc::kill(run as i32, libc::SIGKILL);
+            }
+            bail!("a process outlived the compiler");
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
     Ok(())
 }
 
@@ -625,7 +898,7 @@ struct BadResolver;
 impl Revision for BadResolver {
     fn resolve(&self, name: &str) -> Result<Option<Function>> {
         if name == "slow" {
-            thread::sleep(Duration::from_millis(30));
+            thread::sleep(Duration::from_millis(400));
             return Function::new(name, b"add 9".as_slice().into(), [0; 32]).map(Some);
         }
         Function::new("wrong", b"add 9".as_slice().into(), [0; 32]).map(Some)
@@ -641,7 +914,7 @@ fn a_program_that_answers_wrongly_or_late_is_contained() -> Result<()> {
     let (bad, _) = factory.prepare(&client, snapshot, &[])?;
     let e = bad.run("main", 1, BUDGET).unwrap_err();
     assert!(e.to_string().contains("wrong"), "{e:#}");
-    let short = Duration::from_millis(15);
+    let short = Duration::from_millis(200);
     let e = bad.run("slow", 1, short).unwrap_err();
     assert!(e.is::<TestTimeout>(), "{e:#}");
     // but what it waited for is there for the next
@@ -737,6 +1010,31 @@ fn a_whole_program_runs_without_its_compiler() -> Result<()> {
 }
 
 #[test]
+fn a_whole_program_has_storage_of_no_bytes() -> Result<()> {
+    let main = "typedef unsigned long u;
+        extern const u *const jitter_data_table[2]; extern const u jitter_data_none[];
+        u jitter_body_main(u n) {
+            return (jitter_data_table[0] == jitter_data_none) + *jitter_data_table[1] + n;
+        }";
+    let mut program = Fixture::new(&[("main", main)])?;
+    let mut table = Initializer::new(8, vec![0; 16], vec![]);
+    table.data = vec![(0, "none".into()), (8, "some".into())];
+    for (name, storage) in [
+        ("none", Initializer::new(8, vec![], vec![])),
+        (
+            "some",
+            Initializer::new(8, vec![40, 0, 0, 0, 0, 0, 0, 0], vec![]),
+        ),
+        ("table", table),
+    ] {
+        program.initialized.insert(name.into(), storage.into());
+    }
+    let linked = Linked::new(&factory(), &c_client()?, program, "main", 1)?;
+    assert_eq!(exit_code(&linked.whole()?, 1), 42);
+    Ok(())
+}
+
+#[test]
 fn a_whole_program_calls_the_c_library() -> Result<()> {
     const MAIN: &str = "typedef unsigned long u;
         void *malloc(u); void *aligned_alloc(u, u); void free(void *);
@@ -763,6 +1061,12 @@ fn a_whole_program_calls_the_c_library() -> Result<()> {
         unsigned long jitter_body_main(unsigned long n) { return jitter_outside_no_such_function(n); }";
     let program = Fixture::new(&[("main", missing)])?;
     assert!(Linked::new(&factory, &client, program, "main", 1).is_err());
+    // An earlier program of the space may have called what this process lacks.
+    let mut whole = linked.whole()?;
+    whole.outside.push("no_such_function".into());
+    assert_eq!(exit_code(&whole, 30), 32);
+    whole.library = Some("/no/such/library".into());
+    assert_eq!(exit_code(&whole, 30), 255);
     // A test process only allocates.
     let (image, _) = factory.prepare(&client, Fixture::new(&[("main", MAIN)])?, &[])?;
     assert!(image.run("main", 1, BUDGET).is_err());

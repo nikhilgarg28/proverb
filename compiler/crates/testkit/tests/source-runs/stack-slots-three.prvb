@@ -1,0 +1,35 @@
+//~ exit 42
+// Three 2048-byte locals, one after another, in `three`: they never live
+// together, so a release LLVM build shares one stack slot for them (see
+// the frame-size test in stack_slots.rs). `work` is recursive, so it is
+// not folded away.
+fn work(a: &mut [u8; 2048], n: u32) -> u32 {
+    let mut i = 0usize;
+    let mut sum = 0u32;
+    while i < 2048 {
+        a[i] = a[i].wrapping_add(1);
+        sum = sum.wrapping_add(a[i] as u32);
+        i = i + 1;
+    }
+    if n == 0 {
+        sum
+    } else {
+        sum.wrapping_add(work(a, n - 1))
+    }
+}
+
+fn three(n: u32) -> u32 {
+    let mut s = n;
+    { let mut a = [0u8; 2048]; s = s.wrapping_add(work(&mut a, n)); }
+    { let mut b = [1u8; 2048]; s = s.wrapping_add(work(&mut b, n)); }
+    { let mut c = [2u8; 2048]; s = s.wrapping_add(work(&mut c, n)); }
+    s
+}
+
+fn main() -> u32 {
+    if three(0) == 12288 {
+        42
+    } else {
+        0
+    }
+}

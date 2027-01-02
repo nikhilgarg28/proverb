@@ -1,0 +1,11 @@
+//~ question: Can a cell be reinterpreted as the value in it?
+//~ spec: cell.bytes, reprchange.image
+
+use foundation::mem::reinterpret;
+use std::cell::Cell;
+
+fn number(c: Cell<u32>, y: Snap<u32>) -> u32 {
+    reinterpret(c, y) //~ error[P0312]: cannot prove
+}
+
+fn main() {}

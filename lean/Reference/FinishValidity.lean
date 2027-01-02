@@ -6,7 +6,7 @@ open Proverb.CoreSpec
 /-- A proposed Core body must check under the fragment's declarations and
 the function signature. The candidate is independent of the runner,
 including its choices of fresh names and proof terms. -/
-def Valid [DecidableEq T] (K : Logic T L) (w : World) (h : Header)
+def Valid [Connectives L] [DecidableEq T] (K : Logic T L) (w : World) (h : Header)
     (body : Stmt T L) : Prop :=
   FnChecks K (declarations K w) (h.sig K) body
 
@@ -18,6 +18,7 @@ namespace Reference.Shared.TypingStage
 use. Only the default is allowed when the uses place no constraint. -/
 def LiteralValid (fixed : List Ty) (chosen : Ty) : Prop :=
   match chosen with
+  | .int _ _ true => chosen = Ty.word ∧ fixed ≠ [] ∧ ∀ t ∈ fixed, t = chosen
   | .int _ _ false =>
     (fixed = [] ∧ chosen = IntegerTyping.defaultInt) ∨
     (fixed ≠ [] ∧ ∀ t ∈ fixed, t = chosen)
@@ -27,7 +28,7 @@ theorem literalCheckAgrees (fixed : List Ty) (chosen : Ty) :
     IntegerTyping.validType chosen fixed = true ↔ LiteralValid fixed chosen := by
   cases chosen
   case int bits signed pointer =>
-    cases pointer <;> simp [IntegerTyping.validType, LiteralValid, List.all_eq_true]
+    cases pointer <;> simp [IntegerTyping.validType, LiteralValid, List.all_eq_true, and_assoc]
   all_goals simp [IntegerTyping.validType, LiteralValid]
 
 end Reference.Shared.TypingStage
@@ -38,10 +39,10 @@ open Proverb.CoreSpec
 
 namespace CoreStage
 
-theorem constantReturn [DecidableEq T] (K : Logic T L) (laws : LogicLaws K)
+theorem constantReturn [Connectives L] [DecidableEq T] (K : Logic T L) (laws : LogicLaws K)
     (w : World) (result : Ty) (constant : Const) (ok : ConstOk constant (result.core : CTy T L)) :
     Valid K w {params := [], result} (.ret (.const constant) []) := by
-  refine ⟨(fun h => nomatch h), ?_⟩
+  refine ⟨⟨sizedHeader K w _, (fun h => nomatch h)⟩, ?_⟩
   apply Checks.ret
   · rfl
   · exact Nat.zero_le _
@@ -68,7 +69,7 @@ theorem literalRange (n : Int) (width : Nat) (signed : Bool)
 
 /-- Agreement for the direct integer return. The range premise is the
 registered literal check and conversion uses the logic-only law. -/
-theorem integerReturn [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w : World)
+theorem integerReturn [Connectives L] [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w : World)
     (n : Int) (width : Nat) (signed : Bool) (fitsWidth : fits n width signed = true) :
     Valid K w {params := [], result := .int width signed false}
       (.ret (.const (.int n width signed false)) []) :=

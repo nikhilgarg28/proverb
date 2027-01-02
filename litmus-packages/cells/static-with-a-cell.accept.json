@@ -1,0 +1,13 @@
+{
+  "question": "Can a static hold a cell?",
+  "spec": [
+    "cell.bytes"
+  ],
+  "rfc": "0217",
+  "issue": "issues/cells.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Atomic, Relaxed};\n\nstatic NEXT: Atomic<u64> = Atomic::new(0);\n\nfn fresh_id() -> u64 needs(&Globals) {\n    NEXT.fetch_add(1, Relaxed)\n}\n"
+  }
+}

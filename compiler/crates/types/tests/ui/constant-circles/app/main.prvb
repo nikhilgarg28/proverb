@@ -1,0 +1,10 @@
+// A type whose size needs itself (`const.eval.order`). A circle of constants
+// is reported once their values are asked for, after the types are checked.
+use std::mem::size_of;
+
+struct Page { header: u64, rest: [u8; size_of<Page>()] }
+
+struct Left { at: [u8; size_of<Right>()] }
+struct Right { at: [u8; size_of<Left>()] }
+
+fn main() {}

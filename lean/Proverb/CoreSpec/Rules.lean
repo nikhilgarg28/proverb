@@ -47,7 +47,9 @@ inductive OperandUses : State Tm LT → Operand Tm LT → List (RPlace Tm × Mod
   | move {S p rp T c} : PlaceOk K D S p rp T c → OperandUses S (.move p) [(rp, .val)]
   | const {S c} : OperandUses S (.const c) []
   | param {S n} : OperandUses S (.param n) []
+  | offsetOf {S record field} : OperandUses S (.offsetOf record field) []
   | fnAddr {S g Ts is es} : OperandUses S (.fnAddr g Ts is es) []
+  | staticAddr {S p} : OperandUses S (.staticAddr p) []
 
 /-- The parts of a tuple of places (`core.check.place-tuple`): each is a whole
 place that can be read (`&`) or written (`&mut`), with its type and content. -/
@@ -227,16 +229,29 @@ inductive ArgsOk : State Tm LT → List (Arg Tm LT) → List (String × Mode × 
         (rps.zipWith (fun rp path => ⟨rp, .mut, x :: path⟩) paths ++ used)
         (rps.map (·, .mut) ++ held)
 
+/-- Only an actual borrowed source supplies a bound on the number of
+bytes. The bound belongs to its incoming snapshot. It does not apply to
+a different snapshot in a contract or under a binder. -/
+def partsLoan (fs : FnSig Tm LT) : Option (String × String × String) :=
+  match fs.params, fs.ret with
+  | [(x,.shr,.param a)], .places [(false,.param b)]
+  | [(x,.mut,.param a)], .places [(true,.param b)] => some (x,a,b)
+  | _, _ => none
+
 /-- The logical arguments of a call against its `needs` block
 (`core.check.call`): each a term checked by the kernel against the declared
 type with earlier parameters replaced. -/
-inductive LArgsOk : State Tm LT → Inst Tm LT → List (LArg Tm LT) →
+inductive LArgsOk (loan : Option (String × String × String)) : State Tm LT → Inst Tm LT → List (LArg Tm LT) →
     List (NeedsParam LT) → Inst Tm LT → Prop
-  | nil {S σ} : LArgsOk S σ [] [] σ
+  | nil {S σ} : LArgsOk loan S σ [] [] σ
   | term {S σ σ2 t q as qs} :
-      K.hasType S.logic t (K.subst σ q.ty) →
-      LArgsOk S (σ.bind q.name t) as qs σ2 →
-      LArgsOk S σ (.term t :: as) (q :: qs) σ2
+      (let goal := K.subst σ q.ty
+       let bound := loan.any fun (x,a,b) => K.takesLoan x a b σ goal
+       let condition := K.partsEntry bound S.module S.logic σ goal
+       let (A, intro) := K.partsNeed σ goal condition
+       K.hasType (S.imageScope K σ A intro).logic t A ∨ K.hasType S.logic t goal) →
+      LArgsOk loan S (σ.bind q.name t) as qs σ2 →
+      LArgsOk loan S σ (.term t :: as) (q :: qs) σ2
 
 /-- The names `xs` are bound to the entries of a `gives` block, each fresh,
 with parameters replaced (`core.check.call`). A
@@ -248,7 +263,7 @@ inductive GivesOk : State Tm LT → Inst Tm LT → List String → List (String 
   | nil {S σ} : GivesOk S σ [] [] S σ
   | cons {S S' σ σ' x xs w A gs} :
       S.fresh x →
-      GivesOk (S.addLogic [(x, K.subst σ A)]) (σ.bind w (K.var x)) xs gs S' σ' →
+      GivesOk (S.givesScope K σ x (K.subst σ A)) (σ.bind w (K.var x)) xs gs S' σ' →
       GivesOk S σ (x :: xs) ((w, A) :: gs) S' σ'
 
 /-- The arguments of a call of `f` against its signature
@@ -263,11 +278,11 @@ inductive Passes : State Tm LT → Target Tm LT → List (Arg Tm LT) → List (L
   | intro {S S1 f args largs us fs σ0 σ1 σ2 ws used held} :
       D.sig f.callee f.evidence = some fs →
       Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
-      ClosedArgs K S fs f →
+      ClosedArgs K D S fs f →
       (∀ e ∈ fs.needs.zip largs, e.1.name ∈ fs.closed → ∀ t, e.2 = .term t → TmClosed K S t) →
       (fs.intrinsic = some .drop → ∀ T ∈ f.types, D.droppable T) →
       ArgsOk K D S args fs.params σ0 S1 σ1 ws used held →
-      LArgsOk K S1 σ1 largs fs.needs σ2 →
+      LArgsOk K (partsLoan fs) S1 σ1 largs fs.needs σ2 →
       ApartAll K S.logic used us →
       Passes S f args largs us fs σ2 S1 ws held
 
@@ -316,6 +331,12 @@ inductive AgreeBut (L : List (String × LT)) :
         (.whole (K.part t (.field e.1))) (.whole (K.part u (.field e.1)))) →
       AgreeBut L ps T (.whole t) (.whole u)
 
+  | opened {ps T} {fs gs : List (String × CTy Tm LT × Content Tm LT)} {ob} : fs.length = gs.length →
+      (∀ e ∈ fs.zip gs, e.1.1 = e.2.1 ∧ e.1.2.1 = e.2.2.1 ∧
+        ([] ∈ below e.1.1 ps → Content.wholePair e.1.2.2 e.2.2.2 = true)) →
+      (∀ e ∈ fs.zip gs, AgreeBut L (below e.1.1 ps) e.1.2.1 e.1.2.2 e.2.2.2) →
+      AgreeBut L ps T (.opened fs ob) (.opened gs ob)
+
 /-- Each listed local has the type and access it has in `base`, and every
 part of it that is not listed holds what it holds there. -/
 def ListedAgree (S : State Tm LT) (listed : List (Listed Tm)) (base : State Tm LT) : Prop :=
@@ -330,28 +351,129 @@ def unlisted (listed : List (Listed Tm)) (unavailable : List String) (S : State 
   (S.locals.filter fun e => e.1 ∉ listed.map (·.place)).map fun e =>
     if e.1 ∈ unavailable then (e.1, { e.2 with content := .moved }) else e
 
+/-- The declared field type at the values currently in the open record.
+An absent sibling must never resolve to an unrelated ambient variable. -/
+def initFieldType (fs : List (String × CTy Tm LT × Content Tm LT)) (U : CTy Tm LT) :
+    Option (CTy Tm LT) := do
+  let mut terms := []
+  for (x, _, c) in fs do
+    match c with
+    | .whole t => terms := (x, t) :: terms
+    | _ =>
+      let x := fieldName x
+      if U.mentions x (K.occursTm x) (K.occurs x) then return ← none
+  return K.substTy (.fields terms.reverse) U
+
+/-- A type kept literally may not name a variable introduced on the way
+to the jump, even if it was marked Closed. -/
+def jumpNames (S : State Tm LT) : List String :=
+  S.openParams ++ S.opened.map Prod.fst ++ S.logic.map Prod.fst
+
+/-- No type of a logical parameter mentions a name of `out`, other than as
+an earlier parameter. -/
+def paramsAvoid : List String → List (String × LT) → Bool
+  | _, [] => true
+  | out, (y, A) :: ps =>
+    out.all (fun x => !K.occurs x A) && paramsAvoid (out.filter (· != y)) ps
+
+/-- A name bound on the way to the jump means nothing at the join point,
+where the same name may be bound to something else: a fresh variable of
+a partly moved local, or a binding of the body. So no type that the jump is
+compared with may mention one, be it a parameter's (a listed variable and
+an earlier parameter are the join point's own) or a local's. -/
+def jumpScoped (S : State Tm LT) (sig : JoinSig Tm LT) : Bool :=
+  let out := (jumpNames S).filter fun x => !(jumpNames sig.base).contains x
+  paramsAvoid K (out.filter fun x => !(sig.listed.map (·.var)).contains x) sig.params &&
+    sig.base.locals.all fun e => out.all fun x => !e.2.ty.mentions x (K.occursTm x) (K.occurs x)
+
+mutual
+/-- Each jump justifies the types used by the continuation. Only a
+logical value may be forgotten when the shapes differ. -/
+inductive JoinContent (S base : State Tm LT) :
+    CTy Tm LT → Content Tm LT → Content Tm LT → Prop
+  | retained {T t} : JoinContent S base T (.whole t) (.whole t)
+  | fresh {T t x} : base.fresh x → JoinContent S base T (.whole t) (.whole (K.var x))
+  | opened {T fs gs ob ds} :
+      D.fieldsOf T = some ds → JoinFields S base fs gs ds fs gs →
+      JoinContent S base T (.opened fs ob) (.opened gs ob)
+
+/-- Walk the declaration and both records in lockstep. A declared
+type is instantiated once at the incoming siblings and once at the
+fresh leaves bound by Enters. A common stale type must be in scope. -/
+inductive JoinFields (S base : State Tm LT) :
+    List (String × CTy Tm LT × Content Tm LT) → List (String × CTy Tm LT × Content Tm LT) →
+    List (String × CTy Tm LT) → List (String × CTy Tm LT × Content Tm LT) →
+    List (String × CTy Tm LT × Content Tm LT) → Prop
+  | nil {fs gs} : JoinFields S base fs gs [] [] []
+  | moved {fs gs f U A B ds xs ys} :
+      (initFieldType K gs U = some B ∨ (initFieldType K gs U = none ∧
+        (B = U ∨ (A = B ∧ ∀ x ∈ jumpNames S, x ∉ jumpNames base → ¬ tyMentions K A x)))) →
+      JoinFields S base fs gs ds xs ys →
+      JoinFields S base fs gs ((f,U)::ds) ((f,A,.moved)::xs) ((f,B,.moved)::ys)
+  | forget {fs gs f U P F t ds xs ys} :
+      JoinFields S base fs gs ds xs ys →
+      JoinFields S base fs gs ((f,U)::ds) ((f,.logical P F,.whole t)::xs) ((f,U,.moved)::ys)
+  | keep {fs gs f U A B c d ds xs ys} :
+      ((initFieldType K fs U = some A ∧ initFieldType K gs U = some B) ∨
+        (A = B ∧ ∀ x ∈ jumpNames S, x ∉ jumpNames base → ¬ tyMentions K A x)) →
+      JoinContent S base B c d → JoinFields S base fs gs ds xs ys →
+      JoinFields S base fs gs ((f,U)::ds) ((f,A,c)::xs) ((f,B,d)::ys)
+end
+
 /-- Leaving to a join point: the listed places are whole, each shaped
 local has its shape, the arguments check, and every other place and every
 hold are as at the join statement (`core.check.join`,
-`core.check.hold.exit`). -/
+`core.check.hold.exit`). The types they are compared with name nothing that
+only this way to the join point binds. -/
 def Arrives (S : State Tm LT) (sig : JoinSig Tm LT) (args : List (LArg Tm LT)) : Prop :=
   ∃ σ, ListedWhole K D S sig.listed {} σ ∧ JumpArgsOk K S σ args sig.params ∧
     ListedAgree K D S sig.listed sig.base ∧
     unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) S =
       unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) sig.base ∧
     (∀ x ∈ sig.moved, ∃ l, S.lookup x = some l ∧ l.content = .moved) ∧
-    (∀ e ∈ sig.shaped, ∃ l, S.lookup e.1 = some l ∧ l.content.sameShape e.2 = true) ∧
-    S.holds = sig.base.holds
+    (∀ e ∈ sig.shaped, ∃ l, S.lookup e.1 = some l ∧ JoinContent K D S sig.base l.ty l.content e.2) ∧
+    S.holds = sig.base.holds ∧ jumpScoped K S sig = true
 
 /-- A local that may merge as unavailable: owned, plain and unborrowed
 (`core.check.join`, `values.open.join`). -/
 def Mergeable (S : State Tm LT) (x : String) : Prop :=
   ∃ l, S.lookup x = some l ∧ l.access = .owned ∧ D.plain l.ty ∧ ∀ e ∈ S.held, e.1.root ≠ .loc x
 
+/-- RFC 0240. Follow a field in the original state. An unopened
+record supplies projections, an opened one its stored types and terms. -/
+def originalField (T : CTy Tm LT) (c : Content Tm LT) (f : String) :
+    Option (CTy Tm LT × Content Tm LT) := do
+  match c with
+  | .opened fs _ => fs.lookup f
+  | .whole t =>
+    let fs ← D.fieldsOf T
+    let U ← fs.lookup f
+    return (K.substTy (K.siblings t fs) U, .whole (K.part t (.field f)))
+  | _ => none
+
+def fieldAt (s : State Tm LT) (x : String) (path : List String) := do
+  let l ← s.lookup x
+  path.foldlM (fun (T,d) f => originalField K D T d f) (l.ty,l.content)
+
+def shapeLeaves (base : State Tm LT) (shaped : List (String × Content Tm LT)) :=
+  shaped.flatMap fun (x,c) =>
+    ((c.wholePaths .bool []).zip (c.wholeLeaves .bool)).map fun ((path,_),leaf) =>
+      (fieldAt K D base x path,leaf)
+
+/-- A retained term needs no new binder. Its original type must be
+identical to the chosen type. Arrives checks it at each incoming edge. -/
+inductive ShapeBindings :
+    List (Option (CTy Tm LT × Content Tm LT) × Tm × CTy Tm LT) → List (String × LT) → Prop
+  | nil : ShapeBindings [] []
+  | keep {T t rest vars} : ShapeBindings rest vars →
+      ShapeBindings ((some (T,.whole t),t,T)::rest) vars
+  | fresh {orig T x rest vars} : ShapeBindings rest vars →
+      ShapeBindings ((orig,K.var x,T)::rest) ((x,K.snap T)::vars)
+
 /-- `entered` is the state at the start of a join point's body or after a
 loop: each listed place written with a fresh variable, the unavailable locals
-moved-out, each shaped local in its shape with its whole components at
-fresh variables, and `L` what was known at the statement with the
+moved-out, each shaped local with the types justified by Arrives and its whole components at
+their original terms or variables fresh even for earlier shapes in scope, and `L` what was known at the statement with the
 variables and the parameters. -/
 def Enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (String × LT))
     (unavailable moved : List String) (shaped : List (String × Content Tm LT))
@@ -371,8 +493,7 @@ def Enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
     (∀ x ∈ unavailable, (Mergeable D base x ∨ x ∈ moved) ∧ x ∉ listed.map (·.place)) ∧
     (∀ e ∈ shaped, e.2.partlyMoved = true ∧ e.1 ∉ listed.map (·.place) ∧ e.1 ∉ unavailable ∧
       (base.lookup e.1).isSome) ∧
-    Forall₂ (fun (tT : Tm × CTy Tm LT) (vA : String × LT) => tT.1 = K.var vA.1 ∧ vA.2 = K.snap tT.2)
-      (shaped.flatMap fun e => e.2.wholeLeaves .bool) shapeVars ∧
+    ShapeBindings K (shapeLeaves K D base shaped) shapeVars ∧
     entered =
       { locals := at_.locals.map (fun e =>
           match shaped.lookup e.1 with
@@ -403,9 +524,9 @@ def anyAt (Cs : List (CTy Tm LT)) (ts : List Tm) (body : CTy Tm LT) : CTy Tm LT 
   body.instAny 0 Cs (fun d => K.substTm (σ d)) (fun d => K.subst (σ d))
 
 /-- The bounds of a binder at the witnesses given. -/
-def boundsAt (Cs : List (CTy Tm LT)) (ts : List Tm) (bs : List (String × List (CTy Tm LT))) :
+def boundsAt (Cs : List (CTy Tm LT)) (ts : List Tm) (bs : List (String × List (CTy Tm LT) × List (String × CTy Tm LT))) :
     List (Bound Tm LT) :=
-  bs.map fun b => { trait := b.1, args := b.2.map (anyAt K Cs ts) }
+  bs.map fun b => { trait := b.1, args := b.2.1.map (anyAt K Cs ts), bindings := b.2.2.map fun (n,t) => (n, anyAt K Cs ts t) }
 
 /-- `core.any.witness` for a type witness `C` of a construction of type
 `T`: exactly a name bound by an enclosing `open`, whose open names (those
@@ -429,7 +550,7 @@ type with the binders named; each opened type in `L` as a type parameter
 with its binder's bounds; each opened logical name in `L` at its binder's
 type; every opened name recorded with the place's type. -/
 def openedState (S1 : State Tm LT) (T : CTy Tm LT)
-    (binders : List (List (String × List (CTy Tm LT)) × BinderMarks)) (ls : List LT)
+    (binders : List (List (String × List (CTy Tm LT) × List (String × (CTy Tm LT))) × BinderMarks)) (ls : List LT)
     (names lnames : List String) : State Tm LT :=
   let Cs := names.map CTy.param
   let ts := lnames.map K.var
@@ -517,12 +638,13 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       RValOk S (.call f args largs binds us) (K.substTy σ1 R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.enter.pinned`: `exit` is passed `&x` for a hold a scope
-  was entered through, or `&mut x` for an exclusive one, and a permission
-  by value, and is the function the same implementation names, at the key
-  of the entry. Which permission of the type it is does not matter. An exclusive exit
+  was entered through, or `&mut x` for an exclusive one, and is the function
+  the same implementation names, at the key of the entry. Its other
+  arguments, such as a permission by value or a proof, are those of any
+  call. An exclusive exit
   is passed a new value, since the scope may have written the place, and
   writes back another. -/
-  | exitCall {exclusive : Bool} {arg : Arg Tm LT} {o : Operand Tm LT} {S Sx S2 S3 S3' S4 f fs x h l R r w binds us σ σ1 σ' ws used} :
+  | exitCall {exclusive : Bool} {arg : Arg Tm LT} {S Sx S2 S3 S3' S4 f args largs fs x h l R r w binds us σ σ1 σ' ws used} :
       D.sig f.callee f.evidence = some fs → D.scopeExit f.callee = true →
       h ∈ S.holds → h.name = x → h.entered = true → h.exited = false →
       h.exitFn = some f →
@@ -532,14 +654,14 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       Passes K D
         { Sx with holds := Sx.holds.map fun h' =>
             if h'.name = x then { h' with own := none, exited := true } else h' }
-        f [arg, .val o] [] us fs σ S2 ws used →
+        f (arg :: args) largs us fs σ S2 ws used →
       D.scopeEnter f.callee = false → fs.ret = .owned R →
       WritesAll K D S2 ws S3 →
       GivesOk K S3 σ (binds.take fs.results) (fs.gives.take fs.results) S3' σ1 →
       S3'.fresh r →
       GivesOk K (S3'.addLogic [(r, K.resultTy fs σ1 R)]) (σ1.bind fs.result (K.var r))
         (binds.drop fs.results) (fs.gives.drop fs.results) S4 σ' →
-      RValOk S (.call f [arg, .val o] [] binds us) (K.substTy σ1 R) (K.var r)
+      RValOk S (.call f (arg :: args) largs binds us) (K.substTy σ1 R) (K.var r)
         (S4.close (closedBinds fs.closed binds fs.gives))
   /-- `core.check.call-pointer`: nothing is passed in a `needs` block and
   nothing is given; no two arguments overlap unless both are `&`. A pointer to
@@ -554,6 +676,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
   (`core.check.construct`). -/
   | struct {S S1 ty fs rf lf Ts ts σ} :
       D.fieldsOf ty = some fs → ¬ D.sealedFrom ty S.module → ¬ D.lentOnly ty →
+      MarkedClosed K S (D.markedArgs ty) →
       (fs.filter fun e => !e.2.isLogical).map Prod.fst = rf.map Prod.fst →
       (fs.filter fun e => e.2.isLogical).map Prod.fst = lf.map Prod.fst →
       OperandsOk K D S (rf.map Prod.snd) Ts ts S1 →
@@ -565,6 +688,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       RValOk S (.struct ty rf lf) ty (K.struct ty ((rf.map Prod.fst).zip ts ++ lf)) S1
   | variant {S S1 ty vs v Us os lts Ts ts} :
       (D.variants ty = some vs ∨ D.union ty = some vs) → ty ≠ .bool → vs.lookup v = some Us →
+      MarkedClosed K S (D.markedArgs ty) →
       OperandsOk K D S os Ts ts S1 →
       Forall₂ (fun T U => K.convTy S.logic [] T U) Ts (Us.filter fun U => !U.isLogical) →
       Forall₂ (fun t U => ∃ A F, U = .logical A F ∧ K.hasType S.logic t A)
@@ -613,7 +737,8 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       -- one piece of evidence for each bound of each binder, proving it
       evs.length = ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).length →
       (∀ p ∈ ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).zip evs,
-        D.proves S.logic p.2 p.1.1 p.1.2) →
+        D.proves S.logic p.2 p.1.1 p.1.2 ∧ (p.1.2.bindings = [] ∨ D.implements p.1.1 p.1.2)) →
+      (∀ e ∈ evs, MarkedClosed K S (D.markedEvidence e)) →
       (∀ e ∈ binders.zip Cs, D.classes e.1.2.param e.2) →
       (∀ e ∈ ls.zip ts,
         K.hasType S.logic e.2 (K.subst { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) } e.1)) →
@@ -638,6 +763,13 @@ def Free (S : State Tm LT) (x : String) (h : Hold Tm LT) : Prop :=
 def State.dropHold (S : State Tm LT) (x : String) : State Tm LT :=
   { S with locals := S.locals.filter (·.1 ≠ x), holds := S.holds.filter (·.name ≠ x) }
 
+/-- A single place must be reassembled. Only a tuple of places
+yielded separately is allowed to close by components. -/
+def AccessorValues (l : Local Tm LT) (ts : List Tm) : Prop :=
+  match l.access with
+  | .yielded _ => YieldedWhole l.content ts
+  | _ => ∃ t, l.content = .whole t ∧ ts = [t]
+
 /-- `core.check.release`: `release x -> (zs)` ends the hold `x` and leaves
 the state given. A hold of a path by `&mut` gives the held content back to
 the path. A hold of an accessor call gives each argument passed by `&mut`
@@ -654,7 +786,7 @@ inductive Releases : State Tm LT → String → List String → State Tm LT → 
       Releases S x [] S1
   | accessor {S S1 S2 x h l σ σ' finals ws res ts zs} :
       h ∈ S.holds → h.name = x → h.kind = .accessor σ finals ws res → Free S x h →
-      S.lookup x = some l → YieldedWhole l.content ts →
+      S.lookup x = some l → AccessorValues l ts →
       WritesAll K D (S.dropHold x) ws S1 →
       GivesOk K S1 (σ.bind (finalName res) (resultTerm K l.ty ts)) zs finals S2 σ' →
       Releases S x zs S2
@@ -696,14 +828,15 @@ def Place.noStatic : Place Tm LT → Bool
   | .stat _ => false
   | .field p _ => p.noStatic
   | .elem p o _ => p.noStatic && o.noStatic
+  | .fixed p _ _ => p.noStatic
   | .range p lo hi _ => p.noStatic && lo.noStatic && hi.noStatic
   | .payload p _ => p.noStatic
   | .anyPayload p => p.noStatic
 /-- The operand names no static and takes no function's address. -/
 def Operand.noStatic : Operand Tm LT → Bool
   | .copy p | .move p => p.noStatic
-  | .const _ | .param _ => true
-  | .fnAddr .. => false
+  | .const _ | .param _ | .offsetOf .. => true
+  | .fnAddr .. | .staticAddr _ => false
 end
 
 def Arg.noStatic : Arg Tm LT → Bool
@@ -751,7 +884,7 @@ inductive ErasedBody : Stmt Tm LT → Prop
       ErasedBody (.case o h arms)
   | casePlace {e p h arms} : p.noStatic = true → (∀ a ∈ arms, ErasedBody a.2) →
       ErasedBody (.casePlace e p h arms)
-  | select {p v t s} : p.noStatic = true → ErasedBody s → ErasedBody (.select p v t s)
+  | select {p v t h s} : p.noStatic = true → ErasedBody s → ErasedBody (.select p v t h s)
   | selectVal {o v t h xs s} : o.noStatic = true → ErasedBody s →
       ErasedBody (.selectVal o v t h xs s)
   | join {j l ps b s} : ErasedBody b → ErasedBody s → ErasedBody (.join j l ps b s)
@@ -773,7 +906,7 @@ def ErasedSig (fs : FnSig Tm LT) : Prop :=
 /-- The functions a body calls by name. -/
 partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
   | .var _ _ s | .letE _ _ _ s | .bind _ _ s  | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
+  | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
   | .hold _ _ _ _ s | .release _ _ s =>
     s.callees
   | .assign _ (.call f ..) s => f.callee :: s.callees
@@ -793,7 +926,7 @@ declarations answer for as for its own type parameters (`Decls`,
 `core.any.open`). -/
 partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
   | .var _ _ s | .letE _ _ _ s | .bind _ _ s  | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
+  | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
   | .hold _ _ _ _ s | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => s.openedScope
   | .case _ _ arms => arms.flatMap fun a => a.2.2.openedScope
   | .casePlace _ _ _ arms => arms.flatMap fun a => a.2.openedScope
@@ -952,38 +1085,54 @@ def armState (S S1 : State Tm LT) (T : CTy Tm LT) (t : Tm) (h v : String)
         (e.1, { ty := e.2.2, content := .whole (K.var e.2.1) })
       logic := S1.logic ++ armFacts K T t h v Us }
 
-/-- The declared field type at the values currently in the open record.
-An absent sibling must never resolve to an unrelated ambient variable. -/
-def initFieldType (fs : List (String × CTy Tm LT × Content Tm LT)) (U : CTy Tm LT) :
-    Option (CTy Tm LT) := do
-  let mut terms := []
-  for (x, _, c) in fs do
-    match c with
-    | .whole t => terms := (x, t) :: terms
-    | _ =>
-      let x := fieldName x
-      if U.mentions x (K.occursTm x) (K.occurs x) then return ← none
-  return K.substTy (.fields terms.reverse) U
+/-- The state where the enum or union at the place `rp` is known to be its
+variant `v`: the payload `p@V` is the payload's names (`core.check.case`,
+`core.check.select`). -/
+def inVariant (S : State Tm LT) (rp : RPlace Tm) (T : CTy Tm LT) (t : Tm) (h v : String)
+    (Us : List (CTy Tm LT)) : State Tm LT :=
+  let S2 := S.addLogic (armFacts K T t h v Us)
+  { S2 with
+    known := (rp, v) :: S2.known
+    payloads := (rp, v, K.variant T v ((payloadNames h Us.length).map K.var)) :: S2.payloads }
+
+/-- Outgoing transfers, with their actual states. A nested join consumes
+only its own jumps. Transfers to an enclosing label pass through. -/
+abbrev Transfers (Tm LT : Type) := List (String × State Tm LT)
+
+/-- RFC 0240, `core.check.join`. Arrives checks each edge separately.
+Here all edges are known, so a fresh name cannot discard a common
+original term at its original type. Compare the type chosen at the
+join, not the type on any particular incoming path. -/
+def Retains (base : State Tm LT) (j : String) (edges : Transfers Tm LT)
+    (shaped : List (String × Content Tm LT)) : Prop :=
+  ∀ e ∈ shaped, ∀ leaf ∈ (e.2.wholePaths .bool []).zip (e.2.wholeLeaves .bool),
+    match fieldAt K D base e.1 leaf.1.1 with
+    | some (A, .whole t) =>
+      A = leaf.2.2 →
+      (∀ edge ∈ edges, edge.1 = j →
+        ((fieldAt K D edge.2 e.1 leaf.1.1).map Prod.snd) = some (.whole t)) →
+      leaf.2.1 = t
+    | _ => True
 
 /-- The judgement `D; J; G; L |- s : R` (chapter 13, "Checking
 statements"); `R` is the current function's signature. -/
-inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
+inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → optParam (Transfers Tm LT) [] → Prop
   /-- `var x: T; s`; never of an unsized type (`core.ctx.unsized`). -/
-  | var {J S x T s} :
+  | var {out J S x T s} :
       S.fresh x → D.unsized T = false → ¬ D.lentOnly T →
-      Checks J (S.addLocal x { ty := T, content := .moved }) s →
-      Checks J S (.var x T s)
+      Checks J (S.addLocal x { ty := T, content := .moved }) s out →
+      Checks J S (.var x T s) out
   /-- `core.check.assign`: the place is moved-out, and assignment never
   drops. A logical place is never the target. -/
-  | assign {J S S1 S2 p rp r T T' t s} :
+  | assign {out J S S1 S2 p rp r T T' t s} :
       PlaceOk K D S p rp T .moved → S.canWrite K rp → T.isLogical = false →
       RValOk K D S r T' t S1 → K.convTy S1.logic [] T' T →
       Writes K D S1 rp (.whole t) S2 →
-      Checks J S2 s →
-      Checks J S (.assign p r s)
+      Checks J S2 s out →
+      Checks J S (.assign p r s) out
   /-- `core.check.construct`: only a pure term of the field's type can
   initialize a logical field. -/
-  | assignTerm {J S S1 p f rp T fs ob V decls U A F t s} :
+  | assignTerm {out J S S1 p f rp T fs ob V decls U A F t s} :
       PlaceOk K D S p rp T (.opened fs ob) → fs.lookup f = some (V, .moved) →
       V.isLogical = true → S.canWrite K rp →
       D.fieldsOf T = some decls → decls.lookup f = some U →
@@ -991,55 +1140,56 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       K.hasType S.logic t A →
       Writes K D S rp
         (.opened (fs.map fun e => if e.1 = f then (f, .logical A F, .whole t) else e) ob) S1 →
-      Checks J S1 s →
-      Checks J S (.assign (.field p f) (.term t) s)
+      Checks J S1 s out →
+      Checks J S (.assign (.field p f) (.term t) s) out
   /-- `let x := t`: a pure term, checked by the kernel
   (`core.syntax.terms`). -/
-  | letE {J S x A t s} :
+  | letE {out J S x A t s} :
       S.fresh x → K.hasType S.logic t A →
-      Checks J (S.addLogic [(x, K.defined A t)]) s →
-      Checks J S (.letE x A t s)
+      Checks J (S.addLogic [(x, K.defined A t)]) s out →
+      Checks J S (.letE x A t s) out
   /-- `core.check.bind`: `x` names the logical value at a readable place,
   which a logical value shares, so the place is unchanged. -/
-  | bind {J S x p rp A F t s} :
+  | bind {out J S x p rp A F t s} :
       S.fresh x → PlaceOk K D S p rp (.logical A F) (.whole t) →
       S.canRead K rp →
-      Checks J (S.addLogic [(x, K.defined A t)]) s →
-      Checks J S (.bind x p s)
+      Checks J (S.addLogic [(x, K.defined A t)]) s out →
+      Checks J S (.bind x p s) out
   /-- `core.check.unpack`: each field is whole at the struct's value, and its
   type has each sibling replaced by the sibling's value at the opening. The
   enclosing `!Discard` obligation, if the type is declared so, stays. -/
-  | unpack {J S S1 p rp T t fs s} :
+  | unpack {out J S S1 p rp T t fs s} :
       PlaceOk K D S p rp T (.whole t) → D.fieldsOf T = some fs → ¬ D.sealedFrom T S.module → ¬ D.lentOnly T →
       S.canWrite K rp →
       Writes K D S rp
         (.opened (fs.map fun e =>
           (e.1, K.substTy (K.siblings t fs) e.2, .whole (K.part t (.field e.1)))) (D.linear T)) S1 →
-      Checks J S1 s →
-      Checks J S (.unpack p s)
+      Checks J S1 s out →
+      Checks J S (.unpack p s) out
   /-- `core.check.unpack`, `core.check.construct`: an uninitialized struct
   destination is opened with every field moved-out. It has no enclosing
   value to consume. -/
-  | unpackNew {J S S1 p rp T fs s} :
+  | unpackNew {out J S S1 p rp T fs s} :
       PlaceOk K D S p rp T .moved → D.fieldsOf T = some fs → ¬ D.sealedFrom T S.module → ¬ D.lentOnly T →
       S.canWrite K rp →
       Writes K D S rp (.opened (fs.map fun e => (e.1, e.2, .moved)) false) S1 →
-      Checks J S1 s →
-      Checks J S (.unpack p s)
+      Checks J S1 s out →
+      Checks J S (.unpack p s) out
   /-- `core.check.destruct`: a whole owned struct is opened and its
   enclosing obligation consumed. -/
-  | destruct {J S S1 p rp T t fs s} :
+  | destruct {out J S S1 p rp T t fs s} :
       PlaceOk K D S p rp T (.whole t) → D.fieldsOf T = some fs → D.destructible T S.module →
       S.owned rp → S.canWrite K rp →
       Writes K D S rp
         (.opened (fs.map fun e =>
           (e.1, K.substTy (K.siblings t fs) e.2, .whole (K.part t (.field e.1)))) false) S1 →
-      Checks J S1 s →
-      Checks J S (.destruct p s)
+      Checks J S1 s out →
+      Checks J S (.destruct p s) out
   /-- `core.check.pack`: no field is moved-out, and each field's type equals
   its declared type at the fields' values, given the proofs. -/
-  | pack {J S S1 p rp T cs ob fs ts proofs s} :
+  | pack {out J S S1 p rp T cs ob fs ts proofs s} :
       PlaceOk K D S p rp T (.opened cs ob) → D.fieldsOf T = some fs →
+      MarkedClosed K S (D.markedArgs T) →
       cs.map Prod.fst = fs.map Prod.fst →
       Forall₂ (fun (c : String × CTy Tm LT × Content Tm LT) t => c.2.2 = .whole t) cs ts →
       (∀ c ∈ cs, ∀ U, fs.lookup c.1 = some U →
@@ -1047,8 +1197,8 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
         K.convTy S.logic proofs c.2.1 expected) →
       S.canWrite K rp →
       Writes K D S rp (.whole (K.struct T ((cs.map Prod.fst).zip ts))) S1 →
-      Checks J S1 s →
-      Checks J S (.pack p proofs s)
+      Checks J S1 s out →
+      Checks J S (.pack p proofs s) out
   /-- `core.any.open`: a whole place with its own entry (a local, or a
   component of an open place, as `Writes` requires of a content that is
   not whole) is opened with the access its path gives it now, recorded:
@@ -1056,7 +1206,7 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   owned local's. The names are fresh, and each opened type meets the
   bounds of its binder (`D` answers for it as for a type parameter). The
   body has no continuation. -/
-  | openAny {J S S1 p rp T T' binders ls body t m names lnames e s} :
+  | openAny {out J S S1 p rp T T' binders ls body t m names lnames e s} :
       PlaceOk K D S p rp T' (.whole t) → K.convTy S.logic [] T' T → T = .any binders ls body →
       (∀ j ∈ rp.path, j = .any ∨ ∃ f, j = .field f) → (∃ x, rp.root = .loc x) →
       names.length = binders.length → lnames.length = ls.length →
@@ -1071,21 +1221,21 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Writes K D S rp
         (.anyOpen m t (anyAt K (names.map CTy.param) (lnames.map K.var) body) (.whole (K.var e)))
         S1 →
-      Checks J (openedState K (S1.addLogic [(e, K.snap (anyAt K (names.map CTy.param)
-        (lnames.map K.var) body))]) T binders ls names lnames) s →
-      Checks J S (.openAny p T names lnames s)
+      Checks J ((openedState K S1 T binders ls names lnames).addLogic
+        [(e, K.snap (anyAt K (names.map CTy.param) (lnames.map K.var) body))]) s out →
+      Checks J S (.openAny p T names lnames s) out
   /-- `core.any.close`: the payload is whole and no hold is on it; the place
   is whole again, at its content at the `open` after read access and at a
   fresh content otherwise. -/
-  | packAny {J S S1 p rp T m t U u t' x s} :
+  | packAny {out J S S1 p rp T m t U u t' x s} :
       PlaceOk K D S p rp T (.anyOpen m t U (.whole u)) →
       (∀ h ∈ S.held, ¬ (rp.push .any).prefixOf h.1) →
       t' = (if m = .shr then t else K.var x) → S.fresh x →
       Writes K D S rp (.whole t') S1 →
-      Checks J (S1.addLogic [(x, K.snap T)]) s →
-      Checks J S (.pack p [] s)
+      Checks J (S1.addLogic [(x, K.snap T)]) s out →
+      Checks J S (.pack p [] s) out
   /-- `core.check.case`, by value. -/
-  | case {J S S1 o T t h arms vs} :
+  | case {out} {rows : List (Transfers Tm LT)} {J S S1 o T t h arms vs} :
       OperandOk K D S o T t S1 → D.variants T = some vs →
       arms.map Prod.fst = vs.map Prod.fst → S.fresh h →
       (∀ a ∈ arms, a.2.1.isSome → MayTakeApart D sig o T) →
@@ -1094,67 +1244,73 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
           h ∉ xs ∧ ∀ x ∈ xs, S1.fresh x) →
       (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us →
         ∀ y ∈ payloadNames h Us.length, S.fresh y ∧ y ∉ a.2.1.getD []) →
-      (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us →
-        Checks J (armState K S S1 T t h a.1 a.2.1 Us) a.2.2) →
-      Checks J S (.case o h arms)
+      rows.length = arms.length →
+      (∀ a ∈ arms.zip rows, ∀ Us, vs.lookup a.1.1 = some Us →
+        Checks J (armState K S S1 T t h a.1.1 a.1.2.1 Us) a.1.2.2 a.2) →
+      out = rows.flatten →
+      Checks J S (.case o h arms) out
   /-- `core.check.case`, on the tag of a place: the place keeps its content,
   and its payload `p@V` is the arm's payload names in each arm
   (`G[p@V -> payload]`). -/
-  | casePlace {J S ex p rp T t h arms vs} :
+  | casePlace {out} {rows : List (Transfers Tm LT)} {J S ex p rp T t h arms vs} :
       PlaceOk K D S p rp T (.whole t) → D.variants T = some vs →
       arms.map Prod.fst = vs.map Prod.fst → S.fresh h →
       (if ex then S.canWrite K rp else S.canRead K rp) →
       (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us → ∀ y ∈ payloadNames h Us.length, S.fresh y) →
-      (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us →
-        let S2 := S.addLogic (armFacts K T t h a.1 Us)
-        Checks J { S2 with
-          known := (rp, a.1) :: S2.known
-          payloads := (rp, a.1, K.variant T a.1 ((payloadNames h Us.length).map K.var)) ::
-            S2.payloads } a.2) →
-      Checks J S (.casePlace ex p h arms)
-  /-- `core.check.select`: there is no `case` on a union. -/
-  | select {J S p rp T t vs v pr s} :
-      PlaceOk K D S p rp T (.whole t) → D.union T = some vs → v ∈ vs.map Prod.fst →
-      K.hasType S.logic pr (K.isVariant T t v) →
-      Checks J { S with known := (rp, v) :: S.known } s →
-      Checks J S (.select p v pr s)
+      rows.length = arms.length →
+      (∀ a ∈ arms.zip rows, ∀ Us, vs.lookup a.1.1 = some Us →
+        Checks J (inVariant K S rp T t h a.1.1 Us) a.1.2 a.2) →
+      out = rows.flatten →
+      Checks J S (.casePlace ex p h arms) out
+  /-- `core.check.select`: there is no `case` on a union. What follows knows
+  what the arm of a `case` on the tag of a place does. -/
+  | select {out J S p rp T t vs v Us pr h s} :
+      PlaceOk K D S p rp T (.whole t) → D.union T = some vs → vs.lookup v = some Us →
+      K.hasType S.logic pr (K.isVariant T t v) → S.fresh h →
+      (∀ y ∈ payloadNames h Us.length, S.fresh y) →
+      Checks J (inVariant K S rp T t h v Us) s out →
+      Checks J S (.select p v pr h s) out
   /-- `core.check.select`, by value: the union is moved whole, as by a
   `case` arm with a binder list, and its runtime payload is the new locals;
   `h` names the payload as in that arm. -/
-  | selectVal {J S S1 o T t vs v Us pr h xs s} :
+  | selectVal {out J S S1 o T t vs v Us pr h xs s} :
       OperandOk K D S o T t S1 → D.union T = some vs → vs.lookup v = some Us →
       K.hasType S.logic pr (K.isVariant T t v) → S.fresh h →
       xs.length = (Us.filter fun U => !U.isLogical).length → xs.Nodup → h ∉ xs →
       (∀ x ∈ xs, S1.fresh x) →
       (∀ y ∈ payloadNames h Us.length, S.fresh y ∧ y ∉ xs) →
-      Checks J (armState K S S1 T t h v (some xs) Us) s →
-      Checks J S (.selectVal o v pr h xs s)
+      Checks J (armState K S S1 T t h v (some xs) Us) s out →
+      Checks J S (.selectVal o v pr h xs s) out
   /-- `core.check.join`. -/
-  | join {J S j listed params body rest U Mv Sh Sb} :
+  | join {out first later J S j listed params body rest U Mv Sh Sb} :
       Enters K D S listed params U Mv Sh Sb →
-      Checks J Sb body →
-      Checks ((j, { listed, params, base := S, unavailable := U, moved := Mv, shaped := Sh }) :: J) S rest →
-      Checks J S (.join j listed params body rest)
+      Checks J Sb body later →
+      Checks ((j, { listed, params, base := S, unavailable := U, moved := Mv, shaped := Sh }) :: J) S rest first →
+      Retains K D S j first Sh →
+      out = first.filter (·.1 != j) ++ later →
+      Checks J S (.join j listed params body rest) out
   | jump {J S j js args} :
       J.lookup j = some js → Arrives K D S js args →
-      Checks J S (.jump j args)
+      Checks J S (.jump j args) [(j, S)]
   /-- `core.check.loop`: entering is arriving at the head; the body knows the
-  head's parameters; the statement after knows only the exit's. -/
-  | loop {J S l listed params inits exitListed exitParams body rest U Ue Me Sb Sa} :
+  head's parameters. Breaks agree on the exit shape as at a join. -/
+  | loop {out first later J S l listed params inits exitListed exitParams body rest U Ue Me Sh Sb Sa} :
       Arrives K D S { listed, params, base := S, unavailable := U } inits →
       Enters K D S listed params U [] [] Sb →
-      Enters K D S exitListed exitParams Ue Me [] Sa →
+      Enters K D S exitListed exitParams Ue Me Sh Sa →
       Checks ((l, { listed, params, base := S, unavailable := U }) ::
           (l ++ ".exit", { listed := exitListed, params := exitParams, base := S,
-                           unavailable := Ue, moved := Me }) :: J) Sb body →
-      Checks J Sa rest →
-      Checks J S (.loop l listed params inits exitListed exitParams body rest)
+                           unavailable := Ue, moved := Me, shaped := Sh }) :: J) Sb body first →
+      Checks J Sa rest later →
+      Retains K D S (l ++ ".exit") first Sh →
+      out = first.filter (fun e => e.1 != l && e.1 != l ++ ".exit") ++ later →
+      Checks J S (.loop l listed params inits exitListed exitParams body rest) out
   | continue {J S l js args} :
       J.lookup l = some js → Arrives K D S js args →
-      Checks J S (.continue l args)
+      Checks J S (.continue l args) [(l, S)]
   | break {J S l js args} :
       J.lookup (l ++ ".exit") = some js → Arrives K D S js args →
-      Checks J S (.break l args)
+      Checks J S (.break l args) [(l ++ ".exit", S)]
   /-- `core.check.return`: the result checks; every `&mut` parameter is
   whole; every owned local is discardable; no hold is in force; the `gives`
   arguments check with `final x` the current content of `x`. -/
@@ -1202,31 +1358,31 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
   /-- `core.check.absurd`: a path that ends in a proof of `False`. -/
   | absurd {J S t} : K.hasType S.logic t K.falseProp → Checks J S (.absurd t)
   /-- `core.check.end`. -/
-  | endE {J S x l s} :
+  | endE {out J S x l s} :
       S.lookup x = some l → l.access = .owned → Discardable D l.ty l.content →
       (∀ e ∈ S.held, e.1.root ≠ .loc x) →
-      Checks J (S.removeLocal x) s →
-      Checks J S (.endE x s)
+      Checks J (S.removeLocal x) s out →
+      Checks J S (.endE x s) out
   /-- `core.check.clear` (RFC 0032): a clearable, writable place whose
   content `end` would accept becomes moved-out. -/
-  | clear {J S p rp T c S1 s} :
+  | clear {out J S p rp T c S1 s} :
       PlaceOk K D S p rp T c → rp.clearable = true → Discardable D T c →
-      S.canWrite K rp → Writes K D S rp .moved S1 → Checks J S1 s →
-      Checks J S (.clear p s)
+      S.canWrite K rp → Writes K D S rp .moved S1 → Checks J S1 s out →
+      Checks J S (.clear p s) out
   /-- `core.check.hold`: `p` is whole, and apart from every hold in force by
   the proofs given. `x` names it, with its content. -/
-  | hold {J S x ex p rp T t us s} :
+  | hold {out J S x ex p rp T t us s} :
       PlaceOk K D S p rp T (.whole t) → (ex = true → S.exclusive rp) →
       ApartFrom K S.logic (.plain (rp, modeOf ex)) (S.held.map .plain) us [] → S.fresh x →
       Checks J
         { S with
           locals := S.locals ++ [(x, { ty := T, access := .lent ex, content := .whole t })]
-          holds := S.holds ++ [{ name := x, held := [(rp, modeOf ex)] }] } s →
-      Checks J S (.hold x ex p us s)
+          holds := S.holds ++ [{ name := x, held := [(rp, modeOf ex)] }] } s out →
+      Checks J S (.hold x ex p us s) out
   /-- `core.check.accessor`: the accessor is called as a call is, and its
   arguments stay held until the release. The entries of `gives` that do not
   mention `final` are bound now. -/
-  | holdCall {J S S2 S3 x f args largs ys us fs σ σ' ws used cs es s} :
+  | holdCall {out J S S2 S3 x f args largs ys us fs σ σ' ws used cs es s} :
       Passes K D S f args largs us fs σ S2 ws used →
       D.scopeEnter f.callee = false → D.scopeExit f.callee = false → fs.ret = .places cs → cs ≠ [] →
       es.length = cs.length → (x :: es).Nodup → (∀ e ∈ x :: es, S2.fresh e) →
@@ -1241,46 +1397,44 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
             [{ name := x
                held := used.filter (·.2 ≠ .val)
                kind := .accessor σ' (fs.gives.filter fun g => K.mentionsFinal g.2) ws fs.result }] }
-        s →
-      Checks J S (.holdCall x f args largs ys us s)
+        s out →
+      Checks J S (.holdCall x f args largs ys us s) out
   /-- `core.check.release`. -/
-  | release {J S S1 x zs s} :
-      Releases K D S x zs S1 → Checks J S1 s →
-      Checks J S (.release x zs s)
+  | release {out J S S1 x zs s} :
+      Releases K D S x zs S1 → Checks J S1 s out →
+      Checks J S (.release x zs s) out
   /-- `core.check.enter`: `x` is bound by a hold not entered before, of the
-  mode `enter` takes its receiver by: `&`, or `&mut` for an exclusive scope; `v` is the runtime result; the key and the facts are bound as for
-  a call, and the hold records the implementation's `exit` at the key.
-  `x` is passed as an argument is, so a
-  hold of `x` taken before the entry and still in force excludes it. An `enter` that takes `&mut` may write
-  the place, whose content is new after it, and the place is held by `&mut`
-  until the exit (`core.check.enter.exclusive`). -/
-  | enter {exclusive : Bool} {J S Sx S0 S1 v f fs x key facts target σ1 h l t self P R σ0 σx σ' w s} :
-      D.sig f.callee f.evidence = some fs → D.scopeEnter f.callee = true → fs.results = 1 →
-      Instantiates K D S.logic fs.typeParams fs.generic f σ0 →
-      ClosedArgs K S fs f →
+  mode `enter` takes its receiver by: `&`, or `&mut` for an exclusive scope.
+  `enter` is passed `x` and its other arguments, and gives its results, as a
+  call does; `v` is its runtime result. So a hold of `x` taken before the
+  entry and still in force excludes it, and an `enter` that takes `&mut` may
+  write the place, whose content is new after it. The hold records the
+  implementation's `exit` at the key: the logical argument that `enter` was
+  called at, or the one it gave (`Decls.exitOf`). An exclusive scope's place
+  is held by `&mut` until the exit (`core.check.enter.exclusive`). -/
+  | enter {exclusive : Bool} {arg : Arg Tm LT} {out J S S1 S2 S3 S4 v f fs x args binds target σ σ1 σ' ws used h l t R s} :
+      D.sig f.callee f.evidence = some fs → D.scopeEnter f.callee = true →
       h ∈ S.holds → h.name = x → h.entered = false →
       S.lookup x = some l → l.access = .lent exclusive → l.content = .whole t →
-      fs.params = [(self, (if exclusive then .mut else .shr), P)] → K.convTy S.logic [] l.ty (K.substTy σ0 P) →
-      (if exclusive then S.canWrite K { root := .loc x } else S.canRead K { root := .loc x }) →
-      fs.needs = [] → fs.ret = .owned R → S.fresh w →
-      Sx = (if exclusive then S.rewritten K.snap K.var x l.ty w else S) →
-      σx = (if exclusive then (σ0.bind self t).bind (finalName self) (K.var w) else σ0.bind self t) →
-      GivesOk K Sx σx [key] (fs.gives.take 1) S0 σ1 →
-      S0.fresh v →
+      arg = (if exclusive then .mut (.loc x) else .shr (.loc x)) →
+      Passes K D S f (arg :: args) [] [] fs σ S1 ws used → fs.ret = .owned R →
+      WritesAll K D S1 ws S2 →
+      GivesOk K S2 σ (binds.take fs.results) (fs.gives.take fs.results) S3 σ1 →
+      S3.fresh v →
       GivesOk K
-        { S0 with
-          locals := S0.locals ++ [(v, { ty := K.substTy σ1 R, content := .whole (K.var v) })]
-          logic := S0.logic ++ [(v, K.snap (K.substTy σ1 R))] }
-        (σ1.bind fs.result (K.var v)) facts (fs.gives.drop 1) S1 σ' →
-      D.exitOf f (K.var key) = some target →
+        { S3 with
+          locals := S3.locals ++ [(v, { ty := K.substTy σ1 R, content := .whole (K.var v) })]
+          logic := S3.logic ++ [(v, K.snap (K.substTy σ1 R))] }
+        (σ1.bind fs.result (K.var v)) (binds.drop fs.results) (fs.gives.drop fs.results) S4 σ' →
+      D.exitOf f ((binds.take fs.results).map K.var) = some target →
       Checks J
-        { S1 with
-          holds := S1.holds.map fun h' =>
+        { S4 with
+          holds := S4.holds.map fun h' =>
             if h'.name = x then
               { h' with entered := true, exitFn := some target
                         own := if exclusive then some { root := .loc x } else none }
-            else h' } s →
-      Checks J S (.enter v f x key facts s)
+            else h' } s out →
+      Checks J S (.enter v f x args binds s) out
 
 /-- A function's body checks against its signature, starting from its
 parameters whole at their own names and its `needs` block in `L`
@@ -1288,7 +1442,7 @@ parameters whole at their own names and its `needs` block in `L`
 parameters. An erased function's signature and body also meet
 `core.check.erase`. -/
 def FnChecks (body : Stmt Tm LT) : Prop :=
-  (sig.erased = true → ErasedSig D sig ∧ ErasedBody D body) ∧
+  (D.sizedSignature sig = true ∧ (sig.erased = true → ErasedSig D sig ∧ ErasedBody D body)) ∧
   Checks K D sig []
     { locals := sig.called.params.map fun q =>
         (q.1, { ty := q.2.2
@@ -1311,13 +1465,20 @@ def ForeignLoanOk (exclusive : Bool) (T : CTy Tm LT) : Prop :=
   D.complete T ∨ D.object T ∨ (∃ E, T = .slice E ∧ D.complete E) ∨
     (exclusive = false ∧ T = .str)
 
+/-- A right that names something, as a thread's `Current` does, is only lent with
+`&`: by value or with `&mut` foreign code could keep it past the call. -/
+def ForeignRightOk (mode : Mode) (T : CTy Tm LT) : Prop :=
+  D.lendable T ∧ match T with
+    | .named _ _ (_ :: _) _ => mode = .shr
+    | _ => True
+
 /-- What foreign code may pass for one parameter: a plain value, the right to
 one of its own objects or a box (`foreign.own.cross`), a borrow, or a right that the
 signature lists: lent with `&`, or a new one for the call (`foreign.roots`). -/
 def ForeignParamOk : Mode → CTy Tm LT → Prop
-  | .val, T => D.complete T ∨ D.owner T ∨ D.lendable T
-  | .mut, T => ForeignLoanOk D true T
-  | .shr, T => ForeignLoanOk D false T ∨ D.lendable T
+  | .val, T => D.complete T ∨ D.owner T ∨ ForeignRightOk D .val T
+  | .mut, T => ForeignLoanOk D true T ∨ ForeignRightOk D .mut T
+  | .shr, T => ForeignLoanOk D false T ∨ ForeignRightOk D .shr T
 
 /-- `core.check.foreign`: the entry rules for a defined C-ABI function. It has
 no logical or const parameters and no `needs`: foreign code proves nothing. It

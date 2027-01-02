@@ -1,0 +1,14 @@
+{
+  "question": "May a function with a loop compute a table for a constant?",
+  "spec": [
+    "const.fn",
+    "const.fn.call",
+    "const.fn.bounds"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "const fn table() -> [u32; 256] {\n    let mut t = [0u32; 256];\n    let mut i = 0usize;\n    while i < 256 {\n        let mut c: u32 = (i % 256) as u32;\n        let mut k = 0u32;\n        while k < 8 {\n            c = if c & 1 == 1 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };\n            k += 1;\n        }\n        t[i] = c;\n        i += 1;\n    }\n    t\n}\n\nconst CRC: [u32; 256] = table();\n\nfn first() -> (r: u32) gives(@(r === 0)) { CRC[0] }\n"
+  }
+}

@@ -45,6 +45,12 @@ pub(super) struct Logic {
     pub inductives: Vec<Inductive>,
 }
 
+fn definition_uses(d: &Definition) -> BTreeSet<&str> {
+    let mut used = d.r#type.constants();
+    used.extend(d.value.constants());
+    used
+}
+
 /// Some declaration needs itself.
 #[derive(Debug, PartialEq)]
 pub(super) struct Cycle;
@@ -90,12 +96,10 @@ impl Admission {
             rows.1.push(id);
         }
         for (d, &id) in definitions.iter().zip(&rows.0) {
-            let mut used = d.r#type.constants();
-            used.extend(d.value.constants());
-            self.uses(id, used);
+            (self.rows[id].uses, self.rows[id].after) = self.uses(id, definition_uses(d));
         }
         for (i, &id) in inductives.iter().zip(&rows.1) {
-            self.uses(id, inductive_uses(i));
+            (self.rows[id].uses, self.rows[id].after) = self.uses(id, inductive_uses(i));
         }
         rows
     }
@@ -117,7 +121,8 @@ impl Admission {
         id
     }
 
-    fn uses(&mut self, id: Id, used: BTreeSet<&str>) {
+    /// What [`Row`] says of the names that a row uses.
+    fn uses(&self, id: Id, used: BTreeSet<&str>) -> (Vec<Id>, usize) {
         let mut uses: Vec<Id> = Vec::new();
         let mut after = 0;
         for name in used {
@@ -129,8 +134,7 @@ impl Admission {
         }
         uses.sort_unstable();
         uses.dedup();
-        let row = &mut self.rows[id];
-        (row.uses, row.after) = (uses, after);
+        (uses, after)
     }
 
     fn table(&mut self, inductive: bool) -> &mut Vec<Id> {
@@ -164,6 +168,9 @@ impl Admission {
         gone: &[String],
         now: Logic,
     ) -> Result<(), Cycle> {
+        let Some(now) = self.replace(library, program, gone, now) else {
+            return Ok(());
+        };
         let before = (self.definitions.clone(), self.inductives.clone());
         let mut holes = Vec::new();
         for name in gone {
@@ -192,6 +199,49 @@ impl Admission {
         }
         self.write(library, program, before, &types, now);
         Ok(())
+    }
+
+    /// Put declarations in the places of those of their names, if none goes
+    /// and all use the same as before, so that no row has to move. Gives them
+    /// back otherwise.
+    fn replace(
+        &self,
+        library: &c::Program,
+        program: &mut c::Program,
+        gone: &[String],
+        now: Logic,
+    ) -> Option<Logic> {
+        let stays = |name: &str, inductive: bool, used| {
+            self.ids.get(name).is_some_and(|&id| {
+                let row = &self.rows[id];
+                let same = row.inductive == inductive && row.place != NONE;
+                same && self.uses(id, used) == (row.uses.clone(), row.after)
+            })
+        };
+        let owns = |i: &Inductive| {
+            let id = self.ids.get(&i.name);
+            props::owned(i).all(|name| self.ids.get(&name) == id)
+        };
+        if gone.iter().any(|name| self.ids.contains_key(name))
+            || !(now.definitions.iter()).all(|d| stays(&d.name, false, definition_uses(d)))
+            || !(now.inductives.iter()).all(|i| stays(&i.name, true, inductive_uses(i)) && owns(i))
+        {
+            return Some(now);
+        }
+        for d in now.definitions {
+            let at = library.definitions.len() + self.rows[self.ids[&d.name]].place;
+            if program.definitions.get(at) != Some(&d) {
+                program.definitions.set(at, d);
+            }
+        }
+        for mut i in now.inductives {
+            let at = library.inductives.len() + self.rows[self.ids[&i.name]].place;
+            i.after = program.inductives[at].after.clone();
+            if program.inductives[at] != i {
+                program.inductives.set(at, i);
+            }
+        }
+        None
     }
 
     /// Leave the place of a row free.
@@ -438,6 +488,7 @@ mod tests {
                     r#type: term(uses).into(),
                     ctors: vec![],
                     after: None,
+                    group: vec![],
                 }),
                 false => logic.definitions.push(Definition {
                     level_params: 0,

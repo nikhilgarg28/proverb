@@ -7,3 +7,4 @@
 - **Serves:** —
 - **Recorded in:** RFC 0049 (proposed)
 - **Audit:** —
+- **Superseded by:** [One `Needs<'a>`](one-needs-with-a-lifetime.md) for the two borrowed types only.

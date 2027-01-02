@@ -889,6 +889,16 @@ mod tests {
         );
         assert_eq!(about(&f.check()), 0, "{:?}", f.check().errors);
 
+        // what the error says to do counts too
+        f.put(
+            at,
+            &case(
+                "import \"m.h\" { fn f(); }",
+                r#"{"path":"app/main.prvb","contains":"write `import c`","stage":"syntax"}"#,
+            ),
+        );
+        assert_eq!(about(&f.check()), 0, "{:?}", f.check().errors);
+
         f.put(
             at,
             &case(

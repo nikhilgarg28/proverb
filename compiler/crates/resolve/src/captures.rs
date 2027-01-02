@@ -15,15 +15,16 @@ pub enum Mode {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Capture {
+    /// the name, or the type of an entry by type
     pub token: u32,
-    pub declaration: u32,
+    /// the local that the entry names
+    pub declaration: Option<u32>,
     pub mode: Mode,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     InvalidEntry(u32),
-    MissingBinding(u32),
     Duplicate(u32),
     ParameterConflict(u32),
     ImmutablePlace(u32),
@@ -48,17 +49,31 @@ pub fn resolve(
     let mut seen = HashSet::new();
     if let Some(list) = closure.child(Kind::CaptureList) {
         for entry in list.children().filter(|n| n.kind() == Kind::Capture) {
-            let name = entry
-                .children()
-                .find(|n| matches!(n.kind(), Kind::Ident | Kind::SelfLower))
-                .ok_or(Error::InvalidEntry(entry.index()))?;
+            // An entry whose name is no local's is a type.
+            let local = entry
+                .captured_name()
+                .and_then(|name| Some((name, lookup(name.text(source))?)));
+            let Some((name, (declaration, writable))) = local else {
+                let ty = entry.children().find(|n| n.kind().is_type_node());
+                let ty = ty.ok_or(Error::InvalidEntry(entry.index()))?;
+                let mode = match (entry.child(Kind::Amp), entry.child(Kind::Mut)) {
+                    (None, None) => Mode::Owned,
+                    (Some(_), None) => Mode::Shared,
+                    (Some(_), Some(_)) => Mode::Exclusive,
+                    (None, Some(_)) => return Err(Error::InvalidEntry(entry.index())),
+                };
+                entries.push(Capture {
+                    token: ty.index(),
+                    declaration: None,
+                    mode,
+                });
+                continue;
+            };
             let token = name.index();
-            let spelling = name.text(source);
-            let (declaration, writable) = lookup(spelling).ok_or(Error::MissingBinding(token))?;
             if !seen.insert(declaration) {
                 return Err(Error::Duplicate(token));
             }
-            if is_parameter(spelling) {
+            if is_parameter(name.text(source)) {
                 return Err(Error::ParameterConflict(token));
             }
             let mode = match (entry.child(Kind::Amp), entry.child(Kind::Mut)) {
@@ -70,7 +85,7 @@ pub fn resolve(
             };
             entries.push(Capture {
                 token,
-                declaration,
+                declaration: Some(declaration),
                 mode,
             });
         }
@@ -120,17 +135,19 @@ mod tests {
 
     #[test]
     fn direct_modes_and_exhaustive_bindings() {
-        let entries = captures("[mut x, &mut self, &y, z] || x").unwrap();
+        let entries = captures("[mut x, &mut self, &y, z, &T, &mut a::B] || x").unwrap();
         assert_eq!(
             entries
                 .iter()
                 .map(|e| (e.declaration, e.mode))
                 .collect::<Vec<_>>(),
             [
-                (1, Mode::MutableOwned),
-                (2, Mode::Exclusive),
-                (3, Mode::Shared),
-                (4, Mode::Owned)
+                (Some(1), Mode::MutableOwned),
+                (Some(2), Mode::Exclusive),
+                (Some(3), Mode::Shared),
+                (Some(4), Mode::Owned),
+                (None, Mode::Shared),
+                (None, Mode::Exclusive)
             ]
         );
         for expr in ["|| x", "[] || x", "[y] || x"] {
@@ -146,8 +163,8 @@ mod tests {
             Err(Error::ParameterConflict(_))
         ));
         assert!(matches!(
-            captures("[missing] || x"),
-            Err(Error::MissingBinding(_))
+            captures("[x, mut T] || x"),
+            Err(Error::InvalidEntry(_))
         ));
     }
 }

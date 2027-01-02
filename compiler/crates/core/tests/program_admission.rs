@@ -28,6 +28,38 @@ fn refused(st: &mut Store, p: &c::Program, reason: &str) {
 }
 
 #[test]
+fn data_declarations_share_a_single_type_namespace() {
+    let mut clean = cycle();
+    for group in ["fns", "bodies", "erasedFns"] {
+        clean[group] = json!([]);
+    }
+    let record = json!({"name":"Item","typeParams":[],"indices":[],"fields":[],"plain":true});
+    let choice = json!({"name":"Item","typeParams":[],"variants":[["Some",["bool"]]]});
+    let union = json!({"name":"Item","typeParams":[],"variants":[["Other",["char"]]],"union":true});
+    let declarations = [("structs", record), ("enums", choice), ("enums", union)];
+    for (left, a) in &declarations {
+        for (right, b) in &declarations {
+            let mut p = clean.clone();
+            p[*left].as_array_mut().unwrap().push(a.clone());
+            let mut distinct = b.clone();
+            distinct["name"] = json!("OtherModule::Item");
+            p[*right].as_array_mut().unwrap().push(distinct);
+            let mut st = c::new_store();
+            let program = read(&mut st, p.clone()).after(c::prelude());
+            c::check::check_program(&mut st, &program).unwrap();
+
+            *p[*right].as_array_mut().unwrap().last_mut().unwrap() = b.clone();
+            let mut st = c::new_store();
+            let program = read(&mut st, p).after(c::prelude());
+            let fail = c::check::check_program(&mut st, &program).unwrap_err();
+            assert_eq!(fail.rule.id(), "core.syntax.decls");
+            assert_eq!(fail.decl, "Item");
+            assert!(fail.detail.contains("duplicate type declaration"));
+        }
+    }
+}
+
+#[test]
 fn declaration_order_cannot_choose_the_signature_or_body() {
     let mut p = cycle();
     let mut other = p["fns"][0].clone();
@@ -186,6 +218,7 @@ fn library_definitions_are_rebound_after_client_inductives() {
         r#type: Term::Sort { level: 1.into() }.into(),
         ctors: vec![],
         after: None,
+        group: vec![],
     });
     let p = client.clone().after(c::prelude());
     c::check::check_program_over(&mut st, &p, None, &library).unwrap();
@@ -196,6 +229,34 @@ fn library_definitions_are_rebound_after_client_inductives() {
         error.to_string().contains("duplicate logical definition"),
         "{error}"
     );
+}
+
+/// The library's levels are not judged again, a client's are.
+#[test]
+fn a_client_of_a_stored_library_has_its_levels_checked() {
+    for marked in [true, false] {
+        let mut st = c::new_store();
+        let mut fixture: Value =
+            serde_json::from_str(include_str!("../src/chapter13/ghost-argument.json")).unwrap();
+        fixture["fns"][0][1]["typeParams"][0]["anyLevel"] = marked.into();
+        // The library is the program without its two functions.
+        let mut without = fixture.clone();
+        without["fns"] = json!([]);
+        without["bodies"] = json!([]);
+        let mut base = read(&mut st, without);
+        c::check::check_program(&mut st, &base).unwrap();
+        base.freeze();
+        let library = c::kernel::LibraryKernel::admit(&mut st, &base).unwrap();
+        let mut st = Store::over_sealed(std::sync::Arc::new(st));
+        let client = read(&mut st, fixture);
+        let result = c::check::check_program_over(&mut st, &client, None, &library);
+        if marked {
+            result.unwrap();
+        } else {
+            let rule = result.unwrap_err().rule;
+            assert_eq!(rule, proverb_core::chapter13::error::Rule::LevelCheck);
+        }
+    }
 }
 
 #[test]
@@ -229,6 +290,7 @@ fn cached_library_requires_its_declarations_and_store() {
     // library functions. It still has to name an actual trait.
     let mut client = p;
     client.impls.push(c::Impl {
+        closed: vec![],
         name: "client_impl".into(),
         r#trait: "UnknownTrait".into(),
         ty: c::Ty::Bool,
@@ -628,6 +690,64 @@ fn a_new_static_reaches_only_the_searches_that_missed_a_name() {
         let fresh = c::check::check_and_fill(&mut st, &mut control, &Permitted, None, 1);
         let actual = live.check_and_fill(&mut st, &mut current, 2);
         assert_eq!(actual.as_ref().ok().copied(), reuse, "{names:?}");
+        assert_eq!(actual.map(|_| ()), fresh.map(|_| ()));
+        assert_eq!(current, control);
+    }
+}
+
+#[test]
+fn a_changed_static_reaches_the_bodies_that_read_its_address() {
+    let mut st = c::new_store();
+    let mut p = cycle();
+    // `second` is the address of `first`, whose own is that of `flag`.
+    let (address, twice) = (
+        json!({"static":{"target":"bool"}}),
+        json!({"static":{"target":{"static":{"target":"bool"}}}}),
+    );
+    let term = |name: &str| json!({"const":{"name":name, "levels":[]}});
+    let apply = |f: &str, args: &[Value]| {
+        let first = json!({"const":{"name":f, "levels":[1]}});
+        let app = |f, a: &Value| json!({"app":{"f":f, "a":a}});
+        args.iter().fold(first, app)
+    };
+    let mut reads = p["fns"][0][1].clone();
+    reads["ret"] = json!({"owned":{"ty":twice}});
+    reads["gives"] = json!([["h", {"ty":{"type":
+        apply("Eq", &[term("Bool"), json!({"var":{"x":reads["result"]}}), term("Bool.true")])}}]]);
+    let mut plain = p["fns"][0][1].clone();
+    plain["ret"] = json!({"owned":{"ty":{"tuple":{"elems":[]}}}});
+    plain["gives"] = json!([]);
+    let proof = json!({"term":{"t":apply("Eq.refl", &[term("Bool"), term("Bool.true")])}});
+    p["fns"] = json!([["reads", reads], ["plain", plain]]);
+    p["bodies"] = json!([
+        ["reads", {"ret":{"o":{"copy":{"p":{"stat":{"x":"second"}}}}, "gives":[proof]}}],
+        ["plain", {"ret":{"o":{"const":{"c":"unit"}}, "gives":[]}}]
+    ]);
+    p["erasedFns"] = json!([]);
+    let mut live = c::check::FillingSession::new(Intro, None);
+    // Each address is of a static further down. The last edit leads `flag`
+    // back to `second`, where it was a value.
+    for (flag, other, reuse) in [
+        (Some(true), true, Some(0)),
+        (Some(true), false, Some(2)),
+        (Some(false), false, None),
+        (Some(true), true, Some(2)),
+        (None, true, None),
+    ] {
+        let bool = |value: bool| json!({"const":{"c":{"bool":{"value":value}}}});
+        let named = |name: &str, ty: &Value, init| json!({"name":name, "ty":ty, "init":init});
+        let back = || json!({"address":{"x":"second"}});
+        p["statics"] = json!([
+            named("second", &twice, json!({"address":{"x":"first"}})),
+            named("first", &address, json!({"address":{"x":"flag"}})),
+            named("other", &json!("bool"), bool(other)),
+            named("flag", &json!("bool"), flag.map_or_else(back, bool)),
+        ]);
+        let mut current = read(&mut st, p.clone()).after(c::prelude());
+        let mut control = current.clone();
+        let fresh = c::check::check_and_fill(&mut st, &mut control, &Intro, None, 1);
+        let actual = live.check_and_fill(&mut st, &mut current, 2);
+        assert_eq!(actual.as_ref().ok().copied(), reuse);
         assert_eq!(actual.map(|_| ()), fresh.map(|_| ()));
         assert_eq!(current, control);
     }
@@ -1164,6 +1284,7 @@ fn client_types_precede_checked_definitions_and_recheck_generated_names() {
                 .into(),
             }],
             after: None,
+            group: vec![],
         });
         let clean = c::check::check_program(&mut st, &p);
         let cached = c::check::check_program_over(&mut st, &p, None, &library).map(|_| ());
@@ -1197,6 +1318,7 @@ fn a_checked_library_does_not_cover_the_primitives_of_its_client_obligations_or_
         r#type: Term::Sort { level: 1.into() }.into(),
         ctors: vec![],
         after: None,
+        group: vec![],
     });
     let mut other = client.clone();
     other.inductives.make_mut()[0].name = "Different".into();
@@ -1418,6 +1540,7 @@ fn an_edit_before_a_logical_type_admits_the_type_again() {
         };
         p.inductives.push(Inductive {
             level_params: 0,
+            group: vec![],
             after: Some("carrier".into()),
             name: "Holder".into(),
             params: 0,

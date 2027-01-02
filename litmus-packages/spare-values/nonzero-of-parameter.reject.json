@@ -1,0 +1,17 @@
+{
+  "question": "Is the size of an `Option<NonZero<T>>` known for a type parameter `T`?",
+  "spec": [
+    "layout.spare.read"
+  ],
+  "rfc": "0219",
+  "issue": "issues/spare-values.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\nuse std::num::{NonZero, Zeroable};\n\nlogic fn same<T: Copy + Zeroable>() -> @(layout_size<Option<NonZero<T>>>() === layout_size<T>()) { _ }\n\nfn main() -> u32 { 0 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

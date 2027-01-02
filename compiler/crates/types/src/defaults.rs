@@ -7,7 +7,7 @@
 use crate::check::int_value;
 use crate::codes;
 use crate::items::{
-    Generic, GenericKind, Lower, Reader, Sigs, TraitApplication, last_segment, self_generic,
+    Generic, GenericKind, Lower, Reader, Sigs, SomeAt, TraitApplication, last_segment, self_generic,
 };
 use crate::queries::{RequirementFailure, default_requirements};
 use crate::revise::Row;
@@ -156,6 +156,7 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
             short_queries: vec![],
             filled: None,
             equalities: Vec::new(),
+            some: SomeAt::No,
         };
         let node = reader.node(file, node);
         let ty = if kind == GenericKind::Const {
@@ -197,7 +198,8 @@ fn default_error(
     match p.kind {
         GenericKind::Const if p.counts => {
             let earlier = &d.generics[..index];
-            match crate::count::read(reader, sigs.target, earlier, d.file, default) {
+            let cx = crate::constants::ConstCx::of_body(reader, sigs);
+            match crate::count::read(cx, earlier, d.file, default) {
                 Err(crate::count::NoCount::Wrong(d)) => Some(*d),
                 _ => None,
             }
@@ -252,9 +254,7 @@ fn default_error(
             )
             .ok()??;
             let requirement = match failure {
-                RequirementFailure::Copy(_) => "Copy".to_string(),
-                RequirementFailure::Discard(_) => "Discard".to_string(),
-                RequirementFailure::Send(_) => "Send".to_string(),
+                RequirementFailure::Class(_, class) => class.name().to_string(),
                 RequirementFailure::Endless(i) => {
                     let name = &reader.resolved().world.item(goals[i].interface).name;
                     let written = format!("`{written}: {name}`");
@@ -293,7 +293,8 @@ fn default_error(
     }
 }
 
-fn mentions(types: &Types<'_>, t: Ty, i: u32) -> bool {
+/// Whether a type mentions the generic parameter `i`.
+pub(crate) fn mentions(types: &Types<'_>, t: Ty, i: u32) -> bool {
     match types.kind(t) {
         Kind::Param(j) => j == i,
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {

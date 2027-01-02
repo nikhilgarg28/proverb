@@ -4,6 +4,7 @@ Writes the chapter 13 programs (`CoreSpec.Export`), each with its text
 
   export chapter13 <dir> [<start of a name>..]
   export fuzz <first seed> <count> <dir>
+  export views <first seed> <count> <dir>
 
 `export chapter13` writes the programs whose names start with one of those
 given, or every program: each as `<name>.accept.json` or `<name>.reject.json`,
@@ -14,6 +15,10 @@ per seed, and for each seed a mutant with one planted mistake, the kind
 cycling with the seed. Each program is meant to be accepted, and each
 mutant rejected under the rule its mistake breaks: any other verdict is
 reported and fails the command.
+
+`export views` writes just the positive programs of `ViewFuzz`. Run
+`cargo xtask diff-run --corpus <dir>` to compare both interpreters and
+the backends on the same writes, with CC selecting the C compiler.
 
 This is tooling. It is not part of what is proved, and its functions need
 not be total.
@@ -39,11 +44,15 @@ import Proverb.CoreSpec.Exact
 import Proverb.CoreSpec.KernelLitmus
 import Proverb.CoreSpec.PrimRunLitmus
 import Proverb.CoreSpec.Fuzz
+import Proverb.CoreSpec.ViewFuzz
 import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.MemRunLitmus
 import Proverb.CoreSpec.MemBlockLitmus
+import Proverb.CoreSpec.CellLitmus
 import Proverb.CoreSpec.StaticMutLitmus
+import Proverb.CoreSpec.ReinterpretLitmus
 import Proverb.CoreSpec.AtomicLitmus
+import Proverb.CoreSpec.StaticLitmus
 import Proverb.CoreSpec.ConstParamLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Instances
@@ -71,9 +80,11 @@ def Export.base (env : Lean.Environment) : CoreSpec.Kernel.Program :=
 
 def main (args : List String) : IO UInt32 := do
   match args with
-  | ["fuzz", first, count, dir] =>
+  | ["fuzz", first, count, dir] | ["views", first, count, dir] =>
+      let kind := args.headD ""
+      let views := kind == "views"
       let (some first, some count) := (first.toNat?, count.toNat?)
-        | IO.eprintln "usage: export fuzz <first seed> <count> <dir>"; pure 1
+        | IO.eprintln "usage: export (fuzz|views) <first seed> <count> <dir>"; pure 1
       let env ← Proverb.ProofKernel.initial
       IO.FS.createDirAll dir
       let base := Export.base env
@@ -81,8 +92,10 @@ def main (args : List String) : IO UInt32 := do
       IO.FS.writeFile s!"{dir}/prelude.json" ((Lean.toJson prelude).compress ++ "\n")
       let mut rejected := 0
       for seed in List.range' first count do
-        let name := s!"fuzz-{seed}"
-        let f ← match CoreSpec.Kernel.fixture prelude name (CoreSpec.Kernel.Fuzz.program base seed) with
+        let name := s!"{kind}-{seed}"
+        let program := if views then CoreSpec.Kernel.ViewFuzz.program base seed
+          else CoreSpec.Kernel.Fuzz.program base seed
+        let f ← match CoreSpec.Kernel.fixture prelude name program with
           | .ok f => pure f
           | .error e => throw (IO.userError s!"{name}: {e}")
         let kind := if f.accept then "accept" else "reject"
@@ -91,6 +104,7 @@ def main (args : List String) : IO UInt32 := do
           IO.eprintln s!"{name}: rejected: {f.error}"
         IO.FS.writeFile s!"{dir}/{name}.{kind}.json" ((Lean.toJson f).compress ++ "\n")
         IO.FS.writeFile s!"{dir}/{name}.{kind}.core" (CoreSpec.Print.program f.program)
+        if views then continue
         -- One mutant a seed, its mistake cycling with the seed.
         let ms := CoreSpec.Kernel.Fuzz.Mistake.all
         for m in [ms.getD (seed % ms.length) default] do
@@ -109,7 +123,8 @@ def main (args : List String) : IO UInt32 := do
             rejected := rejected + 1
             IO.eprintln s!"{name}: accepted, with a planted mistake (see {name}.planted.core)"
             IO.FS.writeFile s!"{dir}/{name}.planted.core" (CoreSpec.Print.program f.program)
-      IO.println s!"wrote {count} programs and {count} with a planted mistake to {dir}, {rejected} wrong verdicts"
+      let mutants := if views then "" else s!" and {count} with a planted mistake"
+      IO.println s!"wrote {count} programs{mutants} to {dir}, {rejected} wrong verdicts"
       pure (if rejected == 0 then 0 else 1)
   | "chapter13" :: dir :: prefixes =>
       let env ← Proverb.ProofKernel.initial
@@ -124,8 +139,11 @@ def main (args : List String) : IO UInt32 := do
         ++ CoreSpec.Kernel.MemRunLitmus.programs base
         ++ CoreSpec.Kernel.ConstParamLitmus.programs base
         ++ CoreSpec.Kernel.MemBlockLitmus.programs base
+        ++ CoreSpec.Kernel.CellLitmus.programs base
         ++ CoreSpec.Kernel.StaticMutLitmus.programs base
+        ++ CoreSpec.Kernel.ReinterpretLitmus.programs base
         ++ CoreSpec.Kernel.AtomicLitmus.programs base
+        ++ CoreSpec.Kernel.StaticLitmus.programs base
         ++ CoreSpec.Kernel.TraitValueLitmus.programs base
         ++ CoreSpec.Kernel.InstanceLitmus.programs base
       let programs := programs.map fun (name, P) =>
@@ -149,5 +167,5 @@ def main (args : List String) : IO UInt32 := do
       IO.println s!"wrote {chosen.length} programs to {dir}"
       pure 0
   | _ =>
-      IO.eprintln "usage: export chapter13 <dir> [<start of a name>..] | export fuzz <first seed> <count> <dir>"
+      IO.eprintln "usage: export chapter13 <dir> [<start of a name>..] | export (fuzz|views) <first seed> <count> <dir>"
       pure 1

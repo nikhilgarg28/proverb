@@ -100,6 +100,31 @@ impl Types<'_> {
                     return Ok(c::typeid::structure(&recv));
                 }
                 let Some((k, via)) = self.bound_path(st, node, *ty, by)? else {
+                    if matches!(self.d.ty(*ty), t::Ty::Bound { .. })
+                        && by.args.is_empty()
+                        && by.indices.is_empty()
+                        && by.bindings.is_empty()
+                    {
+                        let path = self.d.path_of(by.r#trait);
+                        let name = path.rsplit("::").next().unwrap_or(path);
+                        return Err(super::Unsupported {
+                            node,
+                            file: None,
+                            construct: "a missing bound on a hidden type".into(),
+                            internal: false,
+                            diagnostic: Some(super::SourceError {
+                                file: self.d.file,
+                                code: proverb_types::codes::GENERIC_REQUIREMENT.0,
+                                message: super::SourceMessage::Text(
+                                    format!(
+                                        "the payload requires the hidden type to implement `{name}`"
+                                    )
+                                    .into(),
+                                ),
+                                help: format!("Add `{name}` to the hidden type's bounds in `Any`."),
+                            }),
+                        });
+                    }
                     return unsupported(node, "a requirement met by a bound not in scope here");
                 };
                 Ok(c::Ev::Bound {
@@ -289,6 +314,20 @@ impl Types<'_> {
         let recv = self.ty(st, node, ty)?;
         // the bounds the receiver has, as Core lists them
         let declared: Vec<TraitBound> = match (self.d.ty(ty), &recv) {
+            (t::Ty::Bound { .. } | t::Ty::Param(_), c::Ty::Param { name: a })
+                if !self.scope_params().iter().any(|q| q.name == *a) =>
+            {
+                let Some(q) = self.runtime_scope.iter().find(|q| q.name == *a) else {
+                    return Ok(None);
+                };
+                q.bounds
+                    .iter()
+                    .map(|b| TraitBound {
+                        r#trait: b.r#trait.to_string(),
+                        args: b.args.to_vec(),
+                    })
+                    .collect()
+            }
             (t::Ty::Param(a), _) => {
                 let Some(q) = self.scope_params().iter().find(|q| q.name == *a) else {
                     return Ok(None);

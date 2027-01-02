@@ -11,7 +11,8 @@
 //! the same term on every arrival: each listed place's content there
 //! becomes the variable naming it at the join, and a primitive result
 //! named only on that path becomes its definition. Nothing else is
-//! proved: a fact that holds on each path for a different reason, or a
+//! proved except explicit tag exclusions for retained enum cleanup. A
+//! fact that holds on each path for a different reason, or a
 //! weaker consequence of each, is not found (decision 6). Facts naming
 //! what is not in scope after the join (a branch's own locals, the guard
 //! of a `case`, a loop's own names) are not kept, nor is a fact whose
@@ -28,13 +29,25 @@
 //! place is defined as that value (`x -> v := t`), so what is known of
 //! the value before the join holds of the place after it.
 
-use super::term::field;
+use super::term::{At, eq_at, field};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_store::terms::Store;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-const PLACEHOLDER: &str = "$common";
+/// A case proof from which cleanup needs the excluded tags. Only
+/// exclusions proved on every arriving path pass the intersection.
+pub(super) const REMAINING: &str = "remaining";
+
+pub(super) const PLACEHOLDER: &str = "$common";
+
+/// What the names begin with that a join gives to the value of the form it
+/// ends, where a `let` names proofs about it.
+pub(super) const FORM_VALUE: &str = "value";
+
+fn is_form_value(x: &str) -> bool {
+    (x.strip_prefix('$')).is_some_and(|x| x.starts_with(FORM_VALUE))
+}
 
 /// Leave a join point's (or a loop exit's) parameters `params` a
 /// placeholder for its common facts, hole `id`: the parameter `$common{id}`
@@ -184,17 +197,30 @@ fn common_values(st: &mut Store, join: &c::check::CommonJoin<'_>) -> Vec<(String
 
 /// How the facts of one arrival read in the join's terms: each listed
 /// place's content, a variable not in scope after the join, as the
-/// variable naming the place there, and each primitive result named only
-/// on that path as its definition.
+/// variable naming the place there, as is a part of such a variable (the
+/// value of a call that gives a permission too), and each primitive result
+/// named only on that path as its definition.
 struct Reading {
     renamed: Vec<(String, c::Tm)>,
+    parts: Vec<(c::Tm, c::Tm)>,
     defined: Vec<(String, c::Tm)>,
 }
 
 impl Reading {
     fn of(st: &mut Store, join: &c::check::CommonJoin<'_>, e: &c::check::CommonEdge<'_>) -> Self {
         let mut renamed: Vec<(String, c::Tm)> = vec![];
+        let mut parts = vec![];
         for (t, v) in e.contents {
+            let mut whole = *t;
+            while let View::Field { t, .. } = st.tm_view(whole) {
+                whole = t;
+            }
+            if whole != *t
+                && let View::Var { x } = st.tm_view(whole)
+                && !(join.visible)(st.name(x))
+            {
+                parts.push((*t, mk::var(st, v)));
+            }
             if let View::Var { x } = st.tm_view(*t) {
                 let x = st.name(x).to_owned();
                 if !(join.visible)(&x) && !renamed.iter().any(|r| r.0 == x) {
@@ -204,11 +230,21 @@ impl Reading {
             }
         }
         let defined = definitions(e, &renamed);
-        Reading { renamed, defined }
+        Reading {
+            renamed,
+            parts,
+            defined,
+        }
     }
 
     fn read(&self, st: &mut Store, t: c::Tm) -> c::Tm {
         let t = read_through(st, t, &self.defined);
+        let t = match self.parts.is_empty() {
+            true => t,
+            false => super::term::replace(st, t, &|_, _| false, &mut |_, part, _| {
+                self.parts.iter().find(|p| p.0 == part).map(|p| p.1)
+            }),
+        };
         t.subst(st, &self.renamed)
     }
 }
@@ -232,18 +268,58 @@ fn edge_facts(
 ) -> Vec<Known> {
     let ended = ended(e);
     let mut out = vec![];
-    for &i in &e.fresh {
-        let (x, c::LogicalTy::Ty { r#type }) = &e.logic[i] else {
+    // A proof already in scope can acquire a new reading through a
+    // listed place. Its original statement needs no new join parameter.
+    for (i, entry) in e.logic.iter().enumerate() {
+        let fresh = e.fresh.binary_search(&i).is_ok();
+        if !fresh && e.contents.is_empty() {
+            continue;
+        }
+        let (x, c::LogicalTy::Ty { r#type }) = entry else {
             continue;
         };
         if x.starts_with(super::search::END_FACT) || has_ended(&ended, x) {
             continue;
         }
-        out.push(Known {
-            name: x.clone(),
-            read: reading.read(st, *r#type),
-            stated: *r#type,
-        });
+        let read = if fresh {
+            let read = reading.read(st, *r#type);
+            out.push(Known {
+                name: x.clone(),
+                read,
+                stated: *r#type,
+            });
+            read
+        } else {
+            *r#type
+        };
+        // A comparison may name two copied subjects. Consider each
+        // separately and both at once. Always substitute into the
+        // original reading so a later write cannot chain two copies.
+        let mut copies = Vec::new();
+        for (value, place) in e.contents {
+            let View::Var { x: source } = st.tm_view(*value) else {
+                continue;
+            };
+            let source = st.name(source);
+            if source != place && read.any_var(st, &|v| v == source) {
+                copies.push((source.to_owned(), mk::var(st, place)));
+            }
+        }
+        let mut offer = |bindings: &[(String, c::Tm)]| {
+            out.push(Known {
+                name: x.clone(),
+                read: read.subst(st, bindings),
+                stated: *r#type,
+            });
+        };
+        for (i, copy) in copies.iter().enumerate() {
+            offer(std::slice::from_ref(copy));
+            for other in &copies[..i] {
+                if copy.0 != other.0 {
+                    offer(&[copy.clone(), other.clone()]);
+                }
+            }
+        }
     }
     // An operand of && or || can write a place and return a bound
     // on its new value. On the path that skips the operand, the old
@@ -320,7 +396,7 @@ pub(super) fn common(
     let reading = Reading::of(st, join, first);
     let unchanged = defined.iter().map(|(v, _)| v.as_str()).collect();
     let known = edge_facts(st, join, first, &reading, &unchanged);
-    let mut facts = common_facts(k, st, join, &known, &unchanged);
+    let mut facts = common_facts(k, st, join, &known, &unchanged, &reading);
     for f in value_facts(k, st, join, &defined) {
         // a fact whose statement names what is not in scope after the
         // join (a type parameter's shape, say) is not kept
@@ -331,7 +407,53 @@ pub(super) fn common(
     if others.is_empty() {
         Carried::add(k, st, join, reading, known, &mut facts);
     }
-    c::check::Common { defined, facts }
+    let named = named_proofs(st, join);
+    c::check::Common {
+        named,
+        defined,
+        facts,
+    }
+}
+
+/// What each proof that a `let` names after a form with branches proves
+/// there (`fn.contract.tail.branches`): the one proposition that all
+/// arrivals prove, read with the form's value in place of the branch's. It
+/// speaks of no other place that a branch writes.
+fn named_proofs(st: &mut Store, join: &c::check::CommonJoin<'_>) -> Vec<Option<c::Tm>> {
+    let count = join.edges.first().map_or(0, |e| e.named.len());
+    if count == 0 {
+        return vec![];
+    }
+    let readings: Vec<_> = (join.edges.iter())
+        .map(|e| Reading::of(st, join, e))
+        .collect();
+    let written = |x: &str| join.listed.iter().any(|(v, _)| v == x) && !is_form_value(x);
+    (0..count)
+        .map(|i| {
+            let mut shared = None;
+            for (e, reading) in join.edges.iter().zip(&readings) {
+                let View::Var { x } = st.tm_view(e.named[i]) else {
+                    return None;
+                };
+                let x = st.name(x);
+                let (_, ty) = e.logic.iter().rev().find(|(y, _)| y == x)?;
+                // a proof that is a part of a value is defined as that part
+                let ty = match ty {
+                    c::LogicalTy::Defined { r#type, .. } => r#type,
+                    ty => ty,
+                };
+                let c::LogicalTy::Ty { r#type: prop } = *ty else {
+                    return None;
+                };
+                let prop = reading.read(st, prop);
+                if shared.is_some_and(|p| p != prop) || prop.any_var(st, &written) {
+                    return None;
+                }
+                shared = Some(prop);
+            }
+            shared
+        })
+        .collect()
 }
 
 /// The names in scope at the join statement, as arrival `e` sees them.
@@ -343,24 +465,6 @@ fn before<'a>(e: &'a c::check::CommonEdge<'_>) -> BTreeSet<&'a str> {
         .filter(|(i, _)| !fresh.contains(i))
         .map(|(_, x)| x.0.as_str())
         .collect()
-}
-
-/// `b = a` at `A`, from `h : a = b`: `Eq.rec` along `h` of `Eq.refl a`.
-fn symm(st: &mut Store, at: c::Tm, a: c::Tm, b: c::Tm, h: c::Tm) -> c::Tm {
-    let z1 = mk::bound(st, 1);
-    let z0 = mk::bound(st, 0);
-    let inner = c::kernel::eq(st, at, z1, a);
-    let hz = c::kernel::eq(st, at, a, z0);
-    let motive_body = mk::lam(st, hz, inner);
-    let motive = mk::lam(st, at, motive_body);
-    let refl = c::kernel::refl(st, at, a);
-    let rec = mk::c(st, "Eq.rec", &[0, 1]);
-    mk::apps(st, rec, [at, a, motive, refl, b, h])
-}
-
-/// `A`, `a` and `b` of `t`, the proposition `a = b` at `A`.
-fn equation(st: &Store, t: c::Tm) -> Option<(c::Tm, c::Tm, c::Tm)> {
-    mk::args_of(st, t, "Eq").map(|[at, a, b]| (at, a, b))
 }
 
 /// What every arrival's value of a listed place shows, beyond a value
@@ -412,10 +516,14 @@ fn value_facts(
                     shared = Some(a);
                 }
                 if let (true, Some(a)) = (ok, shared) {
-                    let at = mk::shape_ty(st, fs);
+                    let ty = mk::shape_ty(st, fs);
+                    let Some(level) = k.type_level(st, ty) else {
+                        continue;
+                    };
+                    let at = At { ty, level };
                     let lhs = st.tm(View::Field { t: var, f });
-                    let p = c::kernel::eq(st, at, lhs, a);
-                    let q = c::kernel::refl(st, at, a);
+                    let p = at.eq(st, lhs, a);
+                    let q = at.refl(st, a);
                     out.push((p, vec![q; join.edges.len()]));
                 }
             }
@@ -423,41 +531,41 @@ fn value_facts(
         // a term every arrival's value equals by a fact of its own
         let first = &join.edges[0];
         let names = before(first);
-        let mut candidates: Vec<(c::Tm, c::Tm)> = vec![];
+        let mut candidates: Vec<(c::Tm, At)> = vec![];
         for &i in &first.fresh {
             let (_, c::LogicalTy::Ty { r#type }) = &first.logic[i] else {
                 continue;
             };
-            if let Some((at, s, u)) = equation(st, *r#type)
+            if let Some((level, [ty, s, u])) = eq_at(st, *r#type)
                 && u == values[0]
                 && !s.any_var(st, &|y| !names.contains(y))
                 && !candidates.iter().any(|c| c.0 == s)
             {
-                candidates.push((s, at));
+                candidates.push((s, At { ty, level }));
             }
         }
         for (s, at) in candidates {
             let mut proofs = vec![];
             for (e, t) in join.edges.iter().zip(&values) {
                 let proof = e.fresh.iter().find_map(|&i| match &e.logic[i] {
-                    (h, c::LogicalTy::Ty { r#type }) => match equation(st, *r#type) {
-                        Some((_, a, b)) if a == s && b == *t => Some(h.clone()),
+                    (h, c::LogicalTy::Ty { r#type }) => match eq_at(st, *r#type) {
+                        Some((_, [_, a, b])) if a == s && b == *t => Some(h.clone()),
                         _ => None,
                     },
                     _ => None,
                 });
                 let proof = proof.map(|h| {
                     let h = mk::var(st, &h);
-                    symm(st, at, s, *t, h)
+                    at.along(s, *t, h).back(st).h
                 });
                 match proof {
                     Some(q) => proofs.push(q),
-                    None if *t == s => proofs.push(c::kernel::refl(st, at, s)),
+                    None if *t == s => proofs.push(at.refl(st, s)),
                     None => break,
                 }
             }
             if proofs.len() == join.edges.len() {
-                let p = c::kernel::eq(st, at, var, s);
+                let p = at.eq(st, var, s);
                 out.push((p, proofs));
             }
         }
@@ -475,6 +583,7 @@ fn common_facts(
     join: &c::check::CommonJoin<'_>,
     known: &[Known],
     unchanged: &HashSet<&str>,
+    first_reading: &Reading,
 ) -> Vec<(c::Tm, Vec<c::Tm>)> {
     let Some((first, others)) = join.edges.split_first() else {
         return vec![];
@@ -489,16 +598,37 @@ fn common_facts(
             candidates.push((f.read, vec![mk::var(st, &f.name)], f.stated));
         }
     }
+    let exclusions = |st: &mut Store, facts: &[Known], reading: &Reading| {
+        let mut out = vec![];
+        for f in facts.iter().filter(|f| {
+            f.name
+                .strip_prefix('$')
+                .is_some_and(|n| n.starts_with(REMAINING))
+        }) {
+            let h = mk::var(st, &f.name);
+            for (p, q) in super::search::exclusions(k, st, h, f.stated) {
+                let read = reading.read(st, p);
+                if !read.any_var(st, &|y| !(join.visible)(y)) {
+                    out.push((read, q, p));
+                }
+            }
+        }
+        out
+    };
+    for (p, q, stated) in exclusions(st, known, first_reading) {
+        candidates.push((p, vec![q], stated));
+    }
     for e in others {
         if candidates.is_empty() {
             break;
         }
         let reading = Reading::of(st, join, e);
         let mut here: HashMap<c::Tm, c::Tm> = HashMap::new();
-        for f in edge_facts(st, join, e, &reading, unchanged)
-            .into_iter()
-            .rev()
-        {
+        let facts = edge_facts(st, join, e, &reading, unchanged);
+        for (p, q, _) in exclusions(st, &facts, &reading) {
+            here.insert(p, q);
+        }
+        for f in facts.into_iter().rev() {
             if in_scope(st, &f) {
                 here.insert(f.read, mk::var(st, &f.name));
             }

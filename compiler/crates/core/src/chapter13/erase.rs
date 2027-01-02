@@ -22,6 +22,7 @@ fn place_ok(p: &Place) -> bool {
         Place::Stat { .. } => false,
         Place::Field { p, .. } | Place::Payload { p, .. } | Place::AnyPayload { p } => place_ok(p),
         Place::Elem { p, index, .. } => place_ok(p) && operand_ok(index),
+        Place::Fixed { p, .. } => place_ok(p),
         Place::Range { p, lo, hi, .. } => place_ok(p) && operand_ok(lo) && operand_ok(hi),
     }
 }
@@ -29,8 +30,8 @@ fn place_ok(p: &Place) -> bool {
 fn operand_ok(o: &Operand) -> bool {
     match o {
         Operand::Copy { p } | Operand::Move { p } => place_ok(p),
-        Operand::Const { .. } | Operand::Param { .. } => true,
-        Operand::FnAddr { .. } => false,
+        Operand::Const { .. } | Operand::Param { .. } | Operand::OffsetOf { .. } => true,
+        Operand::FnAddr { .. } | Operand::StaticAddr { .. } => false,
     }
 }
 

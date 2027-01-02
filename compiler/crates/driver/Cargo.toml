@@ -10,6 +10,7 @@ name = "proverb"
 path = "src/main.rs"
 
 [dependencies]
+proverb-source-print = { path = "../source_print" }
 proverb-work = { path = "../work" }
 proverb-package = { path = "../package" }
 proverb-target = { path = "../target_config" }
@@ -49,8 +50,14 @@ proverb-testkit = { path = "../testkit" }
 
 # Compiles into memory. What needs it is under `cfg(jit)`, which build.rs sets
 # for the same systems.
-[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+[target.'cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
 libc = "0.2"
+jitter = { path = "../../../jitter" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 jitter = { path = "../../../jitter" }
 
 [target.'cfg(unix)'.dependencies]

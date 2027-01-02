@@ -17,6 +17,8 @@ mod package_graph;
 mod pipeline;
 mod proof_timings;
 mod restart;
+mod rust_bridge;
+mod rust_commands;
 mod session;
 mod sysroot;
 mod testing;
@@ -49,6 +51,10 @@ usage: proverb <command>
   features                          explain enabled package features; use --help
   add / remove                      edit package dependencies; use --help\n\
   update                            refresh Git selections in Proverb.lock
+  cargo tree / update               Cargo's own commands, for the Rust crates of a package
+  bridge show <path>                the Proverb signatures of a Rust crate, module or item, such
+                                     as regex::Regex, and why something has none
+  bridge status / generate          how much of each Rust crate crosses; make the bridge by itself
   std build                         check and store the standard library for this compiler ahead of use
   build / check / run               compile, check through core, or build and execute; use --help
                                      aliases: b / c / r
@@ -103,7 +109,7 @@ fn run(args: Vec<String>, started_ns: Option<u64>) -> Outcome {
         Some(daemon::STAY) if args.len() == 2 => daemon::serve(&args[1]).into(),
         Some("daemon") => daemon::command(&args[1..]).into(),
         Some(command) if compiles(command) => daemon::request(args, started_ns),
-        Some("add" | "remove" | "rm" | "update" | "features" | "fmt") => {
+        Some("add" | "remove" | "rm" | "update" | "cargo" | "bridge" | "features" | "fmt") => {
             daemon::prepare(&args);
             dispatch(&args, started_ns, session)
         }
@@ -145,6 +151,8 @@ fn dispatch(args: &[String], started_ns: Option<u64>, session: &mut session::Ses
         Some("add") => manifest::edit::command(true, &args[1..]),
         Some("remove" | "rm") => manifest::edit::command(false, &args[1..]),
         Some("update") => update_lock(&args[1..]),
+        Some("cargo") => rust_commands::cargo(&args[1..]),
+        Some("bridge") => rust_commands::bridge(&args[1..]),
         Some("features") => feature_report::command(&args[1..]),
         Some("test") => testing::command(&args[1..], started_ns, session),
         Some("std") => sysroot::command(&args[1..]),
@@ -266,9 +274,7 @@ fn parse_files(args: &[String]) -> ExitCode {
             *done[i].lock().unwrap() = Some(parse_file(file, tree, json));
         }
     };
-    let threads = std::thread::available_parallelism()
-        .map_or(1, |n| n.get())
-        .min(files.len());
+    let threads = proverb_work::workers(0).min(files.len());
     std::thread::scope(|scope| {
         for _ in 1..threads {
             scope.spawn(work);
@@ -475,6 +481,13 @@ fn source_command(stage: SourceStage, args: &[String]) -> ExitCode {
     }
 }
 
+fn report_exposed_impls(resolved: &proverb_resolve::Resolved, json: bool) -> usize {
+    let errors = proverb_types::items::exposed_class_impls(resolved);
+    let diagnostics = errors.iter().map(|(file, d)| (file.0 as usize, d));
+    pipeline::report(&resolved.world.files, diagnostics, json);
+    errors.len()
+}
+
 fn examine(
     resolved: &proverb_resolve::Resolved,
     stage: SourceStage,
@@ -486,8 +499,12 @@ fn examine(
     }
     let files = resolved.files.iter().map(|f| &f.diags[..]);
     let mut warnings = report_files(resolved, files, options.json);
-    if matches!(stage, SourceStage::Resolve) || resolved.errors() > 0 {
+    if matches!(stage, SourceStage::Resolve) {
         return outcome(resolved.errors(), warnings, options);
+    }
+    if resolved.errors() > 0 {
+        let extra = report_exposed_impls(resolved, options.json);
+        return outcome(resolved.errors() + extra, warnings, options);
     }
     if matches!(stage, SourceStage::Typecheck) {
         let checked =

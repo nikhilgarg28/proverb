@@ -54,7 +54,7 @@ statements! {
     Unpack { p } rest;
     Destruct { p } rest;
     Pack { p, proofs } rest;
-    Select { p, v, proof } rest;
+    Select { p, v, proof, h } rest;
     SelectVal { o, v, proof, h, binds } rest;
     Join { j, listed, params, body } rest;
     Loop { l, listed, params, inits, exit_listed, exit_params, body } rest;
@@ -64,7 +64,7 @@ statements! {
     Hold { x, exclusive, p, apart } rest;
     HoldCall { x, f, args, largs, binds, apart } rest;
     Release { x, binds } rest;
-    Enter { v, f, x, key, facts } rest;
+    Enter { v, f, x, args, binds } rest;
     OpenAny { p, ty, types, logicals } body;
     -
     Case { o, h, arms };

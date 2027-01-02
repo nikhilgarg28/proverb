@@ -1,0 +1,13 @@
+{
+  "question": "May two fields of an exclusive reference be returned together?",
+  "spec": [
+    "refs.part",
+    "refs.lifetime"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Pair { a: u32, b: u32 }\n\nfn both(p: &mut Pair) -> (&mut u32, &mut u32) { (&mut p.a, &mut p.b) }\n\nfn f() -> u32 {\n    let mut p = Pair { a: 1, b: 2 };\n    let (a, b) = both(&mut p);\n    *a = 40;\n    *b = 2;\n    p.a.wrapping_add(p.b)\n}\n\n// f() => 42\n"
+  }
+}

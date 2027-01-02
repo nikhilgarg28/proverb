@@ -1,5 +1,10 @@
 //! Built-in derive templates. The resolver supplies the selected trait
 //! and bound paths. No lookup or string parsing happens in these templates.
+mod reader;
+mod tagged;
+mod zero;
+pub(super) use reader::Reader;
+
 use proverb_syntax::{
     Kind as K, Node,
     expansion::{Input, Tokens},
@@ -18,7 +23,7 @@ impl<'a> Declaration<'a> {
             .child(K::Generics)
             .into_iter()
             .flat_map(|g| g.children())
-            .filter(|p| p.kind() == K::GenericParam)
+            .filter(|p| matches!(p.kind(), K::GenericParam | K::ConstParam))
             .collect();
         Self { decl, text, params }
     }
@@ -30,6 +35,361 @@ impl<'a> Declaration<'a> {
     pub(super) fn receiver(&self) -> Tokens {
         let name = Tokens::capture(self.decl.child(K::Ident).unwrap(), self.text);
         quote!([name][generic_list(&self.params, self.text, None)])
+    }
+
+    /// Byte classes use exactly the bounds of the declaration. A missing
+    /// bound must fail at the derive, never narrow the generated impl.
+    fn byte_head(&self) -> (Tokens, Tokens) {
+        let generics = generic_list(&self.params, self.text, Some(&|_| None));
+        let constraints = self
+            .decl
+            .child(K::WhereClause)
+            .map(|n| Tokens::capture(n, self.text))
+            .unwrap_or_default();
+        (generics, constraints)
+    }
+
+    fn uniform_field(&self) -> Option<Node<'a>> {
+        let mut types =
+            fields(self.decl).filter_map(|f| f.children().find(|n| n.kind().is_type_node()));
+        let first = types.next()?;
+        types
+            .all(|t| t.text(self.text) == first.text(self.text))
+            .then_some(first)
+    }
+
+    pub(super) fn joins_fields(&self) -> bool {
+        self.decl.kind() != K::EnumItem && fields(self.decl).nth(1).is_some()
+    }
+
+    /// Writer and reader bounds can be passed separately. Use the same
+    /// relation in their supertrait, even under a generic parameter.
+    pub(super) fn byte_representation(
+        &self,
+        receiver: &Tokens,
+        l: &Tokens,
+        m: &Tokens,
+        writes: bool,
+    ) -> Tokens {
+        let (generics, constraints) = self.byte_head();
+        let body = if writes {
+            quote!([m]"::fits<Self>("[l]"::len(b)) && b === <Self as "[m]"::IntoBytes>::bytes(x)")
+        } else {
+            quote!("<Self as "[m]"::TryFromBytes>::reads(b,x)")
+        };
+        quote!("impl"[generics][m]"::ByteRepresentation for "[receiver][constraints]"{
+            logic fn represents(b:"[l]"::List<"[l]"::Snap<u8>>,x:"[l]"::Snap<Self>) -> Prop {"[body]"}
+        }")
+    }
+
+    pub(super) fn byte_class(
+        &self,
+        key: &str,
+        path: &Tokens,
+        receiver: &Tokens,
+        logical: &Tokens,
+        mem: &Tokens,
+        goal: &Tokens,
+    ) -> Tokens {
+        let (generics, constraints) = self.byte_head();
+        let value_size = quote!([mem]"::value_size");
+        let members = if key == "bytes.into" {
+            let writer = if self.decl.kind() == K::EnumItem {
+                self.tag_bytes(path, logical)
+            } else {
+                self.field_bytes(path, logical, &value_size)
+            };
+            let proof = self.writer_length(path, receiver, logical, mem, goal);
+            let relation = quote!("<"[receiver]" as "[mem]"::ByteRepresentation>::represents");
+            let bytes = quote!("<Self as "[path]">::bytes(x)");
+            let represents = quote!("<Self as "[mem]"::ByteRepresentation>::represents");
+            let open = quote!("prove!(_) by |g:"[goal]"| g.open(names!("[relation]")).check()");
+            quote!("logic fn bytes(x: "[logical]"::Snap<Self>) -> "[logical]"::List<"[logical]"::Snap<u8>> {"[writer]"}
+                    logic fn bytes_count(x: "[logical]"::Snap<Self>) -> @("[logical]"::len(<Self as "[path]">::bytes(x)) === "[value_size]"<Self>(x)) {"[proof]"}
+                logic fn encode(x:"[logical]"::Snap<Self>, _f:@("[mem]"::fits<Self>("[logical]"::len("[bytes]")))) -> @("[represents]"("[bytes]",x)) {
+                    "[open]"
+                }
+                logic fn representation_bytes(b:"[logical]"::List<"[logical]"::Snap<u8>>,x:"[logical]"::Snap<Self>,r:@("[represents]"(b,x))) ->
+                    @(b === "[bytes]" && "[mem]"::fits<Self>("[logical]"::len(b))) {
+                    let expand = prove!("[relation]"(b,x) ==> unfold!("[relation]"(b,x))) by |g:"[goal]"| g.open(names!("[relation]")).check();
+                    let _facts = expand(r);
+                    _
+                }")
+        } else {
+            Tokens::default()
+        };
+        quote!("impl"[generics][path]"for"[receiver][constraints]"{"[members]"}")
+    }
+
+    /// Open only the writer under construction. Each field's interface
+    /// proves the length of the part it contributes. The concatenations
+    /// follow the same right-associated order as field_bytes.
+    fn writer_length(
+        &self,
+        path: &Tokens,
+        receiver: &Tokens,
+        l: &Tokens,
+        m: &Tokens,
+        goal: &Tokens,
+    ) -> Tokens {
+        let close = quote!("prove!(_) by |g: "[goal]"| g.open(names!(<"[receiver]" as "[path]">::bytes)).check()");
+        if self.decl.kind() == K::EnumItem {
+            let Some((tag, _)) = proverb_syntax::declared_tag(self.decl, self.text) else {
+                return close;
+            };
+            let ty = Tokens::capture(tag, self.text);
+            let name = Tokens::capture(self.decl.child(K::Ident).unwrap(), self.text);
+            let mut arms = Tokens::default();
+            for (variant, next) in self.explicit_tags() {
+                let Some(id) = variant.child(K::Ident) else {
+                    continue;
+                };
+                let case = Tokens::capture(id, self.text);
+                let magnitude = Tokens::integer(next.unsigned_abs());
+                let value = if next < 0 {
+                    quote!("-"[magnitude])
+                } else {
+                    magnitude
+                };
+                arms.splice(&quote!([name]"::"[case]"=> {let _tag = <"[ty]" as "[path]">::bytes_count("[value]");"[close]"},"));
+            }
+            return quote!("match x {"[arms]"}");
+        }
+        let mut facts = Tokens::default();
+        let mut acc = Tokens::default();
+        let parts: Vec<_> = fields(self.decl).enumerate().collect();
+        for &(i, f) in parts.iter().rev() {
+            let Some(t) = f.children().find(|n| n.kind().is_type_node()) else {
+                continue;
+            };
+            let ty = Tokens::capture(t, self.text);
+            let name = f
+                .child(K::Ident)
+                .map_or_else(|| Tokens::index(i), |n| Tokens::capture(n, self.text));
+            let len = Tokens::ident(format!("_field{i}"));
+            let width = Tokens::ident(format!("_combined{i}"));
+            let bytes = quote!("<"[ty]" as "[path]">::bytes(x."[name]")");
+            facts.splice(&quote!("let "[len]" = <"[ty]" as "[path]">::bytes_count(x."[name]");"));
+            if acc.is_empty() {
+                acc = bytes;
+            } else {
+                facts.splice(&quote!("let "[width]" = "[l]"::len_append("[bytes]","[acc]");"));
+                acc = quote!([l]"::append("[bytes]","[acc]")");
+            }
+        }
+        if !self.joins_fields() {
+            return quote!([facts][close]);
+        }
+        if self.generic()
+            && let Some(t) = self.uniform_field()
+        {
+            let n = Tokens::integer(parts.len() as u128);
+            let ty = Tokens::capture(t, self.text);
+            // The fields may each fit when the aggregate does not. In
+            // that case its writer is empty. Reduce the branch in the
+            // writer with the proof of the test, and use the product
+            // equation only in the nonempty branch.
+            let size = quote!([m]"::value_size<"[receiver]">(x)");
+            let bytes = quote!("<"[receiver]" as "[path]">::bytes(x)");
+            let reduce = quote!("|q: bool| "[bytes]" === if q {"[l]"::List::Nil} else {"[acc]"}");
+            let finish = quote!("prove!(_) by |g:"[goal]"| g.substitute().check()");
+            return quote!(
+                "let expanded = prove!("[bytes]" === unfold!("[bytes]"));
+                if decide!("[size]" === 0) {
+                    let zero: @(decide!("[size]" === 0) === true) = _;
+                    let _bytes: @("[bytes]" === "[l]"::List::Nil) =
+                        "[l]"::subst(zero, "[reduce]", expanded);
+                    let _empty = "[l]"::len_nil<"[l]"::Snap<u8>>();
+                    "[finish]"
+                } else {
+                    let positive: @(decide!("[size]" === 0) === false) = _;
+                    let _bytes: @("[bytes]" === "[acc]") =
+                        "[l]"::subst(positive, "[reduce]", expanded);
+                    "[facts]"
+                    let _product = "[m]"::nonempty_array<"[ty]","[n]">(_);
+                    let _total: @("[l]"::len("[acc]") === "[size]") = _;
+                    "[finish]"
+                }"
+            );
+        }
+        // First account for the appended lists, then reduce the
+        // writer's zero-size branch. Substitution must see the inner
+        // append before the outer one can have a known size.
+        if !self.generic() {
+            facts.splice(&quote!(
+                "let _total: @("[l]"::len("[acc]") === "[m]"::value_size<"[receiver]">(x)) =
+                    prove!(_) by |g:"[goal]"| g.substitute().check();"
+            ));
+        }
+        quote!("if decide!("[m]"::value_size<"[receiver]">(x) === 0) {"[close]"} else {"[facts][close]"}")
+    }
+
+    /// A successful derive proves that these parts cover the whole
+    /// representation. In particular there is no tail padding to invent.
+    fn field_bytes(&self, path: &Tokens, logical: &Tokens, value_size: &Tokens) -> Tokens {
+        let mut parts = fields(self.decl)
+            .enumerate()
+            .filter_map(|(i, field)| {
+                let ty = Tokens::capture(
+                    field.children().find(|n| n.kind().is_type_node())?,
+                    self.text,
+                );
+                let name = field
+                    .child(K::Ident)
+                    .map_or_else(|| Tokens::index(i), |n| Tokens::capture(n, self.text));
+                Some(quote!("<"[ty]"as"[path]">::bytes(x."[name]")"))
+            })
+            .peekable();
+        let mut writer = Tokens::default();
+        let mut joins = 0;
+        while let Some(part) = parts.next() {
+            if parts.peek().is_some() {
+                writer.splice(&quote!([logical]"::append("[part]","));
+                joins += 1;
+            } else {
+                writer.splice(&part);
+            }
+        }
+        if joins == 0 {
+            return if writer.is_empty() {
+                quote!([logical]"::List::Nil")
+            } else {
+                writer
+            };
+        }
+        for _ in 0..joins {
+            writer.splice(&quote!(")"));
+        }
+        // An oversized instantiation has size zero even if its fields
+        // would separately fit. A transparent tail can be unsized.
+        quote!("if decide!("[value_size]"<Self>(x) === 0) { "[logical]"::List::Nil } else {"[writer]"}")
+    }
+
+    /// A fieldless enum writes its declared tag, including gaps and
+    /// negative discriminants. Type checking diagnoses invalid tags.
+    fn tag_bytes(&self, path: &Tokens, logical: &Tokens) -> Tokens {
+        let Some((tag, _)) = proverb_syntax::declared_tag(self.decl, self.text) else {
+            return quote!([logical]"::List::Nil");
+        };
+        if self.mixed() {
+            return quote!([logical]"::List::Nil");
+        }
+        let ty = Tokens::capture(tag, self.text);
+        let name = Tokens::capture(self.decl.child(K::Ident).unwrap(), self.text);
+        let mut arms = Tokens::default();
+        for (variant, next) in self.explicit_tags() {
+            let Some(id) = variant.child(K::Ident) else {
+                continue;
+            };
+            let case = Tokens::capture(id, self.text);
+            let magnitude = Tokens::integer(next.unsigned_abs());
+            let value = if next < 0 {
+                quote!("-"[magnitude])
+            } else {
+                magnitude
+            };
+            arms.splice(&quote!([name]"::"[case]"=> <"[ty]"as"[path]">::bytes("[value]"),"));
+        }
+        quote!("match x {"[arms]"}")
+    }
+
+    /// Keep the reader and writer on the same numbering, including
+    /// implicit successors after explicit negative or hexadecimal tags.
+    fn explicit_tags(&self) -> Vec<(Node<'a>, i128)> {
+        let mut next = 0i128;
+        let mut tags = vec![];
+        for variant in self
+            .decl
+            .child(K::VariantList)
+            .into_iter()
+            .flat_map(|l| l.children())
+            .filter(|n| n.kind() == K::Variant)
+        {
+            if let Some(n) = variant.child(K::Int) {
+                let written = n.text(self.text).replace('_', "");
+                let (value, _) = proverb_syntax::integer_parts(&written);
+                let magnitude = value
+                    .and_then(|v| i128::try_from(v).ok())
+                    .unwrap_or_default();
+                next = if variant.child(K::Minus).is_some() {
+                    -magnitude
+                } else {
+                    magnitude
+                };
+            }
+            tags.push((variant, next));
+            next = next.saturating_add(1);
+        }
+        tags
+    }
+
+    /// A check is ordinary executable code. It can borrow earlier data
+    /// fields, and assume exactly the preceding proofs. Checking the
+    /// postcondition requires both implications, even for a constant test.
+    pub(super) fn byte_checks(&self, prefix: &str) -> Vec<(Tokens, proverb_syntax::Span, String)> {
+        let (generics, constraints) = self.byte_head();
+        let mut previous: Vec<(Node<'a>, Node<'a>, bool)> = Vec::new();
+        let mut checks = Vec::new();
+        let ok = Tokens::ident(format!("{prefix}Ok"));
+        for field in self
+            .decl
+            .child(K::FieldList)
+            .into_iter()
+            .flat_map(|l| l.children())
+            .filter(|f| f.kind() == K::Field)
+        {
+            let (Some(n), Some(t)) = (
+                field.child(K::Ident),
+                field.children().find(|n| n.kind().is_type_node()),
+            ) else {
+                continue;
+            };
+            if let Some(proof) = field.proof_annotation()
+                && let Some(test) = field
+                    .children()
+                    .filter(|c| c.kind() == K::Attr)
+                    .find_map(|a| a.child(K::FieldCheck))
+                && let Some(expr) = test.children().find(|n| !n.is_token())
+                && let Some(stmt) = proof.children().find(|n| !n.is_token())
+            {
+                // Tests borrow all preceding values. An earlier
+                // test need not mention every one of them.
+                let mut used = Vec::new();
+                idents(expr, self.text, &mut used);
+                idents(stmt, self.text, &mut used);
+                for &(_, ty, _) in &previous {
+                    idents(ty, self.text, &mut used);
+                }
+                let mut params = Tokens::default();
+                for (i, &(name, ty, is_proof)) in previous.iter().enumerate() {
+                    let arg = if used.contains(&name.text(self.text)) {
+                        Tokens::capture(name, self.text)
+                    } else {
+                        Tokens::ident(format!("_{prefix}Unused{i}"))
+                    };
+                    let ty = Tokens::capture(ty, self.text);
+                    let mode = if is_proof {
+                        Tokens::default()
+                    } else {
+                        quote!("&")
+                    };
+                    params.splice(&quote!([arg]":"[mode][ty]","));
+                }
+                let method = Tokens::ident(format!("{prefix}Check{}", checks.len()));
+                let body = Tokens::capture(expr, self.text);
+                let p = Tokens::capture(stmt, self.text);
+                // Module names have already been collected when derives
+                // expand. An inherent method is available to the reader
+                // through the same lookup as the generated valid_parts.
+                let receiver = self.receiver();
+                let item = quote!("impl"[generics][receiver][constraints]"{
+                        fn "[method]"("[params]")->("[ok]":bool) gives(@("[ok]"<==>("[p]"))){"[body]"}
+                    }");
+                checks.push((item, test.span(), n.text(self.text).to_string()));
+            }
+            previous.push((n, t, field.proof_annotation().is_some()));
+        }
+        checks
     }
 
     /// The implementation of `path`, the trait `DecidableEq`, for `receiver`:
@@ -55,7 +415,10 @@ impl<'a> Declaration<'a> {
         let bounded = |p| (model_of.is_none() && is_compared(p)).then_some(path);
         let mut bounds = Tokens::default();
         if let Some(model_of) = model_of {
-            for p in params.iter().filter(|p| is_compared(**p)) {
+            for p in params
+                .iter()
+                .filter(|p| p.kind() == K::GenericParam && is_compared(**p))
+            {
                 let name = Tokens::capture(p.child(K::Ident).unwrap(), text);
                 bounds.splice(&quote!([model_of] "<" [name] ">:" [path] ","));
             }
@@ -319,7 +682,7 @@ impl<'a> Declaration<'a> {
     /// fn read(x: &E) -> (r: u32) gives(@(r === unfold!(number(x)))) {
     ///     match &x { E::A => 0, E::B => 1, _ => 2 }
     /// }
-    /// logic fn compare(a: ModelOf<E>, b: ModelOf<E>, i: Int, h: @(i < 2), hi: @(i === unfold!(number(a))))
+    /// logic fn compare(a: ModelOf<E>, b: ModelOf<E>, i: Int, h: @(!(i === 2)), hi: @(i === unfold!(number(a))))
     ///     -> @(decide!(unfold!(number(a)) === unfold!(number(b))) <==> a == b)
     /// { .. }
     /// match &self {
@@ -371,7 +734,7 @@ impl<'a> Declaration<'a> {
         if mixed {
             arms.splice(&quote!("_ =>" [after] ","));
             pairs.splice(&quote!("_ => { let _hi: @(i ===" [after] ") = hi; unreachable(_) }"));
-            own = quote!(", i: Int, h: @(i <" [after] "), hi: @(i ===" [of(quote!("a"))] ")");
+            own = quote!(", i: Int, h: @(!(i ===" [after] ")), hi: @(i ===" [of(quote!("a"))] ")");
         }
         let model = quote!([model_of] "<" [receiver] ">");
         let body = if mixed {
@@ -777,6 +1140,11 @@ fn generic_list<'a, 'b>(
             for c in p.children().take_while(|c| c.kind() != K::Eq) {
                 out.splice(&Tokens::capture(c, text));
             }
+            // A const parameter keeps its declared type. Only a type
+            // parameter can take the derive's additional bound.
+            if p.kind() == K::ConstParam {
+                continue;
+            }
             let Some(bound) = bound(*p) else {
                 continue;
             };
@@ -803,20 +1171,20 @@ fn compare(
 ) -> Tokens {
     // Use the resolved derive path even if the type has an inherent eq.
     let comparison = |left: Tokens, right: Tokens| match runtime_trait {
-        Some(path) => quote!([path] "::eq(&" [left] ", &" [right] ")"),
+        Some(path) => quote!([path] "::eq(" [left] "," [right] ")"),
         None => quote!([left] "==" [right]),
     };
     let (a, b, borrow) = if runtime_trait.is_some() {
-        (quote!("self"), quote!("other"), quote!("&"))
+        (quote!("self"), quote!("other"), true)
     } else {
-        (quote!("a"), quote!("b"), Tokens::default())
+        (quote!("a"), quote!("b"), false)
     };
     fieldwise(decl, text, (a, b, borrow), &comparison, &|same| same, unit)
 }
 
 /// Two values of one variant with the same fields, decided.
 fn decided(decl: Node<'_>, text: &Input<'_>) -> Tokens {
-    let values = (quote!("a"), quote!("b"), Tokens::default());
+    let values = (quote!("a"), quote!("b"), false);
     let comparison = |left: Tokens, right: Tokens| quote!([left] "===" [right]);
     fieldwise(
         decl,
@@ -830,16 +1198,26 @@ fn decided(decl: Node<'_>, text: &Input<'_>) -> Tokens {
 
 /// `a` and `b` have one variant, and each two of their compared fields are
 /// the same by `comparison`; `whole` is about all the fields of a variant,
-/// and `unit` is as [`compare`] has it.
+/// and `unit` is as [`compare`] has it. Where `a` and `b` are borrows, as
+/// `borrowed` says, so are the names that the patterns bind, and `comparison`
+/// is given borrows.
 fn fieldwise(
     decl: Node<'_>,
     text: &Input<'_>,
-    (a, b, borrow): (Tokens, Tokens, Tokens),
+    (a, b, borrowed): (Tokens, Tokens, bool),
     comparison: &dyn Fn(Tokens, Tokens) -> Tokens,
     whole: &dyn Fn(Tokens) -> Tokens,
     unit: &dyn Fn(usize) -> Option<Tokens>,
 ) -> Tokens {
     if let Some(variants) = decl.child(K::VariantList) {
+        // `&*self` means the same before and after a borrowed name becomes
+        // the borrow (RFC 0227)
+        let star = if borrowed {
+            quote!("&*")
+        } else {
+            Tokens::default()
+        };
+        let (a, b) = (quote!([star][a]), quote!([star][b]));
         let name = Tokens::capture(decl.child(K::Ident).unwrap(), text);
         let variants: Vec<_> = variants
             .children()
@@ -888,9 +1266,11 @@ fn fieldwise(
             } else {
                 Tokens::default()
             };
-            arms.splice(&quote!([pattern("a")] "=> match" [borrow] [b] "{" [pattern("b")] "=>" [same] [other] "},"));
+            arms.splice(
+                &quote!([pattern("a")] "=> match" [b] "{" [pattern("b")] "=>" [same] [other] "},"),
+            );
         }
-        return quote!("match" [borrow] [a] "{" [arms] "}");
+        return quote!("match" [a] "{" [arms] "}");
     }
     let mut parts = decl
         .children()
@@ -903,7 +1283,12 @@ fn fieldwise(
             let key = f
                 .child(K::Ident)
                 .map_or_else(|| Tokens::index(i), |n| Tokens::capture(n, text));
-            comparison(quote!([a] "." [key]), quote!([b] "." [key]))
+            let lend = if borrowed {
+                quote!("&")
+            } else {
+                Tokens::default()
+            };
+            comparison(quote!([lend][a] "." [key]), quote!([lend][b] "." [key]))
         });
     and(&mut parts, whole)
 }

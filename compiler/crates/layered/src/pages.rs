@@ -267,6 +267,14 @@ fn fork_copies_only_touched_pages() {
 }
 
 impl<T: Eq> Pages<T> {
+    /// Every position at which the tables differ, in order, with those that
+    /// only the longer one has.
+    pub fn changed_positions(&self, other: &Self) -> Vec<usize> {
+        let mut found = Vec::new();
+        self.differences(other, 0, &mut found);
+        found
+    }
+
     /// Compare values only on paths that diverged, and count each row that
     /// only one of them has. Allocation identity is sufficient only for Eq
     /// rows in an immutable snapshot.

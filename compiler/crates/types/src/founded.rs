@@ -309,6 +309,38 @@ fn params(store: &impl Store, generics: &[Generic], ts: &[Ty]) -> Vec<usize> {
     (0..m.occurs.len()).filter(|&i| m.occurs(i) > 0).collect()
 }
 
+/// A parameter that `imp` does not bound `Closed` and gives to one that an
+/// implementation meeting its requirement does: its name, the other's, and
+/// that implementation's trait.
+fn unclosed_parameter(
+    sigs: &Sigs,
+    store: &impl Store,
+    imp: &crate::items::ImplSig,
+    met: &crate::check::CallImpl,
+) -> Option<(String, String, ItemId)> {
+    use crate::check::CallImpl;
+    let (id, args, nested) = match met {
+        CallImpl::Bound(_) => return None,
+        CallImpl::Builtin { nested, .. } => (None, &[][..], nested),
+        CallImpl::Impl { id, args, nested } => (Some(id), &args[..], nested),
+    };
+    if let Some(id) = id {
+        let other = &sigs.impls[id.0 as usize];
+        for (g, &a) in other.generics.iter().zip(args) {
+            let open = g.closed.then(|| params(store, &imp.generics, &[a]));
+            let open = open
+                .into_iter()
+                .flatten()
+                .find(|&i| !imp.generics[i].closed);
+            if let (Some(i), Some(app)) = (open, other.application()) {
+                let param = imp.generics[i].name.clone();
+                return Some((param, g.name.clone(), app.interface));
+            }
+        }
+    }
+    (nested.iter()).find_map(|n| unclosed_parameter(sigs, store, imp, n))
+}
+
 /// What the form checks of RFC 0044 found, once per package.
 pub(crate) struct Founded {
     pub(crate) diags: Vec<(FileId, Diagnostic)>,
@@ -317,6 +349,112 @@ pub(crate) struct Founded {
     pub(crate) rejected: HashSet<ItemId>,
     /// the traits that require themselves
     pub(crate) self_requiring: HashSet<ItemId>,
+}
+
+/// RFC 0244. Ordinary steps shrinking only the arguments can close a
+/// cycle in a dependency. Include the inherited declarations too.
+fn blanket_cycle(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    rejected: &mut HashSet<ItemId>,
+) -> Option<(FileId, Diagnostic)> {
+    let mut steps = Vec::new();
+    let mut sites = Vec::new();
+    for (&id, t) in sigs.traits.unrecorded() {
+        for b in &t.bounds {
+            steps.push((id, b.interface, false));
+            sites.push(None);
+        }
+    }
+    for (ix, imp) in sigs.impls.unrecorded().iter().enumerate() {
+        let Some(app) = imp.application() else {
+            continue;
+        };
+        let head: Vec<_> = std::iter::once(app.receiver)
+            .chain(app.arguments.iter().copied())
+            .collect();
+        let mut store = crate::ty::Types::new(&sigs.interner);
+        let gs = &imp.generics;
+        let h = measure(&store, gs, app.receiver);
+        let mut step = |store: &crate::ty::Types<'_>, dst, goal: &[Ty]| {
+            let Some(&x) = goal.first() else { return };
+            if measure(store, gs, x).smaller(&h) {
+                return;
+            }
+            let marked = below(store, gs, goal, &head).is_err();
+            if !marked || (matches!(store.kind(x), Kind::Param(_)) && x == app.receiver) {
+                steps.push((app.interface, dst, marked));
+                sites.push(Some(ix));
+            }
+        };
+        if !imp.bounds.is_empty() {
+            let projected = projected_bounds(&store, imp, &fixed(&store, imp));
+            for (k, b) in imp.bounds.iter().enumerate() {
+                if !projected.contains(&k) {
+                    let goal: Vec<_> = std::iter::once(b.receiver)
+                        .chain(b.arguments.iter().copied())
+                        .collect();
+                    step(&store, b.interface, &goal);
+                }
+            }
+        }
+        let mut todo: Vec<_> = imp.associated.iter().filter_map(|a| a.value).collect();
+        if let Some(tr) = sigs.traits.get(&app.interface) {
+            for a in &tr.associated {
+                if let Some(v) = a.value
+                    && !imp.associated.iter().any(|b| b.name == a.name)
+                {
+                    todo.push(store.subst(v, &head));
+                }
+            }
+        }
+        while let Some(v) = todo.pop() {
+            let parts = |l| {
+                (0..store.len(l))
+                    .map(|k| store.at(l, k))
+                    .collect::<Vec<_>>()
+            };
+            match store.kind(v) {
+                Kind::Associated(dst, _, l, _) => step(&store, dst, &parts(l)),
+                Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => todo.extend(parts(l)),
+                Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) | Kind::Entry(t, _) => {
+                    todo.push(t)
+                }
+                Kind::Arrow(a, b) => todo.extend([a, b]),
+                Kind::FnPtr(l, r, _) => {
+                    todo.extend(parts(l));
+                    todo.push(r);
+                }
+                _ => {}
+            }
+        }
+    }
+    let path = proverb_work::graph::marked_cycle_with(&steps, |id| {
+        rejected.insert(id);
+    })?;
+    let first = steps[path[0]].0;
+    let ix = path.iter().filter_map(|&k| sites[k]).max_by_key(|&ix| {
+        let imp = &sigs.impls[ix];
+        let foreign = imp.application().is_some_and(|a| {
+            reader.package(imp.file) != reader.package(reader.item(a.interface).file)
+        });
+        (foreign, ix)
+    })?;
+    let imp = &sigs.impls[ix];
+    let chain = std::iter::once(first)
+        .chain(path.iter().map(|&i| steps[i].1))
+        .map(|id| format!("`{}`", reader.item(id).name))
+        .collect::<Vec<_>>()
+        .join(" requires ");
+    let error = Diagnostic::new(
+        codes::UNFOUNDED_QUERY,
+        "cycle in blanket implementation requirements",
+        header(reader, imp.file, imp.node),
+        "this implementation closes the cycle",
+    )
+    .note(chain)
+    .help("remove a requirement on the same type or require the trait on a smaller receiver");
+    Some((imp.file, error))
 }
 
 /// The form checks of RFC 0044, once per package.
@@ -367,6 +505,11 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
                 &shown_head,
                 at,
             ) {
+                // A malformed blanket can apply at every receiver.
+                // A disjoint ordinary head must not hide a valid projection.
+                if matches!(store.kind(imp.self_ty), Kind::Param(_)) {
+                    rejected.insert(*interface);
+                }
                 out.push((imp.file, d));
             }
         }
@@ -458,6 +601,11 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
             out.push((imp.file, d));
         }
     }
+    if (!sigs.pending_impls().is_empty() || !sigs.pending_traits().is_empty())
+        && let Some((file, diag)) = blanket_cycle(reader, sigs, &mut rejected)
+    {
+        out.push((file, diag));
+    }
     let (cycles, self_requiring) = acyclic(reader, sigs);
     out.extend(cycles);
     Founded {
@@ -465,6 +613,49 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
         rejected,
         self_requiring,
     }
+}
+
+/// Locate the written premise only on the error path. Two parameters
+/// can request the same trait, so match both declaration identities.
+fn parameter_bound_span(
+    reader: &Reader<'_>,
+    imp: &ImplSig,
+    param: &Generic,
+    interface: ItemId,
+) -> Option<Span> {
+    let file = imp.file;
+    let matches = |node: proverb_syntax::Node<'_>| {
+        node.child(K::PathType)
+            .and_then(crate::items::last_segment)
+            .and_then(|t| reader.def(file, t.index()))
+            == Some(Def::Item(interface))
+    };
+    for &id in &param.bound_nodes {
+        let node = reader.node(file, id);
+        if matches(node) {
+            return Some(Span::new(
+                reader.node(file, param.decl).span().start,
+                node.span().end,
+            ));
+        }
+    }
+    for pred in reader
+        .node(file, imp.node)
+        .child(K::WhereClause)?
+        .children()
+    {
+        if pred.kind() == K::WherePred
+            && matches!(crate::items::where_receiver(reader, file, pred),
+                Some(Def::Local(local)) if local.decl == param.decl)
+            && let Some(bounds) = pred.child(K::Bounds)
+            && let Some(node) = bounds
+                .children()
+                .find(|n| n.kind() == K::Bound && matches(*n))
+        {
+            return Some(Span::new(pred.span().start, node.span().end));
+        }
+    }
+    None
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -499,11 +690,29 @@ fn bound(
             .help(format!("require the trait of a part of `{shown_head}`")),
         );
     }
-    if projected {
+    if projected || (matches!(store.kind(imp.self_ty), Kind::Param(_)) && b.receiver == imp.self_ty)
+    {
         return None;
     }
     match below(store, &imp.generics, &goal, head) {
         Ok(()) => None,
+        Err(_) if matches!(store.kind(imp.self_ty), Kind::Param(_)) => {
+            let span = match store.kind(b.receiver) {
+                Kind::Param(i) => imp
+                    .generics
+                    .get(i as usize)
+                    .and_then(|p| parameter_bound_span(reader, imp, p, b.interface)),
+                _ => None,
+            };
+            Some(Diagnostic::new(
+                codes::UNFOUNDED_QUERY,
+                format!("this blanket implementation can require bounds only on `{shown_head}`, the implemented parameter"),
+                span.unwrap_or(at),
+                format!("the bound `{shown}` is on a different type"),
+            )
+            .note("the implemented parameter has no smaller parts to search")
+            .help(format!("remove `{shown}` or move it to code that needs it")))
+        }
         Err(why) => {
             let message = match why {
                 NotBelow::MoreOften(p) => {
@@ -565,7 +774,10 @@ fn definition(
                 );
             }
             let _ = (tr, member);
-            if below(store, generics, &goal, head).is_err() {
+            if below(store, generics, &goal, head).is_err()
+                && !(matches!(store.kind(imp.self_ty), Kind::Param(_))
+                    && goal.first() == Some(&imp.self_ty))
+            {
                 return Some(
                     Diagnostic::new(
                         codes::UNFOUNDED_QUERY,
@@ -690,21 +902,24 @@ pub(crate) fn path_back(edges: &[Vec<usize>], start: usize) -> Option<Vec<usize>
 /// trait at `args`, its `Self` first. The receiver of an associated type's
 /// bound is the member with no arguments for its own parameters, since the
 /// bound holds at every one; here it is at `own` (`gen.assoc`).
-fn bound_at(
+pub(crate) fn bound_at(
     store: &mut crate::ty::Types<'_>,
     b: &TraitApplication,
     args: &[Ty],
     own: crate::ty::List,
 ) -> TraitApplication {
-    let receiver = match store.kind(b.receiver) {
+    // `own` stands in the scope that asks, so the trait's `args` are put in
+    // first: they must not replace a parameter that `own` names.
+    let receiver = store.subst(b.receiver, args);
+    let receiver = match store.kind(receiver) {
         Kind::Associated(owner, token, parts, _) if store.len(own) > 0 => {
             store.mk(Kind::Associated(owner, token, parts, own))
         }
-        _ => b.receiver,
+        _ => receiver,
     };
     TraitApplication {
         interface: b.interface,
-        receiver: store.subst(receiver, args),
+        receiver,
         arguments: b.arguments.iter().map(|&t| store.subst(t, args)).collect(),
     }
 }
@@ -715,7 +930,16 @@ fn bound_at(
 /// what they require, or by other implementations.
 pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
-    for i in sigs.pending_impls() {
+    let mut dependencies = Vec::new();
+    // A changed requirement can return through unchanged witnesses.
+    // Follow just their transitive closure, visiting each impl once.
+    let mut todo = std::collections::VecDeque::from(sigs.pending_impls());
+    let mut seen = HashSet::new();
+    while let Some(i) = todo.pop_front() {
+        if !seen.insert(i) {
+            continue;
+        }
+        let start = dependencies.len();
         let _row = sigs.report_reads.note(Row::Impl(i));
         let imp = &sigs.impls[i];
         let Some(app) = imp.application() else {
@@ -734,6 +958,8 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                     .flat_map(|a| a.bounds.iter().map(move |r| (r, Some(a)))),
             )
             .peekable();
+        // a bound of an associated type that fixes something is in
+        // `requirements` itself
         if (requirements.peek().is_none() && tr.equalities.is_empty())
             || tr.generics.len() != app.arguments.len()
         {
@@ -758,9 +984,51 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                 .collect();
             let own = store.mk_list(&own);
             let goal = bound_at(&mut store, r, &head, own);
-            if solver.requirement(reader, &mut store, &goal, &|_, _| true) {
+            let before = dependencies.len();
+            if sigs.invalid_associated_traits.contains(&goal.interface) {
                 continue;
             }
+            if solver.requirement(reader, &mut store, &goal, &mut |_, evidence| {
+                if member.is_none() {
+                    let mut todo = vec![evidence];
+                    while let Some(ev) = todo.pop() {
+                        use crate::check::CallImpl;
+                        match ev {
+                            CallImpl::Impl { id, nested, .. } => {
+                                dependencies.push((i, id.0 as usize, true));
+                                todo.extend(nested);
+                            }
+                            CallImpl::Builtin { nested, .. } => todo.extend(nested),
+                            CallImpl::Bound(_) => {}
+                        }
+                    }
+                }
+                true
+            }) {
+                // the implementations that meet it ask nothing of this one's
+                // parameters that it does not ask itself (`gen.any.closed`)
+                if let Some(met) = solver.evidence(&mut store, &goal)
+                    && let Some(unclosed) = unclosed_parameter(sigs, &store, imp, &met)
+                {
+                    let (param, by, other) = unclosed;
+                    let trait_name = &reader.item(app.interface).name;
+                    let goal = solver.normal(&mut store, &goal);
+                    let shown = show_goal_in(reader, &store, &imp.generics, &goal);
+                    out.push((
+                        imp.file,
+                        Diagnostic::new(
+                            codes::GENERIC_REQUIREMENT,
+                            format!("this implementation of `{trait_name}` needs `{shown}`, which only an implementation with `Closed` parameters gives"),
+                            header(reader, imp.file, imp.node),
+                            format!("`{param}` is not bounded `Closed` here"),
+                        )
+                        .note(format!("the implementation of `{}` that meets it bounds `{by}` `Closed`", reader.item(other).name))
+                        .help(format!("bound `{param}` by `Closed` on this implementation too")),
+                    ));
+                }
+                continue;
+            }
+            dependencies.truncate(before);
             let trait_name = &reader.item(app.interface).name;
             let gave_up = solver.endless;
             let goal = solver.normal(&mut store, &goal);
@@ -771,6 +1039,21 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                 continue;
             }
             let written = show_goal(reader, sigs, &tr_scope(tr), r);
+            let mut note =
+                format!("`{trait_name}` requires `{written}` of every type that implements it");
+            if let Some(premise) = blanket_premise(
+                reader,
+                sigs,
+                &mut store,
+                &imp.generics,
+                Some(crate::items::ImplId(i as u32)),
+                &goal,
+                |store, b| solver.requirement(reader, store, b, &mut |_, _| true),
+            ) {
+                note.push_str(&format!(
+                    ". The implementation of `{shown}` requires `{premise}`"
+                ));
+            }
             out.push((
                 imp.file,
                 Diagnostic::new(
@@ -779,14 +1062,14 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                     header(reader, imp.file, imp.node),
                     "the requirement is not met here",
                 )
-                .note(format!("`{trait_name}` requires `{written}` of every type that implements it"))
+                .note(note)
                 .help("implement that trait for the type, or bound the implementation's type parameters so that it holds"),
             ));
         }
         // what the trait's bounds fix, `trait A: B<N = U>`, holds of the
         // implemented type: by its implementations or its own bounds
         let own = Some(crate::items::ImplId(i as u32));
-        for e in &tr.equalities {
+        for e in tr.equalities.iter().chain(&tr.associated_equalities) {
             let projection = store.subst(e.projection, &head);
             let value = store.subst(e.value, &head);
             let fixed = |store: &mut crate::ty::Types<'_>, t: Ty| {
@@ -832,6 +1115,44 @@ pub(crate) fn requirements(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
                 .help("define the associated type as the trait requires"),
             ));
         }
+        todo.extend(dependencies[start..].iter().map(|edge| edge.1));
+    }
+    if let Some(mut path) = proverb_work::graph::marked_cycle(&dependencies) {
+        // Present the cycle from its first declaration even when the
+        // edit made us enter it through another witness.
+        let start = path
+            .iter()
+            .enumerate()
+            .min_by_key(|&(_, &edge)| {
+                let imp = &sigs.impls[dependencies[edge].0];
+                (imp.file.0, imp.node)
+            })
+            .expect("a cycle has an edge")
+            .0;
+        path.rotate_left(start);
+        let index = dependencies[path[0]].0;
+        let imp = &sigs.impls[index];
+        let names = std::iter::once(index)
+            .chain(path.iter().map(|&k| dependencies[k].1))
+            .filter_map(|i| {
+                sigs.impls[i]
+                    .interface
+                    .as_ref()
+                    .map(|(_, name)| format!("`{name}`"))
+            })
+            .collect::<Vec<_>>()
+            .join(" requires ");
+        out.push((
+            imp.file,
+            Diagnostic::new(
+                codes::TRAIT_REQUIRES_ITSELF,
+                "a cycle of implementations supplies its own requirement",
+                header(reader, imp.file, imp.node),
+                "this requirement needs independent evidence",
+            )
+            .note(names)
+            .help("provide an independent implementation for one of the requirements"),
+        ));
     }
     out
 }
@@ -983,6 +1304,9 @@ impl<'s> Solver<'s> {
         parts: &[Ty],
         depth: u32,
     ) -> Option<Ty> {
+        if self.sigs.invalid_associated_traits.contains(&owner) {
+            return None;
+        }
         let name = &self
             .sigs
             .traits
@@ -1087,7 +1411,7 @@ impl<'s> Solver<'s> {
         reader: &Reader<'_>,
         store: &mut crate::ty::Types<'_>,
         goal: &TraitApplication,
-        validate: &impl Fn(&crate::ty::Types<'_>, crate::check::CallImpl) -> bool,
+        validate: &mut impl FnMut(&crate::ty::Types<'_>, crate::check::CallImpl) -> bool,
     ) -> bool {
         // A `Merged` is `Fungible` as a tuple is: its implementation asks
         // nothing beyond that of its sides.
@@ -1179,7 +1503,12 @@ impl<'s> Solver<'s> {
     }
 
     fn meet(&mut self, store: &mut crate::ty::Types<'_>, goal: &TraitApplication) -> Met {
-        if self.endless {
+        if self.endless
+            || self
+                .sigs
+                .invalid_associated_traits
+                .contains(&goal.interface)
+        {
             return (None, 0, 0);
         }
         let goal = self.normal(store, goal);
@@ -1351,9 +1680,65 @@ pub(crate) fn requirement_in(
     let mut solver = Solver::new(sigs, scope.owner);
     solver.fixed = &scope.equalities;
     solver.assume(store, &scope.bounds);
-    solver.requirement(reader, store, goal, &|store, root| {
+    solver.requirement(reader, store, goal, &mut |store, root| {
         crate::queries::contract_classes(reader, sigs, store, scope, root)
     })
+}
+
+/// Explain a failed blanket selection with the unsatisfied premise
+/// instantiated at the call. This runs only when reporting an error.
+pub(crate) fn missing_premise(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    scope: &crate::items::FnSig,
+    goal: &TraitApplication,
+) -> Option<String> {
+    blanket_premise(
+        reader,
+        sigs,
+        store,
+        &scope.generics,
+        scope.owner,
+        goal,
+        |store, b| requirement_in(reader, sigs, store, scope, b),
+    )
+}
+
+fn blanket_premise(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    generics: &[Generic],
+    owner: Option<crate::items::ImplId>,
+    goal: &TraitApplication,
+    mut holds: impl FnMut(&mut crate::ty::Types<'_>, &TraitApplication) -> bool,
+) -> Option<String> {
+    let actual: Vec<_> = std::iter::once(goal.receiver)
+        .chain(goal.arguments.iter().copied())
+        .collect();
+    let solver = Solver::new(sigs, owner);
+    for id in sigs
+        .impls_of_trait
+        .get(&goal.interface)?
+        .matching(store.kind(goal.receiver))
+    {
+        let imp = &sigs.impls[id.0 as usize];
+        if !matches!(store.kind(imp.self_ty), Kind::Param(_)) {
+            continue;
+        }
+        let Some(args) = solver.instance(store, imp, &actual, 0) else {
+            continue;
+        };
+        for b in &imp.bounds {
+            let empty = store.mk_list(&[]);
+            let b = bound_at(store, b, &args, empty);
+            if !holds(store, &b) {
+                return Some(show_goal_in(reader, store, generics, &b));
+            }
+        }
+    }
+    None
 }
 
 /// Logical relations can have structural models as receivers. Resolve
@@ -1598,7 +1983,14 @@ pub(crate) fn instance_evidence(
                 receiver: store.subst(b.receiver, args),
                 arguments: b.arguments.iter().map(|t| store.subst(*t, args)).collect(),
             };
-            out.push(solver.evidence(store, &goal));
+            // De Bruijn variables name a binder of the enclosing Any, outside
+            // this function's assumptions. Retain the required application.
+            // Elaboration must find its path in that specific binder's bounds.
+            let met = solver.evidence(store, &goal).or_else(|| {
+                matches!(store.kind(goal.receiver), Kind::BoundVar(..))
+                    .then_some(crate::check::CallImpl::Bound(goal))
+            });
+            out.push(met);
         }
     }
     out
@@ -1949,4 +2341,30 @@ pub(crate) fn matches(
         }
         _ => pattern == actual,
     }
+}
+
+/// Exercise the incremental pass even if a particular source edit makes
+/// the driver discard its signature cache and start again.
+#[test]
+fn only_one_requirement_is_pending() {
+    let source = "struct W<T> { x:T } trait A where W<Self>: X {} trait X: Y {} trait Y {}
+        impl A for u8 {} impl X for W<u8> {} impl<T:A> Y for W<T> {}";
+    let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
+    let reader = Reader::new(&resolved);
+    let mut sigs = crate::items::collect(&resolved, 1, proverb_target::Target::host());
+    let i = sigs
+        .impls
+        .unrecorded()
+        .iter()
+        .position(|imp| imp.interface.as_ref().is_some_and(|(_, name)| name == "X"))
+        .unwrap();
+    sigs.pending = Some(crate::revise::Pending {
+        impls: vec![i],
+        ..Default::default()
+    });
+    assert!(
+        requirements(&reader, &sigs)
+            .iter()
+            .any(|(_, d)| d.code == codes::TRAIT_REQUIRES_ITSELF)
+    );
 }

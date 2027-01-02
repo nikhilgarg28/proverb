@@ -202,8 +202,8 @@ impl<'p> Checked13<'p> {
         &self.functions
     }
 
-    /// The target the program was checked for, little-endian and with the
-    /// pointer-sized C model, which Core does not state.
+    /// The target the program was checked for, with the pointer-sized C
+    /// model, which Core does not state.
     pub fn target(&self) -> proverb_target::Target {
         use proverb_target::{Endian, PointerWidth, Target};
         let width = match self.program.pointer_width {
@@ -212,7 +212,14 @@ impl<'p> Checked13<'p> {
         };
         Target {
             scalar_align: self.program.scalar_align,
-            ..Target::new(width, Endian::Little)
+            ..Target::new(
+                width,
+                if self.program.big_endian {
+                    Endian::Big
+                } else {
+                    Endian::Little
+                },
+            )
         }
     }
 
@@ -237,17 +244,22 @@ pub(crate) struct Cx<'p> {
     pub(crate) statics: Vec<RuntimeStatic<'p>>,
     pub(crate) static_ids: FxMap<&'p str, usize>,
     /// Concrete ABI requirements and their dynamic callers.
-    constraints: Sharing,
+    /// Read as it is asked. A live session keeps it from one revision to
+    /// the next.
+    constraints: std::sync::Mutex<body::Constraints>,
     specialization: Specialization,
     entries: Entries,
+    /// The generic Rust code that the program can use.
+    pub(crate) rust: Option<&'p crate::Rust>,
     /// How many functions the program begins with that were translated when
     /// its library was made. A program has them only where it reaches them.
-    prebuilt: usize,
+    prebuilt: link::Prebuilt,
     /// Found when a body first calls a member with a default at a receiver
     /// that only its caller knows.
     overridden: std::sync::OnceLock<Arc<Overridden>>,
     /// [`Cx::may_misalign`], once it is asked for.
     may_misalign: std::sync::OnceLock<FxSet<Name>>,
+    inline: std::sync::OnceLock<c::any::InlineParameters>,
     /// The target the program is erased for: its pointer width sizes
     /// pointers, `usize` and every size and offset.
     pub(crate) target: proverb_target::Target,
@@ -258,22 +270,6 @@ pub(crate) struct RuntimeStatic<'p> {
     pub(crate) decl: &'p c::StaticDecl,
     /// For a `str`, the bytes of its text: `[u8; n]`.
     pub(crate) storage: ty::RTy,
-}
-
-// Retained revisions need reverse edges for future invalidation. A
-// projection is immutable and can discover the same fixed point one
-// reachable component at a time. Its graph is never used for replay.
-enum Sharing {
-    Complete(body::Constraints),
-    Projected(std::sync::Mutex<body::Constraints>),
-}
-impl Sharing {
-    fn into_complete(self) -> body::Constraints {
-        match self {
-            Self::Complete(graph) => graph,
-            Self::Projected(_) => unreachable!("a projected graph cannot be published"),
-        }
-    }
 }
 
 /// The members with a default for which some implementation of their trait
@@ -301,13 +297,8 @@ impl<'p> Cx<'p> {
     }
 
     fn forced(&self, name: &str) -> bool {
-        match &self.constraints {
-            Sharing::Complete(graph) => graph.contains(name),
-            Sharing::Projected(graph) => graph
-                .lock()
-                .expect("sharing constraints")
-                .demand(self, name),
-        }
+        let mut graph = self.constraints.lock().expect("sharing constraints");
+        graph.demand(self, name)
     }
 
     /// A function's signature: declared, or the built-in tuple scope's
@@ -427,12 +418,14 @@ impl<'p> Cx<'p> {
             functions,
             statics: vec![],
             static_ids: FxMap::default(),
-            constraints: Sharing::Complete(Default::default()),
+            constraints: Default::default(),
             specialization: Specialization::AlwaysSpecialize,
             entries: Entries::All,
-            prebuilt: 0,
+            rust: None,
+            prebuilt: Default::default(),
             overridden: Default::default(),
             may_misalign: Default::default(),
+            inline: Default::default(),
         };
         for decl in &p.statics {
             let storage = match decl.init.text() {
@@ -643,9 +636,14 @@ impl Instance {
             | InstanceKey::Shared(_)
             | InstanceKey::Glue(_)
             | InstanceKey::RecordDrop(_)
+            | InstanceKey::EnumLayout
             | InstanceKey::CResult { .. }
             | InstanceKey::ForeignCall(_)
-            | InstanceKey::SharedTupleGlue(_) => {}
+            | InstanceKey::Rust { .. }
+            | InstanceKey::RustDrop(_)
+            | InstanceKey::RustUses { .. }
+            | InstanceKey::SharedTupleGlue(_)
+            | InstanceKey::SharedArrayGlue(_) => {}
         }
     }
 }
@@ -687,9 +685,12 @@ pub enum InstanceKey {
     Glue(ClosedType),
     /// None is the common entry of records with no cleanup.
     RecordDrop(Option<ClosedType>),
+    /// What computes the layout of an enum of a type that only a run knows.
+    EnumLayout,
     /// A struct or enum and its const arguments.
     SharedNamedGlue(Name, Vec<u64>),
     SharedTupleGlue(usize),
+    SharedArrayGlue(u64),
     /// What foreign code calls for an exported function whose result C sees
     /// as a struct (`foreign.result`).
     CResult {
@@ -700,6 +701,23 @@ pub enum InstanceKey {
     },
     /// The call through a pointer of this `extern fn` type.
     ForeignCall(ClosedType),
+    /// The function of Rust that a generic import is at these arguments.
+    Rust {
+        name: Name,
+        arguments: Vec<RuntimeType>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        chosen: Vec<Chosen>,
+    },
+    /// What Rust calls to drop a value of this type.
+    RustDrop(ClosedType),
+    /// What Rust calls to use an implementation that the program has of one of
+    /// Rust's traits: the function of the bridge that does it, by addresses.
+    RustUses {
+        name: Name,
+        arguments: Vec<RuntimeType>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        chosen: Vec<Chosen>,
+    },
 }
 
 /// The one copy of a key, by which instances are compared.
@@ -749,17 +767,27 @@ impl InstanceKey {
             }
             | Self::CResult {
                 arguments, chosen, ..
+            }
+            | Self::Rust {
+                arguments, chosen, ..
+            }
+            | Self::RustUses {
+                arguments, chosen, ..
             } => (arguments, chosen),
             // Trait arguments already appear in the display label.
             Self::Thunk { receiver: t, .. } => t.parts(),
-            Self::Glue(t) | Self::RecordDrop(Some(t)) | Self::ForeignCall(t) => t.parts(),
+            Self::Glue(t)
+            | Self::RecordDrop(Some(t))
+            | Self::ForeignCall(t)
+            | Self::RustDrop(t) => t.parts(),
             _ => (&[], &[]),
         }
     }
 }
 
 /// A static the lowered function refers to by the key the linker makes it
-/// from: a trait's member table, or a type record, at a concrete type.
+/// from: a trait's member table, a type record, or what a shared body is told of
+/// an enum, at a concrete type.
 ///
 /// A member table is of a trait at its arguments (`Join<u32>` at `u32`): the
 /// implementation its entries run is the one at the receiver and those
@@ -768,6 +796,7 @@ impl InstanceKey {
 pub(crate) enum Table {
     Members(Arc<c::Bound>),
     Record,
+    Enum,
 }
 
 /// What the name of the function that foreign code calls has behind the name
@@ -777,6 +806,19 @@ pub(crate) const C_RESULT: &str = "<result>";
 /// The name of every call through a pointer to foreign code
 /// ([`InstanceKey::ForeignCall`]).
 pub(crate) const FOREIGN_CALL: &str = "$call";
+
+/// What the name of a function of Rust has behind the name of the import
+/// ([`InstanceKey::Rust`]).
+pub(crate) const RUST: &str = "<rust>";
+
+/// The name of every function by which Rust drops a value
+/// ([`InstanceKey::RustDrop`]).
+pub(crate) const RUST_DROP: &str = "$drop.rust";
+
+/// What the name of a function by which Rust uses an implementation has behind
+/// that of the function of the bridge ([`InstanceKey::RustUses`]).
+pub(crate) const RUST_USES: &str = "<rust uses>";
+
 impl Table {
     /// The names of the declarations that the one for `receiver` is made
     /// from, by this evidence for the trait.
@@ -792,6 +834,9 @@ impl Table {
 
 /// The name of the drop entry of the records of types with no cleanup.
 pub(crate) const RECORD_DROP_NONE: &str = "$drop.none";
+
+/// The name of the function that computes the layout of an enum.
+pub(crate) const ENUM_LAYOUT: &str = "$layout.enum";
 
 /// The prefix of the name of a constructor's shared glue.
 pub(crate) const SHARED_GLUE: &str = "$drop.shared";
@@ -998,18 +1043,35 @@ impl Cx<'_> {
 
     /// Whether the instance borrows a tuple of places that its caller may hold
     /// apart: a `Merged`, or what an implementation says that a member borrows
-    /// (`gen.trait.perm.modes`). A shared body takes the address of one tuple,
-    /// and copying the places into one would make two places of each.
+    /// (`gen.trait.perm.modes`), or a tuple with a cell in it, which is never
+    /// at two places (`cell.holds`). A shared body takes the address of one
+    /// tuple, and copying the places into one would make two places of each.
     fn lends_apart(&self, sig: &c::FnSig, types: &[c::Ty], evidence: &[c::Ev]) -> bool {
-        let Ok(s) = ty::bind(&sig.type_params, types) else {
+        self.lends_apart_in(vec![], sig, types, evidence)
+    }
+
+    /// [`Self::lends_apart`] of a trait's member, whose trait's own parameters
+    /// are bound in `outer`.
+    pub(crate) fn lends_apart_in(
+        &self,
+        outer: ty::Subst,
+        sig: &c::FnSig,
+        types: &[c::Ty],
+        evidence: &[c::Ev],
+    ) -> bool {
+        let Ok(own) = ty::bind(&sig.type_params, types) else {
             return false;
         };
+        let mut s = outer;
+        s.extend(own);
         let evs = c::kernel::evidence_for(&sig.type_params, evidence);
         sig.params.iter().any(|(_, (mode, t))| {
-            let parts = matches!(t, c::Ty::Assoc { .. })
-                && *mode != c::Mode::Val
+            let parts = *mode != c::Mode::Val
+                && (matches!(t, c::Ty::Assoc { .. })
+                    || ty::any_component(t, &|t| matches!(t, c::Ty::Param { .. })))
                 && match self.close_ev(t, &s, &evs, &sig.type_params, &[]) {
-                    c::Ty::Tuple { elems, .. } => {
+                    whole @ c::Ty::Tuple { .. } if self.holds_cell(&whole) => true,
+                    c::Ty::Tuple { elems, .. } if matches!(t, c::Ty::Assoc { .. }) => {
                         (elems.iter()).any(|t| self.rty(t).is_ok_and(|t| t.is_runtime()))
                     }
                     _ => false,

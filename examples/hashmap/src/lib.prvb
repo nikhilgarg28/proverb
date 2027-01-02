@@ -193,10 +193,19 @@ logic fn witness<K: Copy + Key, V: Copy>(
             },
             _,
         );
+    let found: @(
+        exists |i: Nat|
+            i < length(slots)
+                && forall |b: @(i < length(slots))|
+                    match Slot<K, V>::model(read_at(slots, i, b)) {
+                        Slot::Live(k, v) => k == key && v === value,
+                        _ => false,
+                    }
+    ) = Exists::Witness(i) @ _;
     subst(
         sym(prove!(contains<K, V>(slots, key, value) === unfold!(contains<K, V>(slots, key, value)))),
         |p: Prop| p,
-        Exists::Witness(i) @ _,
+        found,
     )
 }
 

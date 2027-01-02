@@ -1,0 +1,13 @@
+{
+  "question": "Is an `Option<NonZero<T>>` as large as `T` for an integer `T`?",
+  "spec": [
+    "layout.spare.read"
+  ],
+  "rfc": "0219",
+  "issue": "issues/spare-values.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\nuse std::num::NonZero;\n\nlogic fn byte() -> @(layout_size<Option<NonZero<u8>>>() === 1) { _ }\nlogic fn word() -> @(layout_size<Option<NonZero<u32>>>() === 4) { _ }\nlogic fn signed() -> @(layout_size<Option<NonZero<i64>>>() === 8) { _ }\nlogic fn wide() -> @(layout_size<Option<NonZero<u128>>>() === 16) { _ }\n\nfn main() -> u32 { 0 }\n"
+  }
+}

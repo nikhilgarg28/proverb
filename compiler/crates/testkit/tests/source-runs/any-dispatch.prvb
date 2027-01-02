@@ -1,0 +1,42 @@
+//~ exit 42
+use std::marker::Phantom;
+pub trait Format {
+    fn decode(bits: u32) -> u32;
+}
+pub struct Raw {}
+pub struct LowByte {}
+impl Format for Raw {
+    fn decode(bits: u32) -> u32 { bits }
+}
+impl Format for LowByte {
+    fn decode(bits: u32) -> u32 { bits & 255u32 }
+}
+
+#[derive(Phantom)]
+pub struct Marker<F> {}
+pub fn marker<F>() -> Marker<F> { Marker {} }
+pub type Message = Any<|F: Format| -> Marker<F>>;
+
+pub fn receive(low: bool) -> Message {
+    if low { Any(marker<LowByte>()) }
+    else { Any(marker<Raw>()) }
+}
+
+pub fn read(m: &Message, bits: u32) -> u32 {
+    match &*m { Any::<F>(_p) => F::decode(bits) }
+}
+
+pub fn consume(m: Message, bits: u32) -> u32 {
+    let Any::<F>(_p) = m;
+    F::decode(bits)
+}
+
+fn main() -> u32 {
+    let a = receive(false);
+    let b = receive(true);
+    let x = read(&a, 258u32);
+    let y = read(&b, 258u32);
+    let u = consume(a, 258u32);
+    let v = consume(b, 258u32);
+    if x == 258u32 && y == 2u32 && u == x && v == y { 42u32 } else { 1u32 }
+}

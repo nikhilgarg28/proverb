@@ -1,0 +1,12 @@
+//~ question: Does the right side also run first where `+=` is a method of an operator trait?
+//~ spec: ops.assign.order
+//~ rfc: 0161
+
+use std::ops::AddAssign;
+
+// `add_assign_ok(b, b)` is about what the right side left in `a`
+fn double<T: AddAssign + Copy>(a: &mut T, b: T) needs(@(T::add_assign_ok(b, b))) {
+    *a += { *a = b; b };
+}
+
+fn main() {}

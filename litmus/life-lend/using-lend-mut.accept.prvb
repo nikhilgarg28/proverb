@@ -4,7 +4,7 @@
 fn ok() -> u32 {
     let mut n = 5u32;
     {
-        using n.lend_mut() as r {
+        using *n.lend_mut() as r {
             *r += 1;
         }
     }

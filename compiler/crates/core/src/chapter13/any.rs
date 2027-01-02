@@ -14,7 +14,7 @@ use super::kernel::{Kernel, apps, c, unit_ty};
 use super::naming::Table;
 use super::terms::{ShapeView, Terms, View, mk};
 use super::{
-    AnyBinder, Bound, FnResult, FnSig, Form, Len, List, LogicalTy, Mode, Name, Program, Shape,
+    AnyBinder, Bound, Ev, Evidence, FnResult, FnSig, Form, Len, LogicalTy, Mode, Program, Shape,
     Stmt, Tm, Ty, TyParam, any_binder, any_binder_depth, any_binder_in, any_logical,
 };
 use crate::proof_kernel::{Definition, Term};
@@ -46,13 +46,19 @@ fn field_keys(st: &Store, fs: &[(String, Shape)]) -> String {
 pub fn key(st: &Store, t: Tm) -> String {
     let k = |t: Tm| key(st, t);
     let n = |s: Sym| key_name(st.name(s));
+    // a level by what it is, not by its id in this store
+    let level = |u| crate::proof_kernel::Level::read(st, u);
     match st.tm_view(t) {
         View::Var { x } => format!("(var {})", n(x)),
         View::Bound { i } => format!("(bound {i})"),
         View::Local { .. } => unreachable!("a program's terms name their variables"),
-        View::Sort { u } => format!("(sort {u})"),
+        View::Sort { u } => format!("(sort {})", level(u)),
         View::Const { name, levels } => {
-            let ls: String = st.items(levels).iter().map(|l| format!(" {l}")).collect();
+            let ls: String = st
+                .items(levels)
+                .iter()
+                .map(|&l| format!(" {}", level(l)))
+                .collect();
             format!("(const {}{ls})", n(name))
         }
         View::App { f, args } => {
@@ -82,10 +88,11 @@ pub fn key(st: &Store, t: Tm) -> String {
         ),
         View::ShapeTy { s } => format!("(shape {})", shape_key(st, s)),
         View::Cases { s, t, r, u, arms } => format!(
-            "(cases {} {} {} {u}{})",
+            "(cases {} {} {} {}{})",
             shape_key(st, s),
             k(t),
             k(r),
+            level(u),
             keys(st, &st.tms_items(arms))
         ),
         View::Model { t, r } => format!("(model {} {})", k(t), k(r)),
@@ -146,6 +153,7 @@ pub fn ty_key(st: &Store, t: &Ty) -> String {
         Ty::Str => "str".into(),
         Ty::Never => "never".into(),
         Ty::Ptr { target } => format!("(ptr {})", k(target)),
+        Ty::Static { target } => format!("(static {})", k(target)),
         Ty::Slice { elem } => format!("(slice {})", k(elem)),
         Ty::Array { elem, len: n } => format!("(array {} {})", k(elem), len(n)),
         Ty::Const { arg } => format!("(const {})", len(arg)),
@@ -207,7 +215,13 @@ pub fn ty_key(st: &Store, t: &Ty) -> String {
             logicals,
             body,
         } => {
-            let bound = |(i, args): &(Name, List<Ty>)| format!(" ({}{})", key_name(i), types(args));
+            let bound = |b: &super::AnyBound| {
+                let fixed: String =
+                    b.2.iter()
+                        .map(|(n, t)| format!(" (= {} {})", key_name(n), k(t)))
+                        .collect();
+                format!(" ({}{}{fixed})", key_name(&b.0), types(&b.1))
+            };
             let binders: String = (binders.iter())
                 .map(|(bounds, marks)| {
                     let bounds: String = bounds.iter().map(bound).collect();
@@ -256,6 +270,31 @@ pub struct AnyInst<'a> {
     pub lt: &'a dyn Fn(&mut Store, usize, &LogicalTy) -> LogicalTy,
 }
 
+// The receiver of a bound inside the payload must be renamed along
+// with the field's type, or it still names the unopened binder.
+fn inst_evidence(st: &mut Store, d: usize, tys: &[Ty], inst: &AnyInst<'_>, es: &[Ev]) -> Vec<Ev> {
+    es.iter()
+        .map(|e| match e {
+            Ev::Bound { recv, k, via } => Ev::Bound {
+                recv: recv.inst_any(st, d, tys, inst),
+                k: *k,
+                via: via.clone(),
+            },
+            Ev::Impl {
+                name,
+                types,
+                indices,
+                reqs,
+            } => Ev::Impl {
+                name: *name,
+                types: types.iter().map(|t| t.inst_any(st, d, tys, inst)).collect(),
+                indices: indices.iter().map(|t| (inst.tm)(st, d, t)).collect(),
+                reqs: inst_evidence(st, d, tys, inst, reqs).into(),
+            },
+        })
+        .collect()
+}
+
 impl Ty {
     /// A trait value type's body with the binders of the trait value type
     /// `d` levels out replaced (`core.any.type`): type binder `i` by
@@ -275,6 +314,9 @@ impl Ty {
             |st: &mut Store, ts: &[Tm]| ts.iter().map(|t| (inst.tm)(st, d, t)).collect::<Vec<_>>();
         match self {
             Ty::Ptr { target } => Ty::Ptr {
+                target: one(st, target),
+            },
+            Ty::Static { target } => Ty::Static {
                 target: one(st, target),
             },
             Ty::Array { elem, len } => Ty::Array {
@@ -297,7 +339,7 @@ impl Ty {
                 name: *name,
                 args: all(st, args).into(),
                 indices: tms(st, indices).into(),
-                evidence: evidence.clone(),
+                evidence: Evidence(inst_evidence(st, d, tys, inst, &evidence.0).into()),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
@@ -320,7 +362,7 @@ impl Ty {
                 name: *name,
                 args: all(st, args).into(),
                 indices: tms(st, indices).into(),
-                evidence: evidence.clone(),
+                evidence: Evidence(inst_evidence(st, d, tys, inst, &evidence.0).into()),
             },
             Ty::Param { name } => (0..tys.len())
                 .find(|i| any_binder(d, *i) == *name)
@@ -341,13 +383,7 @@ impl Ty {
                     .map(|(bounds, m)| {
                         let bounds = bounds
                             .iter()
-                            .map(|(i, args)| {
-                                let args = args
-                                    .iter()
-                                    .map(|t| t.inst_any(st, d + 1, tys, inst))
-                                    .collect();
-                                (*i, args)
-                            })
+                            .map(|b| b.map(|t| t.inst_any(st, d + 1, tys, inst)))
                             .collect();
                         (bounds, *m)
                     })
@@ -404,7 +440,7 @@ impl Ty {
         let one = |t: &Ty| t.any_part(name, term, logical);
         let all = |ts: &[Ty]| ts.iter().any(one);
         match self {
-            Ty::Ptr { target: t } | Ty::Slice { elem: t } => one(t),
+            Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => one(t),
             Ty::Array { elem, len } => len.param().is_some_and(name) || one(elem),
             Ty::Const { arg } => arg.param().is_some_and(name),
             Ty::Tuple { elems, .. } => all(elems),
@@ -421,12 +457,28 @@ impl Ty {
                 logicals,
                 body,
             } => {
-                binders.iter().any(|b| b.0.iter().any(|e| all(&e.1)))
+                binders
+                    .iter()
+                    .any(|b| b.0.iter().any(|e| e.types().any(one)))
                     || logicals.iter().any(logical)
                     || one(body)
             }
             _ => false,
         }
+    }
+}
+
+/// The same inline-parameter relation used by Core admission, cached
+/// once per program for consumers that need a fixed runtime layout.
+pub struct InlineParameters(super::founded::Held);
+
+impl InlineParameters {
+    pub fn new(p: &Program) -> Self {
+        Self(super::founded::held_params(p))
+    }
+
+    pub fn fixed(&self, ty: &Ty) -> bool {
+        super::founded::inline_params(&self.0, ty).is_empty()
     }
 }
 
@@ -452,14 +504,9 @@ pub fn any_at(st: &mut Store, cs: &[Ty], ts: &[Tm], body: &Ty) -> Ty {
 }
 
 /// The bounds of a binder at the witnesses given (`boundsAt`).
-pub fn bounds_at(st: &mut Store, cs: &[Ty], ts: &[Tm], bs: &[(Name, List<Ty>)]) -> Vec<Bound> {
+pub fn bounds_at(st: &mut Store, cs: &[Ty], ts: &[Tm], bs: &[super::AnyBound]) -> Vec<Bound> {
     bs.iter()
-        .map(|b| Bound {
-            r#trait: b.0,
-            args: b.1.iter().map(|t| any_at(st, cs, ts, t)).collect(),
-            indices: List::new(),
-            bindings: List::new(),
-        })
+        .map(|b| b.map(|t| any_at(st, cs, ts, t)).bound())
         .collect()
 }
 
@@ -474,26 +521,17 @@ pub fn in_any(scope: &[TyParam], bs: &[AnyBinder]) -> Vec<TyParam> {
             name: any_binder_in(&p.name).into(),
             ..p.clone()
         })
-        .chain(bs.iter().enumerate().map(|(i, (bounds, marks))| {
-            TyParam {
-                any_level: false,
-                name: any_binder(0, i).into(),
-                r#const: false,
-                bounds: bounds
-                    .iter()
-                    .map(|(i, args)| Bound {
-                        r#trait: *i,
-                        args: args.clone(),
-                        indices: List::new(),
-                        bindings: List::new(),
-                    })
-                    .collect(),
-                maybe_linear: marks.maybe_linear,
-                maybe_local: marks.maybe_local,
-                copy: false,
-                phantom: false,
-                maybe_foreign: false,
-            }
+        .chain(bs.iter().enumerate().map(|(i, (bounds, marks))| TyParam {
+            name: any_binder(0, i).into(),
+            r#const: false,
+            bounds: bounds.iter().cloned().map(super::AnyBound::bound).collect(),
+            maybe_linear: marks.maybe_linear,
+            maybe_local: marks.maybe_local,
+            copy: false,
+            byte_extent: false,
+            phantom: false,
+            any_level: false,
+            maybe_foreign: false,
         }))
         .collect()
 }
@@ -507,9 +545,10 @@ fn mentions_any_binder(k: usize, lvl: usize, t: &Ty) -> bool {
     let all = |ts: &[Ty], lvl: usize| ts.iter().any(|t| mentions_any_binder(k, lvl, t));
     match t {
         Ty::Param { name } => any_binder_depth(name).is_some_and(|d| d >= lvl && d < lvl + k),
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            mentions_any_binder(k, lvl, t)
-        }
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Slice { elem: t }
+        | Ty::Array { elem: t, .. } => mentions_any_binder(k, lvl, t),
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             all(ts, lvl)
         }
@@ -517,10 +556,10 @@ fn mentions_any_binder(k: usize, lvl: usize, t: &Ty) -> bool {
             all(params, lvl) || mentions_any_binder(k, lvl, ret)
         }
         Ty::Any { binders, body, .. } => {
-            binders
-                .iter()
-                .any(|b| b.0.iter().any(|e| all(&e.1, lvl + 1)))
-                || mentions_any_binder(k, lvl + 1, body)
+            binders.iter().any(|b| {
+                b.0.iter()
+                    .any(|e| e.types().any(|t| mentions_any_binder(k, lvl + 1, t)))
+            }) || mentions_any_binder(k, lvl + 1, body)
         }
         _ => false,
     }
@@ -554,6 +593,7 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
     match t {
         Ty::Param { name } => Some(name.to_string()),
         Ty::Ptr { target } => Some(format!("Ptr<{}>", any_skeleton_at(k, target, holes)?)),
+        Ty::Static { target } => Some(format!("#static<{}>", any_skeleton_at(k, target, holes)?)),
         Ty::Slice { elem } => Some(format!("[{}]", any_skeleton_at(k, elem, holes)?)),
         Ty::Array {
             elem,
@@ -613,11 +653,14 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
 fn binder_key(k: usize, b: &AnyBinder, holes: &mut Vec<Ty>) -> Option<String> {
     let bounds =
         b.0.iter()
-            .map(|(i, args)| {
-                let args = args
+            .map(|super::AnyBound(i, args, bindings)| {
+                let mut args = args
                     .iter()
                     .map(|t| any_skeleton_at(k, t, holes))
                     .collect::<Option<Vec<_>>>()?;
+                for (n, t) in bindings {
+                    args.push(format!("{n} = {}", any_skeleton_at(k, t, holes)?));
+                }
                 Some(format!("{i}<{}>", args.join(", ")))
             })
             .collect::<Option<Vec<_>>>()?;
@@ -742,7 +785,14 @@ impl Kernel<'_> {
         let ordered = binders.iter().all(|(bounds, _)| {
             let Some(is) = bounds
                 .iter()
-                .map(|b| index(&b.0))
+                .map(|b| {
+                    let i = index(&b.0)?;
+                    let mut names = self.program.traits[i].assocs.iter();
+                    for (n, _) in &b.2 {
+                        names.find(|m| *m == n)?;
+                    }
+                    Some(i)
+                })
                 .collect::<Option<Vec<_>>>()
             else {
                 return false;
@@ -770,9 +820,10 @@ impl Kernel<'_> {
 /// including nested ones (`admissionNodes`).
 fn admission_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
     match t {
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            admission_nodes(t, out)
-        }
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Slice { elem: t }
+        | Ty::Array { elem: t, .. } => admission_nodes(t, out),
         Ty::Tuple { elems, proofs } => {
             if !proofs.is_empty() {
                 out.push(t);
@@ -790,7 +841,7 @@ fn admission_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
             out.push(t);
             for b in binders {
                 for e in &b.0 {
-                    e.1.iter().for_each(|t| admission_nodes(t, out));
+                    e.types().for_each(|t| admission_nodes(t, out));
                 }
             }
             admission_nodes(body, out)
@@ -1109,6 +1160,7 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
                         maybe_linear: b.1.maybe_linear,
                         maybe_local: b.1.maybe_local,
                         copy: false,
+                        byte_extent: false,
                         phantom: false,
                         maybe_foreign: false,
                     }));
@@ -1133,8 +1185,36 @@ pub fn fn_scope(st: &mut Store, sig: &FnSig, body: &Stmt) -> Vec<TyParam> {
     scope
 }
 
+/// Register the opaque constants referenced by snapshot inductives before
+/// elaboration admits those inductives. Use the same normalization and
+/// definitions as the final program check.
+pub fn field_definitions(st: &mut Store, p: &Program, base: &Program) -> Vec<Definition> {
+    let mut nodes = vec![];
+    for d in p.structs.iter().skip(base.structs.len()) {
+        collect(d.fields.iter().map(|f| &f.1), &mut nodes);
+    }
+    for d in p.enums.iter().skip(base.enums.len()) {
+        collect(d.variants.iter().flat_map(|v| &v.1), &mut nodes);
+    }
+    // Only projection normalization is needed here. Constructing a
+    // kernel would admit the entire library again on every elaboration,
+    // including programs with no trait value fields.
+    let impls = super::kernel::Impls::new(p, &[]);
+    let mut seen = std::collections::BTreeSet::new();
+    nodes
+        .into_iter()
+        .filter(|t| matches!(t, Ty::Any { .. }))
+        .filter_map(|t| {
+            let (s, holes) = any_skeleton(&impls.norm_ty(st, t))?;
+            (seen.insert(s.clone()) && base.definitions.position(&any_const(&s)).is_none())
+                .then(|| any_definition(&s, holes.len()))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::List;
     use super::*;
 
     #[test]

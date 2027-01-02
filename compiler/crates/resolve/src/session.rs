@@ -70,6 +70,8 @@ pub struct BodyRevision {
     movement: Option<(DeclarationEpoch, Displacement)>,
     id: Arc<()>,
     parent: Option<Arc<()>>,
+    /// The files that are not as in the previous revision, if that is known.
+    files: Option<Arc<[FileId]>>,
     edits: Arc<[(FileId, u32)]>,
     /// None if the declarations are the same as before.
     declarations: Option<Arc<Declarations>>,
@@ -81,6 +83,7 @@ impl BodyRevision {
             movement: None,
             id: Arc::new(()),
             parent: None,
+            files: None,
             edits: Arc::default(),
             declarations: None,
         }
@@ -88,6 +91,16 @@ impl BodyRevision {
 
     pub fn same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.id, &other.id)
+    }
+
+    /// The files that may be other ones than in `previous`. The rest have the
+    /// same tree, text and module path. None if that is not known.
+    pub fn files_since(&self, previous: &Self) -> Option<&[FileId]> {
+        if self.same(previous) {
+            return Some(&[]);
+        }
+        let next = Arc::ptr_eq(self.parent.as_ref()?, &previous.id);
+        self.files.as_deref().filter(|_| next)
     }
 
     /// Where the positions of a revision with the same declarations stand.
@@ -179,6 +192,7 @@ impl Resolved {
             let (names, new) = (&self.files[i], &fresh.files[i]);
             assert_eq!(names.diags, new.diags, "{}", file.path);
             assert_eq!(names.local_functions, new.local_functions, "{}", file.path);
+            assert_eq!(names.local_constants, new.local_constants, "{}", file.path);
             assert_eq!(
                 names.owned_assumptions, new.owned_assumptions,
                 "{}",
@@ -358,8 +372,9 @@ impl ResolutionSession {
         let (given, changes) = Snapshot::sources(last.as_deref(), &inputs, threads);
         let followed = match (&mut last, &changes) {
             (Some(last), Some(changes)) => {
-                last.advance(&given, changes).is_some()
-                    || last.follow(&given, changes, &inputs, threads).is_some()
+                !last.changes_local_items(&given, changes)
+                    && (last.advance(&given, changes).is_some()
+                        || last.follow(&given, changes, &inputs, threads).is_some())
             }
             _ => false,
         };
@@ -562,9 +577,27 @@ impl Snapshot {
             movement: Some((old.epoch.clone()?, moved)),
             id: Arc::new(()),
             parent: old.revision.as_ref().map(|r| r.id.clone()),
+            files: None,
             edits: Arc::default(),
             declarations: Some(Arc::new(declarations)),
         })
+    }
+
+    /// Whether a declaration that differs holds a constant or a static of a
+    /// block, before or after: those are items (`const.local`), which only a
+    /// whole resolution gives numbers.
+    fn changes_local_items(&self, given: &[Arc<Source>], changes: &[Change]) -> bool {
+        // not from the text, which an edit leaves in pieces
+        let holds = |source: &Source, at: &u32| {
+            crate::package::has_local_items(source.parsed.tree.node(*at))
+        };
+        (self.sources.iter().zip(given))
+            .zip(changes)
+            .any(|((old, new), change)| {
+                let both = [change.changed(), change.bodies()].concat();
+                (both.iter().chain(change.removed())).any(|at| holds(old, at))
+                    || (both.iter().chain(change.added())).any(|at| holds(new, at))
+            })
     }
 
     /// Advance to the revision `given`, whatever differs. None, with nothing
@@ -622,6 +655,9 @@ impl Snapshot {
         self.import_uses = found.uses(&self.import_uses, imports);
         found.record(resolved, first, &self.import_uses);
 
+        let files = (first..).zip(self.sources.iter().zip(given));
+        let files = files.filter(|(_, (old, new))| !Arc::ptr_eq(old, new));
+        let files = files.map(|(file, _)| FileId(file as u32)).collect();
         let (moved, declarations) = summary(changes);
         let same = declarations.added.is_empty()
             && declarations.removed.is_empty()
@@ -635,6 +671,7 @@ impl Snapshot {
             movement,
             id: Arc::new(()),
             parent: resolved.revision.as_ref().map(|r| r.id.clone()),
+            files: Some(files),
             edits: if same {
                 declarations.bodies.clone().into()
             } else {
@@ -729,6 +766,7 @@ impl Snapshot {
             movement,
             id: Arc::new(()),
             parent: resolved.revision.as_ref().map(|r| r.id.clone()),
+            files: Some(revisions.iter().map(|(id, _)| *id).collect()),
             edits: (revisions.iter())
                 .flat_map(|(id, r)| r.bodies.iter().map(|&(at, _)| (*id, at)))
                 .collect(),

@@ -244,7 +244,59 @@ def check_leaf_replay(row):
             raise RuntimeError(f"sample {row['sample']} {stage} expected {expected}, got {actual}")
 
 
+def beside(kind):
+    """Match the leaf offset even when only the candidate contains the macro."""
+    if kind in ("plain", "copy"):
+        attr = "#[derive(Copy)]"
+        return (attr if kind == "copy" else " " * len(attr)) + "\npub struct Marker { pub v: u32 }\n"
+    header = ("use std::macros::Expr;\n"
+              "macro fn square(x: Expr<u32>) -> Expr<u32> { `{ let v = $x; v.wrapping_mul(v) }` }\n")
+    body = "pub fn marker(n: u32) -> u32 { "
+    expanded = body + "{ let v = n; v.wrapping_mul(v) } }\n"
+    fixed = header + body + "square!(n) }\n"
+    return fixed if kind == "fixed" else expanded.rjust(len(fixed))
+
+
+def check_beside(row):
+    """A restarted test may load a few roots. It must not visit every filler."""
+    if not row["sample"]:
+        return
+    stages = row["stages"]
+    # A test target may cover its library after a file comparison.
+    # A missing body stage by itself is never evidence for that.
+    targets = sum(s["stage"] == "typed-export" for s in stages)
+    if targets != 2 and not (targets == 1 and any(s["stage"] == "compared-files" for s in stages)):
+        raise RuntimeError(f"sample {row['sample']} unexpected target count {targets}")
+    for stage, field, maximum in [
+        ("resident-bodies", "visited", 5 if row["fresh"] else 1),
+        ("checked-body", "recomputed", 4 if row["fresh"] else 1),
+    ]:
+        counts = [s[field] for s in stages if s["stage"] == stage]
+        if len(counts) != targets or any(n < 1 or n > maximum for n in counts):
+            raise RuntimeError(f"sample {row['sample']} {stage}.{field}: "
+                               f"expected 1..{maximum} per target, got {counts}")
+    if row["mode"] == "jitter":
+        emitted = [s["recomputed"] for s in stages if s["stage"] == "jitter-object"]
+        if emitted != [1]:
+            raise RuntimeError(f"sample {row['sample']} expected one JIT object, got {emitted}")
+
+
 def edits(args):
+    if args.edit_some:
+        # Keep the visible API fixed. A warm edit of the producer must
+        # refresh its readers without visiting the unrelated functions.
+        prefix = ("trait Read { fn read(&self) -> u32; }\n"
+                  "impl Read for u32 { fn read(&self) -> u32 { 32 } }\n"
+                  "impl Read for u64 { fn read(&self) -> u32 { 64 } }\n")
+        prefix += "".join(f"fn unused_{i}() -> u32 {{ {i}u32 }}\n"
+                          for i in range(args.functions - 5))
+        for i in range(args.samples + 1):
+            width = 64 if i % 2 else 32
+            source = (prefix + f"fn hidden() -> Some<|S: Read| -> S> {{ 1u{width} }}\n"
+                      "fn caller() -> u32 { hidden().read() }\n"
+                      "#[test] fn report() -> Result<(),u32> { Err(caller()) }\n")
+            yield source, width, None
+        return
     if args.edit_body or args.edit_method:
         caller = "let n = Number { value: 3u32 }; n.other()" if args.edit_method else "leaf()"
         rest = "".join(f"fn unused_{i}() -> u32 {{ {i}u32 }}\n"
@@ -360,6 +412,8 @@ def edits(args):
                       "#[test] fn report() -> Result<(),u32> { Err(leaf()) }\n")
             yield source, value, None
         return
+    if args.beside:
+        prefix = beside(args.beside) + prefix
     caller = "leaf()"
     if args.untaken:
         calls = "".join(f"let _ = unused_{i}(); " for i in range(args.untaken))
@@ -437,6 +491,10 @@ def measure(args, root, jitter, compiler, sysroot):
                 row["modules"] = True
             if args.siblings:
                 row["siblings"] = args.siblings
+            if args.beside:
+                row["beside"] = args.beside
+                if args.check_beside:
+                    check_beside(row)
             if args.callbacks:
                 row["callbacks"] = True
                 if jitter:
@@ -464,6 +522,8 @@ def measure(args, root, jitter, compiler, sysroot):
                 row["call_chain"] = True
             if args.edit_static:
                 row["edit_static"] = True
+            if args.edit_some:
+                row["edit_some"] = True
             if args.edit_signature:
                 row["edit_signature"] = True
             if args.edit_generic_body:
@@ -488,7 +548,9 @@ def measure(args, root, jitter, compiler, sysroot):
                     raise RuntimeError("driver did not report the expected failing test")
                 row["process_exit_ms"] = (clock_ns()-exiting)/1e6
                 if daemon != process.pid and sys.platform == "linux":
-                    os.waitpid(daemon, 0)
+                    # Since #1274 the command has waited for it already.
+                    with contextlib.suppress(ChildProcessError):
+                        os.waitpid(daemon, 0)
                 if args.fresh:
                     # Exactly one process tree per request. Include waited
                     # children, linker and shutdown. Never subtract across
@@ -564,6 +626,8 @@ def main():
     parser.add_argument("--ranges", action="store_true",
                         help="supply the changed literal or body as a revision-relative byte range")
     workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--edit-some", action="store_true",
+                          help="change the private witness of an opaque result")
     workload.add_argument("--edit-method", action="store_true",
                           help="grow and shrink a receiver method before another method and mixed declarations")
     workload.add_argument("--edit-body", action="store_true",
@@ -572,6 +636,10 @@ def main():
                           help="grow and shrink a leaf before all other functions")
     workload.add_argument("--check-leaf", action="store_true",
                           help="require warm declaration reuse and one changed body per target")
+    workload.add_argument("--beside", choices=["plain", "copy", "expanded", "fixed"],
+                          help="edit a leaf beside a struct, a Copy derive, an expanded or a fixed macro")
+    parser.add_argument("--check-beside", action="store_true",
+                        help="require bounded warm frontend work on --beside, including after restart")
     workload.add_argument("--unchanged", action="store_true",
                           help="repeat the same filtered request without touching the source")
     workload.add_argument("--edit-mixed", action="store_true",
@@ -621,8 +689,13 @@ def main():
         parser.error("need at least three functions, one sample and one job")
     if args.check_leaf and (args.fresh or args.verify_incremental or args.samples >= 90000):
         parser.error("--check-leaf needs a live session with fixed-width edits and verification off")
+    if args.check_beside and (not args.beside or args.verify_incremental or args.samples >= 90000
+                              or args.functions < 10):
+        parser.error("--check-beside needs --beside, >=10 functions, fixed-width edits and verification off")
     if args.edit_method and args.functions < 6:
         parser.error("--edit-method needs at least 6 functions")
+    if args.edit_some and args.functions < 5:
+        parser.error("--edit-some needs at least 5 functions")
     if args.edit_body and args.functions < 5:
         parser.error("--edit-body needs at least 5 functions")
     if args.edit_mixed and args.functions < 4:

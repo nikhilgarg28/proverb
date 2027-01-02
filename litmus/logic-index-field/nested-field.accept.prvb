@@ -1,0 +1,12 @@
+//~ question: May a proposition name a field reached through several elements, fields and tuple parts?
+//~ spec: logic.capture, logic.index.list
+
+struct Point { x: u32, y: u32 }
+struct Row { points: [Point; 2], last: (u32, Point) }
+
+fn f(r: [Row; 3], i: usize) -> u32
+    needs(@(i < 3), @(r[i].points[1].x === 5), @(r[2].last.1.y === 6))
+{
+    let _g: @(r[i].points[1].x < 7 && r[2].last.1.y > 5) = _;
+    0
+}

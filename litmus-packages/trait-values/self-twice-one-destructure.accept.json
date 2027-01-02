@@ -6,6 +6,6 @@
   "rfc": "0012",
   "entry": "app",
   "files": {
-    "app/main.prvb": "trait Same { fn same(&self, other: &Self) -> bool; }\n\nfn reflexive(d: &Any<|S: Same| -> Box<S>>) -> bool {\n    let Any(b) = d;\n    b.same(&*b)\n}\n"
+    "app/main.prvb": "trait Same { fn same(&self, other: &Self) -> bool; }\n\nfn reflexive(d: &Any<|S: Same| -> Box<S>>) -> bool {\n    let Any(b) = d;\n    b.same(&**b)\n}\n"
   }
 }

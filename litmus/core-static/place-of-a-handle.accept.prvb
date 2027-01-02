@@ -1,0 +1,17 @@
+//~ question: May a function copy a handle to a slice, leave a copy unused, and return a place in the slice?
+//~ spec: core.syntax.places, core.dyn.state, core.ctx.own.cell, core.ctx.unsized, core.check.static, core.check.accessor-def, core.dyn.steps
+//~ rfc: 0161
+
+static PRIMES: [u32; 4] = [2, 3, 5, 7];
+
+fn all(h: Static<[u32]>) -> (r: &[u32]) gives(@(snap!(r) === snap!(h))) {
+    let _unused = h;
+    h.get()
+}
+
+fn main() -> u32 {
+    let h: Static<[u32]> = PRIMES;
+    let xs = &*all(h);
+    if xs.len() > 3 { xs[3] } else { 0 }
+}
+//~ run: main() => 7

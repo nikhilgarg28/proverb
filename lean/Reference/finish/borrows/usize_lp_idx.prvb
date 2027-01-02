@@ -1,0 +1,16 @@
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+fn f(xs: [u32; 3], i: usize, j: usize, k: usize) needs(@(i < 3)) {
+    let mut xs = xs;
+    let mut i = i;
+    let c = true;
+    loop {
+        if c {
+            break;
+        }
+        i = 5;
+    }
+    set(&mut xs[i], 1);
+}

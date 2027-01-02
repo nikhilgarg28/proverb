@@ -1,0 +1,16 @@
+{
+  "question": "Does `r = e` write the referent?",
+  "spec": [
+    "refs.value"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn set(r: &mut u32) { *r = 42; }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "expected `&mut u32`"
+  }
+}

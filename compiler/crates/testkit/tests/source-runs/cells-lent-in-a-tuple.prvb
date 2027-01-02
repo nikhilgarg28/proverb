@@ -1,0 +1,81 @@
+//~ exit 42
+// A tuple of borrowed cells reaches generic code as the places themselves:
+// what the generic code writes shows in them (`cell.holds`).
+use std::cell::Cell;
+use std::sync::{Atomic, Relaxed};
+
+trait Tick: ?Send {
+    fn tick(&self);
+
+    fn peek(&self) -> u32;
+}
+
+impl Tick for (Atomic<u32>, Atomic<u32>) {
+    fn tick(&self) {
+        let _ = self.1.fetch_add(1, Relaxed {});
+    }
+
+    fn peek(&self) -> u32 {
+        self.1.load(Relaxed {})
+    }
+}
+
+struct Node {
+    a: Cell<u32>,
+    b: Cell<u32>,
+}
+
+impl Tick for (Cell<u32>, Cell<u32>) {
+    fn tick(&self) {
+        self.1.set(self.1.get().wrapping_add(1));
+    }
+
+    fn peek(&self) -> u32 {
+        self.1.get()
+    }
+}
+
+fn bump<T: Tick + ?Send>(t: &T) -> u32 {
+    t.tick();
+    t.peek()
+}
+
+fn put<T: ?Send, U: ?Send>(t: &(Cell<T>, U), v: T) -> T {
+    t.0.replace(v)
+}
+
+// The same from generic code, where the cells are of a hidden type.
+fn put_first<T: ?Send>(a: &Cell<T>, b: &Cell<T>, v: T) -> T {
+    put((&*a, &*b), v)
+}
+
+fn main() -> u32 {
+    let a = Atomic::new(1u32);
+    let b = Atomic::new(2u32);
+    if bump((&a, &b)) != 3 {
+        return 1;
+    }
+    if b.load(Relaxed {}) != 3 {
+        return 2;
+    }
+    let n = Node { a: Cell::new(4), b: Cell::new(5) };
+    if bump((&n.a, &n.b)) != 6 {
+        return 3;
+    }
+    if n.b.get() != 6 {
+        return 4;
+    }
+    if put((&n.a, &n.b), 9) != 4 {
+        return 5;
+    }
+    if n.a.get() != 9 {
+        return 6;
+    }
+    if put_first(&n.b, &n.a, 7) != 6 {
+        return 7;
+    }
+    if n.b.get() != 7 {
+        return 8;
+    }
+    42
+}

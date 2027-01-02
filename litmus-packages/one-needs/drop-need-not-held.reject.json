@@ -1,0 +1,20 @@
+{
+  "question": "Is a value dropped where a part of what its `drop` needs is missing?",
+  "spec": [
+    "values.drop.needs"
+  ],
+  "rfc": "0245",
+  "issue": "issues/one-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Borrows, Fungible, Merged};\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\n#[derive(Phantom, Fungible)]\npub struct Cache { _seal: () }\n\npub struct File { fd: u32 }\nimpl Drop for File {\n    type Needs<'a> = (&'a Cache, &'a mut Journal);\n    type Gives = ();\n    fn drop(&mut self) needs(Self::Needs<'_>) gives(Self::Gives) {}\n}\n\npub fn end(f: File) needs(&Cache) {}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`&mut Journal`"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}

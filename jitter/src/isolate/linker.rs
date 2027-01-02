@@ -1,6 +1,6 @@
 //! Links the functions of one program into the memory of a worker.
 use super::Worker;
-use crate::link::Object;
+use crate::link::{Import, Object};
 use crate::space::{Body, Placed};
 use crate::{Client, Function, Key, Snapshot, timing::Trace};
 use anyhow::{Context, Result, ensure};
@@ -60,6 +60,11 @@ impl Linker {
             probe.object();
         }
         let object = Object::parse(&made.bytes, &f.body())?;
+        for import in &object.imports {
+            if let Import::Outside(name) = import {
+                ensure!(self.program.offers(name), "no library has {name}");
+            }
+        }
         let (body, new) = space.link(number, key, &object, |name| self.place(name))?;
         self.admit(&body)?;
         Ok((body, new))

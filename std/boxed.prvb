@@ -10,7 +10,16 @@ use std::alloc::Allocator;
 use std::ops::{Deref, DerefMut};
 use std::perm::{Heap, Merged};
 use std::mem::representation::{Encode, Decode};
-use foundation::mem::{layout_align, layout_size};
+use foundation::mem::{
+    IntoBytes,
+    TryFromBytes,
+    layout_align,
+    layout_size,
+    coerces,
+    takes,
+    same_parts,
+    coerces_layout,
+};
 
 #[attr(Lang { item: "box" })]
 pub struct Box<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
@@ -20,6 +29,17 @@ pub struct Box<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
 impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Box<T, A> {
     // The value as it is in the box.
     pub logic fn value(self: Snap<Self>) -> Snap<T>;
+
+    // Change the type of the cell in place, retaining the allocation.
+    pub fn coerce_inner<U: ?Discard + ?Send>(self) -> (b: Box<U, A>)
+        needs(ok: @(coerces<T, U>()), accepts: @(takes<T, U>(Self::value(snap!(self)))))
+        gives(@(same_parts<T, U>(Self::value(snap!(self)), Box::value(snap!(b)))));
+
+    // The value is smaller than its box, by any size `f` of it: a logic fn
+    // that goes on with the value of a box gets a smaller one.
+    pub logic fn smaller(b: Snap<Self>, f: Snap<T> -> Nat) -> @(
+        f(Self::value(b)) < Self::measure_by(b, f)
+    );
 
     // `x` in a new box, or `x` back if the allocator has no room.
     pub fn new(x: T) -> (r: Result<Self, T>)
@@ -119,3 +139,15 @@ pub fn convert_box<
         @(layout_align<T>() === layout_align<U>()),
     )
     gives(@(U::encoded(Box::value(snap!(out))) === T::encoded(Box::value(snap!(b)))));
+
+impl<T: ?Send + IntoBytes, A: ?Discard + ?Send + Allocator> Box<T, A> {
+    // Read the same allocation at a new type with the same layout.
+    pub fn recast<U: ?Send + TryFromBytes>(self) -> (b: Box<U, A>)
+        needs(
+            nonzero: @(0 < layout_size<T>()),
+            size: @(layout_size<T>() === layout_size<U>()),
+            align: @(layout_align<T>() === layout_align<U>()),
+            valid: @(U::valid(T::bytes(Self::value(snap!(self))))),
+        )
+        gives(@(U::reads(T::bytes(Self::value(snap!(self))), Box::value(snap!(b)))));
+}

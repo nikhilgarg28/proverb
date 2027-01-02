@@ -18,7 +18,7 @@ impl<k: Lifetime, T: ?Discard + ?Send> Deref for Ref<k, T> {
         needs(&Self::Needs)
         gives(@(unfold!(Self::shows(snap!(self), snap!(r)))))
     {
-        Ref::deref(self)
+        Ref::deref(*self)
     }
 }
 
@@ -36,28 +36,37 @@ impl<k: Lifetime, T: ?Discard + ?Send> DerefMut for RefMut<k, T> {
             @(<Self as Deref>::shows(snap!(final!(self)), snap!(final!(r)))),
         )
     {
-        RefMut::deref_mut(&mut self)
+        RefMut::deref_mut(self)
     }
 }
 
-impl<T: ?Discard + ?Send> Scope for Lending<T> {
-    fn enter(&self) -> (k: Lifetime, x: Ref<k, T>) gives(Alive<k>, @(x === self.value)) {
-        begin_shared(&self.value)
+impl Period for Lifetime {
+    fn begin() -> (k: Lifetime) gives(Alive<k>) {
+        new()
     }
 
-    fn exit<k: Lifetime>(&self) needs(alive: Alive<k>) {
-        end_shared<k, T>(&self.value);
+    fn end<k: Lifetime>() needs(alive: Alive<k>) gives(@Dead(k)) {
+        end<k>()
     }
 }
 
-impl<T: ?Discard + ?Send> ScopeMut for LendingMut<T> {
-    fn enter(&mut self) -> (k: Lifetime, x: RefMut<k, T>) gives(Alive<k>, @(x === self.value)) {
-        begin_mutable(&mut self.value)
+impl<T: ?Discard + ?Send> During for Lending<T> {
+    fn enter<k: Lifetime>(&self) -> (x: Ref<k, T>) needs(&Alive<k>) gives(@(x === self.value)) {
+        lend_shared<k, T>(&self.value)
     }
 
-    fn exit<k: Lifetime>(&mut self) needs(alive: Alive<k>) {
-        end_mutable<k, T>(&mut self.value);
+    fn exit<k: Lifetime>(&self) needs(@Dead(k)) {}
+}
+
+impl<T: ?Discard + ?Send> DuringMut for LendingMut<T> {
+    fn enter<k: Lifetime>(&mut self) -> (x: RefMut<k, T>)
+        needs(&Alive<k>)
+        gives(@(x === self.value))
+    {
+        lend_exclusive<k, T>(&mut self.value)
     }
+
+    fn exit<k: Lifetime>(&mut self) needs(@Dead(k)) {}
 }
 
 impl State {
@@ -464,10 +473,12 @@ impl State {
                         .check()
             },
             arm: State::Live => {
-                prove!(_) by |g: Goal| g.search(names!(State::live_live, State::valid))
+                unreachable(prove!(_) by |g: Goal| g.search(names!(State::live_live, State::valid)))
             },
             arm: State::Ended => {
-                prove!(_) by |g: Goal| g.search(names!(State::live_ended, State::valid))
+                unreachable(
+                    prove!(_) by |g: Goal| g.search(names!(State::live_ended, State::valid)),
+                )
             },
             arm: State::Conflict => {
                 prove!(_) by |g: Goal| g.search(names!(State::conflict_right, State::valid))
@@ -874,9 +885,9 @@ fn find_ref<k: Lifetime, T: ?Discard + ?Send, P: ?Send + Part<T> + Copy>(
         ),
     )
 {
-    let s = &whole.deref();
+    let s = &*whole.deref();
     let link: @(s === whole) = _;
-    if part.check(&s) {
+    if part.check(s) {
         let here: @(<P as Part<T>>::ok(part, s)) = _;
         let h: @(<P as Part<T>>::ok(part, whole)) =
             subst(link, |z: ModelOf<T>| <P as Part<T>>::ok(part, z), here);
@@ -968,4 +979,69 @@ fn split_at_ref_mut<k: Lifetime, T: ?Discard + ?Send>(
         Ok(parts) => Some(parts),
         Err(_) => None,
     }
+}
+
+// Scan to the first aligned source element. Advance the observed
+// number only. All returned pointers come from splitting the slice.
+fn aligned_front(address: usize, stride: usize, alignment: usize, n: usize) -> (front: usize)
+    gives(@(front <= n))
+{
+    if stride == 0 || alignment == 0 {
+        return n;
+    }
+    let mut i = 0usize;
+    let mut addr = address;
+    let mut bound: @(i <= n) = _;
+    while i < n {
+        if addr % alignment == 0 {
+            return i;
+        }
+        addr = addr.wrapping_add(stride);
+        i += 1;
+        bound = _;
+    }
+    n
+}
+
+// A whole group has b/gcd(a,b) source elements. No product of
+// widths, or even a count in bytes, has to fit in a word.
+fn whole_groups(a: usize, b: usize, n: usize) -> (span: usize) gives(@(span <= n)) {
+    let mut x = a;
+    let mut y = b;
+    while y != 0 {
+        let r = x % y;
+        x = y;
+        y = r;
+    }
+    if x == 0 {
+        return 0;
+    }
+    let width = b / x;
+    if width == 0 {
+        return 0;
+    }
+    let rest = n % width;
+    if rest > n {
+        return 0;
+    }
+    n - rest
+}
+
+logic fn cut_range<A: ?Send + IntoBytes>(
+    xs: List<Snap<A>>,
+    lo: Nat,
+    hi: Nat,
+    part: List<Snap<A>>,
+    ordered: @(lo <= hi),
+    bound: @(hi <= length(xs)),
+    seen: @(
+        project(drop_list(lo, take_list(hi, xs)), |v: Snap<A>| <A as Model>::model(v))
+            === project(part, |v: Snap<A>| <A as Model>::model(v))
+    ),
+) -> @(
+    drop_list(lo, take_list(hi, project(xs, |v: Snap<A>| <A as Model>::model(v))))
+        === project(part, |v: Snap<A>| <A as Model>::model(v))
+) {
+    let view = project_view(xs, |v: Snap<A>| <A as Model>::model(v), lo, hi, ordered, bound);
+    trans(sym(view), seen)
 }

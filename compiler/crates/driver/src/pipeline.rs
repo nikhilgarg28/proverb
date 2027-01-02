@@ -21,7 +21,7 @@ use proverb_elab::from_typed::FnOrigins;
 use proverb_resolve::organization::{CrateSession, FileInput, FileSystem, Rows, Sources, Work};
 use proverb_resolve::{Inputs, ModuleId, package::File};
 use proverb_syntax::{Code, Diagnostic, Span};
-pub(crate) use reports::{Reports, emit, once, report};
+pub(crate) use reports::{Reports, emit, held, once, report};
 use sources::PackageFiles;
 pub(crate) use sources::{ModuleParses, SourceEdit};
 use std::borrow::Borrow;
@@ -110,10 +110,6 @@ impl SourceFile {
         proverb_syntax::lex::string_value(note.text(&self.text))
     }
 
-    pub fn source(&self) -> (&proverb_syntax::Tree, &str) {
-        (&self.parsed.tree, &self.text)
-    }
-
     pub fn span_of(&self, node: u32) -> proverb_syntax::Span {
         self.parsed.tree.node(node).span()
     }
@@ -175,14 +171,17 @@ pub struct Metadata {
     pub restored_declarations: Option<usize>,
     pending_std: PendingStd,
     pub files: Vec<SourceFile>,
+    pub c_sources: proverb_backend_c::Sources,
     /// Those of the program's functions.
     pub origins: Origins,
     pub tests: std::sync::Arc<crate::testing::TestList>,
-    pub inputs: Vec<PathBuf>,
+    pub inputs: SourcePaths,
     /// Each imported function's program path and C name.
     pub imports: Vec<(String, String)>,
     /// Linker arguments for the native libraries that the packages name.
-    pub link_arguments: Vec<String>,
+    link_arguments: Vec<String>,
+    /// The bridge to its Rust crates, if it uses any.
+    pub rust: Option<std::sync::Arc<crate::rust_bridge::Bridge>>,
     pub cache: Option<crate::cache::TargetCache>,
     pub frontend_key: Option<[u8; 32]>,
     /// What tells whether the target without its tests needs its own check.
@@ -338,6 +337,45 @@ impl From<proverb_elab::diagnostics::Failure> for Failure {
 }
 
 impl Metadata {
+    /// Linker arguments for everything that isn't Proverb code.
+    pub fn link_arguments(&self) -> Vec<String> {
+        let mut all = self.link_arguments.clone();
+        all.extend(
+            self.rust
+                .iter()
+                .flat_map(|bridge| bridge.linked().arguments),
+        );
+        all
+    }
+
+    /// Whether it uses generic Rust code.
+    pub fn generic_rust(&self) -> bool {
+        let made = self.rust.as_ref().and_then(|bridge| bridge.made().ok()?);
+        made.is_some_and(|made| made.generic.is_some())
+    }
+
+    /// Erases the program with what it uses of Rust
+    /// ([`crate::rust_bridge::Bridge::settle`]), to run it or only to check it.
+    pub fn erase<E>(
+        &self,
+        mut erase: impl FnMut(
+            Option<&proverb_erase::Rust>,
+        ) -> std::result::Result<proverb_erase::Program, E>,
+        fail: impl Fn(E) -> Failure,
+        runs: bool,
+    ) -> Result<proverb_erase::Program> {
+        match &self.rust {
+            Some(bridge) => {
+                // what the package of the bridge is called in this program
+                let end = "::generic::nothing";
+                let mut names = self.imports.iter().map(|(path, _)| path);
+                let package = names.find_map(|path| path.strip_suffix(end));
+                bridge.settle(package.unwrap_or("rust"), erase, fail, runs)
+            }
+            None => erase(None).map_err(fail),
+        }
+    }
+
     /// Report a Chapter 13 failure at a statement or, for a declaration
     /// error, at the function itself. Fall back to the input file when
     /// the function has no source origin.
@@ -389,11 +427,16 @@ fn package_interface(
     options: &Options,
 ) -> Result<PackageInterface> {
     let world = &resolved.world;
-    concerns.update(world, |i, file| {
+    concerns.update(resolved, |i, file| {
         let library = world.beside_std(proverb_resolve::FileId(i as u32));
         Ok::<_, Failure>(match library {
             true => Concern::default(),
-            false => Concern::of(file),
+            false => {
+                let mut concern = Concern::of(file);
+                // Rust's types say that the text and the slices are valid
+                concern.lends = proverb_resolve::made_for_rust(&file.path);
+                concern
+            }
         })
     })?;
     let concerns: Vec<_> = concerns.values().collect();
@@ -738,6 +781,18 @@ pub struct PackageInput<'a> {
     pub root: usize,
 }
 
+impl PackageInput<'_> {
+    /// Whether the program names generic Rust code.
+    pub fn generic_rust(&self) -> bool {
+        let units = &self.graph.reachable(self.root).units;
+        let bridge = (self.resolution.rust.as_ref())
+            .filter(|_| units.iter().any(|unit| !unit.rust.is_empty()));
+        // loading the program reports what is wrong
+        let made = bridge.and_then(|bridge| bridge.made().ok().flatten());
+        made.is_some_and(|made| made.generic.is_some())
+    }
+}
+
 /// Fail if a file is not a program, with only what is wrong in the text. The
 /// modules that such a file declares are not loaded, so that names which
 /// other files take from it would be reported as missing.
@@ -782,10 +837,41 @@ fn only_small_projections_collapse_pass_pools() {
     }
 }
 
+/// The files that a program was read from, which no output may replace.
+#[derive(Default)]
+pub struct SourcePaths {
+    paths: Vec<PathBuf>,
+    /// The files of whole crates. Each edit has them, and only a build that
+    /// writes an output goes through them.
+    files: Vec<Rows>,
+}
+
+impl SourcePaths {
+    fn extend(&mut self, more: &Self) {
+        self.paths.extend_from_slice(&more.paths);
+        self.files.extend_from_slice(&more.files);
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Path> {
+        let files = self.files.iter().flat_map(|files| &**files);
+        let files = files.map(|file| &*file.module.physical_path);
+        self.paths.iter().map(|path| &**path).chain(files)
+    }
+}
+
+impl FromIterator<PathBuf> for SourcePaths {
+    fn from_iter<T: IntoIterator<Item = PathBuf>>(paths: T) -> Self {
+        Self {
+            paths: paths.into_iter().collect(),
+            files: Vec::new(),
+        }
+    }
+}
+
 struct ManifestSources {
     restored_declarations: Option<usize>,
     crates: Inputs,
-    inputs: Vec<PathBuf>,
+    inputs: SourcePaths,
     report_wrappers: crate::testing::ReportWrappers,
     /// The files of the root package as they were selected.
     source: Rows,
@@ -824,7 +910,7 @@ fn read_manifest_sources(
     package: &PackageInput<'_>,
     graph: &crate::package_graph::Reachable<'_>,
     timings: &mut Timings,
-    protected: &mut Vec<PathBuf>,
+    protected: &mut SourcePaths,
 ) -> Result<ManifestSources> {
     let mut crates = Inputs {
         edges: graph.edges.clone(),
@@ -832,8 +918,8 @@ fn read_manifest_sources(
     };
     let mut report_wrappers = crate::testing::ReportWrappers::default();
     let mut source = Rows::default();
-    let mut inputs: Vec<_> = package.resolution.inputs.iter().cloned().collect();
-    protected.extend(inputs.iter().cloned());
+    let mut inputs = SourcePaths::from_iter(package.resolution.inputs.iter().cloned());
+    protected.extend(&inputs);
     let pinned = live.as_ref().and_then(|s| s.modules.pin());
     let mut restored_declarations = None;
     let mut projections = 0;
@@ -1006,14 +1092,11 @@ fn read_manifest_sources(
             source = bridged.source;
         }
         trusted.push(bridged.trusted);
-        inputs.extend(
-            bridged
-                .files
-                .iter()
-                .map(|file| file.module.physical_path.clone()),
-        );
-        inputs.extend(selected.workspace_manifest.iter().cloned());
-        inputs.push(selected.manifest.clone());
+        inputs.files.push(bridged.files.clone());
+        inputs
+            .paths
+            .extend(selected.workspace_manifest.iter().cloned());
+        inputs.paths.push(selected.manifest.clone());
         // Aliases govern user lookup. The index keeps same-named local
         // instances distinct for generated names within this build.
         let name = match index {
@@ -1042,7 +1125,7 @@ fn read_manifest_sources(
         crate::dependency_trust::check(graph, package.resolution, &trusted)
     })?;
 
-    protected.extend(inputs.iter().cloned());
+    protected.extend(&inputs);
     Ok(ManifestSources {
         restored_declarations,
         crates,
@@ -1058,7 +1141,7 @@ pub(crate) fn selected_files(
     package: PackageInput<'_>,
     state: &mut FrontendSession,
     timings: &mut Timings,
-    protected: &mut Vec<PathBuf>,
+    protected: &mut SourcePaths,
 ) -> Result<Rows> {
     let graph = package.graph.reachable(package.root);
     let state = Some(state);
@@ -1090,21 +1173,19 @@ fn add_manifest_std(options: &Options, crates: &mut Inputs) -> Result<()> {
     };
     crates.prepend(standard.into_rows());
     // the crate below it, first of all (RFC 0082)
-    crates.prepend(proverb_resolve::organized_foundation().into_rows());
+    crates.prepend(proverb_resolve::organized_foundation_for(options.target).into_rows());
     Ok(())
 }
 
 /// Inspect a replacement library without a client crate.
-pub(crate) fn standard_only(
-    options: &Options,
-) -> Result<(proverb_resolve::Resolved, Vec<PathBuf>)> {
+pub(crate) fn standard_only(options: &Options) -> Result<(proverb_resolve::Resolved, SourcePaths)> {
     load_standard(options, &mut Default::default())
 }
 
 fn load_standard(
     options: &Options,
     wrappers: &mut crate::testing::ReportWrappers,
-) -> Result<(proverb_resolve::Resolved, Vec<PathBuf>)> {
+) -> Result<(proverb_resolve::Resolved, SourcePaths)> {
     if !options.default_source_path || options.standard.is_none() {
         return Err(Failure::new(
             1,
@@ -1128,7 +1209,7 @@ fn load_standard(
     let under = PathBuf::from(&library.shown_under);
     let inputs = files.iter().map(|file| under.join(&file.path)).collect();
     crates.prepend((library, files));
-    crates.prepend(proverb_resolve::organized_foundation().into_rows());
+    crates.prepend(proverb_resolve::organized_foundation_for(options.target).into_rows());
     Ok((crates.resolve(None, options.threads), inputs))
 }
 
@@ -1157,7 +1238,7 @@ pub fn resolve_manifest(
         &package,
         &graph,
         &mut timings,
-        &mut Vec::new(),
+        &mut SourcePaths::default(),
     )?;
     let prefix = manifest_prefix(options, &mut timings);
     Ok(
@@ -1180,7 +1261,7 @@ pub fn resolve_manifest(
 pub fn load(
     options: &Options,
     timings: &mut Timings,
-    protected: &mut Vec<PathBuf>,
+    protected: &mut SourcePaths,
     package: Option<PackageInput<'_>>,
     consumer: Consumer,
 ) -> Result<Loaded> {
@@ -1294,7 +1375,7 @@ pub enum Consumer {
 pub fn load_in(
     options: &Options,
     timings: &mut Timings,
-    protected: &mut Vec<PathBuf>,
+    protected: &mut SourcePaths,
     package: Option<PackageInput<'_>>,
     mut session: Option<(
         Option<&crate::testing::HarnessOptions>,
@@ -1315,11 +1396,13 @@ pub fn load_in(
                 restored_declarations: None,
                 pending_std: Default::default(),
                 files: vec![],
+                c_sources: Default::default(),
                 origins: Default::default(),
                 tests: Default::default(),
-                inputs: vec![path.clone()],
+                inputs: SourcePaths::from_iter([path.clone()]),
                 imports: vec![],
                 link_arguments: vec![],
+                rust: None,
                 cache: None,
                 frontend_key: None,
                 additions: None,
@@ -1343,9 +1426,16 @@ pub fn load_in(
     // the root package as it was selected, and how many files all have
     let mut added_from = None;
     let mut link_arguments = vec![];
+    let mut rust = None;
     let (resolved, inputs) = if let Some(package) = package {
         let graph = package.graph.reachable(package.root);
         link_arguments = crate::native::link_arguments(&graph.units)?;
+        if graph.units.iter().any(|unit| !unit.rust.is_empty())
+            && let Some(bridge) = &package.resolution.rust
+            && bridge.made()?.is_some()
+        {
+            rust = Some(bridge.clone());
+        }
         // The cache keys on the compiler, whose standard library `--std`
         // replaces, so a build with `--std` is not cached.
         if options.standard.is_none() && options.cache {
@@ -1477,7 +1567,7 @@ pub fn load_in(
     } else {
         let (resolved, inputs) =
             timings.measure("resolve", || load_standard(options, &mut report_wrappers))?;
-        protected.extend(inputs.iter().cloned());
+        protected.extend(&inputs);
         (std::sync::Arc::new(resolved), inputs)
     };
     // A mistake in the call that registers a test ends the report.
@@ -1510,6 +1600,7 @@ pub fn load_in(
         return Err(Failure::reported());
     };
     if resolved.errors() > 0 {
+        crate::report_exposed_impls(&resolved, options.json);
         return Err(Failure::reported());
     }
     if let (Some(cache), Some((_, state))) = (cache.as_mut(), session.as_mut()) {
@@ -1825,8 +1916,7 @@ pub fn load_in(
         Err(OverrideError::Check(error, origins)) => {
             let (file, diagnostic) =
                 proverb_elab::diagnostics::rejection(&error, &origins, |file| {
-                    let f = resolved.world.files.get(file as usize)?;
-                    Some((&f.parsed.tree, &f.text))
+                    resolved.world.files.get(file as usize)
                 })?;
             let at = [(file as usize, &diagnostic)];
             report(&resolved.world.files, at, options.json);
@@ -1959,6 +2049,41 @@ pub fn load_in(
             "bulk_headers":bulk,"function_regions":regions,"packed_copy":packed,"source_splice":source
         }));
     }
+    let c_sources = if options.emit == crate::build_options::Emit::C && !options.ahead {
+        timings.measure("c-source-docs", || {
+            use proverb_source_print::{Comments, Documentation, containing_module};
+            let world = &resolved.world;
+            let modules: std::collections::BTreeMap<_, _> = world
+                .modules
+                .iter()
+                .map(|module| (module.path.join("::"), &module.path))
+                .collect();
+            let mut sources = proverb_backend_c::Sources::default();
+            let mut written_comments = std::collections::HashMap::new();
+            for origin in origins.iter() {
+                let file = &world.files[origin.file as usize];
+                let module = containing_module(&origin.name, |parent| modules.get(parent).copied())
+                    .unwrap_or(&world.module(file.module).path)
+                    .clone();
+                let comments = written_comments
+                    .entry(origin.file)
+                    .or_insert_with(|| Comments::of(&file.text));
+                let docs = Documentation::of(
+                    file.parsed.tree.node(origin.decl.0),
+                    &file.text,
+                    comments.as_ref(),
+                );
+                sources.declarations.insert(
+                    origin.name.clone(),
+                    proverb_backend_c::Source { module, docs },
+                );
+            }
+            sources.modules = modules.into_values().cloned().collect();
+            sources
+        })
+    } else {
+        Default::default()
+    };
     Ok(Loaded {
         core: Chapter13 {
             target: options.target,
@@ -1980,11 +2105,13 @@ pub fn load_in(
             restored_declarations,
             pending_std,
             files: source_files(resolved),
+            c_sources,
             origins,
             tests,
             inputs,
             imports,
             link_arguments,
+            rust,
             cache,
             frontend_key,
             additions,

@@ -189,7 +189,8 @@ fn normalized(path: &Path) -> PathBuf {
     }
     out
 }
-fn protect(path: &Path, inputs: &[PathBuf]) -> Result<()> {
+/// Refuse a path where the output would take the place of an input.
+fn protect_inputs(path: &Path, inputs: &pipeline::SourcePaths) -> Result<()> {
     let target = normalized(path);
     if inputs.iter().any(|p| {
         normalized(p) == target
@@ -205,6 +206,10 @@ fn protect(path: &Path, inputs: &[PathBuf]) -> Result<()> {
         failure.file = Some(path.into());
         return Err(failure);
     }
+    Ok(())
+}
+fn protect(path: &Path, inputs: &pipeline::SourcePaths) -> Result<()> {
+    protect_inputs(path, inputs)?;
     if path.is_dir() {
         return Err(Failure::new(
             903,
@@ -270,23 +275,26 @@ pub(crate) fn tool(command: &mut Command, stage: &str) -> Result<()> {
 
 /// The reference checks the identical unfilled program in the same term
 /// store serially, with no retained judgments, and in two passes also in a
-/// dev build.
+/// dev build. `written` is what the check it is compared with was given, so
+/// that both report the same one of several errors.
 pub(crate) fn proof_reference(
     source: &Chapter13Source,
     options: &Options,
     timings: &mut Timings,
     st: &mut proverb_store::terms::Store,
     program: &core13::Program,
+    written: Option<core13::check::Written<'_>>,
 ) -> Option<core13::check::Chk<core13::Program>> {
     (options.verify_incremental && !options.core).then(|| {
         timings.measure("verify-admission", || {
             let mut fresh = program.clone();
-            core13::check::check_and_fill(
+            core13::check::check_and_fill_written(
                 st,
                 &mut fresh,
                 &proverb_elab::from_typed::FactSearch,
                 source.library_kernel.as_deref(),
                 1,
+                written,
             )
             .map(|()| fresh)
         })
@@ -327,7 +335,7 @@ pub(crate) fn check_chapter13<'p>(
     // left, by elaboration's search, each proof checked where it stands
     // (`elab.hole`); the library's are checked already
     // (`core.syntax.decls`).
-    let reference = proof_reference(source, options, timings, st, joined);
+    let reference = proof_reference(source, options, timings, st, joined, None);
     let profile = options
         .proof_timings
         .then(crate::proof_timings::Profile::default);
@@ -381,7 +389,7 @@ pub(crate) fn chapter13_rejection(
         );
     }
     let result = proverb_elab::diagnostics::rejection(e, &source.origins.to_vec(), |index| {
-        loaded.files.get(index as usize).map(|file| file.source())
+        loaded.files.get(index as usize).map(|file| &**file)
     });
     match result {
         Ok((file, diagnostic)) => {
@@ -493,7 +501,7 @@ fn checked_main(
         )
     })?;
     proverb_codegen::CheckedMain::new(checked, main).map_err(|e| {
-        let failure = Failure::new(902, e, "Use an ordinary main returning unit or u32. In needs, list only Abort, Heap, Globals or Spawn, by value, and `&mut Suspend`, each once.");
+        let failure = Failure::new(902, e, "Use an ordinary main returning unit or u32. In needs, list only Abort, Heap, Globals, Spawn or Deadlock, by value, and `&mut Suspend`, each once.");
         loaded.report_chapter13(source, Some(main), None, failure, options.json)
     })
 }
@@ -549,13 +557,19 @@ fn build(
         if links && source.foreign.is_empty() {
             return Ok(None);
         }
-        let ir = timings
-            .measure("erase", || {
+        let ir = timings.measure("erase", || {
+            let erase = |rust: Option<&_>| {
                 Erasure::new(checked, options.target, options.erasure())?
+                    .with_rust(rust)
                     .beside(source.library_kernel.as_deref())
                     .collect_foreign(options.threads, &source.foreign)
-            })
-            .map_err(|e| unsupported(e, source, loaded, options.json))?;
+            };
+            loaded.erase(
+                erase,
+                |e| unsupported(e, source, loaded, options.json),
+                true,
+            )
+        })?;
         timings
             .measure("verify-interface", || {
                 proverb_codegen::VerifiedProgram::new(ir, options.threads)
@@ -648,7 +662,8 @@ fn link_in_memory(
     let db = loaded.cache.as_ref().and_then(|cache| cache.database());
     let threads = proverb_work::workers(options.threads);
     let started = std::time::Instant::now();
-    let entry = (entry.function(), &loaded.imports[..]);
+    let library = loaded.rust.as_ref().and_then(|b| b.linked().library);
+    let entry = (entry.function(), &loaded.imports[..], library.as_ref());
     let program = resources.link(db, verified, entry, &native, threads, timings);
     timings.add("jitter-program", started.elapsed().as_secs_f64() * 1000.);
     program
@@ -747,7 +762,7 @@ fn chapter13_report(
         .iter()
         .enumerate()
         .flat_map(|(input, file)| {
-            let (tree, text) = file.source();
+            let (tree, text) = (&file.parsed.tree, file.text.as_str());
             tree.all()
                 .filter(|n| n.kind() == proverb_syntax::Kind::StructItem)
                 .filter_map(move |n| {
@@ -840,7 +855,13 @@ fn emit(
         return Ok(None);
     }
     let output = options.artifact();
-    protect(&output, &loaded.inputs)?;
+    let split_c = options.emit == Emit::C && output.extension().is_none_or(|ext| ext != "c");
+    if split_c {
+        // The directory may exist. Publishing checks what is in it.
+        protect_inputs(&output, &loaded.inputs)?;
+    } else {
+        protect(&output, &loaded.inputs)?;
+    }
     let scratch = Scratch::new(&output)?;
     let result = (|| -> Result<()> {
         let artifact = if options.emit == Emit::Header {
@@ -868,6 +889,17 @@ fn emit(
                     }
                 })
                 .map_err(|error| preparation_error(error, loaded, options))?;
+            if split_c {
+                let files = timings
+                    .measure("codegen-c", || {
+                        proverb_backend_c::emit_modules(&prepared, &loaded.c_sources)
+                    })
+                    .map_err(backend_error)?;
+                let artifact = timings.measure("write-c", || write_c_directory(&scratch, files))?;
+                return timings.measure("publish-artifact", || {
+                    publish_c_directory(&scratch, &artifact, &output)
+                });
+            }
             let gcc = |flags: &[&str], input: &Path, output: &Path, libraries: &[String], stage| {
                 let paths = if toolchain.is_some() {
                     [input.file_name().unwrap(), output.file_name().unwrap()]
@@ -898,6 +930,9 @@ fn emit(
                             Some(entry) => {
                                 proverb_backend_c::emit_executable_prepared(&prepared, entry)
                             }
+                            None if options.emit == Emit::C => {
+                                proverb_backend_c::emit_documented(&prepared, &loaded.c_sources)
+                            }
                             None => proverb_backend_c::emit_prepared(&prepared),
                         })
                         .map_err(backend_error)?;
@@ -907,15 +942,17 @@ fn emit(
                         source
                     } else {
                         let optimize = if options.release { "-O2" } else { "-O0" };
-                        let [standard, probes] = proverb_backend_c::COMPILER_FLAGS;
+                        let flags = |more: &[&'static str]| {
+                            [proverb_backend_c::COMPILER_FLAGS, more].concat()
+                        };
                         if pinned_exe {
                             let executable = scratch.path.join("program");
                             timings.measure("c-compile-and-link", || {
                                 gcc(
-                                    &[standard, probes, optimize, "-fPIC"],
+                                    &flags(&[optimize, "-fPIC"]),
                                     &source,
                                     &executable,
-                                    &loaded.link_arguments,
+                                    &loaded.link_arguments(),
                                     "C compilation and linking",
                                 )
                             })?;
@@ -924,7 +961,7 @@ fn emit(
                             let object = scratch.path.join("program.o");
                             timings.measure("c-compile", || {
                                 gcc(
-                                    &[standard, probes, optimize, "-fPIC", "-c"],
+                                    &flags(&[optimize, "-fPIC", "-c"]),
                                     &source,
                                     &object,
                                     &[],
@@ -994,7 +1031,7 @@ fn emit(
                 let exe = scratch.path.join("program");
                 timings.measure("link", || {
                     if extra_objects.is_empty() {
-                        gcc(&[], &object, &exe, &loaded.link_arguments, "linking")
+                        gcc(&[], &object, &exe, &loaded.link_arguments(), "linking")
                     } else {
                         let cc = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
                         tool(
@@ -1003,7 +1040,7 @@ fn emit(
                                 .args(&extra_objects)
                                 .arg("-o")
                                 .arg(&exe)
-                                .args(&loaded.link_arguments),
+                                .args(loaded.link_arguments()),
                             "linking",
                         )
                     }
@@ -1030,6 +1067,61 @@ fn emit(
     let _ = fs::remove_dir_all(&scratch.path);
     Ok(Some(output))
 }
+fn write_c_directory(scratch: &Scratch, files: BTreeMap<String, String>) -> Result<PathBuf> {
+    let path = scratch.path.join("c");
+    fs::create_dir(&path).map_err(|e| Failure::io(&path, e))?;
+    let mut manifest = String::new();
+    for (name, text) in files {
+        let file = path.join(&name);
+        fs::write(&file, text).map_err(|e| Failure::io(&file, e))?;
+        manifest.push_str(&name);
+        manifest.push('\n');
+    }
+    let index = path.join(".proverb-c");
+    fs::write(&index, manifest).map_err(|e| Failure::io(&index, e))?;
+    Ok(path)
+}
+
+fn publish_c_directory(scratch: &Scratch, artifact: &Path, output: &Path) -> Result<()> {
+    match fs::symlink_metadata(output) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Ok(info) if info.is_dir() => {
+            let entries = fs::read_dir(output)
+                .and_then(|entries| entries.collect::<std::io::Result<Vec<_>>>())
+                .map_err(|e| Failure::io(output, e))?;
+            let manifest = fs::read_to_string(output.join(".proverb-c")).unwrap_or_default();
+            if entries.iter().any(|entry| {
+                !entry.file_type().is_ok_and(|t| t.is_file())
+                    || !entry.file_name().to_str().is_some_and(|name| {
+                        name == ".proverb-c" || manifest.lines().any(|known| name == known)
+                    })
+            }) {
+                return Err(Failure::new(
+                    903,
+                    format!("output directory {} contains other files", output.display()),
+                    "Choose an empty directory or a different output path.",
+                ));
+            }
+            let previous = scratch.path.join("previous-c");
+            fs::rename(output, &previous).map_err(|e| Failure::io(output, e))?;
+            if let Err(e) = fs::rename(artifact, output) {
+                let _ = fs::rename(previous, output);
+                return Err(Failure::io(output, e));
+            }
+            return Ok(());
+        }
+        Ok(_) => {
+            return Err(Failure::new(
+                903,
+                format!("output {} is not a directory", output.display()),
+                "Choose a directory for module output or a path ending in .c for one file.",
+            ));
+        }
+        Err(e) => return Err(Failure::io(output, e)),
+    }
+    fs::rename(artifact, output).map_err(|e| Failure::io(output, e))
+}
+
 pub(crate) fn cranelift(
     prepared: &proverb_codegen::Prepared<'_>,
     native: &proverb_backend_cranelift::NativeOptions,
@@ -1375,7 +1467,7 @@ fn execute(
             "Choose distinct paths for --output, --timings-json, and --trust-report.",
         ));
     }
-    let mut inputs = options.paths.clone();
+    let mut inputs = pipeline::SourcePaths::from_iter(options.paths.iter().cloned());
     let toolchain = package
         .as_ref()
         .and_then(|input| input.resolution.toolchain.as_ref());
@@ -1385,6 +1477,12 @@ fn execute(
         pipeline::Consumer::Complete
     };
     let key = package.as_ref().map(|package| Key::new(options, package));
+    // the sizes of generic Rust types may change with each edit, and a live
+    // target keeps those that it has
+    let generic = package
+        .as_ref()
+        .is_some_and(|package| package.generic_rust());
+    let live = live.filter(|_| !generic);
     let mut target = live.zip(key).map(|(session, key)| session.target(&key));
     let state = target
         .as_deref_mut()
@@ -1445,9 +1543,11 @@ fn execute(
         return Ok(ExitCode::SUCCESS.into());
     }
     let (backend, profile) = (options.backend.name(), options.profile());
+    #[cfg(not(jit))]
+    let Artifact::File(artifact) = artifact.expect("every other command builds something");
+    #[cfg(jit)]
     let artifact = match artifact.expect("every other command builds something") {
         Artifact::File(path) => path,
-        #[cfg(jit)]
         Artifact::Memory(program) => {
             let source = options.manifest.as_ref().unwrap_or(&options.paths[0]);
             eprintln!(

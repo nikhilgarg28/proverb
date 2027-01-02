@@ -108,7 +108,7 @@ pub fn elaborate(
     let Loaded { core, metadata } = crate::pipeline::load(
         options,
         &mut timings,
-        &mut vec![],
+        &mut Default::default(),
         package,
         crate::pipeline::Consumer::Complete,
     )?;
@@ -194,4 +194,29 @@ pub fn erase(
     Erasure::new(&checked, target, Specialization::AlwaysSpecialize)
         .and_then(|e| e.collect_foreign(threads, &source.foreign))
         .map_err(|e| ("P0901", e.to_string()))
+}
+
+/// Batch entry point for lean/owned-mutants.py. Each row has its own
+/// store and is checked against the same stamped library as elab --core.
+#[test]
+fn owned_mutants() {
+    use std::io::{BufRead, Write};
+    let Some(dir) = std::env::var_os("PROVERB_OWNED_MUTANTS") else {
+        return;
+    };
+    let dir = std::path::Path::new(&dir);
+    let input = std::fs::File::open(dir.join("inputs.jsonl")).unwrap();
+    let mut output = std::fs::File::create(dir.join("rules.txt")).unwrap();
+    for row in std::io::BufReader::new(input).lines() {
+        let mut core = read(&row.unwrap()).unwrap_or_else(|e| panic!("{}", e.message));
+        let rule = c::check::check_parallel(
+            &mut core.store,
+            &core.program,
+            None,
+            core.source.library_kernel.as_deref(),
+            1,
+        )
+        .map_or_else(|e| e.rule.to_string(), |_| "accept".to_owned());
+        writeln!(output, "{rule}").unwrap();
+    }
 }

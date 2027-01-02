@@ -143,6 +143,17 @@ impl Functions {
             .map(|(id, (file, node))| (id, self.name(id.0 as usize), file, node))
     }
 
+    /// The same unshifted location as `original`, without decoding a
+    /// library signature. Revision keys use only the declaration's identity.
+    pub(crate) fn original_location(&self, i: usize) -> Option<(FileId, u32)> {
+        if let Some(p) = &self.image
+            && let Some(e) = p.entries.get(i)
+        {
+            return Some(e.location);
+        }
+        self.original(i).map(Anchored::location)
+    }
+
     pub(crate) fn locations(&self) -> impl Iterator<Item = (crate::FnId, (FileId, u32))> {
         self.image
             .iter()
@@ -310,8 +321,11 @@ impl Functions {
     }
     /// Allocating a declaration number is not a query on all signatures.
     /// Keep it outside the signature shard's recorded dependencies.
+    pub(crate) fn next_id(&self) -> crate::FnId {
+        crate::FnId((self.prefix() + self.rows.unrecorded().len()) as u32)
+    }
     pub(crate) fn push(&mut self, f: FnSig) -> crate::FnId {
-        let id = crate::FnId((self.prefix() + self.rows.unrecorded().len()) as u32);
+        let id = self.next_id();
         self.edit().push(f);
         id
     }

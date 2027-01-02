@@ -18,13 +18,13 @@ fn abi_type(p: &Program, t: TypeId) -> String {
         Type::Enum(e) => match (&p.enums[e].linkage, p.enums[e].tag) {
             (Linkage::Export(n), _) => n.clone(),
             (_, Some(tag)) if !p.has_payload(e) => abi_type(p, tag),
-            _ => c_type(t),
+            _ => c_type(p, t),
         },
         Type::Struct(s) => {
             if let Linkage::Export(n) = &p.structs[s].linkage {
                 n.clone()
             } else {
-                c_type(t)
+                c_type(p, t)
             }
         }
         _ => unreachable!("core checked the foreign signature"),
@@ -51,7 +51,7 @@ pub(super) fn field_type(
     t: TypeId,
 ) -> String {
     match header.and_then(|h| h.fields.get(owner)?.get(i)) {
-        None | Some(CType::Plain) => c_type(t),
+        None | Some(CType::Plain) => c_type(p, t),
         Some(of) => declared_type(p, t, of),
     }
 }
@@ -63,9 +63,10 @@ pub(super) fn tagged_enum(p: &Program, id: usize, header: &Header, out: &mut Str
     let (Some(tag), true) = (d.tag, p.has_payload(id)) else {
         return;
     };
+    let name = names::aggregate(p, true, id);
     writeln!(
         out,
-        "struct pv_e{id} {{\n  {} tag;\n  union {{",
+        "struct {name} {{\n  {} tag;\n  union {{",
         abi_type(p, tag)
     )
     .unwrap();
@@ -123,6 +124,11 @@ fn local(a: &Param) -> String {
 }
 /// How the header calls each parameter of an exported function: as its
 /// source does, with `_` behind a name that is taken (`foreign.names`).
+fn wrapper_local(f: &Function, a: &Param) -> String {
+    let name = proverb_source_print::stem(&f.locals[a.local.0].name);
+    format!("pv_in{}_{name}", a.local.0)
+}
+
 fn declared_names(p: &Program, f: &Function, symbol: &str) -> Vec<String> {
     let mut taken = BTreeSet::new();
     let declared = p.header.functions.get(symbol);
@@ -162,7 +168,7 @@ fn borrow(p: &Program, exclusive: bool, ty: TypeId, of: &CType) -> String {
         CType::Object(name) => format!("struct {name}"),
         _ if crosses(p, ty) => declared_type(p, ty, of),
         // in the definition, an object has its own layout
-        _ => c_type(ty),
+        _ => c_type(p, ty),
     };
     pointer(&to, exclusive)
 }
@@ -221,8 +227,8 @@ fn signature(
 }
 /// The elements of a slice that is empty where they are null: neither side of a
 /// foreign call sees null (`foreign.borrow.empty`).
-fn not_null(element: TypeId, elements: &str) -> String {
-    let element = c_type(element);
+fn not_null(p: &Program, element: TypeId, elements: &str) -> String {
+    let element = c_type(p, element);
     format!("{elements} ? ({element} *){elements} : ({element} *)_Alignof({element})")
 }
 /// The parameters that C sees, each with its C type and what the wrapper of an
@@ -236,20 +242,20 @@ fn import_parameters(p: &Program, f: &Function) -> Vec<(String, String)> {
             // C sees one part of a value (`Program::c_value`)
             (Mode::Value, _) => {
                 let (path, seen) = p.c_value(ty);
-                out.push((c_type(seen), within(p, x, ty, &path)));
+                out.push((c_type(p, seen), within(p, x, ty, &path)));
             }
             // a slice is its address and its length (`foreign.borrow`)
             (mode, Type::Slice(element)) => {
                 let shared = if mode == Mode::Mutable { "" } else { "const " };
                 out.push((
-                    format!("{shared}{} *", c_type(*element)),
-                    not_null(*element, &format!("{x}->data")),
+                    format!("{shared}{} *", c_type(p, *element)),
+                    not_null(p, *element, &format!("{x}->data")),
                 ));
                 out.push(("size_t".into(), format!("{x}->len")));
             }
             // no local holds the address of a place without bytes
             _ if p.zero_sized(ty) => out.push(("void *".into(), "PV_NO_BYTES".into())),
-            _ => out.push((format!("{} *", c_type(ty)), x)),
+            _ => out.push((format!("{} *", c_type(p, ty)), x)),
         }
     }
     out
@@ -265,7 +271,7 @@ pub(super) fn imported(p: &Program, f: &Function, name: &str) -> String {
     } else {
         params.join(", ")
     };
-    format!("{} {name}({params})", c_type(p.c_value(f.result).1))
+    format!("{} {name}({params})", c_type(p, p.c_value(f.result).1))
 }
 /// The arguments of the call to an imported function.
 pub(super) fn passed(p: &Program, f: &Function) -> String {
@@ -279,7 +285,7 @@ pub(super) fn enum_aliases(p: &Program, out: &mut String) {
     for (id, d) in p.enums.iter().enumerate() {
         if let (Linkage::Export(name), Some(tag)) = (&d.linkage, d.tag) {
             let of = match p.has_payload(id) {
-                true => format!("struct pv_e{id}"),
+                true => format!("struct {}", names::aggregate(p, true, id)),
                 false => abi_type(p, tag),
             };
             writeln!(out, "typedef {of} {name};").unwrap();
@@ -289,7 +295,7 @@ pub(super) fn enum_aliases(p: &Program, out: &mut String) {
 pub(super) fn type_aliases(p: &Program, out: &mut String) {
     for (id, d) in p.structs.iter().enumerate() {
         if let Linkage::Export(name) = &d.linkage {
-            writeln!(out, "typedef pv_s{id} {name};").unwrap();
+            writeln!(out, "typedef {} {name};", names::aggregate(p, false, id)).unwrap();
         }
     }
 }
@@ -297,7 +303,7 @@ pub(super) fn published_aliases(p: &Program, out: &mut String) {
     for (name, ty) in &p.type_exports {
         let ty = ty.expect("backend validated alias target");
         let of = match p.header.aliases.get(name) {
-            Some(CType::Plain) | None => c_type(ty),
+            Some(CType::Plain) | None => c_type(p, ty),
             Some(of) => declared_type(p, ty, of),
         };
         writeln!(out, "typedef {};", beside(&of, name)).unwrap();
@@ -322,6 +328,7 @@ fn view_type(p: &Program, f: &Function, declared: &mut bool, out: &mut String) {
 /// that give it.
 pub(super) fn addresses(
     prepared: &proverb_codegen::Prepared<'_>,
+    split: Option<&Split>,
     views: &mut bool,
     out: &mut String,
 ) {
@@ -334,6 +341,12 @@ pub(super) fn addresses(
             }
         });
     }
+    if split.is_some() {
+        given.extend(prepared.emitted_functions().filter(|&id| {
+            let f = &p.functions[id];
+            f.body.is_some() && !f.linkage.is_internal()
+        }));
+    }
     for id in given {
         let f = &p.functions[id];
         let name = foreign_name(p, id);
@@ -343,106 +356,127 @@ pub(super) fn addresses(
             continue;
         }
         view_type(p, f, views, out);
+        if let Some(layout) = split
+            && !matches!(f.linkage, Linkage::Export(_))
+        {
+            layout.alias(&name, out);
+        }
         let prefix = if matches!(f.linkage, Linkage::Export(_)) {
             ""
+        } else if split.is_some() {
+            "PV_PRIVATE "
         } else {
             "static inline "
         };
-        let names: Vec<_> = f.params.iter().map(local).collect();
+        let names: Vec<_> = f.params.iter().map(|a| wrapper_local(f, a)).collect();
         writeln!(out, "{prefix}{};", signature(p, f, &name, &names, None)).unwrap();
     }
 }
-pub(super) fn definitions(
+pub(super) fn export_prototype(p: &Program, id: usize, out: &mut String) {
+    let f = &p.functions[id];
+    if let Linkage::Export(name) = &f.linkage
+        && f.body.is_some()
+    {
+        let names: Vec<_> = f.params.iter().map(|a| wrapper_local(f, a)).collect();
+        writeln!(out, "{};", signature(p, f, name, &names, None)).unwrap();
+    }
+}
+
+pub(super) fn definition(
     prepared: &proverb_codegen::Prepared<'_>,
+    id: usize,
+    split: bool,
     views: &mut bool,
+    declarations: &mut String,
     out: &mut String,
 ) {
     let p = prepared.program();
-    for (id, f) in p.functions.iter().enumerate() {
-        if !prepared.emits(id) || f.body.is_none() || f.linkage.is_internal() {
-            continue;
+    let f = &p.functions[id];
+    if f.body.is_none() || f.linkage.is_internal() {
+        return;
+    }
+    let name = foreign_name(p, id);
+    let prefix = if matches!(f.linkage, Linkage::Export(_)) {
+        ""
+    } else if split {
+        "PV_PRIVATE "
+    } else {
+        "static inline "
+    };
+    view_type(p, f, views, declarations);
+    let names: Vec<_> = f.params.iter().map(|a| wrapper_local(f, a)).collect();
+    writeln!(out, "{prefix}{} {{", signature(p, f, &name, &names, None)).unwrap();
+    for (a, x) in f.params.iter().zip(&names) {
+        let ty = f.locals[a.local.0].ty;
+        if p.zero_sized(ty) {
+            // the function itself takes nothing for a type without bytes
+            writeln!(out, "  (void){x};").unwrap();
         }
-        let name = foreign_name(p, id);
-        let prefix = if matches!(f.linkage, Linkage::Export(_)) {
-            ""
-        } else {
-            "static inline "
-        };
-        view_type(p, f, views, out);
-        let names: Vec<_> = f.params.iter().map(local).collect();
-        writeln!(out, "{prefix}{} {{", signature(p, f, &name, &names, None)).unwrap();
-        for (a, x) in f.params.iter().zip(&names) {
-            let ty = f.locals[a.local.0].ty;
-            if p.zero_sized(ty) {
-                // the function itself takes nothing for a type without bytes
-                writeln!(out, "  (void){x};").unwrap();
-            }
-            if a.mode == Mode::Value
-                && let (path, _) = p.c_value(ty)
-                && !path.is_empty()
-            {
-                // C sees one part of the value (`Program::c_value`)
-                let part = within(p, format!("{x}_whole"), ty, &path);
-                writeln!(out, "  {} {x}_whole;\n  {part} = {x};", c_type(ty)).unwrap();
-            }
-            if a.mode != Mode::Value
-                && let Type::Slice(element) = p.types[ty.0]
-            {
-                // C may pass null for an empty slice (`foreign.borrow.empty`),
-                // and no Proverb pointer is null.
-                let (slice, elements) = (c_type(ty), not_null(element, x));
-                if !p.zero_sized(element) {
-                    writeln!(
+        if a.mode == Mode::Value
+            && let (path, _) = p.c_value(ty)
+            && !path.is_empty()
+        {
+            // C sees one part of the value (`Program::c_value`)
+            let part = within(p, format!("{x}_whole"), ty, &path);
+            writeln!(out, "  {} {x}_whole;\n  {part} = {x};", c_type(p, ty)).unwrap();
+        }
+        if a.mode != Mode::Value
+            && let Type::Slice(element) = p.types[ty.0]
+        {
+            // C may pass null for an empty slice (`foreign.borrow.empty`),
+            // and no Proverb pointer is null.
+            let (slice, elements) = (c_type(p, ty), not_null(p, element, x));
+            if !p.zero_sized(element) {
+                writeln!(
                         out,
                         "  if ({x}_len > PTRDIFF_MAX / sizeof({})) pv_abort(\"a slice from foreign code has more bytes than any object can\");",
-                        c_type(element)
+                        c_type(p, element)
                     )
                     .unwrap();
-                }
-                writeln!(out, "  {slice} {x}_slice = {{{elements}, {x}_len}};").unwrap();
             }
+            writeln!(out, "  {slice} {x}_slice = {{{elements}, {x}_len}};").unwrap();
         }
-        let args = f
-            .params
-            .iter()
-            .zip(&names)
-            .filter(|(a, _)| !p.zero_sized(f.locals[a.local.0].ty))
-            .map(|(a, x)| {
-                let ty = f.locals[a.local.0].ty;
-                match (a.mode, &p.types[ty.0]) {
-                    (Mode::Value, _) if p.c_value(ty).0.is_empty() => x.clone(),
-                    (Mode::Value, _) => format!("{x}_whole"),
-                    (_, Type::Slice(_)) => format!("&{x}_slice"),
-                    _ => format!("({} *){x}", c_type(ty)),
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        if p.types[f.result.0] == Type::Unit {
-            writeln!(out, "  (void){}({args});", c_function(id)).unwrap();
-        } else if let Type::Slice(element) = p.types[f.result.0] {
-            let (slice, call) = (c_type(f.result), c_function(id));
-            let elements = not_null(element, "pv_result.data");
-            writeln!(
+    }
+    let args = f
+        .params
+        .iter()
+        .zip(&names)
+        .filter(|(a, _)| !p.zero_sized(f.locals[a.local.0].ty))
+        .map(|(a, x)| {
+            let ty = f.locals[a.local.0].ty;
+            match (a.mode, &p.types[ty.0]) {
+                (Mode::Value, _) if p.c_value(ty).0.is_empty() => x.clone(),
+                (Mode::Value, _) => format!("{x}_whole"),
+                (_, Type::Slice(_)) => format!("&{x}_slice"),
+                _ => format!("({} *){x}", c_type(p, ty)),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    if p.types[f.result.0] == Type::Unit {
+        writeln!(out, "  (void){}({args});", c_function(p, id)).unwrap();
+    } else if let Type::Slice(element) = p.types[f.result.0] {
+        let (slice, call) = (c_type(p, f.result), c_function(p, id));
+        let elements = not_null(p, element, "pv_result.data");
+        writeln!(
                 out,
                 "  {slice} pv_result = {call}({args});\n  return (pv_view){{{elements}, pv_result.len}};"
             )
             .unwrap();
-        } else if let (path, _) = p.c_value(f.result)
-            && !path.is_empty()
-        {
-            let (whole, call) = (c_type(f.result), c_function(id));
-            let part = within(p, "pv_result".into(), f.result, &path);
-            writeln!(
-                out,
-                "  {whole} pv_result = {call}({args});\n  return {part};"
-            )
-            .unwrap();
-        } else {
-            writeln!(out, "  return {}({args});", c_function(id)).unwrap();
-        }
-        out.push_str("}\n");
+    } else if let (path, _) = p.c_value(f.result)
+        && !path.is_empty()
+    {
+        let (whole, call) = (c_type(p, f.result), c_function(p, id));
+        let part = within(p, "pv_result".into(), f.result, &path);
+        writeln!(
+            out,
+            "  {whole} pv_result = {call}({args});\n  return {part};"
+        )
+        .unwrap();
+    } else {
+        writeln!(out, "  return {}({args});", c_function(p, id)).unwrap();
     }
+    out.push_str("}\n");
 }
 fn mark(p: &Program, t: TypeId, used: &mut [bool]) {
     if used[t.0] {
@@ -595,7 +629,7 @@ fn borrowed_types(p: &Program, out: &mut String) {
         }
     }
 }
-fn tag(p: &Program) -> Option<u64> {
+pub(super) fn tag(p: &Program) -> Option<u64> {
     let mut hash = 0xcbf29ce484222325u64;
     let mut any = false;
     for l in p
@@ -626,14 +660,42 @@ fn tag(p: &Program) -> Option<u64> {
 /// Keep private type names from unrelated generated headers from colliding.
 /// Public names are explicitly selected and are never rewritten.
 pub fn namespace_types(p: &Program, text: &str) -> String {
-    let Some(tag) = tag(p) else {
+    namespace_with(tag(p), text)
+}
+
+pub(super) fn namespace_with(tag: Option<u64>, text: &str) -> String {
+    let Some(tag) = tag else {
         return text.into();
     };
     let mut out = String::with_capacity(text.len());
     let mut start = 0;
     while start < text.len() {
         let b = text.as_bytes()[start];
-        if b.is_ascii_alphabetic() || b == b'_' {
+        if b == b'/' && text[start..].starts_with("/*") {
+            let end = text[start + 2..]
+                .find("*/")
+                .map_or(text.len(), |i| start + 4 + i);
+            out.push_str(&text[start..end]);
+            start = end;
+        } else if b == b'/' && text[start..].starts_with("//") {
+            let end = text[start..].find('\n').map_or(text.len(), |i| start + i);
+            out.push_str(&text[start..end]);
+            start = end;
+        } else if matches!(b, b'"' | b'\'') {
+            let mut end = start + 1;
+            while end < text.len() {
+                let next = text.as_bytes()[end];
+                end += 1;
+                if next == b {
+                    break;
+                }
+                if next == b'\\' && end < text.len() {
+                    end += 1;
+                }
+            }
+            out.push_str(&text[start..end]);
+            start = end;
+        } else if b.is_ascii_alphabetic() || b == b'_' {
             let mut end = start + 1;
             while end < text.len()
                 && (text.as_bytes()[end].is_ascii_alphanumeric() || text.as_bytes()[end] == b'_')
@@ -641,10 +703,9 @@ pub fn namespace_types(p: &Program, text: &str) -> String {
                 end += 1;
             }
             let word = &text[start..end];
-            if ["pv_s", "pv_e", "pv_t"].iter().any(|pre| {
-                word.strip_prefix(pre).is_some_and(|tail| {
-                    !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit())
-                })
+            if ["pv_s", "pv_e", "pv_t", "pv_a"].iter().any(|pre| {
+                word.strip_prefix(pre)
+                    .is_some_and(|tail| tail.starts_with(|c: char| c.is_ascii_digit()))
             }) {
                 write!(out, "pv_{tag:x}_{}", &word[3..]).unwrap();
             } else {
@@ -738,7 +799,8 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
         if used[i]
             && let Type::Struct(s) = t
         {
-            writeln!(out, "typedef struct pv_s{s} pv_s{s};").unwrap();
+            let name = names::aggregate(p, false, *s);
+            writeln!(out, "typedef struct {name} {name};").unwrap();
         }
     }
     // the type of a function pointer in a field may name any of them
@@ -746,24 +808,32 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
     type_aliases(p, &mut out);
     tags(p, &mut out);
     for (i, selected) in used.iter().enumerate() {
-        if *selected {
+        if *selected && direct_type(p, TypeId(i)).is_none() {
             let of = match p.types[i] {
                 Type::Pointer(to) if !crosses(p, to) => "void *".into(),
                 Type::Enum(e) => match (p.enums[e].tag, p.has_payload(e)) {
                     (Some(tag), false) => abi_type(p, tag),
-                    _ => format!("struct pv_e{e}"),
+                    _ => format!("struct {}", names::aggregate(p, true, e)),
                 },
                 // where a declaration has no place for the signature
                 Type::ForeignFn => "void (*)(void)".into(),
                 _ => representation(p, TypeId(i)),
             };
-            writeln!(out, "typedef {};", beside(&of, &c_type(TypeId(i)))).unwrap();
+            writeln!(out, "typedef {};", beside(&of, &c_type(p, TypeId(i)))).unwrap();
         }
     }
+    let layouts = proverb_codegen::native_layout::layouts(p)?;
     let mut state = vec![0; p.types.len()];
     for (i, selected) in used.iter().enumerate() {
         if *selected {
-            declaration(p, TypeId(i), Some(&p.header), &mut state, &mut out)?;
+            declaration(
+                p,
+                TypeId(i),
+                Some(&p.header),
+                &layouts,
+                &mut state,
+                &mut out,
+            )?;
         }
     }
     published_aliases(p, &mut out);

@@ -1,0 +1,16 @@
+{
+  "question": "Is a fact about what a reference leads to still known after a loop that writes there?",
+  "spec": [
+    "refs.value"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn f(r: &mut u32) {\n    *r = 0;\n    let mut i = 0u32;\n    while i < 3 {\n        *r = 1;\n        i += 1;\n    }\n    let zero: @(r === 0) = _;\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

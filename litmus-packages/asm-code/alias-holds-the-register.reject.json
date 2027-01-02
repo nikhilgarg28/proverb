@@ -16,8 +16,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "`mul` changes `rdx`, which `keep` holds by `&`"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
   }
 }

@@ -656,6 +656,9 @@ foundation/corp/corp.prvb:
   prior: @(..)
   moved: @(..)
   q: <<K as Corp>::Stake as Model>::M
+  c: Snap<Claim<K, I, G, i>>
+  f: Snap<G> -> Nat
+  whole: @(..)
   x: Snap<G>
   i: I
   a: Loc
@@ -1566,6 +1569,7 @@ foundation/logical/mod.prvb:
   r: @(..)
   l: List<T>
   rest: List<T>
+  self: List<T>
   l: List<T>
   k: Nat
   x: T
@@ -1772,6 +1776,57 @@ foundation/logical/mod.prvb:
   xs: List<T>
   i: Nat
   h: @(..)
+  a: List<T>
+  b: List<T>
+  f: T -> Nat
+  h: @(..)
+  x: T
+  rest: List<T>
+  a: List<T>
+  b: List<T>
+  f: T -> Nat
+  same: @(..)
+  less: @(..)
+  whole: @(..)
+  xs: List<T>
+  i: Nat
+  f: T -> Nat
+  same: @(..)
+  x: T
+  rest: List<T>
+  all: List<T>
+  same: @(..)
+  step: @(..)
+  same: @(..)
+  less: @(..)
+  x: T
+  a: List<T>
+  b: List<T>
+  whole: List<T>
+  f: T -> Nat
+  start: @(..)
+  less: @(..)
+  same: @(..)
+  first: @(..)
+  second: @(..)
+  xs: List<T>
+  k: Nat
+  f: T -> Nat
+  same: @(..)
+  x: T
+  rest: List<T>
+  whole: @(..)
+  none: @(..)
+  same: @(..)
+  start: @(..)
+  xs: List<T>
+  i: Nat
+  f: T -> Nat
+  h: @(..)
+  split: @(..)
+  same: @(..)
+  whole: @(..)
+  less: @(..)
   xs: List<X>
   i: Nat
   x: X
@@ -2539,6 +2594,8 @@ foundation/marker/drop.prvb:
   d: @(..)
   e: @(..)
 foundation/mem/mod.prvb:
+  xs: List<Snap<T>>
+  bound: @(..)
   n: Nat
   k: Nat
   k: Nat
@@ -2565,8 +2622,4790 @@ foundation/mem/mod.prvb:
   one: @(..)
   found: @(..)
   g: Goal
-  self: Ptr<T>
+  self: <Ptr<T> as Model>::M
+  self: <Ptr<T> as Model>::M
+  self: <Option<Ptr<T>> as Model>::M
+  p: Ptr<T>
   f: Frac
+  n: Nat
+  _x: Snap<T>
+  n: Nat
+  c: Nat
+  m: Nat
+  d: Nat
+  n: Nat
+  c: Nat
+  m: Nat
+  d: Nat
+  left: @(..)
+  right: @(..)
+  live: @(..)
+  capacity: @(..)
+  g: Goal
+  n: Nat
+  c: Nat
+  m: Nat
+  d: Nat
+  left: @(..)
+  positive: @(..)
+  live: @(..)
+  capacity: @(..)
+  lower: @(..)
+  upper: @(..)
+  step: @(..)
+  c: Nat
+  layout: @(..)
+  n: Nat
+  equal: @(..)
+  size: @(..)
+  n: Nat
+  room: @(..)
+  first: @(..)
+  v: Nat
+  second: @(..)
+  v: Nat
+  b: List<Snap<u8>>
+  i: Nat
+  n: Nat
+  a: Snap<A>
+  b: Snap<B>
+  c: Snap<B>
+  a: Snap<A>
+  b: Snap<B>
+  a: Snap<A>
+  b: Snap<B>
+  h: @(..)
+  g: Goal
+  a: Snap<A>
+  b: Snap<B>
+  h: @(..)
+  g: Goal
+  a: Snap<A>
+  b: Snap<B>
+  c: Snap<B>
+  p: @(..)
+  q: @(..)
+  one: @(..)
+  x: Snap<B>
+  g: Goal
+  next: @(..)
+  g: Goal
+  a: Snap<[A]>
+  i: Nat
+  ha: @(..)
+  a: Snap<[A]>
+  b: Snap<[B]>
+  i: Nat
+  ha: @(..)
+  hb: @(..)
+  a: Snap<A>
+  b: Snap<B>
+  b: Snap<B>
+  b: Snap<B>
+  h: @(..)
+  g: Goal
+  h: @(..)
+  g: Goal
+  a: Snap<[A]>
+  h: @(..)
+  i: Nat
+  ha: @(..)
+  rule: @(..)
+  x: Snap<[A]>
+  i: Nat
+  ha: @(..)
+  g: Goal
+  a: Snap<[A]>
+  b: Snap<[B]>
+  h: @(..)
+  i: Nat
+  ha: @(..)
+  hb: @(..)
+  rule: @(..)
+  x: Snap<[A]>
+  y: Snap<[B]>
+  i: Nat
+  ha: @(..)
+  hb: @(..)
+  g: Goal
+  t: Shape
+  k: Nat
+  k: Nat
+  k: Nat
+  k: Nat
+  edges: Evidence
+  a: Nat
+  b: Nat
+  x: Nat
+  y: Nat
+  more: Evidence
+  x: Shape
+  y: Shape
+  ids: Evidence
+  a: Nat
+  b: Nat
+  p: Route
+  x: Shape
+  y: Shape
+  ids: Evidence
+  k: Nat
+  t: Shape
+  p: Route
+  q: Route
+  x: Shape
+  y: Shape
+  ids: Evidence
+  k: Nat
+  t: Shape
+  p: Route
+  q: Route
+  x: Shape
+  t: Shape
+  y: Shape
+  p: Route
+  t: Shape
+  x: Shape
+  p: Route
+  t: Shape
+  x: Shape
+  m: Nat
+  n: Nat
+  k: Nat
+  x: Shape
+  t: Shape
+  t: Shape
+  x: Shape
+  y: Shape
+  i: Nat
+  j: Nat
+  x: Shape
+  y: Shape
+  n: Nat
+  m: Nat
+  k: Nat
+  fuel: Nat
+  x: Shape
+  y: Shape
+  ids: Evidence
+  facts: Evidence
+  direct: Route
+  fallback: Route
+  p: Route
+  a: Shape
+  b: Shape
+  elements: Route
+  join: Route
+  cut: Route
+  fuel: Nat
+  x: Shape
+  y: Shape
+  accepts: Snap<B> -> Prop
+  post: Snap<B> -> Prop
+  b: Snap<B>
+  c: Snap<B>
+  key: X -> K
+  build: K -> X
+  back: @(..)
+  x: X
+  x: X
+  y: X
+  same: @(..)
+  key: X -> K
+  build: K -> X
+  back: @(..)
+  x: X
+  complete: @(..)
+  k: K
+  k: K
+  x: X
+  hit: @(..)
+  unique: @(..)
+  x: X
+  x: X
+  p: @(..)
+  accepts: Snap<B> -> Prop
+  post: Snap<B> -> Prop
+  transport: @(..)
+  b: Snap<B>
+  valid: @(..)
+  b: Snap<B>
+  one: @(..)
+  b: Snap<B>
+  c: Snap<B>
+  b: Snap<B>
+  c: Snap<B>
+  b: Snap<B>
+  hb: @(..)
+  ok: @(..)
+  unique: @(..)
+  c: Snap<B>
+  c: Snap<B>
+  hc: @(..)
+  accepts: Snap<B> -> Prop
+  y: Snap<B>
+  h: @(..)
+  b: Snap<B>
+  c: Snap<B>
+  a: Snap<A>
+  accepts: Snap<B> -> Prop
+  transport: @(..)
+  b: Snap<B>
+  valid: @(..)
+  b: Snap<B>
+  b: Snap<B>
+  c: Snap<B>
+  b: Snap<B>
+  b: Snap<B>
+  c: Snap<B>
+  hb: @(..)
+  hc: @(..)
+  bytes: List<Snap<u8>>
+  accepts: Snap<B> -> Prop
+  transport: @(..)
+  b: Snap<B>
+  valid: @(..)
+  b: Snap<B>
+  fits: @(..)
+  b: Snap<B>
+  c: Snap<B>
+  b: Snap<B>
+  b: Snap<B>
+  c: Snap<B>
+  hb: @(..)
+  hc: @(..)
+  a: Snap<A>
+  y: Snap<B>
+  h: @(..)
+  b: Snap<B>
+  b: Snap<B>
+  _fa: @(..)
+  _fb: @(..)
+  b: Snap<B>
+  a: Snap<A>
+  layout: @(..)
+  valid: @(..)
+  b: Snap<B>
+  b: Snap<B>
+  rule: @(..)
+  x: Snap<A>
+  b: Snap<B>
+  b: Snap<B>
+  g: Goal
+  fa: @(..)
+  fb: @(..)
+  pair: @(..)
+  b: Snap<B>
+  a: Snap<A>
+  b: Snap<B>
+  b: Snap<B>
+  a: Snap<A>
+  layout: @(..)
+  valid: @(..)
+  selected: @(..)
+  g: Goal
+  x: A
+  y: Snap<B>
+  z: B
+  h: @(..)
+  a: Snap<A>
+  b: Snap<B>
+  x: A, held by `&`
+  y: Snap<B>
+  b: B
+  h: @(..)
+  aligned_target: @(..)
+  a: Snap<A>
+  b: Snap<B>
+  x: Snap<A>
+  build: Snap<A> -> Snap<B>
+  key: Snap<B> -> Snap<A>
+  value: @(..)
+  y: Snap<B>
+  complete: @(..)
+  a: Snap<A>
+  front: @(..)
+  y: Snap<B>
+  y: Snap<B>
+  law: @(..)
+  one: @(..)
+  y: Snap<B>
+  single: @(..)
+  y: Snap<B>
+  y: Snap<B>
+  h: @(..)
+  choice: @(..)
+  y: Snap<B>
+  z: Snap<B>
+  _a: @(..)
+  _b: @(..)
+  g: Goal
+  x: A
+  build: Snap<A> -> Snap<B>
+  key: Snap<B> -> Snap<A>
+  y: B
+  value: @(..)
+  b: Snap<B>
+  complete: @(..)
+  a: Snap<A>
+  front: @(..)
+  a: Snap<A>
+  law: @(..)
+  y: B
+  b: Snap<B>
+  one: @(..)
+  unique: @(..)
+  b: Snap<B>
+  done: @(..)
+  x: A, held by `&`
+  build: Snap<A> -> Snap<B>
+  key: Snap<B> -> Snap<A>
+  y: B
+  value: @(..)
+  b: Snap<B>
+  complete: @(..)
+  a: Snap<A>
+  front: @(..)
+  aligned: @(..)
+  a: Snap<A>
+  law: @(..)
+  y: B, held by `&`
+  b: Snap<B>
+  one: @(..)
+  unique: @(..)
+  b: Snap<B>
+  done: @(..)
+  get: Snap<X> -> Snap<A>
+  put: Snap<X> -> Snap<B>
+  x: Snap<X>
+  x: Snap<X>
+  x: Snap<X>
+  x: Snap<X>
+  x: Snap<A>
+  y: Snap<B>
+  a: A
+  left: Snap<A> -> Snap<K>
+  build_left: Snap<K> -> Snap<A>
+  right: Snap<B> -> Snap<K>
+  build_right: Snap<K> -> Snap<B>
+  b: B
+  first: @(..)
+  x: Snap<A>
+  first_all: @(..)
+  k: Snap<K>
+  second: @(..)
+  y: Snap<B>
+  second_all: @(..)
+  k: Snap<K>
+  forward: Snap<A> -> Snap<B>
+  x: Snap<A>
+  backward: Snap<B> -> Snap<A>
+  y: Snap<B>
+  v: @(..)
+  y: Snap<B>
+  y: Snap<B>
+  c: @(..)
+  x: Snap<A>
+  x: Snap<A>
+  x: Snap<A>
+  b: B
+  y: @(..)
+  done: @(..)
+  x: Snap<[A]>
+  f: Snap<A> -> Snap<B>
+  bound: @(..)
+  n: Nat
+  x: Snap<[A]>
+  f: Snap<A> -> Snap<B>
+  bound: @(..)
+  y: Snap<[B]>
+  selected: @(..)
+  i: Nat
+  a: @(..)
+  b: @(..)
+  xs: List<Snap<A>>
+  ys: List<Snap<B>>
+  count: @(..)
+  fits: @(..)
+  n: Nat
+  h: @(..)
+  hit: @(..)
+  g: Goal
+  size: @(..)
+  l: List<Snap<B>>
+  indexed: @(..)
+  i: Nat
+  a: @(..)
+  b: @(..)
+  i: Nat
+  a: @(..)
+  b: @(..)
+  p: @(..)
+  read: @(..)
+  t: @(..)
+  v: List<Snap<B>>
+  t: @(..)
+  x: Snap<[A]>
+  f: Snap<A> -> Snap<B>
+  bound: @(..)
+  y: Snap<[B]>
+  selected: @(..)
+  rule: @(..)
+  a: Snap<A>
+  i: Nat
+  a: @(..)
+  b: @(..)
+  h: @(..)
+  point: @(..)
+  i: Nat
+  a: @(..)
+  b: @(..)
+  ys: List<Snap<B>>
+  xs: List<Snap<A>>
+  each: @(..)
+  i: Nat
+  a: @(..)
+  b: @(..)
+  i: Nat
+  a: @(..)
+  b: @(..)
+  v: Snap<A>
+  z: Snap<B>
+  xs: Snap<[A]>
+  f: Snap<A> -> Snap<B>
+  y: Snap<[B]>
+  bound: @(..)
+  selected: @(..)
+  point: @(..)
+  v: Snap<A>
+  i: Nat
+  a: @(..)
+  b: @(..)
+  each: @(..)
+  proj: @(..)
+  x: Snap<[A]>
+  x: Snap<[A]>
+  f: Snap<A> -> Snap<B>
+  g: Snap<B> -> Snap<A>
+  y: Snap<[B]>
+  bound: @(..)
+  selected: @(..)
+  a: Snap<A>
+  b: Snap<B>
+  point: @(..)
+  v: Snap<A>
+  reverse: @(..)
+  v: Snap<A>
+  i: Nat
+  a: @(..)
+  b: @(..)
+  i: Nat
+  b: @(..)
+  a: @(..)
+  xs: List<Snap<A>>
+  ys: List<Snap<B>>
+  h: @(..)
+  size: @(..)
+  count: @(..)
+  hit: @(..)
+  i: Nat
+  a: @(..)
+  b: @(..)
+  back: @(..)
+  i: Nat
+  b: @(..)
+  a: @(..)
+  i: Nat
+  b: @(..)
+  a: @(..)
+  value: Snap<A>
+  z: Snap<B>
+  xs: Snap<[A]>
+  ys: Snap<[B]>
+  f: Snap<A> -> Snap<B>
+  g: Snap<B> -> Snap<A>
+  bound: @(..)
+  selected: @(..)
+  left: @(..)
+  a: Snap<A>
+  b: Snap<B>
+  i: Nat
+  i: Nat
+  each: @(..)
+  a: List<Snap<A>>
+  b: List<Snap<B>>
+  forward: @(..)
+  i: Nat
+  h: @(..)
+  k: @(..)
+  reverse: @(..)
+  i: Nat
+  h: @(..)
+  k: @(..)
+  i: Nat
+  h: @(..)
+  k: @(..)
+  x: A, held by `&`
+  y: Snap<B>
+  before: Snap<A> -> Nat
+  after: Snap<B> -> Nat
+  b: B
+  front: @(..)
+  aligned: @(..)
+  size: @(..)
+  b: B, held by `&`
+  hit: @(..)
+  count: @(..)
+  y: Snap<B>
+  found: @(..)
+  x: Snap<A>
+  x: Snap<A>
+  x: Snap<A>
+  z: Snap<A>
+  open: @(..)
+  x: Snap<A>
+  x: Snap<A>
+  x: Snap<A>
+  h: @(..)
+  _forward: @(..)
+  _one: @(..)
+  z: Snap<A>
+  z: Snap<A>
+  other: @(..)
+  layout: @(..)
+  y: Snap<B>
+  x: Snap<A>
+  x: Snap<A>
+  reverse: @(..)
+  y: Snap<B>
+  fb: @(..)
+  fa: @(..)
+  valid: @(..)
+  found: @(..)
+  post: Snap<A> -> Snap<B> -> Prop
+  x: Snap<A>
+  y: Snap<B>
+  y: Snap<B>
+  x: Snap<A>
+  x: Snap<A>
+  a: Snap<A>
+  post: Snap<A> -> Snap<B> -> Prop
+  start: Snap<B>
+  write: Snap<B> -> Snap<A>
+  y: Snap<B>
+  z: Snap<B>
+  y: Snap<B>
+  y: Snap<B>
+  x: Snap<A>
+  y: Snap<B>
+  layout: @(..)
+  back: @(..)
+  a: Snap<A>
+  b: Snap<B>
+  _post: @(..)
+  _restore: @(..)
+  g: Goal
+  a: Snap<A>
+  start: Snap<B>
+  write: Snap<B> -> Snap<A>
+  post: Snap<A> -> Snap<B> -> Prop
+  aligned: @(..)
+  first: @(..)
+  one: @(..)
+  y: Snap<B>
+  z: Snap<B>
+  back: @(..)
+  y: Snap<B>
+  front: @(..)
+  y: Snap<B>
+  to: @(..)
+  x: Snap<A>
+  y: Snap<B>
+  from: @(..)
+  x: Snap<A>
+  y: Snap<B>
+  _same: @(..)
+  x: Snap<A>
+  y: Snap<B>
+  x: Snap<A>
+  y: Snap<B>
+  _l: @(..)
+  _r: @(..)
+  _law: @(..)
+  initial: Snap<B>
+  setter: Snap<B> -> Snap<A>
+  y: Snap<B>
+  z: Snap<B>
+  y: Snap<B>
+  y: Snap<B>
+  x: Snap<A>
+  y: Snap<B>
+  g: Goal
+  a: Snap<A>
+  start: Snap<B>
+  write: Snap<B> -> Snap<A>
+  post: Snap<A> -> Snap<B> -> Prop
+  first: @(..)
+  one: @(..)
+  y: Snap<B>
+  z: Snap<B>
+  front: @(..)
+  y: Snap<B>
+  to: @(..)
+  x: Snap<A>
+  y: Snap<B>
+  from: @(..)
+  x: Snap<A>
+  y: Snap<B>
+  y: Snap<B>
+  _h: @(..)
+  x: Snap<A>
+  _here: @(..)
+  _one: @(..)
+  y: Snap<B>
+  y: Snap<B>
+  h: @(..)
+  here: @(..)
+  y: Snap<B>
+  z: Snap<B>
+  g: Goal
+  owner: A, held by `&mut`
+  start: Snap<B>
+  write: Snap<B> -> Snap<A>
+  out: B
+  aligned: @(..)
+  first: @(..)
+  one: @(..)
+  y: Snap<B>
+  z: Snap<B>
+  back: @(..)
+  y: Snap<B>
+  front: @(..)
+  y: Snap<B>
+  a: Snap<A>
+  same: @(..)
+  x: Snap<A>
+  y: Snap<B>
+  law: @(..)
+  x: Snap<A>
+  y: Snap<B>
+  can: @(..)
+  x: Snap<A>
+  y: Snap<B>
+  x: Snap<A>
+  y: Snap<B>
+  x: Snap<A>
+  y: Snap<B>
+  x: Snap<A>
+  y: Snap<B>
+  owner: A, held by `&mut`
+  read: Snap<A> -> Snap<B>
+  write: Snap<B> -> Snap<A>
+  out: B
+  aligned: @(..)
+  first: @(..)
+  again: @(..)
+  y: Snap<B>
+  back: @(..)
+  y: Snap<B>
+  front: @(..)
+  y: Snap<B>
+  one: @(..)
+  y: Snap<B>
+  z: Snap<B>
+  y: Snap<B>
+  z: Snap<B>
+  h: @(..)
+  owner: A, held by `&mut`
+  read: Snap<A> -> Snap<B>
+  write: Snap<B> -> Snap<A>
+  out: B
+  aligned: @(..)
+  first: @(..)
+  x: Snap<A>
+  again: @(..)
+  y: Snap<B>
+  back: @(..)
+  y: Snap<B>
+  front: @(..)
+  y: Snap<B>
+  start: @(..)
+  owner: A, held by `&mut`
+  read: Snap<A> -> Snap<B>
+  write: Snap<B> -> Snap<A>
+  before: Snap<A> -> Nat
+  after: Snap<B> -> Nat
+  out: B
+  aligned: @(..)
+  first: @(..)
+  x: Snap<A>
+  again: @(..)
+  y: Snap<B>
+  back: @(..)
+  y: Snap<B>
+  front: @(..)
+  y: Snap<B>
+  kept: @(..)
+  y: Snap<B>
+  a: Snap<A>
+  start: Snap<B>
+  here: @(..)
+  one: @(..)
+  y: Snap<B>
+  z: Snap<B>
+  y: Snap<B>
+  z: Snap<B>
+  h: @(..)
+  to: @(..)
+  x: Snap<A>
+  y: Snap<B>
+  from: @(..)
+  x: Snap<A>
+  y: Snap<B>
+  x: Snap<A>
+  y: Snap<B>
+  h: @(..)
+  count: @(..)
+  law: @(..)
+  x: Snap<A>
+  y: Snap<B>
+  can: @(..)
+  x: Snap<A>
+  y: Snap<B>
+  x: Snap<A>
+  y: Snap<B>
+  x: Snap<A>
+  y: Snap<B>
+  x: Snap<A>
+  y: Snap<B>
+  x: Snap<A>
+  y: Snap<B>
+  x: Snap<A>
+  y: Snap<B>
+  h: @(..)
+  b: Snap<B>
+  h: @(..)
+  cert: @(..)
+  g: Goal
+  g: Goal
+  x: A, held by `&mut`
+  lens: @(..)
+  b: Snap<B>
+  z: B
+  layout: @(..)
+  valid: @(..)
+  restore: @(..)
+  b: Snap<B>
+  back: @(..)
+  self: T
+  b: B
+  layout: @(..)
+  valid: @(..)
+  a: Snap<T>
+  b: Snap<B>
+  self: T, held by `&`
+  b: B
+  layout: @(..)
+  valid: @(..)
+  a: Snap<T>
+  _layout: @(..)
+  b: Snap<B>
+  self: T, held by `&mut`
+  b: B
+  layout: @(..)
+  valid: @(..)
+  back: @(..)
+  a: Snap<T>
+  h: @(..)
+  can: @(..)
+  x: Snap<T>
+  y: Snap<B>
+  x: Snap<T>
+  y: Snap<B>
+  x: Snap<T>
+  y: Snap<B>
+  b: List<Snap<u8>>
+  x: Snap<u8>
+  b: List<Snap<u8>>
+  x: Snap<u16>
+  b: List<Snap<u8>>
+  x: Snap<u32>
+  b: List<Snap<u8>>
+  x: Snap<u64>
+  b: List<Snap<u8>>
+  x: Snap<u128>
+  b: List<Snap<u8>>
+  x: Snap<usize>
+  b: List<Snap<u8>>
+  x: Snap<i8>
+  b: List<Snap<u8>>
+  x: Snap<i16>
+  b: List<Snap<u8>>
+  x: Snap<i32>
+  b: List<Snap<u8>>
+  x: Snap<i64>
+  b: List<Snap<u8>>
+  x: Snap<i128>
+  b: List<Snap<u8>>
+  x: Snap<isize>
+  b: List<Snap<u8>>
+  x: Snap<f32>
+  b: List<Snap<u8>>
+  x: Snap<f64>
+  b: List<Snap<u8>>
+  x: Snap<()>
+  b: List<Snap<u8>>
+  x: bool
+  b: List<Snap<u8>>
+  x: Snap<char>
+  b: List<Snap<u8>>
+  x: Snap<str>
+  b: List<Snap<u8>>
+  x: Snap<[T; N]>
+  j: Nat
+  h: @(..)
+  b: List<Snap<u8>>
+  x: Snap<[T]>
+  j: Nat
+  h: @(..)
+  self: Self
+  b: B
+  size: @(..)
+  valid: @(..)
+  cert: @(..)
+  self: Self
+  r: Result<B, Self>
+  size: @(..)
+  fits: @(..)
+  b: Snap<B>
+  e: Snap<Self>
+  ok: bool
+  self: Self, held by `&`
+  b: B
+  size: @(..)
+  align: @(..)
+  valid: @(..)
+  entry: @(..)
+  self: Self, held by `&mut`
+  b: B
+  size: @(..)
+  source: @(..)
+  align: @(..)
+  valid: @(..)
+  entry: @(..)
+  initial: Snap<Self>
+  back: @(..)
+  y: Snap<B>
+  y: Snap<B>
+  same: @(..)
+  n: @(..)
+  fitted: @(..)
+  k: Nat
+  x: Snap<T>
+  bs: List<Snap<u8>>
+  b: Snap<B>
+  b: Snap<B>
+  reads: X -> Prop
+  post: Y -> Prop
+  selected: @(..)
+  x: X
+  make: @(..)
+  x: X
+  y: Y
+  y: Y
+  x: _
+  h: @(..)
+  bs: List<Snap<u8>>
+  valid: @(..)
+  _f: @(..)
+  bs: List<Snap<u8>>
+  valid: @(..)
+  proof: @(..)
+  b: Snap<B>
+  b: Snap<B>
+  fits: @(..)
+  b: Snap<B>
+  b: Snap<B>
+  _read: @(..)
+  _meaning: @(..)
+  g: Goal
+  a: Snap<A>
+  b: Snap<B>
+  b: Snap<B>
+  a: Snap<A>
+  valid: @(..)
+  count: @(..)
+  ready: @(..)
+  g: Goal
+  source: @(..)
+  proof: @(..)
+  b: Snap<B>
+  b: Snap<B>
+  fb: @(..)
+  b: Snap<B>
+  b: Snap<B>
+  _read: @(..)
+  _meaning: @(..)
+  g: Goal
+  n: Nat
+  width: Nat
+  x: Snap<u8>
+  x: Snap<u8>
+  g: Goal
+  x: Snap<u8>
+  _f: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<u8>
+  r: @(..)
+  expand: @(..)
+  g: Goal
+  _bytes: @(..)
+  _n: @(..)
+  _fits: @(..)
+  _b: @(..)
+  c: List<Snap<u8>>
+  x: Snap<u16>
+  x: Snap<u16>
+  g: Goal
+  x: Snap<u16>
+  _f: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<u16>
+  r: @(..)
+  expand: @(..)
+  g: Goal
+  _bytes: @(..)
+  _n: @(..)
+  _fits: @(..)
+  _b: @(..)
+  c: List<Snap<u8>>
+  x: Snap<u32>
+  x: Snap<u32>
+  g: Goal
+  x: Snap<u32>
+  _f: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<u32>
+  r: @(..)
+  expand: @(..)
+  g: Goal
+  _bytes: @(..)
+  _n: @(..)
+  _fits: @(..)
+  _b: @(..)
+  c: List<Snap<u8>>
+  x: Snap<u64>
+  x: Snap<u64>
+  g: Goal
+  x: Snap<u64>
+  _f: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<u64>
+  r: @(..)
+  expand: @(..)
+  g: Goal
+  _bytes: @(..)
+  _n: @(..)
+  _fits: @(..)
+  _b: @(..)
+  c: List<Snap<u8>>
+  x: Snap<u128>
+  x: Snap<u128>
+  g: Goal
+  x: Snap<u128>
+  _f: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<u128>
+  r: @(..)
+  expand: @(..)
+  g: Goal
+  _bytes: @(..)
+  _n: @(..)
+  _fits: @(..)
+  _b: @(..)
+  c: List<Snap<u8>>
+  x: Snap<usize>
+  x: Snap<usize>
+  g: Goal
+  x: Snap<usize>
+  _f: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<usize>
+  r: @(..)
+  expand: @(..)
+  g: Goal
+  _bytes: @(..)
+  _n: @(..)
+  _fits: @(..)
+  _b: @(..)
+  c: List<Snap<u8>>
+  x: Snap<i8>
+  x: Snap<i8>
+  g: Goal
+  x: Snap<i8>
+  _f: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<i8>
+  r: @(..)
+  expand: @(..)
+  g: Goal
+  _bytes: @(..)
+  _n: @(..)
+  _fits: @(..)
+  _b: @(..)
+  c: List<Snap<u8>>
+  x: Snap<i16>
+  x: Snap<i16>
+  g: Goal
+  x: Snap<i16>
+  _f: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<i16>
+  r: @(..)
+  expand: @(..)
+  g: Goal
+  _bytes: @(..)
+  _n: @(..)
+  _fits: @(..)
+  _b: @(..)
+  c: List<Snap<u8>>
+  x: Snap<i32>
+  x: Snap<i32>
+  g: Goal
+  x: Snap<i32>
+  _f: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<i32>
+  r: @(..)
+  expand: @(..)
+  g: Goal
+  _bytes: @(..)
+  _n: @(..)
+  _fits: @(..)
+  _b: @(..)
+  c: List<Snap<u8>>
+  x: Snap<i64>
+  x: Snap<i64>
+  g: Goal
+  x: Snap<i64>
+  _f: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<i64>
+  r: @(..)
+  expand: @(..)
+  g: Goal
+  _bytes: @(..)
+  _n: @(..)
+  _fits: @(..)
+  _b: @(..)
+  c: List<Snap<u8>>
+  x: Snap<i128>
+  x: Snap<i128>
+  g: Goal
+  x: Snap<i128>
+  _f: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<i128>
+  r: @(..)
+  expand: @(..)
+  g: Goal
+  _bytes: @(..)
+  _n: @(..)
+  _fits: @(..)
+  _b: @(..)
+  c: List<Snap<u8>>
+  x: Snap<isize>
+  x: Snap<isize>
+  g: Goal
+  x: Snap<isize>
+  _f: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<isize>
+  r: @(..)
+  expand: @(..)
+  g: Goal
+  _bytes: @(..)
+  _n: @(..)
+  _fits: @(..)
+  _b: @(..)
+  c: List<Snap<u8>>
+  x: Snap<f32>
+  x: Snap<f32>
+  g: Goal
+  x: Snap<f32>
+  _f: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<f32>
+  r: @(..)
+  expand: @(..)
+  g: Goal
+  _bytes: @(..)
+  _n: @(..)
+  _fits: @(..)
+  _b: @(..)
+  c: List<Snap<u8>>
+  x: Snap<f64>
+  x: Snap<f64>
+  g: Goal
+  x: Snap<f64>
+  _f: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<f64>
+  r: @(..)
+  expand: @(..)
+  g: Goal
+  _bytes: @(..)
+  _n: @(..)
+  _fits: @(..)
+  _b: @(..)
+  c: List<Snap<u8>>
+  _x: Snap<()>
+  x: Snap<()>
+  g: Goal
+  x: Snap<()>
+  _f: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<()>
+  r: @(..)
+  expand: @(..)
+  g: Goal
+  _bytes: @(..)
+  _n: @(..)
+  _fits: @(..)
+  _b: @(..)
+  c: List<Snap<u8>>
+  x: bool
+  x: bool
+  g: Goal
+  g: Goal
+  x: bool
+  _f: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: bool
+  r: @(..)
+  expand: @(..)
+  g: Goal
+  _bytes: @(..)
+  _n: @(..)
+  _fits: @(..)
+  _b: @(..)
+  c: List<Snap<u8>>
+  x: Snap<char>
+  x: Snap<char>
+  g: Goal
+  x: Snap<char>
+  _f: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<char>
+  r: @(..)
+  expand: @(..)
+  g: Goal
+  _bytes: @(..)
+  _n: @(..)
+  _fits: @(..)
+  _b: @(..)
+  c: List<Snap<u8>>
+  x: Snap<str>
+  x: Snap<str>
+  g: Goal
+  x: Snap<str>
+  _f: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<str>
+  r: @(..)
+  expand: @(..)
+  g: Goal
+  _bytes: @(..)
+  _n: @(..)
+  _fits: @(..)
+  _b: @(..)
+  c: List<Snap<u8>>
+  xs: List<Snap<T>>
+  x: Snap<T>
+  rest: List<Snap<T>>
+  xs: List<Snap<T>>
+  _n: @(..)
+  _z: @(..)
+  _empty: @(..)
+  g: Goal
+  x: Snap<T>
+  rest: List<Snap<T>>
+  _last: @(..)
+  _more: @(..)
+  _joined: @(..)
+  _length: @(..)
+  _succ: @(..)
+  _step: @(..)
+  g: Goal
+  g: Goal
+  x: Snap<[T; N]>
+  x: Snap<[T; N]>
+  expanded: @(..)
+  zero: @(..)
+  _bytes: @(..)
+  q: bool
+  _empty: @(..)
+  g: Goal
+  positive: @(..)
+  _bytes: @(..)
+  q: bool
+  _size: @(..)
+  _len: @(..)
+  _parts: @(..)
+  _whole: @(..)
+  n: Nat
+  _combined: @(..)
+  g: Goal
+  x: Snap<[T; N]>
+  _f: @(..)
+  _count: @(..)
+  _length: @(..)
+  _len: @(..)
+  _parts: @(..)
+  j: Nat
+  h: @(..)
+  _extent: @(..)
+  j: Nat
+  h: @(..)
+  _step: @(..)
+  at: @(..)
+  whole: @(..)
+  q: List<Snap<u8>>
+  image: @(..)
+  q: List<Snap<u8>>
+  item: @(..)
+  z: Snap<T>
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<[T; N]>
+  r: @(..)
+  expand: @(..)
+  g: Goal
+  _open: @(..)
+  items: @(..)
+  j: Nat
+  h: @(..)
+  _count: @(..)
+  _length: @(..)
+  _len: @(..)
+  _a: @(..)
+  _c: @(..)
+  extent: @(..)
+  _n: @(..)
+  k: Nat
+  image: @(..)
+  all: @(..)
+  j: Nat
+  _h: _
+  h: @(..)
+  _read: @(..)
+  _item: @(..)
+  g: Goal
+  _all: @(..)
+  x: Snap<[T]>
+  x: Snap<[T]>
+  _parts: @(..)
+  g: Goal
+  x: Snap<[T]>
+  _f: @(..)
+  _length: @(..)
+  _len: @(..)
+  _pos: @(..)
+  _size: @(..)
+  _count: @(..)
+  _mul: @(..)
+  _quot: @(..)
+  k: Nat
+  _limit: @(..)
+  _mod: @(..)
+  k: Nat
+  _fits: @(..)
+  _parts: @(..)
+  j: Nat
+  h: @(..)
+  j: Nat
+  h: _
+  _step: @(..)
+  at: @(..)
+  whole: @(..)
+  q: List<Snap<u8>>
+  image: @(..)
+  q: List<Snap<u8>>
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<[T]>
+  r: @(..)
+  expand: @(..)
+  g: Goal
+  _open: @(..)
+  items: @(..)
+  j: Nat
+  h: @(..)
+  _length: @(..)
+  _pos: @(..)
+  _exact: @(..)
+  _size: @(..)
+  _eq: @(..)
+  _n: @(..)
+  k: Nat
+  all: @(..)
+  j: Nat
+  h: @(..)
+  _at: @(..)
+  _all: @(..)
+  xs: List<Snap<u8>>
+  g: Goal
+  rest: List<Snap<u8>>
+  tail: @(..)
+  g: Goal
+  x: Snap<[u8]>
+  identity: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  i: Nat
+  xs: List<Snap<u8>>
+  i: Nat
+  h: @(..)
+  parts: @(..)
+  step: @(..)
+  at: @(..)
+  byte: @(..)
+  b: [u8], held by `&`
+  i: usize
+  v: u8
+  h: @(..)
+  v: u8
+  xs: List<Snap<u8>>
+  _eq: @(..)
+  n: @(..)
+  a: @(..)
+  read: @(..)
+  _at: @(..)
+  byte: @(..)
+  b: [u8], held by `&`
+  i: usize
+  n: usize
+  p: [u8]
+  f: @(..)
+  end: usize
+  xs: List<Snap<u8>>
+  _size: @(..)
+  p: [u8], held by `&`
+  row: @(..)
+  opened: @(..)
+  eq: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: Snap<u8>
+  b: [u8], held by `&`
+  ok: bool
+  _bytes: @(..)
+  yes: bool
+  opened: @(..)
+  _proved: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<u8>
+  y: Snap<u8>
+  p: @(..)
+  q: @(..)
+  _f: @(..)
+  b: List<Snap<u8>>
+  x: Snap<u8>
+  g: Goal
+  b: List<Snap<u8>>
+  v: @(..)
+  _f: @(..)
+  x: Snap<u8>
+  b: List<Snap<u8>>
+  x: Snap<u8>
+  r: @(..)
+  _see: @(..)
+  g: Goal
+  _eq: @(..)
+  _count: @(..)
+  _fits: @(..)
+  bs: List<Snap<u8>>
+  _opened: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  n: @(..)
+  h: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: Snap<u16>
+  b: [u8], held by `&`
+  ok: bool
+  _bytes: @(..)
+  yes: bool
+  opened: @(..)
+  _proved: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<u16>
+  y: Snap<u16>
+  p: @(..)
+  q: @(..)
+  _f: @(..)
+  b: List<Snap<u8>>
+  x: Snap<u16>
+  g: Goal
+  b: List<Snap<u8>>
+  v: @(..)
+  _f: @(..)
+  x: Snap<u16>
+  b: List<Snap<u8>>
+  x: Snap<u16>
+  r: @(..)
+  _see: @(..)
+  g: Goal
+  _eq: @(..)
+  _count: @(..)
+  _fits: @(..)
+  bs: List<Snap<u8>>
+  _opened: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  n: @(..)
+  h: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: Snap<u32>
+  b: [u8], held by `&`
+  ok: bool
+  _bytes: @(..)
+  yes: bool
+  opened: @(..)
+  _proved: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<u32>
+  y: Snap<u32>
+  p: @(..)
+  q: @(..)
+  _f: @(..)
+  b: List<Snap<u8>>
+  x: Snap<u32>
+  g: Goal
+  b: List<Snap<u8>>
+  v: @(..)
+  _f: @(..)
+  x: Snap<u32>
+  b: List<Snap<u8>>
+  x: Snap<u32>
+  r: @(..)
+  _see: @(..)
+  g: Goal
+  _eq: @(..)
+  _count: @(..)
+  _fits: @(..)
+  bs: List<Snap<u8>>
+  _opened: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  n: @(..)
+  h: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: Snap<u64>
+  b: [u8], held by `&`
+  ok: bool
+  _bytes: @(..)
+  yes: bool
+  opened: @(..)
+  _proved: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<u64>
+  y: Snap<u64>
+  p: @(..)
+  q: @(..)
+  _f: @(..)
+  b: List<Snap<u8>>
+  x: Snap<u64>
+  g: Goal
+  b: List<Snap<u8>>
+  v: @(..)
+  _f: @(..)
+  x: Snap<u64>
+  b: List<Snap<u8>>
+  x: Snap<u64>
+  r: @(..)
+  _see: @(..)
+  g: Goal
+  _eq: @(..)
+  _count: @(..)
+  _fits: @(..)
+  bs: List<Snap<u8>>
+  _opened: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  n: @(..)
+  h: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: Snap<u128>
+  b: [u8], held by `&`
+  ok: bool
+  _bytes: @(..)
+  yes: bool
+  opened: @(..)
+  _proved: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<u128>
+  y: Snap<u128>
+  p: @(..)
+  q: @(..)
+  _f: @(..)
+  b: List<Snap<u8>>
+  x: Snap<u128>
+  g: Goal
+  b: List<Snap<u8>>
+  v: @(..)
+  _f: @(..)
+  x: Snap<u128>
+  b: List<Snap<u8>>
+  x: Snap<u128>
+  r: @(..)
+  _see: @(..)
+  g: Goal
+  _eq: @(..)
+  _count: @(..)
+  _fits: @(..)
+  bs: List<Snap<u8>>
+  _opened: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  n: @(..)
+  h: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: Snap<usize>
+  b: [u8], held by `&`
+  ok: bool
+  _bytes: @(..)
+  yes: bool
+  opened: @(..)
+  _proved: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<usize>
+  y: Snap<usize>
+  p: @(..)
+  q: @(..)
+  _f: @(..)
+  b: List<Snap<u8>>
+  x: Snap<usize>
+  g: Goal
+  b: List<Snap<u8>>
+  v: @(..)
+  _f: @(..)
+  x: Snap<usize>
+  b: List<Snap<u8>>
+  x: Snap<usize>
+  r: @(..)
+  _see: @(..)
+  g: Goal
+  _eq: @(..)
+  _count: @(..)
+  _fits: @(..)
+  bs: List<Snap<u8>>
+  _opened: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  n: @(..)
+  h: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: Snap<i8>
+  b: [u8], held by `&`
+  ok: bool
+  _bytes: @(..)
+  yes: bool
+  opened: @(..)
+  _proved: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<i8>
+  y: Snap<i8>
+  p: @(..)
+  q: @(..)
+  _f: @(..)
+  b: List<Snap<u8>>
+  x: Snap<i8>
+  g: Goal
+  b: List<Snap<u8>>
+  v: @(..)
+  _f: @(..)
+  x: Snap<i8>
+  b: List<Snap<u8>>
+  x: Snap<i8>
+  r: @(..)
+  _see: @(..)
+  g: Goal
+  _eq: @(..)
+  _count: @(..)
+  _fits: @(..)
+  bs: List<Snap<u8>>
+  _opened: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  n: @(..)
+  h: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: Snap<i16>
+  b: [u8], held by `&`
+  ok: bool
+  _bytes: @(..)
+  yes: bool
+  opened: @(..)
+  _proved: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<i16>
+  y: Snap<i16>
+  p: @(..)
+  q: @(..)
+  _f: @(..)
+  b: List<Snap<u8>>
+  x: Snap<i16>
+  g: Goal
+  b: List<Snap<u8>>
+  v: @(..)
+  _f: @(..)
+  x: Snap<i16>
+  b: List<Snap<u8>>
+  x: Snap<i16>
+  r: @(..)
+  _see: @(..)
+  g: Goal
+  _eq: @(..)
+  _count: @(..)
+  _fits: @(..)
+  bs: List<Snap<u8>>
+  _opened: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  n: @(..)
+  h: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: Snap<i32>
+  b: [u8], held by `&`
+  ok: bool
+  _bytes: @(..)
+  yes: bool
+  opened: @(..)
+  _proved: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<i32>
+  y: Snap<i32>
+  p: @(..)
+  q: @(..)
+  _f: @(..)
+  b: List<Snap<u8>>
+  x: Snap<i32>
+  g: Goal
+  b: List<Snap<u8>>
+  v: @(..)
+  _f: @(..)
+  x: Snap<i32>
+  b: List<Snap<u8>>
+  x: Snap<i32>
+  r: @(..)
+  _see: @(..)
+  g: Goal
+  _eq: @(..)
+  _count: @(..)
+  _fits: @(..)
+  bs: List<Snap<u8>>
+  _opened: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  n: @(..)
+  h: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: Snap<i64>
+  b: [u8], held by `&`
+  ok: bool
+  _bytes: @(..)
+  yes: bool
+  opened: @(..)
+  _proved: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<i64>
+  y: Snap<i64>
+  p: @(..)
+  q: @(..)
+  _f: @(..)
+  b: List<Snap<u8>>
+  x: Snap<i64>
+  g: Goal
+  b: List<Snap<u8>>
+  v: @(..)
+  _f: @(..)
+  x: Snap<i64>
+  b: List<Snap<u8>>
+  x: Snap<i64>
+  r: @(..)
+  _see: @(..)
+  g: Goal
+  _eq: @(..)
+  _count: @(..)
+  _fits: @(..)
+  bs: List<Snap<u8>>
+  _opened: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  n: @(..)
+  h: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: Snap<i128>
+  b: [u8], held by `&`
+  ok: bool
+  _bytes: @(..)
+  yes: bool
+  opened: @(..)
+  _proved: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<i128>
+  y: Snap<i128>
+  p: @(..)
+  q: @(..)
+  _f: @(..)
+  b: List<Snap<u8>>
+  x: Snap<i128>
+  g: Goal
+  b: List<Snap<u8>>
+  v: @(..)
+  _f: @(..)
+  x: Snap<i128>
+  b: List<Snap<u8>>
+  x: Snap<i128>
+  r: @(..)
+  _see: @(..)
+  g: Goal
+  _eq: @(..)
+  _count: @(..)
+  _fits: @(..)
+  bs: List<Snap<u8>>
+  _opened: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  n: @(..)
+  h: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: Snap<isize>
+  b: [u8], held by `&`
+  ok: bool
+  _bytes: @(..)
+  yes: bool
+  opened: @(..)
+  _proved: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<isize>
+  y: Snap<isize>
+  p: @(..)
+  q: @(..)
+  _f: @(..)
+  b: List<Snap<u8>>
+  x: Snap<isize>
+  g: Goal
+  b: List<Snap<u8>>
+  v: @(..)
+  _f: @(..)
+  x: Snap<isize>
+  b: List<Snap<u8>>
+  x: Snap<isize>
+  r: @(..)
+  _see: @(..)
+  g: Goal
+  _eq: @(..)
+  _count: @(..)
+  _fits: @(..)
+  bs: List<Snap<u8>>
+  _opened: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  n: @(..)
+  h: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: Snap<f32>
+  b: [u8], held by `&`
+  ok: bool
+  _bytes: @(..)
+  yes: bool
+  opened: @(..)
+  _proved: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<f32>
+  y: Snap<f32>
+  p: @(..)
+  q: @(..)
+  _f: @(..)
+  b: List<Snap<u8>>
+  x: Snap<f32>
+  g: Goal
+  b: List<Snap<u8>>
+  v: @(..)
+  _f: @(..)
+  x: Snap<f32>
+  b: List<Snap<u8>>
+  x: Snap<f32>
+  r: @(..)
+  _see: @(..)
+  g: Goal
+  _eq: @(..)
+  _count: @(..)
+  _fits: @(..)
+  bs: List<Snap<u8>>
+  _opened: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  n: @(..)
+  h: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: Snap<f64>
+  b: [u8], held by `&`
+  ok: bool
+  _bytes: @(..)
+  yes: bool
+  opened: @(..)
+  _proved: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<f64>
+  y: Snap<f64>
+  p: @(..)
+  q: @(..)
+  _f: @(..)
+  b: List<Snap<u8>>
+  x: Snap<f64>
+  g: Goal
+  b: List<Snap<u8>>
+  v: @(..)
+  _f: @(..)
+  x: Snap<f64>
+  b: List<Snap<u8>>
+  x: Snap<f64>
+  r: @(..)
+  _see: @(..)
+  g: Goal
+  _eq: @(..)
+  _count: @(..)
+  _fits: @(..)
+  bs: List<Snap<u8>>
+  _opened: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  n: @(..)
+  h: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: Snap<()>
+  b: [u8], held by `&`
+  ok: bool
+  _bytes: @(..)
+  yes: bool
+  opened: @(..)
+  _proved: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<()>
+  y: Snap<()>
+  _p: @(..)
+  _q: @(..)
+  _f: @(..)
+  b: List<Snap<u8>>
+  x: Snap<()>
+  g: Goal
+  b: List<Snap<u8>>
+  v: @(..)
+  _f: @(..)
+  x: Snap<()>
+  b: List<Snap<u8>>
+  x: Snap<()>
+  r: @(..)
+  _see: @(..)
+  g: Goal
+  _eq: @(..)
+  _count: @(..)
+  _fits: @(..)
+  bs: List<Snap<u8>>
+  _opened: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  n: @(..)
+  h: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: bool
+  b: [u8], held by `&`
+  ok: bool
+  _bytes: @(..)
+  n: usize
+  v: u8
+  yes: bool
+  opened: @(..)
+  _proved: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  opened: @(..)
+  _bad: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: bool
+  y: bool
+  p: @(..)
+  q: @(..)
+  _f: @(..)
+  _x: @(..)
+  _y: @(..)
+  b: List<Snap<u8>>
+  x: bool
+  g: Goal
+  b: List<Snap<u8>>
+  v: @(..)
+  _f: @(..)
+  x: bool
+  b: List<Snap<u8>>
+  x: bool
+  r: @(..)
+  _see: @(..)
+  g: Goal
+  _eq: @(..)
+  _count: @(..)
+  _fits: @(..)
+  bs: List<Snap<u8>>
+  _d: @(..)
+  bs: List<Snap<u8>>
+  _valid: @(..)
+  _yes: @(..)
+  g: Goal
+  _no: @(..)
+  g: Goal
+  _opened: @(..)
+  g: Goal
+  d: u8
+  c: u8
+  a: u8
+  ok: bool
+  d: Nat
+  c: Nat
+  a: Nat
+  xs: List<Snap<u8>>
+  d: Nat
+  c: Nat
+  a: Nat
+  t: Prop
+  h: @(..)
+  hi: @(..)
+  mid: @(..)
+  lo: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: Snap<char>
+  b: [u8], held by `&`
+  ok: bool
+  _bytes: @(..)
+  n: usize
+  d: u8
+  c: u8
+  a: u8
+  yes: bool
+  _verified: @(..)
+  g: Goal
+  _high: @(..)
+  _middle: @(..)
+  _low: @(..)
+  _length: @(..)
+  _e: @(..)
+  opened: @(..)
+  _proved: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  opened: @(..)
+  _bad: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<char>
+  y: Snap<char>
+  p: @(..)
+  q: @(..)
+  _f: @(..)
+  b: List<Snap<u8>>
+  x: Snap<char>
+  g: Goal
+  b: List<Snap<u8>>
+  v: @(..)
+  _f: @(..)
+  x: Snap<char>
+  b: List<Snap<u8>>
+  x: Snap<char>
+  r: @(..)
+  _see: @(..)
+  g: Goal
+  _eq: @(..)
+  _count: @(..)
+  _fits: @(..)
+  bs: List<Snap<u8>>
+  _n: @(..)
+  _h: @(..)
+  h: @(..)
+  _a: @(..)
+  _b: @(..)
+  _number: @(..)
+  g: Goal
+  _range: @(..)
+  _scalar: @(..)
+  g: Goal
+  _opened: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  i: Nat
+  n: Nat
+  _h: @(..)
+  _bound: @(..)
+  _length: @(..)
+  _same: @(..)
+  _size: @(..)
+  g: Goal
+  xs: List<Snap<u8>>
+  ys: List<Snap<u8>>
+  _nil: @(..)
+  _zero: @(..)
+  g: Goal
+  x: Snap<u8>
+  rest: List<Snap<u8>>
+  _step: @(..)
+  _ih: @(..)
+  _lift: @(..)
+  tail: List<Snap<u8>>
+  g: Goal
+  xs: List<Snap<u8>>
+  ys: List<Snap<u8>>
+  i: Nat
+  end: Nat
+  _nil: @(..)
+  g: Goal
+  x: Snap<u8>
+  rest: List<Snap<u8>>
+  _step: @(..)
+  _ih: @(..)
+  g: Goal
+  xs: List<Snap<u8>>
+  ys: List<Snap<u8>>
+  n: Nat
+  _size: @(..)
+  _n: @(..)
+  _step: @(..)
+  _end: @(..)
+  _drop: @(..)
+  _t: @(..)
+  j: Nat
+  _p: @(..)
+  e: @(..)
+  xs: List<Snap<u8>>
+  ys: List<Snap<u8>>
+  i: Nat
+  n: Nat
+  _size: @(..)
+  _n: @(..)
+  _step: @(..)
+  _end: @(..)
+  _p: @(..)
+  j: Nat
+  e: @(..)
+  t: @(..)
+  xs: List<Snap<T>>
+  i: Nat
+  h: @(..)
+  _h: _
+  _z: @(..)
+  x: Snap<T>
+  rest: List<Snap<T>>
+  _size: @(..)
+  _more: @(..)
+  _step: @(..)
+  g: Goal
+  j: Nat
+  h: @(..)
+  _h: _
+  _zero: @(..)
+  _first: @(..)
+  g: Goal
+  k: Nat
+  _h: _
+  _len: @(..)
+  p: @(..)
+  _ih: @(..)
+  _inc: @(..)
+  _later: @(..)
+  g: Goal
+  x: Snap<[T]>
+  i: Nat
+  h: @(..)
+  xs: List<Snap<T>>
+  lk: @(..)
+  bound: @(..)
+  n: Nat
+  _item: @(..)
+  g: Goal
+  x: Snap<[T; N]>
+  _size: @(..)
+  expanded: @(..)
+  _parts: @(..)
+  _whole: @(..)
+  n: Nat
+  _empty: @(..)
+  zero: @(..)
+  nil: @(..)
+  q: bool
+  positive: @(..)
+  q: bool
+  x: Snap<[T; N]>
+  i: Nat
+  h: @(..)
+  f: @(..)
+  xs: List<Snap<T>>
+  _size: @(..)
+  at: @(..)
+  bound: @(..)
+  n: Nat
+  item: @(..)
+  b: List<Snap<u8>>
+  p: Nat -> Prop
+  i: Nat
+  j: Nat
+  eq: @(..)
+  next: @(..)
+  g: Goal
+  a: List<Snap<u8>>
+  b: List<Snap<u8>>
+  eq: @(..)
+  h: @(..)
+  g: Goal
+  b: [u8], held by `&`
+  count: usize
+  ok: bool
+  j: Nat
+  xs: List<Snap<u8>>
+  stride: usize
+  i: usize
+  start: usize
+  space: @(..)
+  index: @(..)
+  zero: @(..)
+  bound: @(..)
+  prefix: @(..)
+  j: Nat
+  _f: _
+  _j: _
+  _h: _
+  step: @(..)
+  _stride: @(..)
+  _short: @(..)
+  top: @(..)
+  p: [u8], held by `&`
+  _start: @(..)
+  _at: @(..)
+  _here: @(..)
+  g: Goal
+  _bytes: @(..)
+  yes: bool
+  test: @(..)
+  _repr: @(..)
+  holds: @(..)
+  _f: _
+  _known: @(..)
+  current: @(..)
+  f: _
+  extended: @(..)
+  j: Nat
+  f: _
+  j: Nat
+  _h: _
+  k: Nat
+  next: usize
+  eq: @(..)
+  g: Goal
+  later: @(..)
+  cannot: @(..)
+  j: Nat
+  _f: _
+  h: @(..)
+  _known: @(..)
+  at: @(..)
+  here: @(..)
+  _reject: @(..)
+  j: Nat
+  f: _
+  no: @(..)
+  done: @(..)
+  j: Nat
+  f: _
+  j: _
+  _h: _
+  _accept: @(..)
+  j: Nat
+  f: _
+  yes: @(..)
+  x: Snap<[T; N]>
+  i: Nat
+  _h: @(..)
+  b: List<Snap<u8>>
+  j: Nat
+  b: List<Snap<u8>>
+  x: Snap<[T; N]>
+  j: Nat
+  h: @(..)
+  b: [u8], held by `&`
+  ok: bool
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  opened: @(..)
+  _bad: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  yes: bool
+  tested: @(..)
+  j: Nat
+  opened: @(..)
+  f: @(..)
+  _size: @(..)
+  _extent: @(..)
+  _values: @(..)
+  _result: @(..)
+  g: Goal
+  _contract: @(..)
+  f: _
+  _answer: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<[T; N]>
+  y: Snap<[T; N]>
+  p: @(..)
+  q: @(..)
+  _f: @(..)
+  _range: @(..)
+  unique: @(..)
+  c: List<Snap<u8>>
+  a: Snap<T>
+  d: Snap<T>
+  c: List<Snap<u8>>
+  a: Snap<T>
+  d: Snap<T>
+  r: @(..)
+  s: @(..)
+  all: @(..)
+  b: List<Snap<u8>>
+  x: Snap<[T; N]>
+  _forward: @(..)
+  _p: _
+  fields: @(..)
+  j: Nat
+  h: @(..)
+  _items: @(..)
+  j: Nat
+  h: @(..)
+  _fits: _
+  source: @(..)
+  j: Nat
+  h: @(..)
+  _seen: @(..)
+  _step: @(..)
+  _backward: @(..)
+  _p: _
+  fields: @(..)
+  j: Nat
+  h: @(..)
+  _items: @(..)
+  j: Nat
+  h: @(..)
+  _fits: _
+  source: @(..)
+  j: Nat
+  h: @(..)
+  _seen: @(..)
+  _step: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  v: @(..)
+  f: @(..)
+  x: Snap<[T; N]>
+  _size: @(..)
+  elem: @(..)
+  bs: List<Snap<u8>>
+  h: @(..)
+  b: List<Snap<u8>>
+  x: Snap<[T; N]>
+  r: @(..)
+  see: @(..)
+  g: Goal
+  _all: @(..)
+  condition: @(..)
+  j: Nat
+  h: @(..)
+  _valid: @(..)
+  j: Nat
+  ok: _
+  all: @(..)
+  j: Nat
+  h: @(..)
+  _opened: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  n: @(..)
+  all: @(..)
+  j: Nat
+  _size: _
+  j: Nat
+  _h: _
+  _extent: @(..)
+  _top: @(..)
+  _step: @(..)
+  _fits: @(..)
+  _count: @(..)
+  _end: @(..)
+  _width: @(..)
+  opened: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  xs: List<Snap<T>>
+  j: Nat
+  h: @(..)
+  b: List<Snap<u8>>
+  j: Nat
+  b: List<Snap<u8>>
+  x: Snap<[T]>
+  b: [u8], held by `&`
+  ok: bool
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  stride: usize
+  n: usize
+  opened: @(..)
+  _bad: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  count: usize
+  remainder: usize
+  _stride: @(..)
+  _len: @(..)
+  _div: @(..)
+  q: Nat
+  _rem: @(..)
+  q: Nat
+  _count: @(..)
+  q: Nat
+  _mod: @(..)
+  q: Nat
+  opened: @(..)
+  _bad: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  _width: @(..)
+  _eq: @(..)
+  _span: @(..)
+  q: Nat
+  yes: bool
+  tested: @(..)
+  j: Nat
+  opened: @(..)
+  _f: _
+  _fits: @(..)
+  _checked: @(..)
+  _values: @(..)
+  q: usize
+  j: Nat
+  _result: @(..)
+  g: Goal
+  _contract: @(..)
+  f: _
+  _answer: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<[T]>
+  y: Snap<[T]>
+  p: @(..)
+  q: @(..)
+  _f: @(..)
+  open_x: @(..)
+  g: Goal
+  _x: @(..)
+  open_y: @(..)
+  g: Goal
+  _y: @(..)
+  eq: @(..)
+  b: List<Snap<u8>>
+  x: Snap<[T]>
+  _read: @(..)
+  g: Goal
+  _forward: @(..)
+  _p: _
+  fields: @(..)
+  j: Nat
+  h: @(..)
+  _items: @(..)
+  j: Nat
+  h: @(..)
+  source: @(..)
+  j: Nat
+  h: @(..)
+  _seen: @(..)
+  _step: @(..)
+  _backward: @(..)
+  _p: _
+  fields: @(..)
+  j: Nat
+  h: @(..)
+  _items: @(..)
+  j: Nat
+  h: @(..)
+  source: @(..)
+  j: Nat
+  h: @(..)
+  _seen: @(..)
+  _step: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  v: @(..)
+  f: @(..)
+  x: Snap<[T]>
+  elem: @(..)
+  expand: @(..)
+  g: Goal
+  bs: List<Snap<u8>>
+  h: @(..)
+  b: List<Snap<u8>>
+  x: Snap<[T]>
+  r: @(..)
+  see: @(..)
+  g: Goal
+  _all: @(..)
+  _n: @(..)
+  fields: @(..)
+  j: Nat
+  h: @(..)
+  _valid: @(..)
+  j: Nat
+  j: Nat
+  _h: _
+  h: @(..)
+  _opened: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  n: @(..)
+  _positive: @(..)
+  _exact: @(..)
+  _size: @(..)
+  all: @(..)
+  j: Nat
+  j: Nat
+  _h: _
+  _top: @(..)
+  _step: @(..)
+  _count: @(..)
+  _end: @(..)
+  _width: @(..)
+  opened: @(..)
+  g: Goal
+  x: Nat
+  limit: Nat
+  a: Nat
+  b: Nat
+  x: u8
+  limit: u8
+  a: u8
+  b: u8
+  v: u8
+  open: @(..)
+  yes: @(..)
+  _low: @(..)
+  q: bool
+  no: @(..)
+  _high: @(..)
+  q: bool
+  b: Nat
+  b: u8
+  r: u8
+  out: u8
+  _equation: @(..)
+  _answer: @(..)
+  g: Goal
+  s: Nat
+  b: Nat
+  s: u8
+  b: u8
+  r: u8
+  out: u8
+  _equation: @(..)
+  _answer: @(..)
+  g: Goal
+  s: Nat
+  b: Nat
+  s: u8
+  b: u8
+  r: u8
+  out: u8
+  _equation: @(..)
+  _answer: @(..)
+  g: Goal
+  xs: List<Snap<u8>>
+  xs: List<Snap<u8>>
+  valid: @(..)
+  x: Snap<str>
+  facts: @(..)
+  g: Goal
+  _accepted: @(..)
+  _count: @(..)
+  v: Snap<str>
+  read: @(..)
+  g: Goal
+  xs: List<Snap<u8>>
+  i: Nat
+  h: @(..)
+  state: Nat
+  _next: @(..)
+  _head: @(..)
+  g: Goal
+  b: [u8], held by `&`
+  ok: bool
+  xs: List<Snap<u8>>
+  _length: @(..)
+  _start: @(..)
+  _open: @(..)
+  g: Goal
+  n: usize
+  _size: @(..)
+  i: usize
+  state: u8
+  bound: @(..)
+  suffix: @(..)
+  g: Goal
+  byte: u8
+  a: @(..)
+  h: @(..)
+  _read: @(..)
+  _at: @(..)
+  _same: @(..)
+  next: u8
+  _code: @(..)
+  _step: @(..)
+  later: @(..)
+  g: Goal
+  _end: @(..)
+  _n: @(..)
+  _last: @(..)
+  z: @(..)
+  _nil: @(..)
+  _empty: @(..)
+  _suffix: @(..)
+  q: List<Snap<u8>>
+  _done: @(..)
+  b: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: Snap<str>
+  b: [u8], held by `&`
+  ok: bool
+  _bytes: @(..)
+  yes: bool
+  n: usize
+  _limit: @(..)
+  _width: @(..)
+  _size: @(..)
+  _fits: @(..)
+  opened: @(..)
+  _proved: @(..)
+  g: Goal
+  _contract: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<str>
+  y: Snap<str>
+  p: @(..)
+  q: @(..)
+  _f: @(..)
+  open_x: @(..)
+  g: Goal
+  open_y: @(..)
+  g: Goal
+  _x: @(..)
+  _y: @(..)
+  _a: @(..)
+  _b: @(..)
+  _same: @(..)
+  b: List<Snap<u8>>
+  x: Snap<str>
+  g: Goal
+  b: List<Snap<u8>>
+  v: @(..)
+  _f: @(..)
+  x: Snap<str>
+  b: List<Snap<u8>>
+  x: Snap<str>
+  r: @(..)
+  _see: @(..)
+  g: Goal
+  _eq: @(..)
+  _n: @(..)
+  _fits: @(..)
+  ys: List<Snap<u8>>
+  _bytes: @(..)
+  g: Goal
+  _valid: @(..)
+  ys: List<Snap<u8>>
+  _utf8: @(..)
+  g: Goal
+  _opened: @(..)
+  g: Goal
+  b: [u8], held by `&`
+  i: usize
+  yes: bool
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  width: usize
+  p: [u8], held by `&`
+  _size: @(..)
+  _at: @(..)
+  _part: @(..)
+  g: Goal
+  _bytes_p: @(..)
+  _same: @(..)
+  _rev: @(..)
+  _exact: @(..)
+  q: List<Snap<u8>>
+  value: bool
+  test: @(..)
+  _result: @(..)
+  f: _
+  q: List<Snap<u8>>
+  b: [u8], held by `&`
+  i: usize
+  x: T
+  valid: @(..)
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  width: usize
+  p: [u8], held by `&`
+  _size: @(..)
+  _at: @(..)
+  _part: @(..)
+  g: Goal
+  _bytes_p: @(..)
+  _same: @(..)
+  _rev: @(..)
+  _exact: @(..)
+  q: List<Snap<u8>>
+  _bytes_eq: @(..)
+  _valid: @(..)
+  q: List<Snap<u8>>
+  _width: @(..)
+  _back: @(..)
+  _length: @(..)
+  q: List<Snap<u8>>
+  read: @(..)
+  x: T
+  _read: @(..)
+  _part_read: @(..)
+  q: List<Snap<u8>>
+  a: bool
+  b: bool
+  ok: bool
+  n: usize
+  at: usize
+  _align: @(..)
+  _size: @(..)
+  a: usize
+  _a: @(..)
+  _p: @(..)
+  top: usize
+  _sum: @(..)
+  remainder: usize
+  _qr: @(..)
+  pos: usize
+  _at: @(..)
+  _result: @(..)
+  q: Nat
+  _out: @(..)
+  q: Nat
+  xs: List<Snap<u8>>
+  b: [u8], held by `&`
+  tag: u64
+  _n: @(..)
+  d0: u8
+  tag: u64
+  xs: List<Snap<u8>>
+  _val: @(..)
+  _d0: @(..)
+  _calc: @(..)
+  g: Goal
+  _sum: @(..)
+  _value: @(..)
+  g: Goal
+  xs: List<Snap<u8>>
+  b: [u8], held by `&`
+  tag: u64
+  _n: @(..)
+  d0: u8
+  d1: u8
+  tag: u64
+  xs: List<Snap<u8>>
+  _val: @(..)
+  _d0: @(..)
+  _d1: @(..)
+  _calc: @(..)
+  g: Goal
+  _sum: @(..)
+  _value: @(..)
+  g: Goal
+  xs: List<Snap<u8>>
+  b: [u8], held by `&`
+  tag: u64
+  _n: @(..)
+  d0: u8
+  d1: u8
+  d2: u8
+  d3: u8
+  tag: u64
+  xs: List<Snap<u8>>
+  _val: @(..)
+  _d0: @(..)
+  _d1: @(..)
+  _d2: @(..)
+  _d3: @(..)
+  _calc: @(..)
+  g: Goal
+  _sum: @(..)
+  _value: @(..)
+  g: Goal
+  xs: List<Snap<u8>>
+  xs: List<Snap<u8>>
+  tag: Nat
+  d0: Nat
+  d1: Nat
+  d2: Nat
+  d3: Nat
+  d4: Nat
+  d5: Nat
+  d6: Nat
+  d7: Nat
+  _val: @(..)
+  _d0: @(..)
+  _d1: @(..)
+  _d2: @(..)
+  _d3: @(..)
+  _d4: @(..)
+  _d5: @(..)
+  _d6: @(..)
+  _d7: @(..)
+  opened: @(..)
+  s1: @(..)
+  s2: @(..)
+  s3: @(..)
+  s4: @(..)
+  s5: @(..)
+  s6: @(..)
+  s7: @(..)
+  b: [u8], held by `&`
+  tag: u64
+  _n: @(..)
+  d0: u8
+  d1: u8
+  d2: u8
+  d3: u8
+  d4: u8
+  d5: u8
+  d6: u8
+  d7: u8
+  tag: u64
+  xs: List<Snap<u8>>
+  _val: @(..)
+  _d0: @(..)
+  _d1: @(..)
+  _d2: @(..)
+  _d3: @(..)
+  _d4: @(..)
+  _d5: @(..)
+  _d6: @(..)
+  _d7: @(..)
+  _value: @(..)
+  xs: List<Snap<u8>>
+  b: [u8], held by `&`
+  tag: u64
+  _n: @(..)
+  xs: List<Snap<u8>>
+  tag: u64
+  _read: @(..)
+  _opened: @(..)
+  g: Goal
+  tag: u64
+  _read: @(..)
+  _opened: @(..)
+  g: Goal
+  a: bool
+  b: bool
+  ok: bool
+  p: Prop
+  q: Prop
+  a: bool
+  b: bool
+  ok: bool
+  _x: @(..)
+  _y: @(..)
+  _z: @(..)
+  n: Prop
+  p: Prop
+  yes: bool
+  _length: @(..)
+  _checked: @(..)
+  x: Snap<T>
+  xs: List<Snap<T>>
+  p: Nat -> Snap<T> -> Prop
+  first: @(..)
+  rest: @(..)
+  i: Nat
+  h: @(..)
+  i: Nat
+  h: @(..)
+  _step: @(..)
+  i: Nat
+  j: Nat
+  h: @(..)
+  _h: _
+  j: Nat
+  h: @(..)
+  bound: @(..)
+  positions: List<Nat>
+  p: Nat -> Snap<T> -> Prop
+  each: @(..)
+  i: Nat
+  x: Snap<T>
+  goal: Prop
+  send: @(..)
+  xs: List<Snap<T>>
+  i: Nat
+  h: @(..)
+  _zero: @(..)
+  empty: List<Snap<T>>
+  _size: @(..)
+  all: @(..)
+  i: Nat
+  h: @(..)
+  i: Nat
+  h: @(..)
+  z: Nat
+  more: List<Nat>
+  _step: @(..)
+  x: Snap<T>
+  first: @(..)
+  i: Nat
+  i: Nat
+  lt: @(..)
+  xs: List<Snap<T>>
+  size: @(..)
+  rest: @(..)
+  _bigger: @(..)
+  all: @(..)
+  xs: List<Snap<T>>
+  size: @(..)
+  i: Nat
+  h: @(..)
+  k: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  valid: @(..)
+  ready: @(..)
+  complete: @(..)
+  bs: List<Snap<u8>>
+  x: Snap<T>
+  s: Snap<[T; N]>
+  _shape: @(..)
+  expand: @(..)
+  g: Goal
+  _open: @(..)
+  each: @(..)
+  i: Nat
+  _count: @(..)
+  i: Nat
+  x: Snap<T>
+  i: Nat
+  lt: @(..)
+  s: Snap<[T; N]>
+  xs: List<Snap<T>>
+  size: @(..)
+  all: @(..)
+  n: @(..)
+  view: Snap<[T; N]>
+  _items: @(..)
+  i: Nat
+  h: @(..)
+  _layout: _
+  i: Nat
+  h: @(..)
+  lt: @(..)
+  eq: @(..)
+  v: Snap<T>
+  read: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  valid: @(..)
+  x: Snap<()>
+  size: @(..)
+  g: Goal
+  _empty: @(..)
+  read: @(..)
+  g: Goal
+  xs: List<Snap<u8>>
+  x: Snap<u8>
+  rest: List<Snap<u8>>
+  x: Snap<u8>
+  rest: List<Snap<u8>>
+  g: Goal
+  xs: List<Snap<u8>>
+  _limit: @(..)
+  g: Goal
+  x: Snap<u8>
+  rest: List<Snap<u8>>
+  _less: @(..)
+  _new: @(..)
+  _len: @(..)
+  _pow: @(..)
+  g: Goal
+  x: Snap<u8>
+  n: Nat
+  xs: List<Snap<u8>>
+  xs: List<Snap<u8>>
+  x: Snap<u8>
+  rest: List<Snap<u8>>
+  x: Snap<u8>
+  ys: List<Snap<u8>>
+  x: Snap<u8>
+  n: Nat
+  k: Nat
+  v: Nat
+  _split: @(..)
+  digit: @(..)
+  _step: @(..)
+  _positive: @(..)
+  prev: Nat
+  _pred: @(..)
+  _unfold: @(..)
+  q: bool
+  index: @(..)
+  fix: @(..)
+  t: Nat
+  tail: @(..)
+  i: Nat
+  apply_tail: @(..)
+  ys: List<Snap<u8>>
+  b: Snap<u8>
+  xs: List<Snap<u8>>
+  _p: @(..)
+  g: Goal
+  _o: @(..)
+  g: Goal
+  _base: @(..)
+  g: Goal
+  x: Snap<u8>
+  rest: List<Snap<u8>>
+  _old: @(..)
+  _new: @(..)
+  _len: @(..)
+  _byte: @(..)
+  cons: @(..)
+  ys: List<Snap<u8>>
+  placed: @(..)
+  both: @(..)
+  g: Goal
+  xs: List<Snap<u8>>
+  n: Nat
+  size: @(..)
+  law: @(..)
+  count: @(..)
+  nbytes: @(..)
+  _limit: @(..)
+  k: Nat
+  bytes: @(..)
+  _actual: @(..)
+  k: Nat
+  _previous: @(..)
+  _step0: @(..)
+  _step1: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  valid: @(..)
+  x: Snap<u16>
+  size: @(..)
+  g: Goal
+  _decoded: @(..)
+  _power: @(..)
+  v: Snap<u16>
+  read: @(..)
+  g: Goal
+  _previous: @(..)
+  _step2: @(..)
+  _step3: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  valid: @(..)
+  x: Snap<u32>
+  size: @(..)
+  g: Goal
+  _decoded: @(..)
+  _power: @(..)
+  v: Snap<u32>
+  read: @(..)
+  g: Goal
+  _previous: @(..)
+  _step4: @(..)
+  _step5: @(..)
+  _step6: @(..)
+  _step7: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  valid: @(..)
+  x: Snap<u64>
+  size: @(..)
+  g: Goal
+  _decoded: @(..)
+  _power: @(..)
+  v: Snap<u64>
+  read: @(..)
+  g: Goal
+  _previous: @(..)
+  _step8: @(..)
+  _step9: @(..)
+  _step10: @(..)
+  _step11: @(..)
+  _step12: @(..)
+  _step13: @(..)
+  _step14: @(..)
+  _step15: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  valid: @(..)
+  x: Snap<u128>
+  size: @(..)
+  g: Goal
+  _decoded: @(..)
+  _power: @(..)
+  v: Snap<u128>
+  read: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  valid: @(..)
+  x: Snap<f32>
+  size: @(..)
+  g: Goal
+  _decoded: @(..)
+  _power: @(..)
+  v: Snap<f32>
+  read: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  valid: @(..)
+  x: Snap<f64>
+  size: @(..)
+  g: Goal
+  _decoded: @(..)
+  _power: @(..)
+  v: Snap<f64>
+  read: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  valid: @(..)
+  x: Snap<usize>
+  size: @(..)
+  g: Goal
+  _decoded: @(..)
+  _power: @(..)
+  v: Snap<u64>
+  read: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  n: Nat
+  h: Nat
+  size: @(..)
+  width: @(..)
+  _decoded: @(..)
+  r: Nat
+  bound: @(..)
+  same: @(..)
+  m: Nat
+  bits: @(..)
+  v: Nat
+  _base: @(..)
+  _step: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  valid: @(..)
+  x: Snap<i8>
+  size: @(..)
+  g: Goal
+  _decoded: @(..)
+  v: Snap<i8>
+  read: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  valid: @(..)
+  x: Snap<i16>
+  size: @(..)
+  g: Goal
+  _decoded: @(..)
+  v: Snap<i16>
+  read: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  valid: @(..)
+  x: Snap<i32>
+  size: @(..)
+  g: Goal
+  _decoded: @(..)
+  v: Snap<i32>
+  read: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  valid: @(..)
+  x: Snap<i64>
+  size: @(..)
+  g: Goal
+  _decoded: @(..)
+  v: Snap<i64>
+  read: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  valid: @(..)
+  x: Snap<i128>
+  size: @(..)
+  g: Goal
+  _decoded: @(..)
+  v: Snap<i128>
+  read: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  valid: @(..)
+  x: Snap<isize>
+  size: @(..)
+  g: Goal
+  _decoded: @(..)
+  v: Snap<i64>
+  read: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  valid: @(..)
+  bound: @(..)
+  complete: @(..)
+  bs: List<Snap<u8>>
+  x: Snap<T>
+  s: Snap<[T]>
+  n: Nat
+  expand: @(..)
+  i: Nat
+  g: Goal
+  _known: @(..)
+  each: @(..)
+  i: Nat
+  _count: @(..)
+  i: Nat
+  x: Snap<T>
+  i: Nat
+  lt: @(..)
+  s: Snap<[T]>
+  xs: List<Snap<T>>
+  size: @(..)
+  _all: _
+  max: @(..)
+  _eq: @(..)
+  _ok: @(..)
+  g: Goal
+  view: Snap<[T]>
+  _law: @(..)
+  read: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  valid: @(..)
+  x: Snap<u8>
+  means: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  size: @(..)
+  x: Snap<u8>
+  _zero: @(..)
+  x: Snap<u8>
+  tail: List<Snap<u8>>
+  _count: @(..)
+  empty: @(..)
+  g: Goal
+  _stop: @(..)
+  read: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  valid: @(..)
+  flag: bool
+  means: @(..)
+  g: Goal
+  _bounds: @(..)
+  x: Snap<u8>
+  h: @(..)
+  expand: @(..)
+  g: Goal
+  single: @(..)
+  _code: @(..)
+  g: Goal
+  small: @(..)
+  g: Goal
+  x: bool
+  h: @(..)
+  _repr: @(..)
+  g: Goal
+  g: Goal
+  x: bool
+  h: @(..)
+  _repr: @(..)
+  g: Goal
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<u8>
+  single: @(..)
+  small: @(..)
+  flag: bool
+  _only: @(..)
+  g: Goal
+  byte: Snap<u8>
+  zero: @(..)
+  same: @(..)
+  v: Snap<u8>
+  read: @(..)
+  bs: List<Snap<u8>>
+  _only: @(..)
+  g: Goal
+  byte: Snap<u8>
+  one: @(..)
+  same: @(..)
+  v: Snap<u8>
+  read: @(..)
+  bs: List<Snap<u8>>
+  x: Snap<u8>
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<u8>
+  y: Snap<u8>
+  r: @(..)
+  s: @(..)
+  _w: @(..)
+  _v: @(..)
+  _p0: @(..)
+  g: Goal
+  _p: @(..)
+  _q0: @(..)
+  g: Goal
+  _q: @(..)
+  _n: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<u32>
+  y: Snap<u32>
+  r: @(..)
+  s: @(..)
+  _w: @(..)
+  _v: @(..)
+  _p0: @(..)
+  g: Goal
+  _p: @(..)
+  _q0: @(..)
+  g: Goal
+  _q: @(..)
+  _n: @(..)
+  g: Goal
+  xs: List<X>
+  ys: List<X>
+  i: Nat
+  a: @(..)
+  b: @(..)
+  ys: List<X>
+  _size: _
+  _at: _
+  y: X
+  vy: List<X>
+  _size: _
+  _at: _
+  _x0: @(..)
+  _y1: @(..)
+  x: X
+  vx: List<X>
+  ys: List<X>
+  _size: _
+  _at: _
+  _y0: @(..)
+  _x1: @(..)
+  y: X
+  vy: List<X>
+  _size: _
+  at: @(..)
+  _x1: @(..)
+  _y1: @(..)
+  _head: @(..)
+  _at: @(..)
+  i: Nat
+  a: @(..)
+  b: @(..)
+  i: Nat
+  _a: _
+  _b: _
+  j: Nat
+  _tail: @(..)
+  g: Goal
+  x: Snap<[T; N]>
+  y: Snap<[T; N]>
+  at: @(..)
+  i: Nat
+  xs: List<Snap<T>>
+  ys: List<Snap<T>>
+  _nx: @(..)
+  _ny: @(..)
+  _lx: @(..)
+  _ly: @(..)
+  nx: @(..)
+  ny: @(..)
+  pointwise: @(..)
+  i: Nat
+  a: @(..)
+  b: @(..)
+  i: Nat
+  a: @(..)
+  _b: _
+  n: Nat
+  eq: @(..)
+  get: Snap<A> -> Snap<X>
+  put: Snap<A> -> Snap<X> -> Snap<A>
+  change: Snap<X> -> Snap<X>
+  base: @(..)
+  a: Snap<A>
+  step: @(..)
+  x: Snap<X>
+  a: Snap<A>
+  law: @(..)
+  a: Snap<A>
+  a: Snap<A>
+  x: Snap<[A; N]>
+  f: Snap<A> -> Snap<B>
+  xs: List<Snap<A>>
+  count: @(..)
+  x: Snap<[A; N]>
+  f: Snap<A> -> Snap<B>
+  i: Nat
+  h: @(..)
+  xs: List<Snap<A>>
+  count: @(..)
+  size: @(..)
+  a: @(..)
+  n: Nat
+  b: @(..)
+  n: Nat
+  read: @(..)
+  result: @(..)
+  g: Goal
+  x: Snap<[A; N]>
+  f: Snap<A> -> Snap<B>
+  g: Snap<B> -> Snap<A>
+  inverse: @(..)
+  v: Snap<A>
+  y: Snap<[B; N]>
+  z: Snap<[A; N]>
+  i: Nat
+  h: @(..)
+  outer: @(..)
+  inner: @(..)
+  x: Snap<[A; N]>
+  f: Snap<A> -> Snap<B>
+  point: @(..)
+  v: Snap<A>
+  i: Nat
+  y: Snap<[B; N]>
+  each: @(..)
+  i: Nat
+  i: Nat
+  a: @(..)
+  _b: @(..)
+  hit: @(..)
+  w: Snap<B>
+  x: Snap<[A; N]>
+  f: Snap<A> -> Snap<B>
+  g: Snap<B> -> Snap<A>
+  left: @(..)
+  a: Snap<A>
+  right: @(..)
+  b: Snap<B>
+  forward: @(..)
+  a: Snap<A>
+  reverse: @(..)
+  a: Snap<A>
+  xs: Snap<[A; N]>
+  ys: Snap<[B; N]>
+  i: Nat
+  i: Nat
+  v: Snap<[A; N]>
+  a: @(..)
+  v: Snap<[A; N]>
+  i: Nat
+  b: @(..)
+  v: Snap<[A; N]>
+  i: Nat
+  front: @(..)
+  back: @(..)
+  get: Snap<X> -> Snap<[A; N]>
+  f: Snap<A> -> Snap<B>
+  g: Snap<B> -> Snap<A>
+  left: @(..)
+  a: Snap<A>
+  right: @(..)
+  b: Snap<B>
+  forward: @(..)
+  a: Snap<A>
+  reverse: @(..)
+  a: Snap<A>
+  xs: Snap<[A; N]>
+  ys: Snap<[B; N]>
+  v: Snap<X>
+  i: Nat
+  v: Snap<X>
+  i: Nat
+  first: @(..)
+  xs: Snap<[A; N]>
+  xs: Snap<[A; N]>
+  second: @(..)
+  ys: Snap<[B; N]>
+  ys: Snap<[B; N]>
+  front: @(..)
+  v: Snap<X>
+  i: Nat
+  v: Snap<X>
+  i: Nat
+  a: @(..)
+  _b: @(..)
+  hit: @(..)
+  w: Snap<B>
+  back: @(..)
+  v: Snap<X>
+  i: Nat
+  v: Snap<X>
+  i: Nat
+  a: @(..)
+  _b: @(..)
+  hit: @(..)
+  w: Snap<B>
+  b: List<Snap<u8>>
+  x: Snap<[T; N]>
+  y: Snap<[T; N]>
+  r: @(..)
+  s: @(..)
+  fits: @(..)
+  one: @(..)
+  c: List<Snap<u8>>
+  a: Snap<T>
+  d: Snap<T>
+  i: Nat
+  openx: @(..)
+  g: Goal
+  openy: @(..)
+  g: Goal
+  ax: @(..)
+  ay: @(..)
+  a: @(..)
+  i: Nat
+  h: @(..)
+  d: @(..)
+  i: Nat
+  h: @(..)
+  _size: @(..)
+  extent: @(..)
+  i: Nat
+  h: @(..)
+  valid: @(..)
+  _x: @(..)
+  _y: @(..)
+  x: Snap<[T]>
+  x: Snap<[A]>
+  f: Snap<A> -> Snap<B>
+  x: Snap<[A]>
+  f: Snap<A> -> Snap<B>
+  i: Nat
+  a: @(..)
+  b: @(..)
+  y: Snap<[B]>
+  made: @(..)
+  g: Goal
+  h: @(..)
+  x: Snap<[A]>
+  f: Snap<A> -> Snap<B>
+  g: Snap<B> -> Snap<A>
+  inverse: @(..)
+  v: Snap<A>
+  y: Snap<[B]>
+  z: Snap<[A]>
+  outer: @(..)
+  inner: @(..)
+  xs: List<Snap<A>>
+  ys: List<Snap<B>>
+  zs: List<Snap<A>>
+  one: @(..)
+  two: @(..)
+  first: @(..)
+  i: Nat
+  a: @(..)
+  b: @(..)
+  second: @(..)
+  i: Nat
+  a: @(..)
+  b: @(..)
+  each: @(..)
+  i: Nat
+  a: @(..)
+  b: @(..)
+  i: Nat
+  a: @(..)
+  b: @(..)
+  m: @(..)
+  n: Nat
+  get: Snap<X> -> Snap<[A]>
+  f: Snap<A> -> Snap<B>
+  g: Snap<B> -> Snap<A>
+  left: @(..)
+  a: Snap<A>
+  right: @(..)
+  b: Snap<B>
+  forward: @(..)
+  a: Snap<A>
+  reverse: @(..)
+  a: Snap<A>
+  xs: Snap<[A]>
+  ys: Snap<[B]>
+  v: Snap<X>
+  i: Nat
+  a: @(..)
+  b: @(..)
+  v: Snap<X>
+  i: Nat
+  b: @(..)
+  a: @(..)
+  xs: Snap<[A]>
+  kept: @(..)
+  xs: Snap<[A]>
+  xs: Snap<[A]>
+  h: @(..)
+  first: @(..)
+  xs: Snap<[A]>
+  xs: Snap<[A]>
+  second: @(..)
+  ys: Snap<[B]>
+  ys: Snap<[B]>
+  front: @(..)
+  v: Snap<X>
+  i: Nat
+  a: @(..)
+  b: @(..)
+  v: Snap<X>
+  back: @(..)
+  v: Snap<X>
+  i: Nat
+  b: @(..)
+  a: @(..)
+  v: Snap<X>
+  x: Snap<[A]>
+  f: Snap<A> -> Snap<B>
+  rule: @(..)
+  a: Snap<A>
+  i: Nat
+  a: @(..)
+  b: @(..)
+  made: @(..)
+  g: Goal
+  x: Snap<[A]>
+  f: Snap<A> -> Snap<B>
+  rule: @(..)
+  a: Snap<A>
+  i: Nat
+  b: @(..)
+  a: @(..)
+  h: @(..)
+  xs: List<Snap<A>>
+  ys: List<Snap<B>>
+  size: @(..)
+  count: @(..)
+  hit: @(..)
+  i: Nat
+  a: @(..)
+  b: @(..)
+  back: @(..)
+  i: Nat
+  b: @(..)
+  a: @(..)
+  i: Nat
+  b: @(..)
+  a: @(..)
+  value: Snap<A>
+  z: Snap<B>
+  b: List<Snap<u8>>
+  xs: List<Snap<T>>
+  ys: List<Snap<T>>
+  p: @(..)
+  q: @(..)
+  f: @(..)
+  open_x: @(..)
+  g: Goal
+  _x: @(..)
+  open_y: @(..)
+  g: Goal
+  _y: @(..)
+  _lx: @(..)
+  _ly: @(..)
+  left: @(..)
+  i: Nat
+  a: @(..)
+  right: @(..)
+  i: Nat
+  a: @(..)
+  at: @(..)
+  i: Nat
+  a: @(..)
+  c: @(..)
+  i: Nat
+  a: @(..)
+  c: @(..)
+  b: List<Snap<u8>>
+  x: Snap<T>
+  y: Snap<T>
+  p: @(..)
+  q: @(..)
+  f: @(..)
+  b: List<Snap<u8>>
+  x: Snap<u16>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _code: @(..)
+  b: List<Snap<u8>>
+  x: Snap<u64>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _code: @(..)
+  b: List<Snap<u8>>
+  x: Snap<u128>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _code: @(..)
+  x: Snap<i8>
+  _bounds: @(..)
+  v: Nat
+  _n: @(..)
+  _code: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<i8>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _bounds: @(..)
+  v: Nat
+  _code: @(..)
+  _value: @(..)
+  u: Nat
+  x: Snap<i16>
+  _bounds: @(..)
+  v: Nat
+  _n: @(..)
+  _code: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<i16>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _bounds: @(..)
+  v: Nat
+  _code: @(..)
+  _value: @(..)
+  u: Nat
+  x: Snap<i32>
+  _bounds: @(..)
+  v: Nat
+  _n: @(..)
+  _code: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<i32>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _bounds: @(..)
+  v: Nat
+  _code: @(..)
+  _value: @(..)
+  u: Nat
+  x: Snap<i64>
+  _bounds: @(..)
+  v: Nat
+  _n: @(..)
+  _code: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<i64>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _bounds: @(..)
+  v: Nat
+  _code: @(..)
+  _value: @(..)
+  u: Nat
+  b: List<Snap<u8>>
+  x: Snap<i128>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _bounds: @(..)
+  v: Nat
+  _n: @(..)
+  _code: @(..)
+  g: Goal
+  _value: @(..)
+  u: Nat
+  b: List<Snap<u8>>
+  x: Snap<f32>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _number: @(..)
+  _code: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<f64>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _number: @(..)
+  _code: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<char>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _range: @(..)
+  _number: @(..)
+  _code: @(..)
+  g: Goal
+  v: Nat
+  _bound: @(..)
+  _decoded: @(..)
+  g: Goal
+  x: Snap<usize>
+  _limit: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<usize>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _code: @(..)
+  x: Snap<isize>
+  h: Nat
+  _bounds: @(..)
+  v: Nat
+  _limit: @(..)
+  _below: @(..)
+  _n: @(..)
+  _code: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  x: Snap<isize>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  h: Nat
+  _bounds: @(..)
+  v: Nat
+  _code: @(..)
+  _value: @(..)
+  u: Nat
+  b: List<Snap<u8>>
+  x: bool
+  r: @(..)
+  read: @(..)
+  g: Goal
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _yes: @(..)
+  g: Goal
+  _no: @(..)
+  g: Goal
+  yes: bool
+  _test: @(..)
+  _forward: @(..)
+  _back: @(..)
+  x: Snap<u8>
+  _h: @(..)
+  _n: @(..)
+  _a: @(..)
+  _b: @(..)
+  g: Goal
+  _opened: @(..)
+  g: Goal
+  xs: List<Snap<u8>>
+  i: Nat
+  b: Snap<u8>
+  _n: @(..)
+  _d: @(..)
+  g: Goal
+  n: Nat
+  a: Nat
+  b: Nat
+  c: Nat
+  d: Nat
+  _number: @(..)
+  _a: @(..)
+  _b: @(..)
+  code: @(..)
+  valid: @(..)
+  g: Goal
+  _digits: @(..)
+  _top: @(..)
+  g: Goal
+  _mid: @(..)
+  _low: @(..)
+  g: Goal
+  _high: @(..)
+  _above: @(..)
+  g: Goal
+  _above: @(..)
+  g: Goal
+  xs: List<Snap<u8>>
+  valid: @(..)
+  x: Snap<char>
+  intro: @(..)
+  g: Goal
+  _facts: @(..)
+  _decoded: @(..)
+  _power: @(..)
+  n: Nat
+  _code: @(..)
+  bs: List<Snap<u8>>
+  number: @(..)
+  g: Goal
+  range: @(..)
+  v: Snap<char>
+  read: @(..)
+  g: Goal
+  xs: List<Snap<u8>>
+  width: Nat
+  code: List<Snap<u8>> -> Nat
+  size: @(..)
+  decode: @(..)
+  n: Nat
+  _decoded: @(..)
+  n: Nat
+  eq: @(..)
+  bs: List<Snap<u8>>
+  encoded: @(..)
+  v: Nat
+  xs: List<Snap<u8>>
+  ys: List<Snap<u8>>
+  width: Nat
+  code: List<Snap<u8>> -> Nat
+  left: @(..)
+  right: @(..)
+  same: @(..)
+  decode: @(..)
+  n: Nat
+  x: @(..)
+  y: @(..)
+  step: @(..)
+  n: Nat
+  xs: List<Snap<u8>>
+  ys: List<Snap<u8>>
+  left: @(..)
+  right: @(..)
+  same: @(..)
+  _power: @(..)
+  bs: List<Snap<u8>>
+  n: Nat
+  _bound: _
+  xs: List<Snap<u8>>
+  ys: List<Snap<u8>>
+  left: @(..)
+  right: @(..)
+  same: @(..)
+  _power: @(..)
+  bs: List<Snap<u8>>
+  n: Nat
+  _bound: _
+  xs: List<Snap<u8>>
+  ys: List<Snap<u8>>
+  left: @(..)
+  right: @(..)
+  same: @(..)
+  _power: @(..)
+  bs: List<Snap<u8>>
+  n: Nat
+  _bound: _
+  xs: List<Snap<u8>>
+  ys: List<Snap<u8>>
+  left: @(..)
+  right: @(..)
+  same: @(..)
+  _power: @(..)
+  bs: List<Snap<u8>>
+  n: Nat
+  _bound: _
+  xs: List<Snap<u8>>
+  ys: List<Snap<u8>>
+  left: @(..)
+  right: @(..)
+  same: @(..)
+  eq: @(..)
+  g: Goal
+  n: Nat
+  a: Nat
+  b: Nat
+  c: Nat
+  d: Nat
+  _number: @(..)
+  _a: @(..)
+  _b: @(..)
+  _h: @(..)
+  _top: @(..)
+  g: Goal
+  _hi: @(..)
+  g: Goal
+  _mid: @(..)
+  g: Goal
+  _range: @(..)
+  _top: @(..)
+  g: Goal
+  _hi: @(..)
+  g: Goal
+  _mid: @(..)
+  _zero: _
+  _m: @(..)
+  g: Goal
+  x: Snap<u32>
+  h: @(..)
+  xs: List<Snap<u8>>
+  _n: @(..)
+  _a: @(..)
+  _code: @(..)
+  _number: @(..)
+  g: Goal
+  _range: @(..)
+  _scalar: @(..)
+  g: Goal
+  _opened: @(..)
+  g: Goal
+  b: Snap<[u8; N]>
+  i: Nat
+  h: @(..)
+  _p: @(..)
+  xs: List<Snap<u8>>
+  _size: @(..)
+  _length: @(..)
+  bound: @(..)
+  n: Nat
+  at: @(..)
+  n: Nat
+  _read: @(..)
+  _at: @(..)
+  _value: @(..)
+  g: Goal
+  expanded: @(..)
+  positive: @(..)
+  seq: @(..)
+  q: bool
+  eq: @(..)
+  ys: List<Snap<u8>>
+  v: Nat
+  v: Nat
+  _limit: @(..)
+  _part0: @(..)
+  _part1: @(..)
+  _end: @(..)
+  v: Nat
+  _limit: @(..)
+  _part0: @(..)
+  _part1: @(..)
+  _part2: @(..)
+  _part3: @(..)
+  _part4: @(..)
+  _part5: @(..)
+  _part6: @(..)
+  _part7: @(..)
+  _end: @(..)
+  v: Nat
+  _limit: @(..)
+  n: Nat
+  _step0: @(..)
+  _step1: @(..)
+  _step2: @(..)
+  _step3: @(..)
+  _step4: @(..)
+  _step5: @(..)
+  _step6: @(..)
+  _step7: @(..)
+  value: Nat
+  high: Nat
+  end: Nat
+  d0: Nat
+  d1: Nat
+  d2: Nat
+  d3: Nat
+  d4: Nat
+  d5: Nat
+  d6: Nat
+  d7: Nat
+  d8: Nat
+  d9: Nat
+  d10: Nat
+  d11: Nat
+  d12: Nat
+  d13: Nat
+  d14: Nat
+  d15: Nat
+  low: @(..)
+  more: @(..)
+  z: @(..)
+  v: Nat
+  _limit: @(..)
+  _next0: @(..)
+  _next8: @(..)
+  _zero: @(..)
+  v: Nat
+  _limit: @(..)
+  _a: @(..)
+  _b: @(..)
+  _c: @(..)
+  _d: @(..)
+  _e: @(..)
+  v: Nat
+  _limit: @(..)
+  _d: @(..)
+  _z: @(..)
+  v: Nat
+  bound: @(..)
+  _number: @(..)
+  _d0: @(..)
+  g: Goal
+  g: Goal
+  b: Snap<[u8; 1]>
+  _d0: @(..)
+  g: Goal
+  v: Nat
+  bound: @(..)
+  _number: @(..)
+  _d0: @(..)
+  g: Goal
+  _d1: @(..)
+  g: Goal
+  g: Goal
+  b: Snap<[u8; 2]>
+  _d0: @(..)
+  _d1: @(..)
+  g: Goal
+  x: Snap<u16>
+  _n: @(..)
+  g: Goal
+  v: Nat
+  bound: @(..)
+  _number: @(..)
+  _d0: @(..)
+  g: Goal
+  _d1: @(..)
+  g: Goal
+  _d2: @(..)
+  g: Goal
+  _d3: @(..)
+  g: Goal
+  g: Goal
+  b: Snap<[u8; 4]>
+  _d0: @(..)
+  _d1: @(..)
+  _d2: @(..)
+  _d3: @(..)
+  g: Goal
+  x: Snap<u32>
+  _n: @(..)
+  g: Goal
+  v: Nat
+  bound: @(..)
+  _number: @(..)
+  _d0: @(..)
+  g: Goal
+  _d1: @(..)
+  g: Goal
+  _d2: @(..)
+  g: Goal
+  _d3: @(..)
+  g: Goal
+  _d4: @(..)
+  g: Goal
+  _d5: @(..)
+  g: Goal
+  _d6: @(..)
+  g: Goal
+  _d7: @(..)
+  g: Goal
+  g: Goal
+  b: Snap<[u8; 8]>
+  _d0: @(..)
+  _d1: @(..)
+  _d2: @(..)
+  _d3: @(..)
+  _d4: @(..)
+  _d5: @(..)
+  _d6: @(..)
+  _d7: @(..)
+  g: Goal
+  x: Snap<u64>
+  _n: @(..)
+  g: Goal
+  same: @(..)
+  weight: Nat
+  part: @(..)
+  n: Nat
+  n: Nat
+  xs: List<Snap<u8>>
+  v: Nat
+  bound: @(..)
+  _number: @(..)
+  _d0: @(..)
+  g: Goal
+  _d1: @(..)
+  g: Goal
+  _d2: @(..)
+  g: Goal
+  _d3: @(..)
+  g: Goal
+  _d4: @(..)
+  g: Goal
+  _d5: @(..)
+  g: Goal
+  _d6: @(..)
+  g: Goal
+  _d7: @(..)
+  g: Goal
+  _d8: @(..)
+  g: Goal
+  _d9: @(..)
+  g: Goal
+  _d10: @(..)
+  g: Goal
+  _d11: @(..)
+  g: Goal
+  _d12: @(..)
+  g: Goal
+  _d13: @(..)
+  g: Goal
+  _d14: @(..)
+  g: Goal
+  _d15: @(..)
+  g: Goal
+  opened: @(..)
+  s1: @(..)
+  s2: @(..)
+  s3: @(..)
+  s4: @(..)
+  s5: @(..)
+  s6: @(..)
+  s7: @(..)
+  s8: @(..)
+  s9: @(..)
+  s10: @(..)
+  s11: @(..)
+  s12: @(..)
+  s13: @(..)
+  s14: @(..)
+  s15: @(..)
+  b: Snap<[u8; 16]>
+  _d0: @(..)
+  _d1: @(..)
+  _d2: @(..)
+  _d3: @(..)
+  _d4: @(..)
+  _d5: @(..)
+  _d6: @(..)
+  _d7: @(..)
+  _d8: @(..)
+  _d9: @(..)
+  _d10: @(..)
+  _d11: @(..)
+  _d12: @(..)
+  _d13: @(..)
+  _d14: @(..)
+  _d15: @(..)
+  opened: @(..)
+  s1: @(..)
+  s2: @(..)
+  s3: @(..)
+  s4: @(..)
+  s5: @(..)
+  s6: @(..)
+  s7: @(..)
+  s8: @(..)
+  s9: @(..)
+  s10: @(..)
+  s11: @(..)
+  s12: @(..)
+  s13: @(..)
+  s14: @(..)
+  s15: @(..)
+  x: Snap<u128>
+  _n: @(..)
+  g: Goal
+  n: Nat
+  b: List<Snap<u8>>
+  x: Snap<[u8]>
+  r: @(..)
+  openx: @(..)
+  g: Goal
+  ax: @(..)
+  all: @(..)
+  one: @(..)
+  j: Nat
+  h: @(..)
+  xs: List<Snap<u8>>
+  n: @(..)
+  lx: @(..)
+  lb: @(..)
+  at: @(..)
+  i: Nat
+  a: @(..)
+  c: @(..)
+  i: Nat
+  a: @(..)
+  c: @(..)
+  t: List<Snap<u8>>
+  _r: @(..)
+  _part: @(..)
+  _q: @(..)
+  zs: List<Snap<u8>>
+  other: @(..)
+  g: Goal
+  eq: @(..)
+  a: A, held by `&`
+  ok: bool
+  fits: @(..)
+  bytes: [u8], held by `&`
+  x: Snap<[u8]>
+  b: List<Snap<u8>>
+  same: @(..)
+  result: bool
+  tested: @(..)
+  checked: @(..)
+  zs: List<Snap<u8>>
+  b: List<Snap<u8>>
+  i: Nat
+  h: @(..)
+  n: @(..)
+  b: List<Snap<u8>>
+  n: Nat
+  i: Nat
+  ok: bool
+  checked: @(..)
+  within: @(..)
+  xs: List<Snap<u8>>
+  x: Snap<u8>
+  rest: List<Snap<u8>>
+  ih: @(..)
+  step: @(..)
+  g: Goal
+  a: Snap<[T]>
+  x: Snap<T>
+  h: @(..)
+  xs: List<Snap<T>>
+  repr: @(..)
+  g: Goal
+  one: @(..)
+  g: Goal
+  empty: @(..)
+  step: @(..)
+  l: List<Snap<T>>
+  b: List<Snap<u8>>
+  n: Nat
+  size: @(..)
+  first: @(..)
+  bare: @(..)
+  xs: List<Snap<u8>>
+  n: Nat
+  m: Nat
+  same: @(..)
+  pos: @(..)
+  zero: @(..)
+  parts: @(..)
+  small: @(..)
+  none: @(..)
+  large: @(..)
+  two: @(..)
+  b: List<Snap<u8>>
+  size: @(..)
+  pos: @(..)
+  h: @(..)
+  count: @(..)
+  width: @(..)
+  item: @(..)
+  all: @(..)
+  i: Nat
+  i: Nat
+  _less: _
+  at: @(..)
+  zero: @(..)
+  mul: @(..)
+  i: Nat
+  index: @(..)
+  range: @(..)
+  j: Nat
+  xs: List<Snap<u8>>
+  g: Goal
+  b: List<Snap<u8>>
+  a: Snap<[T]>
+  x: Snap<T>
+  h: @(..)
+  size: @(..)
+  read: @(..)
+  sequence: @(..)
+  known: @(..)
+  xs: List<Snap<T>>
+  ys: List<Snap<T>>
+  n: @(..)
+  k: @(..)
+  bound: @(..)
+  at: @(..)
+  part0: @(..)
+  zero: @(..)
+  all: @(..)
+  i: Nat
+  hi: @(..)
+  own: @(..)
+  hi: @(..)
+  l: List<Snap<T>>
+  hi: @(..)
+  first: @(..)
+  whole: @(..)
+  i: Nat
+  cell: @(..)
+  v: Snap<T>
+  bs: List<Snap<u8>>
+  s: Snap<[T]>
+  g: Goal
+  b: List<Snap<u8>>
+  s: Snap<[T]>
+  h: @(..)
+  result: @(..)
+  n: Nat
+  n: Nat
+  self: <Tagged<T, MASK> as Model>::M
+  self: <Tagged<T, MASK> as Model>::M
+  self: Tagged<T, MASK>
+  p: Option<Ptr<T>>
+  tag: usize
+  p: Option<Ptr<T>>
+  n: usize
+  prefix: List<Snap<u8>>
+  offset: Nat
+  field: List<Snap<u8>>
+  first: List<Snap<u8>>
+  rest: List<Snap<u8>>
+  u: Snap<U>
+  o: Nat
+  n: Nat
+  u: Snap<U>
+  o: Nat
+  n: Nat
+  _copies: @(..)
+  _count: @(..)
+  _total: @(..)
+  _size: @(..)
+  g: Goal
+  u: Snap<U>
+  o: Nat
+  _h: @(..)
+  xs: List<Snap<T>>
+  b: List<Snap<u8>>
+  i: Nat
+  h: @(..)
+  b: List<Snap<u8>>
+  _size: _
+  _parts: _
+  _zero: @(..)
+  _empty: @(..)
+  g: Goal
+  x: Snap<T>
+  rest: List<Snap<T>>
+  b: List<Snap<u8>>
+  _size: _
+  parts: @(..)
+  _len: @(..)
+  _inc: @(..)
+  _bytes: @(..)
+  k: Nat
+  a: List<Snap<u8>>
+  _a: @(..)
+  _b: @(..)
+  _join: @(..)
+  _p: @(..)
+  _pa: @(..)
+  bs: List<Snap<u8>>
+  _zero: @(..)
+  _first: @(..)
+  _p0: @(..)
+  k: Nat
+  _head: @(..)
+  _rest: @(..)
+  j: Nat
+  _h: @(..)
+  _next: @(..)
+  _step: @(..)
+  _at: @(..)
+  _pb: @(..)
+  bs: List<Snap<u8>>
+  _ns: @(..)
+  k: Nat
+  _unfolded: @(..)
+  finish: @(..)
+  g: Goal
+  full: @(..)
+  q: List<Snap<u8>>
+  all: @(..)
+  q: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: Snap<T>
+  r: @(..)
+  x: Snap<T>
+  f: @(..)
+  _count: @(..)
+  _image: @(..)
+  n: Nat
+  _meaning: @(..)
+  x: Snap<[T]>
+  h: @(..)
+  _length: @(..)
+  _len: @(..)
+  _size: @(..)
+  _limit: @(..)
+  _count: @(..)
+  _fits: @(..)
+  ready: @(..)
+  k: Nat
+  _image: @(..)
+  _meaning: @(..)
+  b: List<Snap<u8>>
+  x: Snap<T>
+  _r: @(..)
+  _meaning: @(..)
+  _read: @(..)
+  n: Nat
+  s: Nat
+  _positive: @(..)
+  _eq: @(..)
+  _lt: @(..)
+  _le: @(..)
+  _add: @(..)
+  _le: @(..)
+  _add: @(..)
+  same: @(..)
+  _mul: @(..)
+  k: Nat
+  x: Snap<A>
+  y: Snap<B>
+  z: Snap<A>
+  r: @(..)
+  q: @(..)
+  f: @(..)
+  eq: @(..)
+  back: @(..)
+  b: List<Snap<u8>>
+  _meaning: @(..)
+  _bytes: @(..)
+  _length: @(..)
+  size: @(..)
+  n: Nat
+  b: List<Snap<u8>>
+  i: Nat
+  n: Nat
+  _a: @(..)
+  _b: @(..)
+  _c: @(..)
+  g: Goal
+  x: Snap<u8>
+  r: List<Snap<u8>>
+  j: Nat
+  _zero: @(..)
+  g: Goal
+  k: Nat
+  _step: @(..)
+  _next: @(..)
+  _sum: @(..)
+  _ih: @(..)
+  g: Goal
+  b: List<Snap<u8>>
+  i: Nat
+  n: Nat
+  _bound: @(..)
+  xs: List<Snap<u8>>
+  ys: List<Snap<u8>>
+  p: @(..)
+  _len: @(..)
+  _length: @(..)
+  step: @(..)
+  end: @(..)
+  e: @(..)
+  k: Nat
+  _i: @(..)
+  _n: @(..)
+  _end: @(..)
+  e0: @(..)
+  k: Nat
+  e3: @(..)
+  k: Nat
+  _e4: @(..)
+  k: Nat
+  e1: @(..)
+  g: Goal
+  e2: @(..)
+  bs: List<Snap<u8>>
+  _size: @(..)
+  _a: @(..)
+  j: @(..)
+  first: @(..)
+  h: @(..)
+  bs: List<Snap<u8>>
+  xs: List<Snap<u8>>
+  ys: List<Snap<u8>>
+  zs: List<Snap<u8>>
+  n: Nat
+  _size: @(..)
+  _front: @(..)
+  _back: @(..)
+  _all: @(..)
+  _forward: @(..)
+  h: @(..)
+  a: @(..)
+  bs: List<Snap<u8>>
+  c: @(..)
+  bs: List<Snap<u8>>
+  k: Nat
+  _backward: @(..)
+  _h: _
+  a: @(..)
+  c: @(..)
+  h: @(..)
+  bs: List<Snap<u8>>
+  _done: @(..)
+  bs: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: Snap<T>
+  _p: @(..)
+  h: @(..)
+  r: @(..)
+  _q: @(..)
+  h: @(..)
+  bs: List<Snap<u8>>
+  b: List<Snap<u8>>
+  i: Nat
+  x: Snap<T>
+  tail: List<Snap<u8>>
+  bound: @(..)
+  _part: @(..)
+  _rest: @(..)
+  _count: @(..)
+  _split: @(..)
+  _read: @(..)
+  b: List<Snap<u8>>
+  i: Nat
+  x: Snap<T>
+  _size: @(..)
+  _rest: @(..)
+  _end: @(..)
+  _last: @(..)
+  _empty: @(..)
+  p: @(..)
+  bs: List<Snap<u8>>
+  b: List<Snap<u8>>
+  x: Snap<T>
+  y: Snap<T>
+  _a: @(..)
+  _c: @(..)
+  f: @(..)
+  _p: @(..)
+  _q: @(..)
+  b: List<Snap<u8>>
+  i: Nat
+  j: Nat
+  x: Snap<T>
+  tail: List<Snap<u8>>
+  bound: @(..)
+  step: @(..)
+  first: @(..)
+  k: Nat
+  _a: @(..)
+  _c: @(..)
+  _forward: @(..)
+  _h: _
+  _qr: @(..)
+  _s: @(..)
+  _back: @(..)
+  _h: _
+  _r: @(..)
+  b: List<Snap<u8>>
+  i: Nat
+  a: List<Snap<u8>>
+  zero: @(..)
+  h: @(..)
+  start: @(..)
+  k: Nat
+  bs: List<Snap<u8>>
+  b: List<Snap<u8>>
+  fields: List<Snap<u8>>
+  n: Nat
+  total: Nat
+  _count: @(..)
+  _shape: @(..)
+  parts: @(..)
+  _parts: @(..)
+  _same: @(..)
+  _zero: @(..)
+  _empty: @(..)
+  b: List<Snap<u8>>
+  fields: List<Snap<u8>>
+  n: Nat
+  parts: @(..)
+  _parts: @(..)
+  left: Prop
+  right: Prop
+  a: bool
+  b: bool
+  yes: bool
+  _p: @(..)
+  _q: @(..)
+  _pair: @(..)
+  length_ok: Prop
+  representable: Prop
+  fields: Prop
+  yes: bool
+  _size: @(..)
+  _range: @(..)
+  _checked: @(..)
 foundation/ops/mod.prvb:
   p: @(..)
 foundation/typed/typed.prvb:
@@ -3562,6 +8401,8 @@ foundation/option/option.prvb:
   a at "Model(derive(DecidableEq))": <Option<T> as Model>::M
   b at "Model(derive(DecidableEq))": <Option<T> as Model>::M
 foundation/perm/perm.prvb:
+  a: Abort, held by `&`
+  b: Abort, held by `&`
   a: (), held by `&`
   b: (), held by `&`
   a: Share<C, asset, stake>, held by `&`
@@ -3582,6 +8423,105 @@ foundation/perm/perm.prvb:
   _b1 at "Fungible": Snap<B>
   _h0 at "Fungible": @(..)
   _h1 at "Fungible": @(..)
+foundation/result/result.prvb:
+  self: Result<T, E>, held by `&`
+  r: bool
+  self: Result<T, E>, held by `&`
+  r: bool
+  self: Result<T, E>
+  x: T
+  x: T
+  self: Result<T, E>
+  x: T
+  x: T
+  a: <Result<T, E> as Model>::M
+  b: <Result<T, E> as Model>::M
+  x: <T as Model>::M
+  y: <T as Model>::M
+  x: <E as Model>::M
+  y: <E as Model>::M
+  a: <Result<T, E> as Model>::M
+  b: <Result<T, E> as Model>::M
+  h: @(..)
+  x: <T as Model>::M
+  y: <T as Model>::M
+  f: @(..)
+  g: Goal
+  r: @(..)
+  g: Goal
+  g: Goal
+  x: <E as Model>::M
+  g: Goal
+  y: <E as Model>::M
+  f: @(..)
+  g: Goal
+  r: @(..)
+  g: Goal
+  a: <Result<T, E> as Model>::M
+  b: <Result<T, E> as Model>::M
+  c: <Result<T, E> as Model>::M
+  h1: @(..)
+  h2: @(..)
+  x: <T as Model>::M
+  y: <T as Model>::M
+  z: <T as Model>::M
+  f1: @(..)
+  g: Goal
+  f2: @(..)
+  g: Goal
+  r: @(..)
+  g: Goal
+  g: Goal
+  g: Goal
+  x: <E as Model>::M
+  g: Goal
+  y: <E as Model>::M
+  g: Goal
+  z: <E as Model>::M
+  f1: @(..)
+  g: Goal
+  f2: @(..)
+  g: Goal
+  r: @(..)
+  g: Goal
+  self: Result<T, E>, held by `&`
+  other: Result<T, E>, held by `&`
+  r: bool
+  a: T, held by `&`
+  b: T, held by `&`
+  a: E, held by `&`
+  b: E, held by `&`
+  a: <Result<T, E> as Model>::M
+  x: <T as Model>::M
+  r: @(..)
+  g: Goal
+  x: <E as Model>::M
+  r: @(..)
+  g: Goal
+  a: <Result<T, E> as Model>::M
+  b: <Result<T, E> as Model>::M
+  h: @(..)
+  x: <T as Model>::M
+  y: <T as Model>::M
+  k: @(..)
+  g: Goal
+  e: @(..)
+  g: Goal
+  x: <E as Model>::M
+  g: Goal
+  y: <E as Model>::M
+  k: @(..)
+  g: Goal
+  e: @(..)
+  self at "Drop": Result<T, E>, held by `&mut`
+  a at "Model(derive(DecidableEq))": <Result<T, E> as Model>::M
+  b at "Model(derive(DecidableEq))": <Result<T, E> as Model>::M
+  a0 at "Model(derive(DecidableEq))": <T as Model>::M
+  b0 at "Model(derive(DecidableEq))": <T as Model>::M
+  a0 at "Model(derive(DecidableEq))": <E as Model>::M
+  b0 at "Model(derive(DecidableEq))": <E as Model>::M
+  a at "Model(derive(DecidableEq))": <Result<T, E> as Model>::M
+  b at "Model(derive(DecidableEq))": <Result<T, E> as Model>::M
 foundation/proof/proof.prvb:
   g: Goal
   g: Goal
@@ -5814,7 +10754,90 @@ foundation/logical/tuple.prvb:
   k: @(..)
   decided: @(..)
   decided: @(..)
+foundation/marker/tuple.prvb:
+  self: (A0,), held by `&mut`
+  self: (A0, A1), held by `&mut`
+  self: (A0, A1, A2), held by `&mut`
+  self: (A0, A1, A2, A3), held by `&mut`
+  self: (A0, A1, A2, A3, A4), held by `&mut`
+  self: (A0, A1, A2, A3, A4, A5), held by `&mut`
+  self: (A0, A1, A2, A3, A4, A5, A6), held by `&mut`
+  self: (A0, A1, A2, A3, A4, A5, A6, A7), held by `&mut`
+  self: (A0, A1, A2, A3, A4, A5, A6, A7, A8), held by `&mut`
+  self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), held by `&mut`
+  self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), held by `&mut`
+  self: (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11), held by `&mut`
 std/logical.prvb:
+  xs: List<T>
+  f: T -> Nat
+  x: T
+  rest: List<T>
+  xs: List<T>
+  x: T
+  v: T
+  v: T
+  x: T
+  b: bool
+  v: T
+  g: Goal
+  v: T
+  x: T
+  e: @(..)
+  decided: @(..)
+  yes: @(..)
+  g: Goal
+  v: T
+  x: T
+  e: @(..)
+  decided: @(..)
+  none: @(..)
+  g: Goal
+  b: bool
+  e: @(..)
+  g: Goal
+  f: T -> Nat
+  f: T -> Nat
+  i: Nat
+  h: @(..)
+  f: T -> Nat
+  n: Nat
+  e: @(..)
+  whole: @(..)
+  ys: List<T>
+  g: Goal
+  xs: List<T>
+  _x: T
+  _rest: List<T>
+  xs: List<T>
+  f: T -> Nat
+  ys: List<T>
+  f: T -> Nat
+  g: Goal
+  x: T
+  rest: List<T>
+  f: T -> Nat
+  g: Goal
+  sum: @(..)
+  empty: @(..)
+  before: @(..)
+  longer: @(..)
+  shorter: @(..)
+  rest: @(..)
+  xs: List<T>
+  f: T -> Nat
+  i: Nat
+  h: @(..)
+  _h: _
+  z: @(..)
+  x: T
+  rest: List<T>
+  n: Nat
+  h: @(..)
+  _h: _
+  n: Nat
+  _h: _
+  l: @(..)
+  fits: @(..)
   a: Nat
   b: Nat
   a: Nat
@@ -5872,15 +10895,56 @@ std/logical.prvb:
   a: Nat
   b: Nat
   g: Goal
+  a: Nat
+  b: Nat
+  h: @(..)
+  _order: @(..)
+  a: Nat
+  b: Nat
+  h: @(..)
+  _order: @(..)
+  low: @(..)
   a: Int
   b: Int
   g: Goal
+  a: Int
+  b: Int
+  h: @(..)
+  _order: @(..)
+  a: Int
+  b: Int
+  h: @(..)
+  _order: @(..)
+  low: @(..)
+  self: Seq<T>
+  self: Seq<T>
 std/prim.prvb:
+  b: Snap<[u8; 16]>
+  x: Snap<i128>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _eq: @(..)
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _sum: @(..)
+  _bounds: @(..)
+  v: Nat
+  _n: @(..)
+  _code: @(..)
+  g: Goal
+  _value: @(..)
+  u: Nat
   self: i128
   b: i128
   r: Option<i128>
   v: i128
   _wrapped: i128
+  overflow: bool
+  self: i128
+  b: i128
+  r: i128
+  wrapped: i128
   overflow: bool
   self: i128
   n: u32
@@ -6087,11 +11151,32 @@ std/prim.prvb:
   _zero: @(..)
   text: [u8], held by `&`
   radix: u32
+  b: Snap<[u8; 2]>
+  x: Snap<i16>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _eq: @(..)
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _sum: @(..)
+  _bounds: @(..)
+  v: Nat
+  _n: @(..)
+  _code: @(..)
+  g: Goal
+  _value: @(..)
+  u: Nat
   self: i16
   b: i16
   r: Option<i16>
   v: i16
   _wrapped: i16
+  overflow: bool
+  self: i16
+  b: i16
+  r: i16
+  wrapped: i16
   overflow: bool
   self: i16
   n: u32
@@ -6298,11 +11383,32 @@ std/prim.prvb:
   _zero: @(..)
   text: [u8], held by `&`
   radix: u32
+  b: Snap<[u8; 4]>
+  x: Snap<i32>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _eq: @(..)
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _sum: @(..)
+  _bounds: @(..)
+  v: Nat
+  _n: @(..)
+  _code: @(..)
+  g: Goal
+  _value: @(..)
+  u: Nat
   self: i32
   b: i32
   r: Option<i32>
   v: i32
   _wrapped: i32
+  overflow: bool
+  self: i32
+  b: i32
+  r: i32
+  wrapped: i32
   overflow: bool
   self: i32
   n: u32
@@ -6509,11 +11615,32 @@ std/prim.prvb:
   _zero: @(..)
   text: [u8], held by `&`
   radix: u32
+  b: Snap<[u8; 8]>
+  x: Snap<i64>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _eq: @(..)
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _sum: @(..)
+  _bounds: @(..)
+  v: Nat
+  _n: @(..)
+  _code: @(..)
+  g: Goal
+  _value: @(..)
+  u: Nat
   self: i64
   b: i64
   r: Option<i64>
   v: i64
   _wrapped: i64
+  overflow: bool
+  self: i64
+  b: i64
+  r: i64
+  wrapped: i64
   overflow: bool
   self: i64
   n: u32
@@ -6720,11 +11847,32 @@ std/prim.prvb:
   _zero: @(..)
   text: [u8], held by `&`
   radix: u32
+  b: Snap<[u8; 1]>
+  x: Snap<i8>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _eq: @(..)
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _sum: @(..)
+  _bounds: @(..)
+  v: Nat
+  _n: @(..)
+  _code: @(..)
+  g: Goal
+  _value: @(..)
+  u: Nat
   self: i8
   b: i8
   r: Option<i8>
   v: i8
   _wrapped: i8
+  overflow: bool
+  self: i8
+  b: i8
+  r: i8
+  wrapped: i8
   overflow: bool
   self: i8
   n: u32
@@ -6931,11 +12079,32 @@ std/prim.prvb:
   _zero: @(..)
   text: [u8], held by `&`
   radix: u32
+  b: Snap<[u8; 8]>
+  x: Snap<isize>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _eq: @(..)
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _sum: @(..)
+  _bounds: @(..)
+  v: Nat
+  _n: @(..)
+  _code: @(..)
+  g: Goal
+  _value: @(..)
+  u: Nat
   self: isize
   b: isize
   r: Option<isize>
   v: isize
   _wrapped: isize
+  overflow: bool
+  self: isize
+  b: isize
+  r: isize
+  wrapped: isize
   overflow: bool
   self: isize
   n: u32
@@ -7142,11 +12311,28 @@ std/prim.prvb:
   _zero: @(..)
   text: [u8], held by `&`
   radix: u32
+  b: Snap<[u8; 16]>
+  x: Snap<u128>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _eq: @(..)
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _sum: @(..)
+  _number: @(..)
+  _code: @(..)
+  g: Goal
   self: u128
   b: u128
   r: Option<u128>
   v: u128
   _wrapped: u128
+  overflow: bool
+  self: u128
+  b: u128
+  r: u128
+  wrapped: u128
   overflow: bool
   self: u128
   b: u128
@@ -7398,11 +12584,28 @@ std/prim.prvb:
   _zero: @(..)
   text: [u8], held by `&`
   radix: u32
+  b: Snap<[u8; 2]>
+  x: Snap<u16>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _eq: @(..)
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _sum: @(..)
+  _number: @(..)
+  _code: @(..)
+  g: Goal
   self: u16
   b: u16
   r: Option<u16>
   v: u16
   _wrapped: u16
+  overflow: bool
+  self: u16
+  b: u16
+  r: u16
+  wrapped: u16
   overflow: bool
   self: u16
   b: u16
@@ -7631,11 +12834,28 @@ std/prim.prvb:
   _zero: @(..)
   text: [u8], held by `&`
   radix: u32
+  b: Snap<[u8; 4]>
+  x: Snap<u32>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _eq: @(..)
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _sum: @(..)
+  _number: @(..)
+  _code: @(..)
+  g: Goal
   self: u32
   b: u32
   r: Option<u32>
   v: u32
   _wrapped: u32
+  overflow: bool
+  self: u32
+  b: u32
+  r: u32
+  wrapped: u32
   overflow: bool
   self: u32
   b: u32
@@ -7864,11 +13084,28 @@ std/prim.prvb:
   _zero: @(..)
   text: [u8], held by `&`
   radix: u32
+  b: Snap<[u8; 8]>
+  x: Snap<u64>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _eq: @(..)
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _sum: @(..)
+  _number: @(..)
+  _code: @(..)
+  g: Goal
   self: u64
   b: u64
   r: Option<u64>
   v: u64
   _wrapped: u64
+  overflow: bool
+  self: u64
+  b: u64
+  r: u64
+  wrapped: u64
   overflow: bool
   self: u64
   b: u64
@@ -8120,11 +13357,28 @@ std/prim.prvb:
   _zero: @(..)
   text: [u8], held by `&`
   radix: u32
+  b: Snap<[u8; 1]>
+  x: Snap<u8>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _eq: @(..)
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _sum: @(..)
+  _number: @(..)
+  _code: @(..)
+  g: Goal
   self: u8
   b: u8
   r: Option<u8>
   v: u8
   _wrapped: u8
+  overflow: bool
+  self: u8
+  b: u8
+  r: u8
+  wrapped: u8
   overflow: bool
   self: u8
   b: u8
@@ -8353,11 +13607,28 @@ std/prim.prvb:
   _zero: @(..)
   text: [u8], held by `&`
   radix: u32
+  b: Snap<[u8; 8]>
+  x: Snap<usize>
+  r: @(..)
+  _read: @(..)
+  g: Goal
+  _eq: @(..)
+  _bytes: @(..)
+  xs: List<Snap<u8>>
+  _sum: @(..)
+  _number: @(..)
+  _code: @(..)
+  g: Goal
   self: usize
   b: usize
   r: Option<usize>
   v: usize
   _wrapped: usize
+  overflow: bool
+  self: usize
+  b: usize
+  r: usize
+  wrapped: usize
   overflow: bool
   self: usize
   b: usize
@@ -8694,6 +13965,50 @@ std/ascii/api.prvb:
 std/boxed.prvb:
   p: Snap<Box<T, A>>
   v: Snap<T>
+std/clone.prvb:
+  self: i8, held by `&`
+  r: i8
+  self: i16, held by `&`
+  r: i16
+  self: i32, held by `&`
+  r: i32
+  self: i64, held by `&`
+  r: i64
+  self: i128, held by `&`
+  r: i128
+  self: isize, held by `&`
+  r: isize
+  self: u8, held by `&`
+  r: u8
+  self: u16, held by `&`
+  r: u16
+  self: u32, held by `&`
+  r: u32
+  self: u64, held by `&`
+  r: u64
+  self: u128, held by `&`
+  r: u128
+  self: usize, held by `&`
+  r: usize
+  self: bool, held by `&`
+  r: bool
+  self: char, held by `&`
+  r: char
+  self: f32, held by `&`
+  r: f32
+  self: f64, held by `&`
+  r: f64
+  self: (), held by `&`
+  r: ()
+  self: Ordering, held by `&`
+  r: Ordering
+  self: Option<T>, held by `&`
+  r: Option<T>
+  value: T, held by `&`
+  self: Result<T, E>, held by `&`
+  r: Result<T, E>
+  value: T, held by `&`
+  error: E, held by `&`
 std/cmp.prvb:
   self: Self, held by `&`
   other: Self, held by `&`
@@ -9978,7 +15293,7 @@ std/tuple.prvb:
   decided: @(..)
 std/ffi.prvb:
   s: Snap<Foreign<T>>
-  self: Foreign<T>
+  self: <Foreign<T> as Model>::M
   bytes: List<Nat>
   first: Nat
   rest: List<Nat>
@@ -9987,6 +15302,11 @@ std/ffi.prvb:
   self: CStr, held by `&`
   b: [u8]
   n: usize
+std/heap/heap.prvb:
+  l: List<Snap<Slot<T>>>
+  s: Snap<Slot<T>>
+  more: List<Snap<Slot<T>>>
+  v: Snap<T>
 std/iter/api.prvb:
   self: Self
   self: Self
@@ -10584,6 +15904,7 @@ std/lifetime/api.prvb:
   v: Snap<T>
   p: Snap<RefMut<k, T>>
   v: Snap<T>
+  k: Lifetime
   s: <Lending<T> as Model>::M
   x: <Ref<k, T> as Model>::M
   s: <LendingMut<T> as Model>::M
@@ -10637,7 +15958,166 @@ std/lifetime/api.prvb:
   y: <P as Split<T>>::Right, held by `&mut`
   a: RefMut<the key of a `using` block, <P as Split<T>>::Left>
   b: RefMut<the key of a `using` block, <P as Split<T>>::Right>
+  a: <A as Model>::M
+  b: <B as Model>::M
+  x: Snap<A>
+  y: Snap<B>
+  a: A, held by `&`
+  ok: bool
+  align: usize
+  b: [u8], held by `&`
+  x: Snap<[u8]>
+  bs: List<Snap<u8>>
+  same: @(..)
+  result: bool
+  tested: @(..)
+  checked: @(..)
+  zs: List<Snap<u8>>
+  ready: @(..)
+  yes: @(..)
+  _n: @(..)
+  valid: @(..)
+  f: @(..)
+  _known: @(..)
+  self: Ref<k, A>
+  r: Option<Ref<k, B>>
+  b: Ref<k, B>
+  s: A, held by `&`
+  x: B, held by `&`
+  view: Lending<B>, held by `&`
+  r: Ref<the key of a `using` block, B>
+  a: Snap<A>
+  b: Snap<B>
+  lent: @(..)
+  entered: @(..)
+  same: @(..)
+  link: @(..)
+  accepted: @(..)
+  witnesses: @(..)
+  u: Snap<A>
+  v: Snap<B>
+  valid: @(..)
+  g: Goal
+  self: RefMut<k, A>
+  whole: RefMut<k, A>
+  s: A, held by `&mut`
+  back: @(..)
+  y: Snap<B>
+  y: Snap<B>
+  n: @(..)
+  bs: List<Snap<u8>>
+  valid: @(..)
+  x: B, held by `&mut`
+  r: RefMut<the key of a `using` block, B>
+  all: <[A] as Model>::M
+  front: <[A] as Model>::M
+  mid: <[B] as Model>::M
+  back: <[A] as Model>::M
+  i: Nat
+  j: Nat
+  self: Ref<k, [A]>
+  front: Ref<k, [A]>
+  mid: Ref<k, [B]>
+  back: Ref<k, [A]>
+  s: [A], held by `&`
+  addr: usize
+  i: usize
+  n: usize
+  j: usize
+  left: [A], held by `&`
+  source: [A], held by `&`
+  right: [A], held by `&`
+  bs: List<Snap<u8>>
+  read: @(..)
+  n: @(..)
+  dest: [B], held by `&`
+  a: Snap<[A]>
+  b: Snap<[B]>
+  l: Lending<[A]>, held by `&`
+  m: Lending<[B]>, held by `&`
+  r: Lending<[A]>, held by `&`
+  x: Ref<the key of a `using` block, [A]>
+  y: Ref<the key of a `using` block, [B]>
+  z: Ref<the key of a `using` block, [A]>
+  link: @(..)
+  before: @(..)
+  same: @(..)
+  after: @(..)
+  accepted: @(..)
+  witnesses: @(..)
+  valid: @(..)
+  g: Goal
+  xs: List<Snap<A>>
+  ls: List<Snap<A>>
+  ms: List<Snap<A>>
+  rs: List<Snap<A>>
+  p: usize
+  q: usize
+  first: @(..)
+  run: @(..)
+  last: @(..)
+  w: List<<A as Model>::M>
+  u: List<<A as Model>::M>
+  v: Snap<A>
+  to_model: @(..)
+  len_eq: @(..)
+  v: Snap<A>
+  bound: @(..)
+  b: @(..)
+  m: Nat
+  extent: @(..)
+  t: List<<A as Model>::M>
+  prefix: @(..)
+  v: Snap<A>
+  last_all: @(..)
+  n: Nat
+  suffix: @(..)
+  v: Snap<A>
+  t: List<<A as Model>::M>
+  first_range: @(..)
+  t: List<<A as Model>::M>
+  middle: @(..)
+  v: Snap<A>
+  t: List<<A as Model>::M>
+  last_range: @(..)
+  t: List<<A as Model>::M>
+  read: @(..)
+  t: List<<A as Model>::M>
+  first_ref: @(..)
+  last_ref: @(..)
+  ordered: @(..)
+  pieces: @(..)
+  lo: Nat
+  hi: Nat
+  cut: @(..)
+  g: Goal
+  self: RefMut<k, [A]>
+  whole: RefMut<k, [A]>
+  s: [A], held by `&mut`
+  addr: usize
+  i: usize
+  left: [A], held by `&mut`
+  rest: [A], held by `&mut`
+  n: usize
+  source: [A], held by `&mut`
+  right: [A], held by `&mut`
+  bs: List<Snap<u8>>
+  read: @(..)
+  n: @(..)
+  back: @(..)
+  y: Snap<[B]>
+  y: Snap<[B]>
+  n: @(..)
+  bs: List<Snap<u8>>
+  dest: [B], held by `&mut`
+  x: RefMut<the key of a `using` block, [A]>
+  y: RefMut<the key of a `using` block, [B]>
+  z: RefMut<the key of a `using` block, [A]>
 std/mem.prvb:
+  p: Snap<T>
+  v: Snap<T>
+  self: Static<T>, held by `&`
+  r: T
   dest: T, held by `&mut`
   value: T
   old: T
@@ -11057,100 +16537,12 @@ std/option.prvb:
   x: NoneResidual
   r: Option<T>
 std/perm.prvb:
-  a: Abort, held by `&`
-  b: Abort, held by `&`
+  value: T, held by `&`
+  value: T, held by `&mut`
+  value: T
   a: Globals, held by `&`
   b: Globals, held by `&`
 std/result.prvb:
-  self: Result<T, E>, held by `&`
-  r: bool
-  self: Result<T, E>, held by `&`
-  r: bool
-  self: Result<T, E>
-  x: T
-  x: T
-  self: Result<T, E>
-  x: T
-  x: T
-  a: <Result<T, E> as Model>::M
-  b: <Result<T, E> as Model>::M
-  x: <T as Model>::M
-  y: <T as Model>::M
-  x: <E as Model>::M
-  y: <E as Model>::M
-  a: <Result<T, E> as Model>::M
-  b: <Result<T, E> as Model>::M
-  h: @(..)
-  x: <T as Model>::M
-  y: <T as Model>::M
-  f: @(..)
-  g: Goal
-  r: @(..)
-  g: Goal
-  g: Goal
-  x: <E as Model>::M
-  g: Goal
-  y: <E as Model>::M
-  f: @(..)
-  g: Goal
-  r: @(..)
-  g: Goal
-  a: <Result<T, E> as Model>::M
-  b: <Result<T, E> as Model>::M
-  c: <Result<T, E> as Model>::M
-  h1: @(..)
-  h2: @(..)
-  x: <T as Model>::M
-  y: <T as Model>::M
-  z: <T as Model>::M
-  f1: @(..)
-  g: Goal
-  f2: @(..)
-  g: Goal
-  r: @(..)
-  g: Goal
-  g: Goal
-  g: Goal
-  x: <E as Model>::M
-  g: Goal
-  y: <E as Model>::M
-  g: Goal
-  z: <E as Model>::M
-  f1: @(..)
-  g: Goal
-  f2: @(..)
-  g: Goal
-  r: @(..)
-  g: Goal
-  self: Result<T, E>, held by `&`
-  other: Result<T, E>, held by `&`
-  r: bool
-  a: T, held by `&`
-  b: T, held by `&`
-  a: E, held by `&`
-  b: E, held by `&`
-  a: <Result<T, E> as Model>::M
-  x: <T as Model>::M
-  r: @(..)
-  g: Goal
-  x: <E as Model>::M
-  r: @(..)
-  g: Goal
-  a: <Result<T, E> as Model>::M
-  b: <Result<T, E> as Model>::M
-  h: @(..)
-  x: <T as Model>::M
-  y: <T as Model>::M
-  k: @(..)
-  g: Goal
-  e: @(..)
-  g: Goal
-  x: <E as Model>::M
-  g: Goal
-  y: <E as Model>::M
-  k: @(..)
-  g: Goal
-  e: @(..)
   self: Result<T, E>, held by `&`
   other: Result<T, E>, held by `&`
   a: T, held by `&`
@@ -11235,15 +16627,6 @@ std/result.prvb:
   r: Result<T, E>
   x: ResultResidual<E>
   r: Result<T, E>
-  self at "Drop": Result<T, E>, held by `&mut`
-  a at "Model(derive(DecidableEq))": <Result<T, E> as Model>::M
-  b at "Model(derive(DecidableEq))": <Result<T, E> as Model>::M
-  a0 at "Model(derive(DecidableEq))": <T as Model>::M
-  b0 at "Model(derive(DecidableEq))": <T as Model>::M
-  a0 at "Model(derive(DecidableEq))": <E as Model>::M
-  b0 at "Model(derive(DecidableEq))": <E as Model>::M
-  a at "Model(derive(DecidableEq))": <Result<T, E> as Model>::M
-  b at "Model(derive(DecidableEq))": <Result<T, E> as Model>::M
   self at "Drop": ResultResidual<E>, held by `&mut`
 std/array/api.prvb:
   b: <Refs<k, Ref<k, [T]>> as Model>::M
@@ -17209,169 +22592,16 @@ std/sync/blocks.prvb:
   apart: @(..)
   apart: @(..)
 std/sync/atomic_impl.prvb:
-  a: HeapStake
-  b: HeapStake
-  a: HeapStake
-  _w: Word
-  _d: HeapStake
-  _w: Nat
-  _d: HeapStake
-  d: HeapStake
-  e: @(..)
-  l: @(..)
-  x: HeapStake
-  r: @(..)
-  l: Loc
-  x: HeapStake
-  d: HeapStake
-  u: Word
-  w: Word
-  b: @(..)
-  l: Loc
-  x: HeapStake
-  u: Word
-  w: Word
-  d: HeapStake
-  m: View
-  rest: HeapStake
-  b: @(..)
-  _k: @(..)
-  l: Loc
-  x: HeapStake
-  next: Nat -> Nat
-  v: Nat
-  d: HeapStake
-  m: View
-  rest: HeapStake
-  b: @(..)
-  _k: @(..)
-  l: Loc
-  x: HeapStake
-  u: Word
-  d: HeapStake
-  m: View
-  rest: HeapStake
-  _b: @(..)
-  _k: @(..)
-  a: @(..)
-  b: @(..)
-  l: Loc
-  w: Word
-  a: Loc
-  l: Loc
-  x: HeapStake
-  e: @(..)
-  is: @(..)
-  h: @(..)
-  h1: @(..)
-  y: HeapStake
-  h2: @(..)
-  z: Loc
-  h3: @(..)
-  y: HeapStake
-  z: HeapStake
-  zt: @(..)
-  h: Holding<HeapStake, Heap, z>
-  e: @(..)
-  t: Taken<HeapStake, Heap, K2, x>
-  e: @(..)
-  self: Snap<Shared<T>>
-  a: Loc
-  self: Snap<Shared<T>>
-  a: Loc
-  s: Snap<Shared<T>>
-  a: Loc
-  x: Loc
-  y: Loc
-  z: Loc
-  e: @(..)
-  h: @(..)
-  p: Ptr<T>
-  g: Grant<T, a, FULL>
   v: T
-  c: Claim<Heap, Loc, Shared<T>, a>
-  at: @(..)
-  free: @(..)
-  same: @(..)
-  h: Holding<HeapStake, Heap, _>
-  b: @(..)
-  z: Loc
-  h: Holding<HeapStake, Heap, {
-                shared_cell<T>(a)
-            }>
-  ok: @(..)
-  p: Ptr<T>
-  c: Claim<Heap, Loc, Shared<T>, a>
-  v: T
-  g: Grant<T, a, FULL>
-  at: @(..)
-  ok: @(..)
-  h: Holding<HeapStake, Heap, {
-                shared_cell<T>(a)
-            }>
-  b: @(..)
-  z: Loc
-  _w: Word
-  _d: <Heap as Corp>::Stake
-  _d: HeapStake
-  y: HeapStake
-  v: T
-  h: Holding<HeapStake, Heap, y>
-  came: @(..)
-  seen: @(..)
-  _w: Word
-  _d: HeapStake
-  e: @(..)
-  h: Holding<HeapStake, Heap, cell_of<T>(a, emptied<T>())>
-  g: Grant<T, a, FULL>
-  r: @(..)
-  v: T
-  m: Malloc, held by `&mut`
-  size: usize
-  align: usize
-  e: @(..)
-  pow2: @(..)
-  k: Nat
-  a: Loc
-  p: Ptr<u8>
-  b: Bytes<a, 0>
-  ticket: Receipt<a, 0>
-  raw: Raw<a, 0>
-  a: Loc
-  n: Nat
-  block: Raw<a, n>
-  _h: @(..)
-  v: T
-  a: Loc
-  n: Nat
-  block: Raw<a, n>
-  raw: Ptr<u8>
-  raw_at: @(..)
-  bytes: Bytes<a, n>
-  ticket: Receipt<a, n>
-  paired: @(..)
-  grant: Grant<T, a, FULL>
-  rest: Spent<a, n>
-  ptr: Ptr<T>
-  at: @(..)
-  cell: Claim<Heap, Loc, Shared<T>, a>
+  i: CellId
+  cell: PrimitiveCell<T>
+  right: Right<i, T>
   self: Atomic<T>
-  m: Malloc, held by `&mut`
-  ptr: Ptr<T>
-  a: Loc
-  at: @(..)
-  cell: Claim<Heap, Loc, Shared<T>, a>
-  _n: Nat
-  sized: @(..)
-  rest: Spent<a, _n>
-  carved: @(..)
-  ticket: Receipt<a, _n>
-  from: @(..)
-  v: T
-  grant: Grant<T, a, FULL>
-  bytes: Bytes<a, _n>
-  raw: Ptr<u8>
-  raw_at: @(..)
+  cell: PrimitiveCell<T>
+  _i: CellId
+  _right: AtomicRight<_i, Free>
+  self: Atomic<T>, held by `&mut`
+  out: T, held by `&mut`
   self: Atomic<T>, held by `&`
   order: O
   self: Atomic<T>, held by `&`
@@ -17388,102 +22618,6 @@ std/sync/atomic_impl.prvb:
   r: Result<T, T>
   x: Snap<T>
   x: Snap<T>
-  p: Ptr<T>
-  order: O
-  c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  at: @(..)
-  ok: @(..)
-  here: @(..)
-  q: @(..)
-  u: Snap<T>
-  u: Snap<T>
-  x: HeapStake
-  _d: HeapStake
-  v: T
-  more: Taken<HeapStake, Heap, O, x>
-  came: @(..)
-  seen: @(..)
-  e: @(..)
-  p: Ptr<T>
-  v: T
-  order: O
-  c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  at: @(..)
-  ok: @(..)
-  here: @(..)
-  q: @(..)
-  hand: Holding<HeapStake, Heap, _>
-  got: Holding<HeapStake, Heap, none()>
-  p: Ptr<T>
-  v: T
-  order: O
-  c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  at: @(..)
-  ok: @(..)
-  here: @(..)
-  q: @(..)
-  u: Snap<T>
-  u: Snap<T>
-  hand: Holding<HeapStake, Heap, _>
-  l: HeapStake
-  _d: HeapStake
-  old: T
-  got: Holding<HeapStake, Heap, none()>
-  more: Taken<HeapStake, Heap, O, l>
-  came: @(..)
-  seen: @(..)
-  e: @(..)
-  b: bool
-  l: HeapStake
-  x: HeapStake
-  no: @(..)
-  y: @(..)
-  n: @(..)
-  h: @(..)
-  e: @(..)
-  b: bool
-  l: HeapStake
-  x: HeapStake
-  no: @(..)
-  y: @(..)
-  n: @(..)
-  h: @(..)
-  e: @(..)
-  w: Word
-  d: HeapStake
-  p: Ptr<T>
-  expected: T
-  v: T
-  order: O
-  failed: F
-  c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  r: Result<T, T>
-  at: @(..)
-  x: Snap<T>
-  x: Snap<T>
-  ok: @(..)
-  here: @(..)
-  q: @(..)
-  not: @(..)
-  u: Snap<T>
-  u: Snap<T>
-  hand: Holding<HeapStake, Heap, _>
-  g: HeapStake
-  l: HeapStake
-  k: HeapStake
-  d: HeapStake
-  done: bool
-  old: T
-  got: Holding<HeapStake, Heap, g>
-  more: Taken<HeapStake, Heap, O, l>
-  copy: Taken<HeapStake, Heap, F, k>
-  _seen: @(..)
-  same: @(..)
-  other: @(..)
-  i: @(..)
-  kn: @(..)
-  gn: @(..)
-  ln: @(..)
   self: Atomic<T>, held by `&`
   n: T
   order: O
@@ -17505,132 +22639,10 @@ std/sync/atomic_impl.prvb:
   self: Atomic<T>, held by `&`
   n: T
   order: O
-  p: Ptr<T>
-  n: T
-  order: O
-  c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  at: @(..)
-  ok: @(..)
-  here: @(..)
-  q: @(..)
-  v: Nat
-  hand: Holding<HeapStake, Heap, _>
-  l: HeapStake
-  _d: HeapStake
-  old: T
-  got: Holding<HeapStake, Heap, none()>
-  more: Taken<HeapStake, Heap, O, l>
-  came: @(..)
-  seen: @(..)
-  e: @(..)
-  p: Ptr<T>
-  n: T
-  order: O
-  c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  at: @(..)
-  ok: @(..)
-  here: @(..)
-  q: @(..)
-  v: Nat
-  hand: Holding<HeapStake, Heap, _>
-  l: HeapStake
-  _d: HeapStake
-  old: T
-  got: Holding<HeapStake, Heap, none()>
-  more: Taken<HeapStake, Heap, O, l>
-  came: @(..)
-  seen: @(..)
-  e: @(..)
-  p: Ptr<T>
-  n: T
-  order: O
-  c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  at: @(..)
-  ok: @(..)
-  here: @(..)
-  q: @(..)
-  v: Nat
-  hand: Holding<HeapStake, Heap, _>
-  l: HeapStake
-  _d: HeapStake
-  old: T
-  got: Holding<HeapStake, Heap, none()>
-  more: Taken<HeapStake, Heap, O, l>
-  came: @(..)
-  seen: @(..)
-  e: @(..)
-  p: Ptr<T>
-  n: T
-  order: O
-  c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  at: @(..)
-  ok: @(..)
-  here: @(..)
-  q: @(..)
-  v: Nat
-  hand: Holding<HeapStake, Heap, _>
-  l: HeapStake
-  _d: HeapStake
-  old: T
-  got: Holding<HeapStake, Heap, none()>
-  more: Taken<HeapStake, Heap, O, l>
-  came: @(..)
-  seen: @(..)
-  e: @(..)
-  p: Ptr<T>
-  n: T
-  order: O
-  c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  at: @(..)
-  ok: @(..)
-  here: @(..)
-  q: @(..)
-  v: Nat
-  hand: Holding<HeapStake, Heap, _>
-  l: HeapStake
-  _d: HeapStake
-  old: T
-  got: Holding<HeapStake, Heap, none()>
-  more: Taken<HeapStake, Heap, O, l>
-  came: @(..)
-  seen: @(..)
-  e: @(..)
-  p: Ptr<T>
-  n: T
-  order: O
-  c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  at: @(..)
-  ok: @(..)
-  here: @(..)
-  q: @(..)
-  v: Nat
-  hand: Holding<HeapStake, Heap, _>
-  l: HeapStake
-  _d: HeapStake
-  old: T
-  got: Holding<HeapStake, Heap, none()>
-  more: Taken<HeapStake, Heap, O, l>
-  came: @(..)
-  seen: @(..)
-  e: @(..)
-  p: Ptr<T>
-  n: T
-  order: O
-  c: Claim<Heap, Loc, Shared<T>, a>, held by `&`
-  at: @(..)
-  ok: @(..)
-  here: @(..)
-  q: @(..)
-  v: Nat
-  hand: Holding<HeapStake, Heap, _>
-  l: HeapStake
-  _d: HeapStake
-  old: T
-  got: Holding<HeapStake, Heap, none()>
-  more: Taken<HeapStake, Heap, O, l>
-  came: @(..)
-  seen: @(..)
-  e: @(..)
+  self: Atomic<u32>, held by `&`
+  old: u32
+  self: Atomic<u32>, held by `&`
+  all: bool
 std/sync/arc_impl.prvb:
   y: Nat
   x: Nat
@@ -19009,6 +24021,8 @@ std/vec.prvb:
   v: <Vec<T, A> as Model>::M
   i: <usize as Model>::M
   valid: @(..)
+  p: Snap<Vec<T, A>>
+  v: Snap<[T]>
 std/alloc_impl.prvb:
   p: Ptr<u8>
   raw: Raw<a, n>
@@ -22227,10 +27241,59 @@ std/boxed_impl.prvb:
   y: Nat
   e: @(..)
   h: @(..)
+  self: Box<T, A>
+  o: Opened<T, A>
+  ptr: Ptr<T>
+  a: Loc
+  at: @(..)
+  cell: Claim<Heap, Loc, Full<T>, a>
+  n: Nat
+  sized: @(..)
+  rest: Spent<a, n>
+  carved: @(..)
+  aligned: @(..)
+  ticket: Receipt<a, n>
+  from: @(..)
   self: Snap<Box<T, A>>
+  b: Snap<Box<T, A>>
+  f: Snap<T> -> Nat
+  whole: @(..)
+  state: @(..)
+  s: Snap<Full<T>>
+  full: @(..)
+  g: Goal
   b: Snap<Box<T, A>>
   v: Snap<T>
   e: @(..)
+  self: Box<T, A>
+  b: Box<U, A>
+  ok: @(..)
+  accepts: @(..)
+  old: Snap<T>
+  ptr: Ptr<T>
+  a: Loc
+  at: @(..)
+  cell: Claim<Heap, Loc, Full<T>, a>
+  n: Nat
+  sized: @(..)
+  rest: Spent<a, n>
+  carved: @(..)
+  aligned: @(..)
+  ticket: Receipt<a, n>
+  from: @(..)
+  grant: Grant<T, a, FULL>
+  q: Ptr<U>
+  w: Snap<U>
+  g: Grant<U, a, FULL>
+  layout: @(..)
+  width: @(..)
+  size: @(..)
+  keep: @(..)
+  b: Box<U, A>
+  holds: @(..)
+  kept: @(..)
+  shown: @(..)
+  y: Snap<U>
   x: T
   r: Result<Box<T, A>, T>
   alloc: A, held by `&mut`
@@ -22306,6 +27369,7 @@ std/boxed_impl.prvb:
   sized: @(..)
   rest: Spent<a, n>
   carved: @(..)
+  aligned: @(..)
   ticket: Receipt<a, n>
   from: @(..)
   v: Snap<T>
@@ -22330,6 +27394,7 @@ std/boxed_impl.prvb:
   sized: @(..)
   rest: Spent<a, n>
   carved: @(..)
+  aligned: @(..)
   ticket: Receipt<a, n>
   from: @(..)
   g: Grant<U, a, FULL>
@@ -22355,6 +27420,7 @@ std/boxed_impl.prvb:
   sized: @(..)
   rest: Spent<a, _n>
   carved: @(..)
+  aligned: @(..)
   ticket: Receipt<a, _n>
   from: @(..)
   bytes: Bytes<a, _n>
@@ -22380,6 +27446,155 @@ std/boxed_impl.prvb:
   r: T
   self: Box<T, A>, held by `&mut`
   r: T
+  self: Box<T, A>
+  b: Box<U, A>
+  nonzero: @(..)
+  size: @(..)
+  align: @(..)
+  valid: @(..)
+  x: Snap<T>
+  ptr: Ptr<T>
+  a: Loc
+  at: @(..)
+  cell: Claim<Heap, Loc, Full<T>, a>
+  n: Nat
+  sized: @(..)
+  rest: Spent<a, n>
+  carved: @(..)
+  aligned: @(..)
+  ticket: Receipt<a, n>
+  from: @(..)
+  grant: Grant<T, a, FULL>
+  cut: @(..)
+  q: Ptr<U>
+  d: Grant<U, a, FULL>
+  next: Spent<a, n>
+  y: Snap<U>
+  width: @(..)
+  enough: @(..)
+  kept: @(..)
+  b: Box<U, A>
+  holds: @(..)
+  read: @(..)
+  result: @(..)
+  v: Snap<U>
+std/cell_impl.prvb:
+  self: Snap<PrimitiveCell<T>>
+  v: T
+  i: CellId
+  c: PrimitiveCell<T>
+  r: Right<a tuple component, T>
+  id: CellId
+  right: Right<id, T>
+  is: @(..)
+  c: PrimitiveCell<T>
+  self: PrimitiveCell<T>
+  _i: CellId
+  held: Content<_i, T>
+  self: PrimitiveCell<T>, held by `&`
+  r: Right<i, T>, held by `&`
+  place: T
+  out: T, held by `&`
+  self: PrimitiveCell<T>, held by `&`
+  r: Right<i, T>, held by `&mut`
+  place: T
+  out: T, held by `&mut`
+  self: PrimitiveCell<T>, held by `&`
+  r: LocalRight<i, Free>, held by `&`
+  v: T
+  right: Right<i, T>
+  self: PrimitiveCell<T>, held by `&`
+  _r: LocalRight<i, Free>, held by `&`
+  other: PrimitiveCell<T>, held by `&`
+  _s: LocalRight<j, Free>, held by `&`
+  a: Ptr<T>
+  b: Ptr<T>
+  mine: T
+  theirs: T
+  self: PrimitiveCell<T>, held by `&`
+  r: AtomicRight<i, Free>, held by `&mut`
+  place: T
+  out: T, held by `&mut`
+  self: PrimitiveCell<T>, held by `&`
+  r: LocalRight<i, Free>, held by `&mut`
+  place: T
+  out: T, held by `&mut`
+  self: AtomicRight<i, Free>
+  _c: PrimitiveCell<T>, held by `&`
+  self: PrimitiveCell<T>, held by `&`
+  r: AtomicRight<i, Free>, held by `&`
+  order: O
+  self: PrimitiveCell<T>, held by `&`
+  r: AtomicRight<i, Free>, held by `&`
+  v: T
+  order: O
+  self: PrimitiveCell<T>, held by `&`
+  r: AtomicRight<i, Free>, held by `&`
+  v: T
+  order: O
+  self: PrimitiveCell<T>, held by `&`
+  r: AtomicRight<i, Free>, held by `&`
+  expected: T
+  v: T
+  order: O
+  failed: F
+  r2: Result<T, T>
+  x: Snap<T>
+  x: Snap<T>
+  done: bool
+  old: T
+  self: PrimitiveCell<T>, held by `&`
+  r: AtomicRight<i, Free>, held by `&`
+  n: T
+  order: O
+  self: PrimitiveCell<T>, held by `&`
+  r: AtomicRight<i, Free>, held by `&`
+  n: T
+  order: O
+  self: PrimitiveCell<T>, held by `&`
+  r: AtomicRight<i, Free>, held by `&`
+  n: T
+  order: O
+  self: PrimitiveCell<T>, held by `&`
+  r: AtomicRight<i, Free>, held by `&`
+  n: T
+  order: O
+  self: PrimitiveCell<T>, held by `&`
+  r: AtomicRight<i, Free>, held by `&`
+  n: T
+  order: O
+  self: PrimitiveCell<T>, held by `&`
+  r: AtomicRight<i, Free>, held by `&`
+  n: T
+  order: O
+  self: PrimitiveCell<T>, held by `&`
+  r: AtomicRight<i, Free>, held by `&`
+  n: T
+  order: O
+  self: PrimitiveCell<u32>, held by `&`
+  self: PrimitiveCell<T>, held by `&`
+  r: LocalRight<i, Free>, held by `&`
+  right: Right<i, T>
+  v: T
+  i: CellId
+  cell: PrimitiveCell<T>
+  right: Right<i, T>
+  self: Cell<T>
+  cell: PrimitiveCell<T>
+  _i: CellId
+  _is: @(..)
+  _right: LocalRight<_i, Free>
+  self: Cell<T>, held by `&mut`
+  out: T, held by `&mut`
+  self: Cell<T>, held by `&`
+  v: T
+  self: Cell<T>, held by `&`
+  other: Cell<T>, held by `&`
+  self: Cell<T>, held by `&`
+  v: T
+  _old: T
+  self: Cell<T>, held by `&`
+  self: Cell<Option<T>>, held by `&`
 std/heap/heap_impl.prvb:
   e: @(..)
   self: Snap<Cell<T>>
@@ -23300,6 +28515,10 @@ std/heap/heap_impl.prvb:
   self: Snap<Grants<T, a, n, f>>
   self: Snap<Grants<T, a, n, f>>
   self: Snap<Grants<T, a, n, f>>
+  self: Grants<T, a, n, f>, held by `&`
+  p: Ptr<T>
+  fact: @(..)
+  q: Ptr<T>
   self: Grants<T, a, n, f>, held by `&`
   inv: @(..)
   sizes: @(..)
@@ -28937,6 +34156,293 @@ std/heap/heap_impl.prvb:
   q: CellSides
   facts: @(..)
   fits: @(..)
+  s: Snap<Slot<T>>
+  x: Snap<T>
+  s: Snap<Slot<T>>
+  r: Snap<Slot<U>>
+  x: Snap<T>
+  y: Snap<U>
+  xs: List<Snap<Slot<T>>>
+  i: Nat
+  inside: @(..)
+  x: Snap<T>
+  xs: List<Snap<Slot<T>>>
+  layout: @(..)
+  cells: @(..)
+  i: Nat
+  readings: @(..)
+  i: Nat
+  inside: @(..)
+  x: Snap<T>
+  i: Nat
+  inside: @(..)
+  x: Snap<T>
+  e: @(..)
+  init: @(..)
+  s: Snap<Slot<T>>
+  valid: @(..)
+  g: Goal
+  g: Goal
+  p: Ptr<T>
+  g: Grants<T, a, n, FULL>
+  q: Ptr<U>
+  g2: Grants<U, a, n, FULL>
+  i: Nat
+  i: Nat
+  q: Ptr<U>
+  layout: @(..)
+  counts: @(..)
+  selected: @(..)
+  g2: Grants<U, a, n, FULL>
+  v: Snap<T>
+  h: @(..)
+  step: @(..)
+  now: @(..)
+  g: Goal
+  v: Snap<T>
+  r: Snap<Slot<U>>
+  same: @(..)
+  y: Snap<U>
+  known: @(..)
+  xs: List<Snap<Slot<T>>>
+  s: Snap<Slot<T>>
+  i: Nat
+  one: @(..)
+  b: @(..)
+  n: @(..)
+  z: @(..)
+  start: @(..)
+  xs: List<Snap<Slot<T>>>
+  v: Snap<T>
+  one: @(..)
+  accepts: @(..)
+  i: Nat
+  i: Nat
+  b: @(..)
+  found: @(..)
+  ok: @(..)
+  t: Snap<Slot<T>>
+  xs: List<Snap<Slot<T>>>
+  ys: List<Snap<Slot<U>>>
+  v: Snap<T>
+  r: Snap<Slot<U>>
+  one: @(..)
+  two: @(..)
+  size: @(..)
+  each: @(..)
+  i: Nat
+  n: @(..)
+  b: @(..)
+  known: @(..)
+  before: @(..)
+  after: @(..)
+  middle: @(..)
+  y: Snap<Slot<U>>
+  x: Snap<Slot<T>>
+  p: Ptr<T>
+  c: Grant<T, a, FULL>
+  v: Snap<T>
+  q: Ptr<U>
+  w: Snap<U>
+  d: Grant<U, a, FULL>
+  ok: @(..)
+  accepts: @(..)
+  old: Snap<Slot<T>>
+  at: @(..)
+  xs: Grants<T, a, 1, FULL>
+  before: List<Snap<Slot<T>>>
+  split: @(..)
+  one: @(..)
+  g: Goal
+  accepted: @(..)
+  q: Ptr<U>
+  ys: Grants<U, a, 1, FULL>
+  after: List<Snap<Slot<U>>>
+  d: Grant<U, a, FULL>
+  two: @(..)
+  size: @(..)
+  eq: @(..)
+  i: Nat
+  same: @(..)
+  r: Snap<Slot<U>>
+  result: @(..)
+  full: @(..)
+  match_value: @(..)
+  y: Snap<U>
+  w: Snap<U>
+  wrote: @(..)
+  related: @(..)
+  step: @(..)
+  now: @(..)
+  g: Goal
+  r: Snap<Slot<U>>
+  h: @(..)
+  known: @(..)
+  s: Snap<Slot<T>>
+  rest: List<Snap<Slot<T>>>
+  h: @(..)
+  x: Snap<T>
+  slot: Snap<Slot<T>>
+  step: @(..)
+  size: @(..)
+  l: List<Snap<Slot<T>>>
+  h: @(..)
+  a: @(..)
+  b: @(..)
+  s: Snap<Slot<T>>
+  rest: List<Snap<Slot<T>>>
+  ok: @(..)
+  ih: @(..)
+  size: @(..)
+  step: @(..)
+  xs: List<Snap<Slot<T>>>
+  k: Nat
+  xs: List<Snap<Slot<T>>>
+  k: Nat
+  h: @(..)
+  facts: @(..)
+  xs: List<Snap<Slot<T>>>
+  k: Nat
+  cap: @(..)
+  bound: @(..)
+  live: @(..)
+  spare: @(..)
+  e: @(..)
+  h: @(..)
+  g: Goal
+  xs: List<Snap<Slot<T>>>
+  k: Nat
+  h: @(..)
+  facts: @(..)
+  a: @(..)
+  b: @(..)
+  c: @(..)
+  xs: List<Snap<Slot<T>>>
+  k: Nat
+  h: @(..)
+  xs: List<Snap<Slot<T>>>
+  k: Nat
+  h: @(..)
+  eq: @(..)
+  g: Goal
+  p: Ptr<A>
+  g: Grants<A, a, n, FULL>
+  rest: Spent<a, z>
+  k: Nat
+  m: Nat
+  j: Nat
+  q: Ptr<B>
+  h: Grants<B, a, m, FULL>
+  next: Spent<a, z>
+  full: @(..)
+  live: @(..)
+  q: Ptr<B>
+  slots: List<Snap<Slot<A>>>
+  count: @(..)
+  filled: @(..)
+  bounds: @(..)
+  live_bytes: List<Snap<u8>>
+  selected: @(..)
+  h: Grants<B, a, m, FULL>
+  next: Spent<a, z>
+  s: Snap<Slot<T>>
+  x: Snap<T>
+  rest: List<Snap<Slot<T>>>
+  e: @(..)
+  xs: List<Snap<Slot<T>>>
+  s: Snap<Slot<T>>
+  one: @(..)
+  n: @(..)
+  total: @(..)
+  k: Nat
+  xs: List<Snap<Slot<T>>>
+  s: Snap<Slot<T>>
+  one: @(..)
+  h: @(..)
+  facts: @(..)
+  whole: @(..)
+  known: @(..)
+  full: @(..)
+  l: List<Snap<Slot<T>>>
+  first: @(..)
+  xs: List<Snap<Slot<T>>>
+  s: Snap<Slot<T>>
+  x: Snap<T>
+  one: @(..)
+  init: @(..)
+  h: @(..)
+  eq: @(..)
+  whole: @(..)
+  lifted: @(..)
+  l: List<Snap<Slot<T>>>
+  step: @(..)
+  end: @(..)
+  l: List<Snap<T>>
+  xs: List<Snap<Slot<T>>>
+  s: Snap<Slot<T>>
+  x: Snap<T>
+  one: @(..)
+  init: @(..)
+  cap: @(..)
+  whole: @(..)
+  nil: List<Snap<Slot<T>>>
+  free: @(..)
+  empty: @(..)
+  none: @(..)
+  h: @(..)
+  full: @(..)
+  first: @(..)
+  l: List<Snap<Slot<T>>>
+  skipped: @(..)
+  end: @(..)
+  after: @(..)
+  l: List<Snap<Slot<T>>>
+  rest: @(..)
+  spare: @(..)
+  l: List<Snap<Slot<T>>>
+  p: Ptr<T>
+  c: Grant<T, a, FULL>
+  rest: Spent<a, z>
+  x: Snap<T>
+  q: Ptr<U>
+  d: Grant<U, a, FULL>
+  next: Spent<a, z>
+  y: Snap<U>
+  pos: @(..)
+  size: @(..)
+  ok: @(..)
+  s: Snap<Slot<T>>
+  init: @(..)
+  g: Grants<T, a, 1, FULL>
+  xs: List<Snap<Slot<T>>>
+  one: @(..)
+  full: @(..)
+  before: Snap<[T]>
+  at: @(..)
+  bytes: @(..)
+  bs: List<Snap<u8>>
+  written: @(..)
+  width: @(..)
+  valid: @(..)
+  good: @(..)
+  b: List<Snap<u8>>
+  q: Ptr<U>
+  h: Grants<U, a, 1, FULL>
+  next: Spent<a, z>
+  ys: List<Snap<Slot<U>>>
+  live: @(..)
+  after: Snap<[U]>
+  read: @(..)
+  kept: @(..)
+  b: List<Snap<u8>>
+  d: Grant<U, a, FULL>
+  t: Snap<Slot<U>>
+  result: @(..)
+  head: @(..)
+  y: Snap<U>
+  placed: @(..)
+  cell: @(..)
+  same: @(..)
   v: View
   a: Loc
   f: @(..)
@@ -29814,6 +35320,939 @@ std/heap/heap_impl.prvb:
   two: @(..)
   g: Goal
   a: Loc
+std/integers/body.prvb:
+  s: [T], held by `&`
+  _e: @(..)
+  x: Snap<T>
+  s: [T], held by `&`
+  i: usize
+  h: @(..)
+  read: @(..)
+  x: Snap<T>
+  _e: @(..)
+  h: @(..)
+  h: @(..)
+  start: usize
+  len: usize
+  end: usize
+  left: usize
+  _rest: @(..)
+  a: Nat
+  b: Nat
+  no: @(..)
+  x: T
+  y: T
+  r: bool
+  x: M
+  y: M
+  no: @(..)
+  a: @(..)
+  b: @(..)
+  was: @(..)
+  more: @(..)
+  added: @(..)
+  xs: [T], held by `&`
+  best: T
+  from: usize
+  end: usize
+  m: T
+  j: Nat
+  k: Nat
+  m: T
+  i: usize
+  within: @(..)
+  grown: @(..)
+  below: @(..)
+  j: Nat
+  _j: Nat
+  _f: _
+  _h: _
+  _b: _
+  there: @(..)
+  k: Nat
+  g: @(..)
+  v: T
+  up: @(..)
+  last: @(..)
+  upto: @(..)
+  j: Nat
+  j: Nat
+  f: _
+  _h: _
+  b: _
+  k: Nat
+  _b: _
+  found: @(..)
+  k: Nat
+  _g: _
+  no: @(..)
+  more: @(..)
+  last: @(..)
+  upto: @(..)
+  j: Nat
+  j: Nat
+  f: _
+  _h: _
+  k: Nat
+  _b: _
+  _all: @(..)
+  j: Nat
+  j: Nat
+  f: _
+  _h: _
+  _there: @(..)
+  k: Nat
+  xs: [T], held by `&`
+  top: T
+  from: usize
+  there: @(..)
+  k: Nat
+  all: @(..)
+  j: Nat
+  before: @(..)
+  j: Nat
+  at: usize
+  j: Nat
+  j: Nat
+  at: usize
+  under: @(..)
+  j: Nat
+  past: @(..)
+  _o: _
+  k: _
+  _f: _
+  b: _
+  inside: @(..)
+  v: T
+  same: @(..)
+  low: @(..)
+  found: @(..)
+  x: T
+  _all: @(..)
+  j: Nat
+  j: Nat
+  b: _
+  _first: @(..)
+  j: Nat
+  j: Nat
+  h: _
+  b: _
+  up: @(..)
+  less: @(..)
+  here: @(..)
+  x: T
+  upto: @(..)
+  j: Nat
+  j: Nat
+  _h: _
+  k: Nat
+  _b: _
+  past: @(..)
+  _o: _
+  k: _
+  _f: _
+  b: _
+  on: @(..)
+  xs: [T], held by `&`
+  at: usize
+  j: Nat
+  j: Nat
+  top: T
+  best: usize
+  start: usize
+  within: @(..)
+  first: @(..)
+  there: @(..)
+  k: Nat
+  no: @(..)
+  below: @(..)
+  j: Nat
+  _j: Nat
+  _h: _
+  _b: _
+  before: @(..)
+  j: Nat
+  _j: Nat
+  _h: _
+  _b: _
+  end: usize
+  m: T
+  grown: @(..)
+  block: @(..)
+  found: @(..)
+  upto: @(..)
+  j: Nat
+  j: Nat
+  h: _
+  b: _
+  level: @(..)
+  still: @(..)
+  j: Nat
+  j: Nat
+  h: _
+  b: _
+  more: @(..)
+  here: @(..)
+  k: Nat
+  under: @(..)
+  j: Nat
+  j: Nat
+  h: _
+  b: _
+  up: @(..)
+  all: @(..)
+  j: Nat
+  j: Nat
+  b: _
+  xs: [T], held by `&`
+  at: usize
+  j: Nat
+  j: Nat
+  at: usize
+  top: T
+  i: usize
+  inside: @(..)
+  same: @(..)
+  first: @(..)
+  below: @(..)
+  j: Nat
+  j: Nat
+  _h: _
+  k: Nat
+  _b: _
+  before: @(..)
+  j: Nat
+  _j: Nat
+  _h: _
+  _b: _
+  v: T
+  here: @(..)
+  last: @(..)
+  upto: @(..)
+  j: Nat
+  j: Nat
+  _h: _
+  k: Nat
+  _b: _
+  more: @(..)
+  up: @(..)
+  last: @(..)
+  under: @(..)
+  j: Nat
+  j: Nat
+  h: _
+  b: _
+  over: @(..)
+  upto: @(..)
+  j: Nat
+  j: Nat
+  _h: _
+  b: _
+  k: Nat
+  _b: _
+  _all: @(..)
+  j: Nat
+  j: Nat
+  b: _
+  x: T
+  _first: @(..)
+  j: Nat
+  j: Nat
+  h: _
+  b: _
+  x: T
+  self: [u8], held by `&`
+  x: u8
+  n: usize
+  self: [u8], held by `&`
+  at: usize
+  j: Nat
+  j: Nat
+  at: usize
+  _inside: @(..)
+  all: @(..)
+  first: @(..)
+  _all: @(..)
+  j: Nat
+  j: Nat
+  b: _
+  _first: @(..)
+  j: Nat
+  j: Nat
+  h: _
+  b: _
+  self: [u8], held by `&`
+  s: u64
+  v: Nat
+  xs: [u8], held by `&`
+  x: u8
+  n: usize
+  one: @(..)
+  v: Nat
+  v: Nat
+  same: @(..)
+  none: @(..)
+  v: Nat
+  v: Nat
+  other: @(..)
+  _total: @(..)
+  v: <u8 as Model>::M
+  xs: [E], held by `&`
+  x: E
+  f: <E as Model>::M -> Nat
+  one: @(..)
+  v: <E as Model>::M
+  none: @(..)
+  v: <E as Model>::M
+  n: usize
+  size: @(..)
+  _size: @(..)
+  n: usize
+  start: usize
+  within: @(..)
+  so_far: @(..)
+  end: usize
+  part: u8
+  all: @(..)
+  _done: @(..)
+  xs: [E], held by `&`
+  x: E
+  f: <E as Model>::M -> Nat
+  one: @(..)
+  v: <E as Model>::M
+  none: @(..)
+  v: <E as Model>::M
+  from: usize
+  end: usize
+  n: u8
+  size: @(..)
+  _size: @(..)
+  n: u8
+  i: usize
+  below: @(..)
+  room: @(..)
+  so_far: @(..)
+  read: @(..)
+  h: @(..)
+  here: @(..)
+  step: @(..)
+  v: <E as Model>::M
+  adds: @(..)
+  next: @(..)
+  adds: @(..)
+  next: @(..)
+  _done: @(..)
+  k: Nat
+  xs: [u8], held by `&`
+  s: u64
+  v: Nat
+  size: @(..)
+  s: u64
+  start: usize
+  within: @(..)
+  so_far: @(..)
+  v: Nat
+  v: Nat
+  t: Nat
+  end: usize
+  part: u16
+  more: @(..)
+  next: u64
+  sum: @(..)
+  added: @(..)
+  on: @(..)
+  v: Nat
+  _size: @(..)
+  all: @(..)
+  v: Nat
+  v: Nat
+  v: Nat
+  _done: @(..)
+  v: Nat
+  t: Nat
+  xs: [u8], held by `&`
+  from: usize
+  end: usize
+  s: u16
+  v: Nat
+  v: Nat
+  size: @(..)
+  _size: @(..)
+  s: u16
+  i: usize
+  within: @(..)
+  so_far: @(..)
+  v: Nat
+  v: Nat
+  read: @(..)
+  h: @(..)
+  v: u8
+  here: @(..)
+  _more: @(..)
+  v: Nat
+  next: @(..)
+  v: Nat
+  v: Nat
+  _done: @(..)
+  v: Nat
+  v: Nat
+  k: Nat
+  v: Nat
+  v: Nat
+  self: [u16], held by `&`
+  x: u16
+  n: usize
+  self: [u16], held by `&`
+  at: usize
+  j: Nat
+  j: Nat
+  at: usize
+  _inside: @(..)
+  all: @(..)
+  first: @(..)
+  _all: @(..)
+  j: Nat
+  j: Nat
+  b: _
+  _first: @(..)
+  j: Nat
+  j: Nat
+  h: _
+  b: _
+  self: [u16], held by `&`
+  s: u64
+  v: Nat
+  xs: [u16], held by `&`
+  x: u16
+  n: usize
+  one: @(..)
+  v: Nat
+  v: Nat
+  same: @(..)
+  none: @(..)
+  v: Nat
+  v: Nat
+  other: @(..)
+  _total: @(..)
+  v: <u16 as Model>::M
+  xs: [E], held by `&`
+  x: E
+  f: <E as Model>::M -> Nat
+  one: @(..)
+  v: <E as Model>::M
+  none: @(..)
+  v: <E as Model>::M
+  n: usize
+  size: @(..)
+  _size: @(..)
+  n: usize
+  start: usize
+  within: @(..)
+  so_far: @(..)
+  end: usize
+  part: u16
+  all: @(..)
+  _done: @(..)
+  xs: [E], held by `&`
+  x: E
+  f: <E as Model>::M -> Nat
+  one: @(..)
+  v: <E as Model>::M
+  none: @(..)
+  v: <E as Model>::M
+  from: usize
+  end: usize
+  n: u16
+  size: @(..)
+  _size: @(..)
+  n: u16
+  i: usize
+  below: @(..)
+  room: @(..)
+  so_far: @(..)
+  read: @(..)
+  h: @(..)
+  here: @(..)
+  step: @(..)
+  v: <E as Model>::M
+  adds: @(..)
+  next: @(..)
+  adds: @(..)
+  next: @(..)
+  _done: @(..)
+  k: Nat
+  xs: [u16], held by `&`
+  s: u64
+  v: Nat
+  size: @(..)
+  s: u64
+  start: usize
+  within: @(..)
+  so_far: @(..)
+  v: Nat
+  v: Nat
+  t: Nat
+  end: usize
+  part: u32
+  more: @(..)
+  next: u64
+  sum: @(..)
+  added: @(..)
+  on: @(..)
+  v: Nat
+  _size: @(..)
+  all: @(..)
+  v: Nat
+  v: Nat
+  v: Nat
+  _done: @(..)
+  v: Nat
+  t: Nat
+  xs: [u16], held by `&`
+  from: usize
+  end: usize
+  s: u32
+  v: Nat
+  v: Nat
+  size: @(..)
+  _size: @(..)
+  s: u32
+  i: usize
+  within: @(..)
+  so_far: @(..)
+  v: Nat
+  v: Nat
+  read: @(..)
+  h: @(..)
+  v: u16
+  here: @(..)
+  _more: @(..)
+  v: Nat
+  next: @(..)
+  v: Nat
+  v: Nat
+  _done: @(..)
+  v: Nat
+  v: Nat
+  k: Nat
+  v: Nat
+  v: Nat
+  self: [u32], held by `&`
+  x: u32
+  n: usize
+  self: [u32], held by `&`
+  at: usize
+  j: Nat
+  j: Nat
+  at: usize
+  _inside: @(..)
+  all: @(..)
+  first: @(..)
+  _all: @(..)
+  j: Nat
+  j: Nat
+  b: _
+  _first: @(..)
+  j: Nat
+  j: Nat
+  h: _
+  b: _
+  xs: [u32], held by `&`
+  x: u32
+  n: usize
+  one: @(..)
+  v: Nat
+  v: Nat
+  same: @(..)
+  none: @(..)
+  v: Nat
+  v: Nat
+  other: @(..)
+  _total: @(..)
+  v: <u32 as Model>::M
+  xs: [E], held by `&`
+  x: E
+  f: <E as Model>::M -> Nat
+  one: @(..)
+  v: <E as Model>::M
+  none: @(..)
+  v: <E as Model>::M
+  n: usize
+  size: @(..)
+  _size: @(..)
+  n: usize
+  start: usize
+  within: @(..)
+  so_far: @(..)
+  end: usize
+  part: u32
+  all: @(..)
+  _done: @(..)
+  xs: [E], held by `&`
+  x: E
+  f: <E as Model>::M -> Nat
+  one: @(..)
+  v: <E as Model>::M
+  none: @(..)
+  v: <E as Model>::M
+  from: usize
+  end: usize
+  n: u32
+  size: @(..)
+  _size: @(..)
+  n: u32
+  i: usize
+  below: @(..)
+  room: @(..)
+  so_far: @(..)
+  read: @(..)
+  h: @(..)
+  here: @(..)
+  step: @(..)
+  v: <E as Model>::M
+  adds: @(..)
+  next: @(..)
+  adds: @(..)
+  next: @(..)
+  _done: @(..)
+  k: Nat
+  self: [u64], held by `&`
+  x: u64
+  n: usize
+  self: [u64], held by `&`
+  at: usize
+  j: Nat
+  j: Nat
+  at: usize
+  _inside: @(..)
+  all: @(..)
+  first: @(..)
+  _all: @(..)
+  j: Nat
+  j: Nat
+  b: _
+  _first: @(..)
+  j: Nat
+  j: Nat
+  h: _
+  b: _
+  xs: [u64], held by `&`
+  x: u64
+  n: usize
+  one: @(..)
+  v: Nat
+  v: Nat
+  same: @(..)
+  none: @(..)
+  v: Nat
+  v: Nat
+  other: @(..)
+  _total: @(..)
+  v: <u64 as Model>::M
+  self: [u128], held by `&`
+  x: u128
+  n: usize
+  self: [u128], held by `&`
+  at: usize
+  j: Nat
+  j: Nat
+  at: usize
+  _inside: @(..)
+  all: @(..)
+  first: @(..)
+  _all: @(..)
+  j: Nat
+  j: Nat
+  b: _
+  _first: @(..)
+  j: Nat
+  j: Nat
+  h: _
+  b: _
+  xs: [u128], held by `&`
+  x: u128
+  n: usize
+  one: @(..)
+  v: Nat
+  v: Nat
+  same: @(..)
+  none: @(..)
+  v: Nat
+  v: Nat
+  other: @(..)
+  _total: @(..)
+  v: <u128 as Model>::M
+  self: [usize], held by `&`
+  x: usize
+  n: usize
+  self: [usize], held by `&`
+  at: usize
+  j: Nat
+  j: Nat
+  at: usize
+  _inside: @(..)
+  all: @(..)
+  first: @(..)
+  _all: @(..)
+  j: Nat
+  j: Nat
+  b: _
+  _first: @(..)
+  j: Nat
+  j: Nat
+  h: _
+  b: _
+  xs: [usize], held by `&`
+  x: usize
+  n: usize
+  one: @(..)
+  v: Nat
+  v: Nat
+  same: @(..)
+  none: @(..)
+  v: Nat
+  v: Nat
+  other: @(..)
+  _total: @(..)
+  v: <usize as Model>::M
+  xs: [E], held by `&`
+  x: E
+  f: <E as Model>::M -> Nat
+  one: @(..)
+  v: <E as Model>::M
+  none: @(..)
+  v: <E as Model>::M
+  n: usize
+  _size: @(..)
+  whole: @(..)
+  _none: @(..)
+  _all: @(..)
+  xs: [E], held by `&`
+  x: E
+  f: <E as Model>::M -> Nat
+  one: @(..)
+  v: <E as Model>::M
+  none: @(..)
+  v: <E as Model>::M
+  from: usize
+  end: usize
+  n: usize
+  size: @(..)
+  _size: @(..)
+  n: usize
+  i: usize
+  below: @(..)
+  room: @(..)
+  so_far: @(..)
+  read: @(..)
+  h: @(..)
+  here: @(..)
+  step: @(..)
+  v: <E as Model>::M
+  adds: @(..)
+  next: @(..)
+  adds: @(..)
+  next: @(..)
+  _done: @(..)
+  k: Nat
+  self: [i8], held by `&`
+  x: i8
+  n: usize
+  self: [i8], held by `&`
+  at: usize
+  j: Nat
+  j: Nat
+  at: usize
+  _inside: @(..)
+  all: @(..)
+  first: @(..)
+  _all: @(..)
+  j: Nat
+  j: Nat
+  b: _
+  _first: @(..)
+  j: Nat
+  j: Nat
+  h: _
+  b: _
+  xs: [i8], held by `&`
+  x: i8
+  n: usize
+  one: @(..)
+  v: Int
+  v: Int
+  same: @(..)
+  none: @(..)
+  v: Int
+  v: Int
+  other: @(..)
+  _total: @(..)
+  v: <i8 as Model>::M
+  self: [i16], held by `&`
+  x: i16
+  n: usize
+  self: [i16], held by `&`
+  at: usize
+  j: Nat
+  j: Nat
+  at: usize
+  _inside: @(..)
+  all: @(..)
+  first: @(..)
+  _all: @(..)
+  j: Nat
+  j: Nat
+  b: _
+  _first: @(..)
+  j: Nat
+  j: Nat
+  h: _
+  b: _
+  xs: [i16], held by `&`
+  x: i16
+  n: usize
+  one: @(..)
+  v: Int
+  v: Int
+  same: @(..)
+  none: @(..)
+  v: Int
+  v: Int
+  other: @(..)
+  _total: @(..)
+  v: <i16 as Model>::M
+  self: [i32], held by `&`
+  x: i32
+  n: usize
+  self: [i32], held by `&`
+  at: usize
+  j: Nat
+  j: Nat
+  at: usize
+  _inside: @(..)
+  all: @(..)
+  first: @(..)
+  _all: @(..)
+  j: Nat
+  j: Nat
+  b: _
+  _first: @(..)
+  j: Nat
+  j: Nat
+  h: _
+  b: _
+  xs: [i32], held by `&`
+  x: i32
+  n: usize
+  one: @(..)
+  v: Int
+  v: Int
+  same: @(..)
+  none: @(..)
+  v: Int
+  v: Int
+  other: @(..)
+  _total: @(..)
+  v: <i32 as Model>::M
+  self: [i64], held by `&`
+  x: i64
+  n: usize
+  self: [i64], held by `&`
+  at: usize
+  j: Nat
+  j: Nat
+  at: usize
+  _inside: @(..)
+  all: @(..)
+  first: @(..)
+  _all: @(..)
+  j: Nat
+  j: Nat
+  b: _
+  _first: @(..)
+  j: Nat
+  j: Nat
+  h: _
+  b: _
+  xs: [i64], held by `&`
+  x: i64
+  n: usize
+  one: @(..)
+  v: Int
+  v: Int
+  same: @(..)
+  none: @(..)
+  v: Int
+  v: Int
+  other: @(..)
+  _total: @(..)
+  v: <i64 as Model>::M
+  self: [i128], held by `&`
+  x: i128
+  n: usize
+  self: [i128], held by `&`
+  at: usize
+  j: Nat
+  j: Nat
+  at: usize
+  _inside: @(..)
+  all: @(..)
+  first: @(..)
+  _all: @(..)
+  j: Nat
+  j: Nat
+  b: _
+  _first: @(..)
+  j: Nat
+  j: Nat
+  h: _
+  b: _
+  xs: [i128], held by `&`
+  x: i128
+  n: usize
+  one: @(..)
+  v: Int
+  v: Int
+  same: @(..)
+  none: @(..)
+  v: Int
+  v: Int
+  other: @(..)
+  _total: @(..)
+  v: <i128 as Model>::M
+  self: [isize], held by `&`
+  x: isize
+  n: usize
+  self: [isize], held by `&`
+  at: usize
+  j: Nat
+  j: Nat
+  at: usize
+  _inside: @(..)
+  all: @(..)
+  first: @(..)
+  _all: @(..)
+  j: Nat
+  j: Nat
+  b: _
+  _first: @(..)
+  j: Nat
+  j: Nat
+  h: _
+  b: _
+  xs: [isize], held by `&`
+  x: isize
+  n: usize
+  one: @(..)
+  v: Int
+  v: Int
+  same: @(..)
+  none: @(..)
+  v: Int
+  v: Int
+  other: @(..)
+  _total: @(..)
+  v: <isize as Model>::M
 std/iter/body.prvb:
   x: A
   x: A
@@ -30409,16 +36848,13 @@ std/lifetime/body.prvb:
   r: T
   self: RefMut<k, T>, held by `&mut`
   r: T
-  self: Lending<T>, held by `&`
-  k: Lifetime
-  x: Ref<a tuple component, T>
-  self: Lending<T>, held by `&`
   alive: Alive<k>
+  self: Lending<T>, held by `&`
+  x: Ref<k, T>
+  self: Lending<T>, held by `&`
   self: LendingMut<T>, held by `&mut`
-  k: Lifetime
-  x: RefMut<a tuple component, T>
+  x: RefMut<k, T>
   self: LendingMut<T>, held by `&mut`
-  alive: Alive<k>
   a: State
   predicate: State -> Prop
   empty: @(..)
@@ -30779,6 +37215,36 @@ std/lifetime/body.prvb:
   parent: RefMut<k, [T]>
   mid: usize
   parts: (RefMut<k, [T]>, RefMut<k, [T]>)
+  address: usize
+  stride: usize
+  alignment: usize
+  n: usize
+  front: usize
+  i: usize
+  addr: usize
+  bound: @(..)
+  a: usize
+  b: usize
+  n: usize
+  span: usize
+  x: usize
+  y: usize
+  r: usize
+  width: usize
+  rest: usize
+  xs: List<Snap<A>>
+  lo: Nat
+  hi: Nat
+  part: List<Snap<A>>
+  ordered: @(..)
+  bound: @(..)
+  seen: @(..)
+  v: Snap<A>
+  v: Snap<A>
+  v: Snap<A>
+  v: Snap<A>
+  view: @(..)
+  v: Snap<A>
 std/loans_impl.prvb:
   a: Book
   b: Book
@@ -31723,6 +38189,9 @@ std/thread_impl.prvb:
   b: Spawn, held by `&`
   one: @(..)
   self: Spawn, held by `&mut`
+  a: Deadlock, held by `&`
+  b: Deadlock, held by `&`
+  self: Deadlock, held by `&mut`
   packet: Box<Packet<J, <J as Job>::Output>, Malloc>
   job: J
   room: Box<Option<<J as Job>::Output>, Malloc>
@@ -31787,6 +38256,11 @@ std/thread_impl.prvb:
   full: @(..)
   result: Option<R>
   is: @(..)
+std/task_impl.prvb:
+  a: Atomic<u32>, held by `&`
+  old: u32
+  a: Atomic<u32>, held by `&`
+  a: Atomic<u32>, held by `&`
 std/array/body.prvb:
   self: [T; N], held by `&`
   s: [T]
@@ -32110,6 +38584,18 @@ std/array/body.prvb:
   front: RefMut<k, [T]>
   back: RefMut<k, [T]>
 std/slice/body.prvb:
+  s: [T], held by `&`
+  a: [T; N]
+  h: @(..)
+  s: [T], held by `&mut`
+  a: [T; N]
+  h: @(..)
+  self: [T], held by `&`
+  a: [T; N]
+  h: @(..)
+  self: [T], held by `&mut`
+  a: [T; N]
+  h: @(..)
   self: [T], held by `&`
   empty: bool
   self: [T], held by `&`
@@ -36791,10 +43277,59 @@ std/vec_impl.prvb:
   b: Issuer
   was: @(..)
   same: @(..)
-  l: List<Snap<Slot<T>>>
+  s: Snap<Slot<T>>
+  more: List<Snap<Slot<T>>>
+  f: Snap<T> -> Nat
+  before: List<Snap<T>>
+  after: List<Snap<T>>
+  less: @(..)
+  s: Snap<Slot<T>>
+  grown: @(..)
+  s: Snap<Slot<T>>
+  cells: @(..)
+  s: Snap<Slot<T>>
   s: Snap<Slot<T>>
   more: List<Snap<Slot<T>>>
   v: Snap<T>
+  is: @(..)
+  slot: Snap<Slot<T>>
+  open: @(..)
+  s: Snap<Slot<T>>
+  more: List<Snap<Slot<T>>>
+  is: @(..)
+  slot: Snap<Slot<T>>
+  open: @(..)
+  s: Snap<Slot<T>>
+  v: Snap<T>
+  before: List<Snap<T>>
+  after: List<Snap<T>>
+  f: Snap<T> -> Nat
+  is: @(..)
+  step: @(..)
+  cell: @(..)
+  full: @(..)
+  kept: @(..)
+  same: @(..)
+  s: Snap<Slot<T>>
+  before: List<Snap<T>>
+  after: List<Snap<T>>
+  f: Snap<T> -> Nat
+  step: @(..)
+  same: @(..)
+  l: List<Snap<Slot<T>>>
+  f: Snap<T> -> Nat
+  s: Snap<Slot<T>>
+  none: @(..)
+  s: Snap<Slot<T>>
+  more: List<Snap<Slot<T>>>
+  less: @(..)
+  rest: List<Snap<T>>
+  after: List<Snap<T>>
+  v: Snap<T>
+  is: @(..)
+  step: @(..)
+  is: @(..)
+  step: @(..)
   x: X
   after: List<X>
   before: List<X>
@@ -36832,23 +43367,6 @@ std/vec_impl.prvb:
   rest: List<Snap<Slot<T>>>
   ok: @(..)
   ih: @(..)
-  s: Snap<Slot<T>>
-  rest: List<Snap<Slot<T>>>
-  h: @(..)
-  x: Snap<T>
-  slot: Snap<Slot<T>>
-  step: @(..)
-  size: @(..)
-  l: List<Snap<Slot<T>>>
-  h: @(..)
-  a: @(..)
-  b: @(..)
-  s: Snap<Slot<T>>
-  rest: List<Snap<Slot<T>>>
-  ok: @(..)
-  ih: @(..)
-  size: @(..)
-  step: @(..)
   xs: List<Snap<Slot<T>>>
   ys: List<Snap<Slot<T>>>
   h: @(..)
@@ -36890,6 +43408,7 @@ std/vec_impl.prvb:
   run: LiveRun<T, a, c, _k>
   n: Nat
   sized: @(..)
+  bounded: @(..)
   rest: Spent<a, n>
   carved: @(..)
   aligned: @(..)
@@ -36902,6 +43421,16 @@ std/vec_impl.prvb:
   out: Parts<T>
   from: @(..)
   self: Snap<Vec<T, A>>
+  v: Snap<Vec<T, A>>
+  i: Nat
+  f: Snap<T> -> Nat
+  h: @(..)
+  whole: @(..)
+  cells: @(..)
+  one: @(..)
+  elems: @(..)
+  g: Goal
+  same: @(..)
   self: Snap<Vec<T, A>>
   x: Snap<T>
   opened: @(..)
@@ -36928,13 +43457,11 @@ std/vec_impl.prvb:
   n: Nat
   measured: @(..)
   counted: @(..)
+  self: Snap<Vec<T, A>>
   v: Snap<Vec<T, A>>
-  n: Nat
-  cap: Nat
   measured: @(..)
-  counted: @(..)
-  fits: @(..)
-  g: Goal
+  empty: @(..)
+  split: @(..)
   self: Vec<T, A>, held by `&`
   n: usize
   me: Snap<Vec<T, A>>
@@ -36944,7 +43471,26 @@ std/vec_impl.prvb:
   n: usize
   me: Snap<Vec<T, A>>
   measured: @(..)
+  split: @(..)
+  self: Vec<T, A>, held by `&mut`
+  additional: usize
+  r: Result<(), ()>
+  alloc: A, held by `&mut`
+  before: Snap<Vec<T, A>>
+  count: usize
+  shown: @(..)
+  end: usize
+  sum: @(..)
+  shown: @(..)
+  ready: Snap<Vec<T, A>>
+  kept: @(..)
+  size: @(..)
+  xs: List<Snap<T>>
+  measured: @(..)
+  split: @(..)
+  enough: @(..)
   fits: @(..)
+  shown: @(..)
   self: Vec<T, A>, held by `&mut`
   ok: bool
   alloc: A, held by `&mut`
@@ -36982,6 +43528,7 @@ std/vec_impl.prvb:
   run: LiveRun<T, a, c, k>
   n: Nat
   sized: @(..)
+  bounded: @(..)
   rest: Spent<a, n>
   carved: @(..)
   aligned: @(..)
@@ -37033,6 +43580,7 @@ std/vec_impl.prvb:
   run: LiveRun<T, a, c, k>
   n: Nat
   sized: @(..)
+  bounded: @(..)
   rest: Spent<a, n>
   carved: @(..)
   aligned: @(..)
@@ -37071,6 +43619,71 @@ std/vec_impl.prvb:
   counted: @(..)
   self: Vec<T, A>
   v: Vec<U, A>
+  ok: @(..)
+  accepts: @(..)
+  i: Nat
+  i: Nat
+  vs: List<Snap<T>>
+  count: @(..)
+  ptr: Ptr<T>
+  a: Loc
+  at: @(..)
+  used: usize
+  cap: usize
+  fits: @(..)
+  l: Nat
+  counted: @(..)
+  c: Nat
+  capped: @(..)
+  spare: Nat
+  split: @(..)
+  run: LiveRun<T, a, c, l>
+  n: Nat
+  sized: @(..)
+  bounded: @(..)
+  rest: Spent<a, n>
+  carved: @(..)
+  aligned: @(..)
+  ticket: Receipt<a, n>
+  from: @(..)
+  initial: Snap<LiveRun<T, a, c, l>>
+  first: @(..)
+  old: Grants<T, a, c, FULL>
+  xs: List<Snap<Slot<T>>>
+  amount: @(..)
+  size: @(..)
+  room: @(..)
+  live: @(..)
+  free: @(..)
+  size: @(..)
+  old_slots: @(..)
+  before: @(..)
+  ready: @(..)
+  q: Ptr<U>
+  cells: Grants<U, a, c, FULL>
+  ys: List<Snap<Slot<U>>>
+  width: @(..)
+  each: @(..)
+  i: Nat
+  marks: @(..)
+  shape: @(..)
+  filled: @(..)
+  converted: LiveRun<U, a, c, l>
+  target: Snap<LiveRun<U, a, c, l>>
+  new_slots: @(..)
+  layout: @(..)
+  bytes: @(..)
+  enough: @(..)
+  keep: @(..)
+  v: Vec<U, A>
+  ws: List<Snap<U>>
+  measured: @(..)
+  measured2: @(..)
+  last: @(..)
+  after: @(..)
+  related: @(..)
+  self: Vec<T, A>
+  v: Vec<U, A>
   width: @(..)
   weaker: @(..)
   me: Snap<Vec<T, A>>
@@ -37086,6 +43699,7 @@ std/vec_impl.prvb:
   run: LiveRun<T, a, c, l>
   n: Nat
   sized: @(..)
+  bounded: @(..)
   rest: Spent<a, n>
   carved: @(..)
   aligned: @(..)
@@ -37109,6 +43723,7 @@ std/vec_impl.prvb:
   carved: @(..)
   free: @(..)
   size: @(..)
+  bounded: @(..)
   enough: @(..)
   ticket: Receipt<a, n>
   from: @(..)
@@ -37151,6 +43766,7 @@ std/vec_impl.prvb:
   run: LiveRun<T, a, c, l>
   n: Nat
   sized: @(..)
+  bounded: @(..)
   rest: Spent<a, n>
   carved: @(..)
   aligned: @(..)
@@ -37181,6 +43797,7 @@ std/vec_impl.prvb:
   run: LiveRun<T, a, c, l>
   n: Nat
   sized: @(..)
+  bounded: @(..)
   rest: Spent<a, n>
   carved: @(..)
   aligned: @(..)
@@ -37203,6 +43820,7 @@ std/vec_impl.prvb:
   run: LiveRun<T, _a, _c, l>
   _n: Nat
   sized: @(..)
+  bounded: @(..)
   rest: Spent<_a, _n>
   carved: @(..)
   ticket: Receipt<_a, _n>
@@ -37340,10 +43958,6 @@ std/vec_impl.prvb:
   ih: @(..)
   g: Goal
   g: Goal
-  s: Snap<Slot<T>>
-  x: Snap<T>
-  rest: List<Snap<Slot<T>>>
-  e: @(..)
   old: Snap<Slot<T>>
   x: Snap<T>
   rest: List<Snap<Slot<T>>>
@@ -37704,6 +44318,19 @@ std/vec_impl.prvb:
   self: Snap<LiveRun<T, a, n, l>>
   self: Snap<LiveRun<T, a, n, l>>
   self: Snap<LiveRun<T, a, n, l>>
+  r: Snap<LiveRun<T, a, n, l>>
+  f: Snap<T> -> Nat
+  whole: @(..)
+  state: @(..)
+  s: Snap<Live<T>>
+  live: @(..)
+  cells: @(..)
+  s: Snap<Slot<T>>
+  held: @(..)
+  elems: @(..)
+  g: Goal
+  same: @(..)
+  chain: @(..)
   self: Snap<LiveRun<T, a, n, l>>
   self: LiveRun<T, a, n, l>, held by `&`
   self: LiveRun<T, a, n, l>, held by `&`
@@ -38058,13 +44685,18 @@ std/vec_impl.prvb:
   g: Goal
   vs: List<Snap<T>>
   none: @(..)
+  empty: @(..)
   g: Goal
   v: Snap<T>
   rest: List<Snap<T>>
   ih: @(..)
   step: @(..)
   slot: @(..)
-  g: Goal
+  cons: @(..)
+  head: @(..)
+  xs: List<Snap<Slot<T>>>
+  tail: @(..)
+  xs: List<Snap<T>>
   c: Snap<Live<T>>
   ws: List<Snap<T>>
   j: Nat
@@ -38393,12 +45025,16 @@ std/vec_impl.prvb:
   before: Snap<Vec<T, A>>
   count: usize
   counted: @(..)
-  shown: @(..)
-  end: usize
-  sum: @(..)
-  shown: @(..)
   ready: Snap<Vec<T, A>>
   kept: @(..)
+  size: @(..)
+  xs: List<Snap<T>>
+  measured: @(..)
+  split: @(..)
+  capped: @(..)
+  fits: @(..)
+  end: usize
+  sum: @(..)
   room: @(..)
   parts: Parts<T>
   bare: Snap<Parts<T>>
@@ -38531,3 +45167,423 @@ std/vec_impl.prvb:
   g: Goal
   g: Goal
   g: Goal
+  self: Vec<T, A>, held by `&`
+  r: [T]
+  self: Vec<T, A>, held by `&mut`
+  r: [T]
+  s: Snap<Slot<T>>
+  i: Nat
+  k: Nat
+  xs: List<Snap<Slot<T>>>
+  k: Nat
+  i: Nat
+  b: @(..)
+  x: Snap<Slot<T>>
+  xs: List<Snap<Slot<T>>>
+  k: Nat
+  h: @(..)
+  n: @(..)
+  first: @(..)
+  start: @(..)
+  a: @(..)
+  law: @(..)
+  q: Snap<Slot<T>>
+  s: Snap<Slot<T>>
+  i: Nat
+  k: Nat
+  h: @(..)
+  known: @(..)
+  step: @(..)
+  p: @(..)
+  zero: @(..)
+  _p: _
+  z: @(..)
+  eq: @(..)
+  live: @(..)
+  free: @(..)
+  left: @(..)
+  _b: _
+  e: @(..)
+  e: @(..)
+  right: @(..)
+  _b: _
+  e: @(..)
+  ok: @(..)
+  g: Goal
+  x: Snap<Slot<T>>
+  xs: List<Snap<Slot<T>>>
+  k: Nat
+  h: @(..)
+  n: @(..)
+  law: @(..)
+  step: @(..)
+  i: Nat
+  b: @(..)
+  bound: @(..)
+  eq: @(..)
+  known: @(..)
+  s: Snap<Slot<T>>
+  eq: @(..)
+  g: Goal
+  x: Snap<Slot<T>>
+  k: Nat
+  h: @(..)
+  at: @(..)
+  x: Snap<Slot<T>>
+  xs: List<Snap<Slot<T>>>
+  k: Nat
+  first: @(..)
+  rest: @(..)
+  bounds: @(..)
+  e: @(..)
+  z: @(..)
+  none: @(..)
+  bare: @(..)
+  no_skip: @(..)
+  j: Nat
+  spare: @(..)
+  ys: List<Snap<Slot<T>>>
+  empty: @(..)
+  s: Snap<Slot<T>>
+  whole: @(..)
+  all: @(..)
+  g: Goal
+  selected: @(..)
+  dropped: @(..)
+  more: @(..)
+  g: Goal
+  xs: List<Snap<Slot<T>>>
+  k: Nat
+  cap: @(..)
+  h: @(..)
+  empty: @(..)
+  z: @(..)
+  done: @(..)
+  g: Goal
+  x: Snap<Slot<T>>
+  rest: List<Snap<Slot<T>>>
+  h1: @(..)
+  g: Goal
+  n: @(..)
+  pos: @(..)
+  p: @(..)
+  z: @(..)
+  limit: @(..)
+  step: @(..)
+  more: @(..)
+  shown: @(..)
+  g: Goal
+  x: X
+  xs: List<X>
+  k: Nat
+  v: X
+  h: @(..)
+  z: @(..)
+  start: @(..)
+  all: @(..)
+  g: Goal
+  known: @(..)
+  more: @(..)
+  same: @(..)
+  j: Nat
+  q: List<X>
+  rest: @(..)
+  ys: List<X>
+  xs: List<X>
+  k: Nat
+  v: X
+  i: Nat
+  h: @(..)
+  spare: @(..)
+  bound: @(..)
+  z: @(..)
+  x: X
+  rest: List<X>
+  known: @(..)
+  g: Goal
+  z: @(..)
+  start: @(..)
+  all: @(..)
+  g: Goal
+  head: @(..)
+  id: @(..)
+  shape: @(..)
+  held: @(..)
+  here: @(..)
+  j: Nat
+  n: @(..)
+  p: @(..)
+  k1: @(..)
+  z: @(..)
+  less: @(..)
+  tail: @(..)
+  b: @(..)
+  found: @(..)
+  next: @(..)
+  item: @(..)
+  at: @(..)
+  eq: @(..)
+  moved: @(..)
+  l: List<X>
+  _q: _
+  read: @(..)
+  result: @(..)
+  j: Nat
+  _q: _
+  xs: List<Snap<Slot<T>>>
+  vs: List<Snap<T>>
+  k: Nat
+  view: @(..)
+  count: @(..)
+  fits: @(..)
+  live: @(..)
+  spare: @(..)
+  accepts: @(..)
+  i: Nat
+  i: Nat
+  i: Nat
+  b: @(..)
+  bound: @(..)
+  at: @(..)
+  ok: @(..)
+  s: Snap<Slot<T>>
+  at: @(..)
+  s: Snap<Slot<T>>
+  s: Snap<Slot<T>>
+  r: Snap<Slot<U>>
+  x: Snap<T>
+  at: @(..)
+  same: @(..)
+  y: Snap<U>
+  t: Snap<Slot<T>>
+  xs: List<Snap<Slot<T>>>
+  ys: List<Snap<Slot<U>>>
+  vs: List<Snap<T>>
+  k: Nat
+  view: @(..)
+  count: @(..)
+  fits: @(..)
+  live: @(..)
+  spare: @(..)
+  width: @(..)
+  each: @(..)
+  i: Nat
+  marks: @(..)
+  i: Nat
+  b: @(..)
+  bx: @(..)
+  s: Snap<Slot<T>>
+  r: Snap<Slot<U>>
+  same: @(..)
+  full: @(..)
+  _bound: _
+  bound: @(..)
+  at: @(..)
+  result: @(..)
+  empty: @(..)
+  bound: @(..)
+  at: @(..)
+  t: Snap<Slot<T>>
+  known: @(..)
+  eq: @(..)
+  out: @(..)
+  g: Goal
+  eq: @(..)
+  xs: List<Snap<Slot<T>>>
+  ys: List<Snap<Slot<U>>>
+  vs: List<Snap<T>>
+  ws: List<Snap<U>>
+  k: Nat
+  before: @(..)
+  after: @(..)
+  count: @(..)
+  size: @(..)
+  fits: @(..)
+  live: @(..)
+  now: @(..)
+  width: @(..)
+  each: @(..)
+  i: Nat
+  i: Nat
+  i: Nat
+  b: @(..)
+  old: @(..)
+  x: Snap<T>
+  y: Snap<U>
+  bx: @(..)
+  by1: @(..)
+  at: @(..)
+  out: @(..)
+  r: Snap<Slot<U>>
+  known: @(..)
+  law: @(..)
+  v: Snap<U>
+  r: Snap<LiveRun<T, a, n, k>>
+  xs: List<Snap<Slot<T>>>
+  eq: @(..)
+  contents: @(..)
+  same: @(..)
+  s: List<Snap<Slot<T>>>
+  n: Nat
+  limit: @(..)
+  positive: @(..)
+  cut: @(..)
+  parts: @(..)
+  lower: @(..)
+  same: @(..)
+  used: Nat
+  dest: Nat
+  size: Nat
+  width: @(..)
+  n: Nat
+  count: Nat
+  width: Nat
+  c: Nat
+  size: Nat
+  amount: @(..)
+  measured: @(..)
+  n: Nat
+  n: Nat
+  c: Nat
+  width: Nat
+  n: Nat
+  size: Nat
+  cap: Nat
+  live: Nat
+  sized: @(..)
+  width_is: @(..)
+  capped: @(..)
+  bound: @(..)
+  room: @(..)
+  below: @(..)
+  eq: @(..)
+  l: Nat
+  c: Nat
+  p: Nat
+  q: Nat
+  len: Nat
+  cap: Nat
+  size: @(..)
+  room: @(..)
+  positive: @(..)
+  real: @(..)
+  space: @(..)
+  full: @(..)
+  all: @(..)
+  lower: @(..)
+  first: @(..)
+  second: @(..)
+  less: @(..)
+  next: @(..)
+  self: Vec<T, A>
+  r: Result<Vec<U, A>, Vec<T, A>>
+  divisible: @(..)
+  accepts: @(..)
+  v: Snap<Vec<U, A>>
+  original: Snap<Vec<T, A>>
+  vs: List<Snap<T>>
+  bs: List<Snap<u8>>
+  bytes: @(..)
+  count: @(..)
+  source: usize
+  dest: usize
+  area: @(..)
+  old_cap: usize
+  old_len: usize
+  cap_bytes: usize
+  used_bytes: usize
+  new_cap: usize
+  new_len: usize
+  raw: Parts<T>
+  held: @(..)
+  shown: @(..)
+  whole_size: @(..)
+  x: List<Snap<T>>
+  from: @(..)
+  from: @(..)
+  ptr: Ptr<T>
+  a: Loc
+  at: @(..)
+  _used: usize
+  _cap: usize
+  room: @(..)
+  l: Nat
+  counted: @(..)
+  c: Nat
+  capped: @(..)
+  _spare: Nat
+  split: @(..)
+  run: LiveRun<T, a, c, l>
+  block: Nat
+  sized: @(..)
+  bounded: @(..)
+  rest: Spent<a, block>
+  carved: @(..)
+  aligned: @(..)
+  ticket: Receipt<a, block>
+  level: @(..)
+  initial: Snap<LiveRun<T, a, c, l>>
+  first: @(..)
+  old: Grants<T, a, c, FULL>
+  xs: List<Snap<Slot<T>>>
+  amount: @(..)
+  size: @(..)
+  old_slots: @(..)
+  before: @(..)
+  full: @(..)
+  values: Snap<[T]>
+  list: @(..)
+  same: @(..)
+  written: @(..)
+  elements: List<Snap<T>>
+  source_width: @(..)
+  dest_width: @(..)
+  same_len: @(..)
+  same_cap: @(..)
+  live: @(..)
+  total: @(..)
+  fits_block: @(..)
+  exact: @(..)
+  n: Nat
+  input: @(..)
+  cut: @(..)
+  a: usize
+  whole: @(..)
+  a: usize
+  bounds: @(..)
+  m: Nat
+  j: Nat
+  cap_cut: @(..)
+  live_cut: @(..)
+  recut: @(..)
+  k: Nat
+  prefix: @(..)
+  k: Nat
+  fit: @(..)
+  valid: @(..)
+  good: @(..)
+  b: List<Snap<u8>>
+  q: Ptr<U>
+  cells: Grants<U, a, m, FULL>
+  next: Spent<a, block>
+  ys: List<Snap<Slot<U>>>
+  filled: @(..)
+  facts: @(..)
+  result: Snap<[U]>
+  after: @(..)
+  read: @(..)
+  relation: @(..)
+  kept: @(..)
+  b: List<Snap<u8>>
+  agreed: @(..)
+  converted: LiveRun<U, a, m, j>
+  target: Snap<LiveRun<U, a, m, j>>
+  new_slots: @(..)
+  equal: @(..)
+  spare: Nat
+  v: Vec<U, A>
+  last: @(..)
+  done: @(..)
+  connection: @(..)
+  output: @(..)
+  items: List<Snap<U>>

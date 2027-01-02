@@ -100,7 +100,7 @@ pub(super) struct Implementation {
 }
 
 /// A struct, enum or union.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Declared {
     pub drop: Option<FnId>,
     /// `drop` is derived: it ends the fields in order.
@@ -108,7 +108,8 @@ pub(super) struct Declared {
     /// What `drop` borrows after the value, and what it returns, over the
     /// type's parameters.
     pub drop_asks: Vec<Id>,
-    /// The types of its fields, each once.
+    /// The types of its fields, each once, without those of which nothing is
+    /// asked: no value of them needs an end, and all can be copied.
     pub fields: Vec<Id>,
     pub linear: bool,
     pub copy: bool,
@@ -118,10 +119,13 @@ pub(super) struct Declared {
     pub merged: bool,
 }
 
-/// The binders of a trait value type: each binder's bounds, as a trait and
-/// the number of its arguments, and whether it is `?Discard`.
+/// Trait name, number of positional arguments and names of associated
+/// equalities. Their types are children of the enclosing type.
+type BinderBound = (Sym, usize, Vec<Sym>);
+
+/// Each binder's bounds and whether it is `?Discard`.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Binders(pub Vec<(Vec<(Sym, usize)>, BinderMarks)>);
+pub(super) struct Binders(pub Vec<(Vec<BinderBound>, BinderMarks)>);
 
 /// The names of the type parameters that a type is written over, by
 /// position.
@@ -218,6 +222,10 @@ impl<'p> Follow<'p> {
                 let target = self.ty(target, names);
                 (Head::Ptr, self.kept.types.list(&[target]))
             }
+            Ty::Static { target } => {
+                let target = self.ty(target, names);
+                (Head::Static, self.kept.types.list(&[target]))
+            }
             Ty::FnPtr { modes, params, ret } => {
                 let s = types.sym(&format!("fn {modes:?}"));
                 (Head::Fn(s), self.signature(params, ret, names))
@@ -233,8 +241,8 @@ impl<'p> Follow<'p> {
             } => {
                 let form = self.binders(binders, logicals.len());
                 let mut parts = vec![];
-                for (_, args) in binders.iter().flat_map(|b| &b.0) {
-                    for t in args {
+                for b in binders.iter().flat_map(|b| &b.0) {
+                    for t in b.types() {
                         parts.push(self.ty(t, names));
                     }
                 }
@@ -257,9 +265,15 @@ impl<'p> Follow<'p> {
         let form = Binders(
             binders
                 .iter()
-                .map(|(bounds, marks)| {
-                    let bounds = bounds.iter().map(|(i, args)| (types.sym(i), args.len()));
-                    (bounds.collect(), *marks)
+                .map(|(bounds, linear)| {
+                    let bounds = bounds.iter().map(|b| {
+                        (
+                            types.sym(&b.0),
+                            b.1.len(),
+                            b.2.iter().map(|(n, _)| types.sym(n)).collect(),
+                        )
+                    });
+                    (bounds.collect(), *linear)
                 })
                 .collect(),
         );
@@ -605,7 +619,12 @@ impl<'p> Follow<'p> {
         let names = Names::of(params);
         let mut field = |f: &mut Self, t: &Ty| {
             let t = f.ty(t, &names);
-            if !out.fields.contains(&t) {
+            let asked = match f.kept.types.node(t).head {
+                Head::Leaf(s) => matches!(f.kept.types.name(s), STR | NEVER),
+                Head::Ptr | Head::Fn(_) | Head::Const(_) => false,
+                _ => true,
+            };
+            if asked && !out.fields.contains(&t) {
                 out.fields.push(t);
             }
         };
@@ -711,6 +730,7 @@ fn local_of(p: &c::Place) -> Option<&str> {
         P::Field { p, .. }
         | P::Elem { p, .. }
         | P::Range { p, .. }
+        | P::Fixed { p, .. }
         | P::Payload { p, .. }
         | P::AnyPayload { p } => local_of(p),
     }
@@ -733,6 +753,7 @@ pub(crate) fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
             needs(InstanceUse::Call(target));
         }
         if let Stmt::HoldCall { args, .. }
+        | Stmt::Enter { args, .. }
         | Stmt::Assign {
             r: RVal::Call { args, .. } | RVal::CallPtr { args, .. },
             ..
@@ -781,7 +802,7 @@ pub(crate) fn asks<'a>(body: &'a Stmt, mut visit: impl FnMut(Ask<'a>, &[u32])) {
         }
         match s {
             Stmt::Ret { o, .. } | Stmt::Case { o, .. } | Stmt::SelectVal { o, .. } => address(o),
-            Stmt::HoldCall { args, .. } => arguments(args, &mut address),
+            Stmt::HoldCall { args, .. } | Stmt::Enter { args, .. } => arguments(args, &mut address),
             Stmt::Assign { r, .. } => match r {
                 RVal::Use { o }
                 | RVal::Repeated { o, .. }

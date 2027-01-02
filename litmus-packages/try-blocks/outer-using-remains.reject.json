@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::lifetime::LendMut;\nfn f(input: Option<()>) -> Option<u32> {\n    let mut n = 1u32;\n    using n.lend_mut() as r {\n        let result: Option<u32> = try { input?; *r };\n        n = 2u32;\n        result\n    }\n}\n"
+    "app/main.prvb": "use std::lifetime::LendMut;\nfn f(input: Option<()>) -> Option<u32> {\n    let mut n = 1u32;\n    using *n.lend_mut() as r {\n        let result: Option<u32> = try { input?; *r };\n        n = 2u32;\n        result\n    }\n}\n"
   },
   "error": {
     "path": "app/main.prvb",

@@ -1,0 +1,12 @@
+{
+  "question": "May each branch keep an exclusive borrow of the same place?",
+  "spec": [
+    "refs.early"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn f(c: bool) -> u32 {\n    let mut n = 1u32;\n    let mut kept = None;\n    if c { kept = Some(&mut n); } else { kept = Some(&mut n); }\n    match kept { Some(r) => { *r = 42; } None => {} }\n    n\n}\n\n// f(true) => 42\n"
+  }
+}

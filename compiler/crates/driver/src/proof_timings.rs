@@ -4,6 +4,7 @@ use crate::pipeline::{Chapter13Source, Metadata};
 use proverb_core::chapter13::{
     LogicalTy, Tm,
     check::{Common, CommonJoin, Search, SearchContext, Why},
+    kernel::{Inst, Kernel, PublicTm},
     lookup::declared,
 };
 use proverb_elab::from_typed::FactSearch;
@@ -134,6 +135,22 @@ impl Search for Profile<'_> {
             }),
             done: Mutex::default(),
         }))
+    }
+
+    fn has_public(&self, st: &Store, l: &Scope, name: &str) -> bool {
+        FactSearch.has_public(st, l, name)
+    }
+
+    fn public_fact(
+        &self,
+        k: &Kernel<'_>,
+        st: &mut Store,
+        l: &Scope,
+        name: &str,
+        inst: &Inst,
+        template: Tm,
+    ) -> Option<PublicTm> {
+        FactSearch.public_fact(k, st, l, name, inst, template)
     }
 
     fn solve(

@@ -131,6 +131,7 @@ pub(super) fn name(path: &str, opens: Option<Opens>) -> Tree {
 
 /// In a request, `std::proof::compute` and `std::proof::linear` by
 /// themselves: they take the goal as it is.
+pub(super) const READER_FIELD: &str = "$reader_field";
 pub(super) const COMPUTE: &str = "$compute";
 pub(super) const LINEAR: &str = "$linear";
 /// In a request, what `v[i]` asks for its bound (`ops.index.bound`).
@@ -392,6 +393,29 @@ pub(super) fn wanted(
     show::Show::new(&mut logic, Context::clone(&l), &mut names, &[]).whole(goal)
 }
 
+/// Prefer source spellings, including the binder when it has a name.
+pub(super) fn describe_fact(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    names: &[(String, String)],
+    name: &str,
+    ty: &c::LogicalTy,
+) -> Option<String> {
+    let t = prop_of(ty)?;
+    let l = Rc::new(l.to_vec());
+    let mut logic = Logic::new(k, st, l.clone());
+    let t = logic.read(&l, t);
+    let mut names = names.iter().rev().cloned().collect();
+    let fact = show::Show::new(&mut logic, Context::clone(&l), &mut names, &[]).fact(t);
+    match (show::local_name(&names, name), fact) {
+        (Some(x), Some(p)) => Some(format!("`{x}: @({p})`")),
+        (Some(x), None) => Some(format!("`{x}`")),
+        (None, Some(p)) => Some(format!("`{p}`")),
+        _ => None,
+    }
+}
+
 /// The proof of `want` that `hole`, a hole applied to its [`request`], asks
 /// for: of a strategy, or of an index for its bound.
 pub(super) fn prove(
@@ -403,12 +427,12 @@ pub(super) fn prove(
     want: &c::LogicalTy,
     site: Option<&c::check::SearchContext<'_, '_>>,
 ) -> Result<Tm, Option<Why>> {
-    let (id, args) = mk::spine(st, hole);
-    if let (View::Hole { id }, [asks, ..]) = (st.tm_view(id), args.as_slice())
+    let (head, args) = mk::spine(st, hole);
+    if let (View::Hole { .. }, [asks, ..]) = (st.tm_view(head), args.as_slice())
         && is_const(st, *asks, INDEX)
         && let Some(want) = prop_of(want)
     {
-        return index_bound::prove(search, id, k, st, l, want);
+        return index_bound::prove(search, k, st, l, want);
     }
     by_strategy(search, k, st, l, hole, want, site).map_err(Some)
 }
@@ -434,6 +458,14 @@ fn by_strategy(
     };
     let mut strategy = *strategy;
     let direct = match mk::as_const(st, strategy) {
+        Some(READER_FIELD) => {
+            if let Some(proof) = super::search::field_bound(k, st, l, want)
+                .or_else(|| search.check(k, st, l, &prop(want)))
+            {
+                return Ok(proof);
+            }
+            Some(("check", None))
+        }
         Some(LINEAR) => {
             let opened = open_bodies::opened(k, st, l, &prop(want));
             let (l, want) = match &opened {
@@ -891,7 +923,7 @@ impl Host<'_, '_> {
         let mut known = vec![];
         for (x, ty) in l.iter() {
             // what elaboration notes for itself
-            if [search::END_FACT, search::WRITTEN_FACT, "$rewrite"]
+            if [search::END_FACT, search::CONTINUED_FACT]
                 .iter()
                 .any(|p| x.starts_with(p))
             {

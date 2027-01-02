@@ -1,0 +1,86 @@
+//~ exit 42
+use foundation::logical;
+use std::boxed::Box;
+use std::perm::{Heap, Abort};
+
+trait Format { fn decode(n: u32) -> u32; }
+struct Raw {}
+impl Format for Raw { fn decode(n: u32) -> u32 { n } }
+
+struct Tag<X> { n: u32 }
+fn tag<X>(n: u32) -> Tag<X> { Tag { n } }
+struct Packet<X> { tag: Tag<X>, k: u32 }
+enum Frame<X> { Data(Tag<X>), Empty }
+type Message = Any<|X: Format| -> Packet<X>>;
+type Event = Any<|X: Format| -> Frame<X>>;
+
+trait Stored {}
+struct Wrapper { m: Message }
+struct Container { w: Wrapper }
+enum Choice { Value(Message), Empty }
+impl Stored for Wrapper {}
+impl Stored for Container {}
+impl Stored for Choice {}
+
+fn message() -> Message { Any(Packet { tag: tag<Raw>(42), k: 1 }) }
+fn event() -> Event { Any(Frame::Data(tag<Raw>(42))) }
+fn decode(m: Message) -> u32 {
+    let Any::<X>(v) = m;
+    X::decode(v.tag.n)
+}
+fn read(e: Event) -> u32 {
+    let Any::<X>(v) = e;
+    match v { Frame::Data(t) => X::decode(t.n), Frame::Empty => 0u32 }
+}
+
+trait Show { fn show(&self) -> u32; }
+impl Show for u32 { fn show(&self) -> u32 { *self } }
+type Boxed = Any<|S: Show| -> Box<S, Malloc>>;
+struct Holder { m: Boxed }
+impl Stored for Holder {}
+
+fn boxed() -> Boxed needs(Heap, Abort) gives(Heap, Abort) {
+    let x: Box<u32, Malloc> = Box::new(42u32).or_abort();
+    Any(x)
+}
+
+fn nested(m: Boxed) -> u32 {
+    let r: u32;
+    {
+        let Any::<T>(b) = m;
+        let v = b.into_inner();
+        r = v.show();
+    }
+    let c = Container { w: Wrapper { m: message() } };
+    if decode(c.w.m) != 42u32 { return 1u32; }
+    if read(event()) != 42u32 { return 2u32; }
+    if r != 42u32 { return 3u32; }
+    42u32
+}
+
+fn first(values: &[Boxed]) -> u32 {
+    if values.len() > 0 {
+        let Any(b) = &values[0];
+        b.get().show()
+    } else { 0u32 }
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut messages: Vec<Boxed, Malloc> = Vec::new();
+    messages.push(boxed()).or_abort();
+    let seen = first(messages.as_slice());
+    let mut last = 0u32;
+    loop {
+        if messages.len() == 0 {
+            let empty = logical::len_zero(Vec::elems(snap!(messages)), _);
+            messages.deinit();
+            break;
+        }
+        while let Some(m) = messages.pop() {
+            let Any(b) = m;
+            let v = b.into_inner();
+            last = v.show();
+        }
+    }
+    if seen == 42u32 && last == 42u32 { nested(boxed()) } else { 4u32 }
+}

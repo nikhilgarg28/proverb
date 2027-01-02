@@ -3,6 +3,9 @@
 Logical code describes and proves things about runtime code. It is checked
 and then erased.
 
+[Chapter 120](120-proposed-without-rewrite.md) removes this chapter's four
+`logic.rewrite` rules, further down, and stands in their place.
+
 ## Foundations
 
 r[logic.theory]
@@ -126,8 +129,9 @@ logic fn lt_trans(a: Int, b: Int, c: Int, ab: @(a < b), bc: @(b < c)) -> @(a < c
 ```
 
 r[logic.fn.total]
-Every recursive call of a logic fn is on a structurally smaller part of a
-parameter, exposed by a `match`, or it decreases a measure declared with
+For a logic fn that calls itself, one fixed order of its parameters must give
+structural descent at every recursive call ([logic.fn.total.nested](33-proposed-recursive-logical-types.md)),
+or every recursive call must decrease a measure declared with
 `#[decreases(e)]`, where `e` is a `Nat` or an `Int`. At each recursive call
 the measure must be smaller, and for an `Int` non-negative; both are proof
 obligations. There is no mutual recursion for now. Recursion on a proof of a
@@ -464,21 +468,44 @@ to the matched model can identify that arm, as for `replace`. Search
 does not enumerate the constructors of an unknown enum or struct value.
 The programmer supplies the match or a
 fact that states the common conclusion.
-An equation between two values of an enum or struct model, after evaluation,
-is read by their constructors: between different constructors it is a
-contradiction, which proves any goal; between one constructor it gives each
-field's equation, and the fields' equations prove it. Each case is searched
-like the hole itself. Reading a fact this way never opens a definition.
+An equation between two values of an enum or struct model, after
+evaluation, is read by their constructors. Between different
+constructors it establishes a contradiction. Between values of one
+constructor it gives the equation of each corresponding pair of
+fields, except a field whose type depends on another field.
+Each case is searched like the hole itself. Reading a fact this way never
+opens a definition.
 An equation `x === y` whose sides have type `Snap<T>` also gives the
 equation of their models, `T`'s model function applied to `x` and to `y`:
 from `snap!(a) === snap!(b)`, `a === b` is known. The equation is a fact in
 scope or is read out of one as above. Search does not go the other way: an
-equation of models does not make one of snapshots known, for any `T`.
+equation of models does not make one of snapshots known. Only a goal that
+equates two bounded integers or two `char`s is proved from their values
+(`types.logical.snapshot.int`).
 An equation `x === y` between two values of one struct also gives
 `x.f === y.f`, for each field `f` that the goal or a fact in scope reads of
 `x`, of `y`, or of a value that such equations link to them. A field that
 nothing reads gives no fact, and neither does one whose type depends on
 another field.
+
+A known `p || q`, `p ==> q`, `p <==> q` or `!(p && q)` can decide one
+part from the other even if unrelated facts contradict each other.
+A step that uses a denial of one part needs a proof of the formula
+that did not use that part. A step that uses a part likewise needs a
+proof that did not use its denial. For example, a proof of `p || q` built
+from `p` cannot be used with `!p` to give `q`. An equation transporting
+that proof preserves this restriction. A separate proof of the formula
+suffices even if the hole first built it from a part.
+[RFC 0255](../design/rfcs/0255-independent-facts.md)
+
+Facts that contradict each other prove the goal `False` and no other
+goal. A fact of type proposition `False` in scope has the same effect.
+This is decided by the facts in scope where the hole stands, before the
+hole takes a case or introduces a premise. If a proof strategy opens
+named functions, the facts are read with those functions opened.
+A contradiction that needs the assumption of a case or premise
+introduced by search closes that case. The rule
+applies to explicit and implicit holes. [RFC 0202](../design/rfcs/0202-inconsistent-facts-prove-false.md)
 
 ```proverb
 logic fn either(p: bool, q: bool, r: bool,
@@ -659,13 +686,13 @@ pub logic fn get<T>(l: List<T>, i: Nat) -> T
 
 r[logic.capture]
 Where logical code names a runtime place, it reads the model of the place's
-current value. `model!(x)` says the same explicitly, and `snap!(x)` asks for
-the snapshot. Every type has a model
+current value, except for a dot receiver (`logic.method.lookup`).
+`model!(x)` explicitly reads the model and `snap!(x)` asks for the snapshot. Every type has a model
 ([types.logical.model.structural](02-types.md)), so a place of any type may
 be named. A field path is selected as a place first, so `h.idx` is the
 model of the field. A value that is already logical is itself.
 
-| Written in logical code | Means | Type |
+| Written outside a dot receiver | Means | Type |
 |---|---|---|
 | `x`, `model!(x)` | The model now, or on entry in a `needs` block | `ModelOf<T>` |
 | `snap!(x)` | The snapshot at that point | `Snap<T>` |

@@ -1,19 +1,24 @@
 name: restack
 
-# After a pull request is merged into main, move the open pull requests
-# stacked on it onto main, so that each holds only its own commits and
-# merges cleanly, whichever way the merge was made. Then run CI on each
+# After pull requests are merged into main, move the open pull requests
+# stacked on them onto main, so that each holds only its own commits and
+# merges cleanly, whichever way the merges were made. Then run CI on each
 # one moved, since a push made by this workflow starts no workflow itself.
+#
+# Each run takes all merges since the previous successful run. Keep restack
+# separate from validation so a long compiler or Lean run cannot hold it up.
 #
 # The work is done by .github/scripts/restack.sh, read from main.
 
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: '2,32 * * * *'
   workflow_dispatch:
     inputs:
       old:
-        description: "The head the merged branch had (default: found from the pull request of the last commit on main)"
+        description: "The head the merged branch had (default: those of the pull requests merged since the last run that succeeded)"
         required: false
 
 permissions:
@@ -27,6 +32,7 @@ concurrency:
 
 jobs:
   restack:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,36 +48,58 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ -z "${OLD:-}" ]; then
-            # the pull request this push merged, and the head its branch had
-            pr=$(gh api "repos/$REPO/commits/$AFTER/pulls" \
-              --jq '[.[] | select(.merged_at != null and .base.ref == "main")][0].number // empty')
-            if [ -z "$pr" ]; then
-              echo "This push is not the merge of a pull request; nothing to move."
-              exit 0
-            fi
-            OLD=$(gh api "repos/$REPO/pulls/$pr" --jq .head.sha)
-            # the branch may have been deleted; the pull request keeps its head
-            git fetch -q origin "+refs/pull/$pr/head:refs/merged-head"
-          fi
-          branches=$(gh api "repos/$REPO/pulls?state=open&base=main&per_page=100" \
+          branches=$(gh api --paginate "repos/$REPO/pulls?state=open&base=main&per_page=100" \
             --jq '.[] | select(.head.repo.full_name == env.REPO) | .head.ref')
           if [ -z "$branches" ]; then
             echo "No open pull requests."
             exit 0
           fi
-          git checkout -q --detach origin/main
-          for b in $branches; do git branch -f "$b" "origin/$b"; done
-          out=$(.github/scripts/restack.sh "$OLD" origin/main $branches)
-          echo "$out"
-          echo "$out" | while read -r b before after; do
-            [ -n "$b" ] || continue
-            if [ "$b" = conflict ]; then
-              branch=$before   # a conflict line is `conflict <branch>`
-              number=$(gh api "repos/$REPO/pulls?state=open&head=${REPO%%/*}:$branch" --jq '.[0].number')
-              gh api "repos/$REPO/issues/$number/comments" -f body="This pull request could not be moved onto main after the last merge: a commit of it conflicts. It needs a rebase by hand." >/dev/null
-              continue
+          # one may be new since the checkout
+          git fetch -q origin
+          if [ -z "${OLD:-}" ]; then
+            since=$(gh api "repos/$REPO/actions/workflows/restack.yml/runs?branch=main&status=success" \
+              --jq '.workflow_runs | map(select(.event == "schedule" or .event == "push")) | max_by(.run_number).head_sha // empty')
+            git merge-base --is-ancestor "${since:-none}" "$AFTER" 2>/dev/null || since="$AFTER^"
+            prs=$(git rev-list "$since..$AFTER" | while read -r commit; do
+              gh api "repos/$REPO/commits/$commit/pulls" \
+                --jq '.[] | select(.merged_at != null and .base.ref == "main") | .number'
+            done | sort -nu)
+            if [ -z "$prs" ]; then
+              echo "No pull request was merged since $since; nothing to move."
+              exit 0
             fi
-            git push --quiet --force-with-lease="refs/heads/$b:$before" origin "$b"
-            gh workflow run ci.yml --ref "$b"
+            echo "Merged since $since:" $prs
+            for pr in $prs; do
+              # the branch may have been deleted; the pull request keeps its head
+              git fetch -q origin "+refs/pull/$pr/head:refs/merged/$pr"
+              OLD="${OLD:-} $(gh api "repos/$REPO/pulls/$pr" --jq .head.sha)"
+            done
+          fi
+          git checkout -q --detach "$AFTER"
+          for b in $branches; do git branch -f "$b" "origin/$b"; done
+          out=$(.github/scripts/restack.sh "$AFTER" $OLD -- $branches)
+          echo "$out"
+          # All or none: with a branch moved but not those on top of it, the
+          # next run could not tell where these belong.
+          moved=$(awk '$1 != "stays" { print $1 }' <<< "$out")
+          leases=$(awk '$1 != "stays" { print "--force-with-lease=refs/heads/" $1 ":" $2 }' <<< "$out")
+          if [ -n "$moved" ]; then
+            git push --quiet --atomic $leases origin $moved
+            dispatch_failed=0
+            for b in $moved; do
+              number=$(gh api "repos/$REPO/pulls?state=open&base=main&head=${REPO%%/*}:$b" \
+                --jq '[.[] | select(.draft == false)][0].number // empty')
+              [ -n "$number" ] || continue
+              if ! gh workflow run ci.yml --ref "$b" -f restacked-pr="$number" &&
+                 ! gh workflow run ci.yml --ref "$b" -f restacked-pr="$number"; then
+                echo "::error::Could not start CI on restacked PR #$number ($b)"
+                dispatch_failed=1
+              fi
+            done
+            [ "$dispatch_failed" = 0 ]
+          fi
+          { grep '^stays ' <<< "$out" || true; } | while read -r _ b why; do
+            number=$(gh api "repos/$REPO/pulls?state=open&head=${REPO%%/*}:$b" --jq '.[0].number // empty')
+            [ -n "$number" ] || continue   # closed just now
+            gh api "repos/$REPO/issues/$number/comments" -f body="This pull request could not be moved onto main after the last merge: $why. It needs a rebase by hand." >/dev/null
           done

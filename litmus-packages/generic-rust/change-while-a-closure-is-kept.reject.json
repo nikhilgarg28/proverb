@@ -1,0 +1,18 @@
+{
+  "question": "Does a closure that Rust keeps for a lifetime keep its borrow?",
+  "spec": [
+    "rust.generic.lifetimes"
+  ],
+  "rfc": "0234",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub struct Registry<'a>(Vec<Box<dyn Fn() -> u32 + 'a>>);\nimpl<'a> Registry<'a> {\n    pub fn new() -> Self { Registry(Vec::new()) }\n    pub fn add<F: Fn() -> u32 + 'a>(&mut self, f: F) { self.0.push(Box::new(f)) }\n    pub fn run(&self) -> u32 { self.0.iter().map(|f| f()).sum() }\n}\n",
+    "app/src/main.prvb": "use rust::helpers::Registry;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let mut n = 7u32;\n    let mut r = Registry::new();\n    r.add([&n] || *n);\n    n = 8;\n    r.run()\n}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "n"
+  }
+}

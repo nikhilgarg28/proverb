@@ -30,9 +30,18 @@ arguments: equality of logical terms, never of addresses or runtime values.
 
 r[types.class.phantom]
 `Phantom` is a marker trait for types with no runtime representation.
-`#[derive(Phantom)]` on a struct or an enum is accepted only when every
-field's type is `Phantom`; it is never derived without being asked for.
-`()`, the logical types and the proof types are `Phantom`.
+`()`, `!`, the logical types, the proof types, and a tuple or an array of
+`Phantom` types are `Phantom`. So are a type parameter and an associated type
+that are declared with the bound `Phantom`. Whatever is given for one must be
+`Phantom`: the argument at each use of a function, a type or a trait, and the
+type in each implementation. A `where` clause cannot ask for `Phantom` of an
+associated type: the trait does that where it declares the type.
+
+`#[derive(Phantom)]` on a struct, an enum or a union is accepted only when the
+type of every field is `Phantom`, those of all variants included. An enum may
+have only one variant then, since the tag of a second one is stored. The tag of
+a union is logical (`types.union`), so a union may have any number. `Phantom` is
+never derived without being asked for.
 
 r[erase.phantom]
 A value whose type is `Phantom` has no runtime representation: building,
@@ -58,7 +67,8 @@ r[fn.erase]
 the compiled program. It is accepted only when every parameter and its
 result are `Phantom` or logical, its body has no loop and no recursive
 call, it calls only erased functions and trusted functions listed as
-erasable, it drops no value whose type implements `Drop`, and it neither
+erasable, it drops no value whose type implements `Drop` or is a type
+parameter that may be given one that does, and it neither
 aborts, enters a scope nor touches a static. A function without the mark
 is never erased, whatever its types.
 
@@ -79,11 +89,20 @@ would be an expression is bound as a logical parameter or field, with a
 proof that it equals the expression.
 
 r[logic.fn.signature]
-A logic fn's parameters and results have logical types only. Its receiver
-is typed: bare `self` stands for `self: ModelOf<Self>`, and `self:
-Snap<Self>` asks for the snapshot; `&self`, `&mut self` and any other
-reference parameter are rejected. A call in logical code captures a runtime
-receiver or argument as its parameter's type asks (`logic.capture`), so
-`x.len()` reads the model of `x` and `T::same(snap!(x), snap!(y))` compares
-snapshots. A permission, being a runtime value, reaches logic only as a
+A logic fn's parameters and results have logical
+types only. Write `self: ModelOf<Self>` for a model receiver or
+`self: Snap<Self>` for a snapshot receiver. Bare `self` is permitted only
+when the declaration establishes that `Self` is logical. It then has
+type `Self`, which is its own model. A trait establishes this by naming
+`Logical` as a direct or inherited supertrait (`gen.trait.super`). For
+an impl, use the type in its header and its declared bounds, including
+on a type parameter. The same test applies to a derived impl. Neither a
+method's own bounds nor the set of current implementations qualifies a
+trait. Reject bare `self` elsewhere and offer both written receiver types.
+References, including `&self` and `&mut self`, are rejected.
+A dot call in logic captures its runtime
+receiver as specified by `logic.method.lookup`. Arguments pass what is
+written (`logic.capture.written`), so a call to a snapshot method can
+be written `x.same(snap!(y))` or `T::same(snap!(x), snap!(y))`.
+A permission, being a runtime value, reaches logic only as a
 snapshot.

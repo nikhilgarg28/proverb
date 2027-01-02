@@ -1,0 +1,16 @@
+{
+  "question": "May a closure own a value whose type is a parameter, and use its trait?",
+  "spec": [
+    "refs.closure",
+    "refs.alive.trait"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct View<'a> { n: &'a u32 }\n\ntrait Show { fn show(&self) -> u32; }\n\nimpl<'a> Show for View<'a> {\n    fn show(&self) -> u32 { *self.n }\n}\n\nfn later<T: Show>(t: T) -> u32 {\n    let g = [t] || t.show();\n    g()\n}\n\nfn f(n: u32) -> u32 { later(View { n: &n }) }\n\n// f(42) => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

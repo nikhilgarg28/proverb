@@ -1,0 +1,13 @@
+{
+  "question": "May a trait's method have a lifetime of its own?",
+  "spec": [
+    "refs.alive",
+    "refs.alive.trait"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "trait Look { fn look(&self, x: Option<&u32>) -> u32; }\n\nstruct Eye;\n\nimpl Look for Eye {\n    fn look(&self, x: Option<&u32>) -> u32 { match x { Some(r) => *r, None => 0 } }\n}\n\nfn f(n: u32) -> u32 { Eye.look(Some(&n)) }\n\n// f(42) => 42\n"
+  }
+}

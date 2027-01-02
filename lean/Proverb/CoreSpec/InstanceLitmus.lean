@@ -99,7 +99,9 @@ def tyParam (name : String) : TyParam := { name }
 `Wrap<T>`. -/
 def wrapWalk (body : S) : String × Sg × S := fn "wrap_walk" [walker, tyParam "K"] body
 /-- The same member where `T` is `Closed`. -/
-def closedWalk (body : S) : String × Sg × S := closedFn "wrap_walk" [walker, tyParam "K"] body
+def closedWalk (body : S) : String × Sg × S :=
+  let (f, sig, s) := wrapWalk body
+  (f, { sig with closed := ["T"] }, s)
 /-- `impl<T> Drop for Keep<T> { fn drop(&mut self) { let n = <f>; } }` -/
 def keepDrop (g : String) (types : List Ty) : String × Sg × S :=
   ("keep_drop",
@@ -230,7 +232,7 @@ def heldDrop (r : RVal KTm KTy) : String × Sg × S :=
      dropDef := true },
    .var "n" u32 (.assign (loc "n") r (.ret (.const .unit) [])))
 /-- `Any<|S: Walk| Held<S, T>>` -/
-def anyHeld : Ty := .any [([("Walk", [])], false)] [] (held (B 0) T (walkEv (B 0)))
+def anyHeld : Ty := .any [([("Walk", [], [])], false)] [] (held (B 0) T (walkEv (B 0)))
 /-- `fn end_held<T>(k: Any<|S: Walk| Held<S, T>>) -> u32 { drop(k); 0 }` -/
 def endHeld : String × Sg × S :=
   ("end_held", { typeParams := [tyParam "T"], params := [("k", .val, anyHeld)], ret := .owned u32 },
@@ -298,7 +300,7 @@ def ofWrap : Impl :=
   { name := "of_wrap", typeParams := [tyParam "T"], ty := wrap T, trait := "Of", witness := star
     assocTys := [("Out", keep T)] }
 
-def holding (a : Ty) : Ty := .any [([("Holds", [a])], false)] [] u32
+def holding (a : Ty) : Ty := .any [([("Holds", [a], [])], false)] [] u32
 def holdsEv (a : Ty) : Ev := .impl "holds_u8" [a] [] []
 
 def cases : List Case := [
@@ -328,7 +330,7 @@ def cases : List Case := [
   { name := "a trait value type with a body 128 deep", fns := [need]
     deep := some (127, 0, go "need" [any1 [] T]), refused := some "deep_0" },
   { name := "a trait value type whose bound names a type 128 deep", fns := [need]
-    deep := some (127, 0, go "need" [.any [([("Mix", [T])], false)] [] u8]), refused := some "deep_0" },
+    deep := some (127, 0, go "need" [.any [([("Mix", [T], [])], false)] [] u8]), refused := some "deep_0" },
   { name := "the address of a function at a larger type"
     fns := [fn "f" [tyParam "T"] (.var "p" (.fnPtr [] [] u32)
       (.assign (loc "p") (.use (.fnAddr "f" [wrap T] [])) zero))]
@@ -402,7 +404,7 @@ def cases : List Case := [
   { name := "a type record whose drop makes a larger one"
     fns := [closedFn "f" [tyParam "T"] (hide "v" anything T [] zero), closedDrop "f" [keep (keep T)]]
     main := go "f" [keep u8], refused := some "keep_drop" },
-  { name := "a trait value opened at a new type each time", lowered := false
+  { name := "a trait value opened at a new type each time"
     fns := [fn "f" [tyParam "T"] (hide "v" anything u8 [] <| opened anything (callGo "f" [wrap hiddenS]))]
     main := go "f" [u8] },
   { name := "a trait value opened around a growing type"
@@ -440,7 +442,7 @@ def cases : List Case := [
     deep := some (0, 126, hide "v" (holding u8) u8 [holdsEv u8] <| hide "w" (holding K) u8 [holdsEv K] zero) },
   { name := "a member's own type whose associated type is another one of its types"
     traits := [linksTrait], impls := [linksImpl], fns := [need, linksFn, nextFn]
-    deep := some (0, 127, hide "v" (.any [([("Links", [K])], false)] [] u32) u8 [.impl "links_u8" [K] [] []] zero)
+    deep := some (0, 127, hide "v" (.any [([("Links", [K], [])], false)] [] u32) u8 [.impl "links_u8" [K] [] []] zero)
     refused := some "next" },
   { name := "a trait value whose hidden type has an associated type with a drop that grows"
     traits := [ofTrait], impls := [ofWrap]
@@ -489,9 +491,16 @@ def program (P : Program) (t : Case) : Program :=
   let more := [wrapWalk zero, keepDrop "need_any" [T], fn "need_any" [tyParam "T"] zero].filter (!known ·.1)
   let own := own ++ more
   { P with
-    structs := P.structs ++ [wrapDecl, keepDecl] ++ t.structs
+    structs := P.structs ++ [wrapDecl,
+      -- a destructor bounds nothing `Closed` that its type does not
+      { keepDecl with closed := if t.fns.any (fun (f, sig, _) => f == "keep_drop" && !sig.closed.isEmpty)
+          then ["T"] else [] }] ++ t.structs
     traits := P.traits ++ [walkTrait, nextTrait] ++ t.traits
-    impls := P.impls ++ walkImpls ++ nextImpls ++ t.impls
+    impls := P.impls ++ (walkImpls.map fun i =>
+      -- an implementation bounds `Closed` what its member does
+      if i.members.any (fun (_, f) => f == "wrap_walk")
+          && own.any (fun (f, sig, _) => f == "wrap_walk" && !sig.closed.isEmpty)
+      then { i with closed := ["T"] } else i) ++ nextImpls ++ t.impls
     fns := P.fns ++ t.prims ++ own.map (fun f => (f.1, f.2.1))
     bodies := P.bodies ++ own.map (fun f => (f.1, f.2.2)) }
 

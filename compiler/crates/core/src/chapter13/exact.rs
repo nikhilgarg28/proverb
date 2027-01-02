@@ -57,6 +57,7 @@ enum Head {
     Any = 14,
     Logical = 15,
     Proof = 16,
+    Static = 17,
 }
 
 /// A path as a number, 256 or more: its bytes in base 256, after a 1
@@ -215,6 +216,10 @@ impl<D: Declarations> Walk<'_, D> {
             Ty::Ptr { target } => {
                 let target = self.of(around, target);
                 self.head(Head::Ptr, [target])
+            }
+            Ty::Static { target } => {
+                let target = self.of(around, target);
+                self.head(Head::Static, [target])
             }
             Ty::Slice { elem } => {
                 let elem = self.of(around, elem);
@@ -417,9 +422,10 @@ fn names_part(d: &impl Declarations, st: &Store, x: &str, t: &Ty) -> bool {
     let is = |y: &str| y == x;
     let any = |ts: &[Ty]| ts.iter().any(|t| names_part(d, st, x, t));
     match t {
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            names_part(d, st, x, t)
-        }
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Slice { elem: t }
+        | Ty::Array { elem: t, .. } => names_part(d, st, x, t),
         Ty::Tuple { elems, .. } => any(elems),
         Ty::Named {
             name,
@@ -437,10 +443,10 @@ fn names_part(d: &impl Declarations, st: &Store, x: &str, t: &Ty) -> bool {
             logicals,
             body,
         } => {
-            binders
-                .iter()
-                .any(|b| b.0.iter().any(|(_, args)| any(args)))
-                || logicals.iter().any(|a| a.any_var(st, &is))
+            binders.iter().any(|b| {
+                b.0.iter()
+                    .any(|b| b.types().any(|t| names_part(d, st, x, t)))
+            }) || logicals.iter().any(|a| a.any_var(st, &is))
                 || names_part(d, st, x, body)
         }
         _ => false,
@@ -564,6 +570,7 @@ pub(super) fn always_exact(t: &Ty) -> bool {
         } => true,
         Ty::Param { name } => any_binder_depth(name).is_none(),
         Ty::Ptr { target: t }
+        | Ty::Static { target: t }
         | Ty::Slice { elem: t }
         | Ty::Array {
             elem: t,

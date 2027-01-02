@@ -1,0 +1,9 @@
+error[P0010]: write a space after `.*`
+ --> dereference.prvb:3:19
+  |
+3 |     let area = n.**n.*;
+  |                   ^ touches the `.*` before it
+help: write a space
+  |
+3 |     let area = n.* *n.*;
+

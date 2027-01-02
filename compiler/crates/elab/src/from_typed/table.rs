@@ -96,6 +96,34 @@ struct Node {
 struct Known {
     node: NodeId,
     proof: Tm,
+    // Remember the part used to build this proof, even through equations.
+    // For introductions requiring both parts, mark the whole formula.
+    origin: Option<NodeId>,
+}
+
+impl Known {
+    fn independent(self, n: NodeId) -> bool {
+        self.node != n || self.origin.is_none()
+    }
+
+    fn uses(self, table: &Table, part: NodeId) -> bool {
+        self.origin.is_some_and(|source| table.same(source, part))
+    }
+
+    fn prefer(a: Option<Self>, b: Option<Self>) -> Option<Self> {
+        match (a, b) {
+            (Some(x), Some(y)) if x.origin.is_some() && y.origin.is_none() => Some(y),
+            _ => a.or(b),
+        }
+    }
+
+    fn new(node: NodeId, proof: Tm) -> Self {
+        Self {
+            node,
+            proof,
+            origin: None,
+        }
+    }
 }
 
 /// `from = to`.
@@ -147,8 +175,8 @@ enum Undo {
         fails: Option<Known>,
     },
     Link(NodeId, NodeId),
-    Holds(NodeId),
-    Fails(NodeId),
+    Holds(NodeId, Option<Known>),
+    Fails(NodeId, Option<Known>),
     Split(NodeId),
     Opened(NodeId),
     Asked(NodeId),
@@ -189,13 +217,8 @@ pub(super) struct Table {
     numbers: Vec<(Tm, Tm)>,
     /// A proof of `False`.
     absurd: Option<Tm>,
-    /// Whether the scope of the goal holds a proposition and its negation. A
-    /// goal there is told so, and not proved (`logic.unreachable.logic`).
-    unreachable: bool,
     /// How many entries the scope of the goal has, before what the goal adds.
     outside: usize,
-    /// Whether `absurd` is that some proposition holds and does not.
-    denied: bool,
     later: Vec<Later>,
     params: FxMap<Tm, Option<Rc<Params>>>,
     /// Terms without the redexes in them.
@@ -215,7 +238,6 @@ pub(super) fn prove(
 ) -> Option<Tm> {
     super::readings::tabled(k, st, |st, table| {
         table.enter(k, st, l);
-        table.unreachable = table.denied;
         table.outside = l.len();
         let mark = table.undo.len();
         let cx = Cx { k, l };
@@ -459,8 +481,8 @@ impl Table {
                 Undo::Later => {
                     self.later.pop();
                 }
-                Undo::Holds(n) => self.nodes[n as usize].holds = None,
-                Undo::Fails(n) => self.nodes[n as usize].fails = None,
+                Undo::Holds(n, old) => self.nodes[n as usize].holds = old,
+                Undo::Fails(n, old) => self.nodes[n as usize].fails = old,
                 Undo::Split(n) => {
                     self.split.remove(&n);
                     self.stated.pop();
@@ -474,7 +496,7 @@ impl Table {
                 Undo::Number => {
                     self.numbers.pop();
                 }
-                Undo::Absurd => (self.absurd, self.denied) = (None, false),
+                Undo::Absurd => self.absurd = None,
             }
         }
     }
@@ -532,23 +554,43 @@ impl Table {
 
     /// `proof` proves the term of `n`.
     fn hold(&mut self, st: &mut Store, n: NodeId, proof: Tm) {
+        self.record_hold(st, n, proof, None);
+    }
+
+    fn record_hold(&mut self, st: &mut Store, n: NodeId, proof: Tm, origin: Option<NodeId>) {
         let class = self.class(n);
-        if self.of(class).holds.is_some() {
+        let old = self.of(class).holds;
+        // An independent fact can appear after the formula was built.
+        // Restore the earlier proof when that fact leaves scope.
+        if old.is_some_and(|k| origin.is_some() || k.origin.is_none()) {
             return;
         }
-        self.nodes[class as usize].holds = Some(Known { node: n, proof });
-        self.undo.push(Undo::Holds(class));
+        self.nodes[class as usize].holds = Some(Known {
+            node: n,
+            proof,
+            origin,
+        });
+        self.undo.push(Undo::Holds(class, old));
         self.decided(st, class);
     }
 
     /// `proof` proves that the term of `n` is false.
     fn fail(&mut self, st: &mut Store, n: NodeId, proof: Tm) {
+        self.record_failure(st, n, proof, None);
+    }
+
+    fn record_failure(&mut self, st: &mut Store, n: NodeId, proof: Tm, origin: Option<NodeId>) {
         let class = self.class(n);
-        if self.of(class).fails.is_some() {
+        let old = self.of(class).fails;
+        if old.is_some_and(|k| origin.is_some() || k.origin.is_none()) {
             return;
         }
-        self.nodes[class as usize].fails = Some(Known { node: n, proof });
-        self.undo.push(Undo::Fails(class));
+        self.nodes[class as usize].fails = Some(Known {
+            node: n,
+            proof,
+            origin,
+        });
+        self.undo.push(Undo::Fails(class, old));
         let term = self.term(n);
         if compares(st, term) {
             self.numbers.push((tm!(st, [pi term ["False"]]), proof));
@@ -562,7 +604,6 @@ impl Table {
         let node = self.of(class);
         if let (Some(_), Some(no)) = (node.holds, node.fails) {
             let yes = self.holds(st, no.node).expect("a class that holds");
-            self.denied |= self.absurd.is_none();
             self.contradict(tm!(st, [(no.proof) yes]));
         }
         self.again.extend(self.members(class).collect::<Vec<_>>());

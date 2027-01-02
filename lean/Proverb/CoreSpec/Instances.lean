@@ -41,10 +41,10 @@ def instanceLimit : Nat := 1000000
 left of an associated type after normalizing has no definition here, and is
 an unknown type. -/
 partial def nesting : Ty → Nat
-  | .ptr t | .array t _ | .slice t => 1 + nesting t
+  | .ptr t | .static t | .array t _ | .slice t => 1 + nesting t
   | .tuple ts _ | .named _ ts _ _ => 1 + deepest ts
   | .fnPtr _ ps r | .externFn _ ps r => 1 + deepest (r :: ps)
-  | .any bs _ t => 1 + deepest (t :: bs.flatMap fun b => b.1.flatMap (·.2))
+  | .any bs _ t => 1 + deepest (t :: bs.flatMap fun b => b.1.flatMap fun e => e.2.1 ++ e.2.2.map Prod.snd)
   | _ => 1
 where
   deepest (ts : List Ty) : Nat := (ts.map nesting).foldl max 0
@@ -74,6 +74,7 @@ type left in a normalized type is one unknown type, or one more where it
 comes out of a trait value. -/
 partial def key : Ty → String
   | .ptr t => s!"*({key t})"
+  | .static t => s!"&({key t})"
   | .array t (.lit n) => s!"[{key t}; {n}]"
   | .array t (.param n) => s!"[{key t}; {n}]"
   | .const (.lit n) => s!"{n}"
@@ -86,7 +87,8 @@ partial def key : Ty → String
   | t@(.assoc ..) => if isHidden t then "?any" else "?"
   | .param n => n
   | .any bs ls t =>
-    let bound := fun (b : String × List Ty) => s!"{b.1}<{keys b.2}>"
+    let bound := fun (b : String × List Ty × List (String × Ty)) =>
+      s!"{b.1}<{keys b.2.1}>" ++ String.join (b.2.2.map fun (n,t) => s!" {n}={key t}")
     let binders := bs.map fun b => s!"{b.2.maybeLinear} {b.2.maybeLocal} {b.1.map bound}"
     s!"any<{binders} {ls.length}| {key t}>"
   | .int w s z => s!"int {w} {s} {z}"
@@ -111,10 +113,10 @@ structure Instance where
 partial def shown : Ty → List String
   | .param a | .const (.param a) => [a]
   | .array t (.param n) => n :: shown t
-  | .ptr t | .array t _ | .slice t => shown t
+  | .ptr t | .static t | .array t _ | .slice t => shown t
   | .tuple ts _ | .named _ ts _ _ => ts.flatMap shown
   | .fnPtr _ ps r | .externFn _ ps r => (ps ++ [r]).flatMap shown
-  | .any bs _ t => (t :: bs.flatMap fun b => b.1.flatMap (·.2)).flatMap shown
+  | .any bs _ t => (t :: bs.flatMap fun b => b.1.flatMap fun e => e.2.1 ++ e.2.2.map Prod.snd).flatMap shown
   | _ => []
 
 /-- The entries of the scope that say something of the parameters `as`. -/
@@ -166,14 +168,14 @@ def rvalNeeds : RVal KTm KTy → List Need
 partial def needs : Stmt KTm KTy → List Need
   | .assign _ r s => rvalNeeds r ++ needs s
   | .holdCall _ f args _ _ _ s => .call f :: args.flatMap argNeeds ++ needs s
-  | .enter _ f _ _ _ s => .call f :: needs s
+  | .enter _ f _ args _ s => .call f :: args.flatMap argNeeds ++ needs s
   | .case o _ arms => operandNeeds o ++ arms.flatMap (needs ·.2.2)
   | .casePlace _ _ _ arms => arms.flatMap (needs ·.2)
   | .selectVal o _ _ _ _ s => operandNeeds o ++ needs s
   | .ret o _ => operandNeeds o
   | .join _ _ _ body s | .loop _ _ _ _ _ _ body s => needs body ++ needs s
   | .var _ _ s | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
-  | .openAny _ _ _ _ s | .select _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
+  | .openAny _ _ _ _ s | .select _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
   | .release _ _ s => needs s
   | .jump .. | .continue .. | .break .. | .retPlaces .. | .absurd .. => []
 

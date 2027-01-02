@@ -4,6 +4,7 @@ use crate::exit::{ExitCode, Outcome};
 use crate::jit::Program;
 #[cfg(jit)]
 use jitter::isolate::Whole;
+use rustix::io::Errno;
 use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
@@ -16,7 +17,7 @@ use std::{
     io::{self, IoSlice, IoSliceMut, Read, Write},
     mem::MaybeUninit,
     os::{
-        fd::{AsFd, BorrowedFd, OwnedFd},
+        fd::{BorrowedFd, OwnedFd},
         unix::{
             ffi::{OsStrExt, OsStringExt},
             fs::MetadataExt,
@@ -24,7 +25,11 @@ use std::{
         },
     },
     path::PathBuf,
+    time::Duration,
 };
+
+#[cfg(jit)]
+use std::os::fd::AsFd;
 
 pub(super) type Environment = BTreeMap<OsString, OsString>;
 
@@ -195,11 +200,25 @@ impl Reply {
                 bytes[1..].copy_from_slice(&whole.entry.to_le_bytes());
                 send_with(to, &bytes, &[whole.text.as_fd(), whole.slots.as_fd()])?;
                 // To the end of the stream.
+                let library = whole
+                    .library
+                    .as_deref()
+                    .map_or(&[][..], |l| l.as_os_str().as_bytes());
+                to.write_all(&[library, b"\0"].concat())?;
                 let names = whole.outside.iter();
                 let names: Vec<u8> = names
                     .flat_map(|name| [name.as_bytes(), b"\0"].concat())
                     .collect();
-                to.write_all(&names)
+                to.write_all(&names)?;
+                // macOS can lose a descriptor that is closed here before it
+                // arrived. The command closes its end when it has them.
+                #[cfg(target_os = "macos")]
+                {
+                    to.shutdown(std::net::Shutdown::Write)?;
+                    wait_at_most(to, Some(Duration::from_secs(1)))?;
+                    let _ = to.read(&mut [0]);
+                }
+                Ok(())
             }
         }
     }
@@ -228,8 +247,11 @@ impl Reply {
                 let [text, slots] = receive_with(from, &mut bytes)?;
                 let [returns, entry @ ..] = bytes;
                 let entry = u64::from_le_bytes(entry);
-                let mut names = String::new();
-                from.read_to_string(&mut names)?;
+                let mut rest = vec![];
+                from.read_to_end(&mut rest)?;
+                let end = rest.iter().position(|b| *b == 0).ok_or_else(invalid)?;
+                let library = (end > 0).then(|| OsString::from_vec(rest[..end].to_vec()).into());
+                let names = std::str::from_utf8(&rest[end + 1..]).map_err(|_| invalid())?;
                 let outside = names.split_terminator('\0').map(Arc::from).collect();
                 Some(Self::Ended(Outcome::Enter(Program {
                     whole: Whole {
@@ -237,12 +259,24 @@ impl Reply {
                         slots,
                         entry,
                         outside,
+                        library,
                     },
                     returns: returns != 0,
                 })))
             }
             Some(_) => return Err(invalid()),
         })
+    }
+}
+
+/// Limit how long a read waits. macOS refuses that when the other end is closed
+/// already. What came before can still be read, and then nothing waits.
+pub(super) fn wait_at_most(from: &UnixStream, limit: Option<Duration>) -> io::Result<()> {
+    match from.set_read_timeout(limit) {
+        Err(e) if cfg!(target_os = "macos") && Errno::from_io_error(&e) == Some(Errno::INVAL) => {
+            Ok(())
+        }
+        done => done,
     }
 }
 
@@ -256,6 +290,7 @@ pub(super) fn gone(e: &io::Error) -> bool {
 mod tests {
     use super::*;
     use std::fs::File;
+    use std::os::fd::AsFd;
 
     #[test]
     fn a_request_arrives_with_its_streams() {
@@ -302,6 +337,20 @@ mod tests {
         assert_eq!(received(), None);
     }
 
+    #[test]
+    fn an_answer_arrives_from_a_daemon_that_is_gone() {
+        let (command, daemon) = UnixStream::pair().unwrap();
+        Reply::Begun.send(&daemon).unwrap();
+        let end = Reply::Ended(ExitCode::from(2).into());
+        end.send(&daemon).unwrap();
+        drop(daemon);
+        for sent in [Reply::Begun, end] {
+            wait_at_most(&command, None).unwrap();
+            let got = Reply::receive(&command).unwrap();
+            assert_eq!(format!("{got:?}"), format!("{:?}", Some(sent)));
+        }
+    }
+
     #[cfg(jit)]
     #[test]
     fn a_program_in_memory_arrives_with_its_descriptors() {
@@ -312,6 +361,7 @@ mod tests {
                 true => vec!["abs".into(), "strlen".into()],
                 false => vec![],
             };
+            let library = returns.then(|| PathBuf::from("/some/lib.so"));
             let (mut text, theirs) = io::pipe().unwrap();
             let (text_fd, slots) = (theirs.into(), File::open("/dev/null").unwrap().into());
             let whole = Whole {
@@ -319,6 +369,7 @@ mod tests {
                 slots,
                 entry,
                 outside: outside.clone(),
+                library: library.clone(),
             };
             let program = Program { whole, returns };
             Reply::Ended(Outcome::Enter(program)).send(&daemon).unwrap();
@@ -329,6 +380,7 @@ mod tests {
             };
             assert_eq!((got.whole.entry, got.returns), (entry, returns));
             assert_eq!(got.whole.outside, outside);
+            assert_eq!(got.whole.library, library);
             File::from(got.whole.text).write_all(b"x").unwrap();
             let mut byte = [0];
             text.read_exact(&mut byte).unwrap();

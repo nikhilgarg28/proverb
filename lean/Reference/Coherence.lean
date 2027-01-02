@@ -1,4 +1,5 @@
 import Reference.Types
+import Proverb.Blanket
 import Proverb.GenericHead
 
 /-! Independent G7a frontend head extraction. This does not validate member
@@ -55,6 +56,7 @@ partial def headPattern (w : World) : Ty → Option Pattern
   | .number n => some (.node s!"number:{n}" [])
   | .slice t => do return .node "slice" [← headPattern w t]
   | .ptr t => do return .node "Ptr" [← headPattern w t]
+  | .static t => do return .node "Static" [← headPattern w t]
   -- one implementation for `fn(&P)` and one for `fn() needs(&P)` would be
   -- for one type of the core, whose pointers have the entries as their last
   -- parameters and results
@@ -104,6 +106,64 @@ partial def receiverMayMatch (w : World) (head actual : Ty) : Bool :=
       | _ => true
     | _, _ => true
 
+/-- `Snap` or `ModelOf`, a type of the logic made from another type. -/
+def ofType (head : String) : Bool := head == "Snap" || head == "structural-model"
+
+/-- Whether types with this head are types of the logic; `bool` is one too. -/
+def logicalHead (w : World) (head : String) : Bool :=
+  ofType head || ["nat", "logicInt", "prop", "@", "arrow", "bool"].contains head ||
+    (w.adts[head]?).any fun a => hasClass w a.file a.node "Logical"
+
+/-- The type that a pattern is to the logic, with `Snap` of a type that is
+known applied. A head names `ModelOf` only of a struct or enum whose model is
+a type of its own. A `Static<T>` has the snapshots of `T`. -/
+partial def applied (w : World) : Pattern → Pattern
+  | .node "Snap" [arg] =>
+    match applied w arg with
+    | .node "Static" args => applied w (.node "Snap" args)
+    | arg@(.node head _) =>
+      if logicalHead w head then arg
+      else if !intNames.contains head then .node "Snap" [arg]
+      -- a pointer-sized integer has the snapshots of the integer of its width
+      else .node "Snap" [.node s!"{if signed head then "i" else "u"}{width head w.pointerBits}" []]
+    | arg => .node "Snap" [arg]
+  | p => p
+
+/-- Whether `v` stands in a pattern outside what `Snap` and `ModelOf` are
+applied to: such a type may not depend on it. -/
+partial def standsIn (v : Nat) : Pattern → Bool
+  | .variable n => v == n
+  | .node head xs => !ofType head && xs.any (standsIn v)
+
+/-- Whether some types for the variables make each pair one, as types are
+compared (`gen.impl.coherence`). `later` has the pairs of which one side is
+`Snap` of a variable: they are looked at again when a variable is
+known, and in the end each is every type of the logic for some type. -/
+partial def solveTypes (w : World) (later : List (Pattern × Pattern)) :
+    List (Pattern × Pattern) → Bool
+  | [] => later.all fun (a, b) => [a, b].all fun
+      | .variable _ => true
+      | .node head _ => logicalHead w head
+  | (a, b) :: rest =>
+    let (a, b) := (applied w a, applied w b)
+    let isOpen : Pattern → Bool
+      | .node "Snap" [.variable _] => true
+      | _ => false
+    if a == b then solveTypes w later rest else
+    match a, b with
+    | .variable v, t | t, .variable v =>
+      if standsIn v t then false
+      else if occurs v t then solveTypes w later rest
+      else solveTypes w [] ((later ++ rest).map fun (x, y) => (replace v t x, replace v t y))
+    | .node x xs, .node y ys =>
+      if isOpen a || isOpen b then solveTypes w ((a, b) :: later) rest
+      else x == y && xs.length == ys.length && solveTypes w later (xs.zip ys ++ rest)
+
+/-- Whether two heads can be one type. -/
+def shareAType (w : World) (left right : List Pattern) : Bool :=
+  left.length == right.length &&
+    solveTypes w [] ((left.map (rename 0)).zip (right.map (rename 1)))
+
 structure ImplHead where
   file : Nat
   node : Nat
@@ -137,8 +197,10 @@ def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) := Id
         if args.size != parameters.size then none else do
           let mut parts := [← headPattern w (readTy w sc tys[1]!)]
           for (g,a) in parameters.toList.zip args.toList do
-            if g.kind == .logical then continue
-            if g.kind matches .const | .other then return ← none
+            -- RFC 0138 checks fresh const parameters separately. Like
+            -- logical indices they cannot distinguish two heads.
+            if g.kind matches .logical | .const then continue
+            if g.kind == .other then return ← none
             parts := parts ++ [← headPattern w (readTy w sc a)]
           return parts
       match found with
@@ -146,12 +208,44 @@ def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) := Id
       | some parts => heads := heads.push {file := fi, node := n, traitId := key, parts}
   return (heads, skipped)
 
+/-- Whether one of the traits is `Scope` or `ScopeMut` and the other `During`
+or `DuringMut`: no type implements both (`ops.using.period`). -/
+def rivalScopes (w : World) (a b : String) : Bool :=
+  let among (t : String) (items : List String) := items.any (isLang w (.item t))
+  let own := ["scope", "scope_mut"]
+  let shared := ["during", "during_mut"]
+  (among a own && among b shared) || (among a shared && among b own)
+
+/-- The comparison wire format gives resolved names, without manifests.
+Use the referenced packages to order declarations for diagnostics. Keep
+file order within a package, even when the input lists a client first. -/
+def inDependencyOrder {α : Type} (w : World) (xs : Array α) (file : α → Nat) : Array α := Id.run do
+  let pkgs := ((w.files.filter (!·.standard)).map (·.pkg)).toList.eraseDups
+  if pkgs.length ≤ 1 then return xs
+  let mut links : Std.HashSet (String × String) := {}
+  for f in w.files do
+    if f.standard then continue
+    for (_, ref) in f.names do
+      let .item key := ref | continue
+      let some (fi, _) := w.locate key | continue
+      let dep := w.files[fi]!
+      if !dep.standard && dep.pkg != f.pkg then links := links.insert (f.pkg, dep.pkg)
+  let ranks := Proverb.Blanket.ranks (links.toList.map fun (a,b) => ⟨a,b,true⟩)
+  let order := fun x => ranks.getD w.files[file x]!.pkg 0
+  return (xs.toList.mergeSort (fun a b => order a ≤ order b)).toArray
+
 def coherenceErrors (w : World) : Array (Nat × Nat) × Array (Nat × Nat) := Id.run do
   let (heads, skipped) := implementationHeads w
+  let heads := inDependencyOrder w heads (·.file)
   let mut errors := #[]
   for i in [:heads.size] do
     let h := heads[i]!
-    if (heads.toList.take i).any (fun g => g.traitId == h.traitId && overlap g.parts h.parts) then
+    -- An illegal structural replacement is refused before indexing.
+    let illegal := fun (g : ImplHead) => (g.parts.head? matches some (.variable _)) &&
+      structuralTrait w g.traitId
+    if illegal h then continue
+    if (heads.toList.take i).any (fun g => !illegal g &&
+        (g.traitId == h.traitId || rivalScopes w g.traitId h.traitId) && shareAType w g.parts h.parts) then
       errors := errors.push (h.file,h.node)
   return (errors,skipped)
 
@@ -163,10 +257,23 @@ partial def constArguments (w : World) : Ty → List Ty
       if gs[i]?.any (·.kind == .const) then [t] else constArguments w t
   | .tuple ts | .assoc _ _ ts | .hidden ts _ | .trait _ ts => ts.flatMap (constArguments w)
   | .array t n => constArguments w t ++ [n]
-  | .slice t | .ptr t | .snap t | .lent t _ | .entry t _ | .hiddenValue t | .equal _ t => constArguments w t
+  | .slice t | .ptr t | .static t | .snap t | .lent t _ | .entry t _ | .hiddenValue t | .equal _ t => constArguments w t
   | .arrow a b => constArguments w a ++ constArguments w b
   | .fnPtr ps r _ | .any ps r => (ps ++ [r]).flatMap (constArguments w)
   | _ => []
+
+/-- The written trait arguments in their declared positions. Logical
+arguments do not contribute const occurrences to an implementation head. -/
+-- spec: gen.impl.const
+def traitHeadSlots (w : World) (fi head : Nat) : List (GKind × Nat) :=
+  let tf := w.files[fi]!
+  let (names, args) := segments tf.src head
+  let declared := match names.back?.bind (tf.names[·]?) with
+    | some (.item key) => traitGenerics w key
+    | _ => #[]
+  (argNodes tf.src args).toList.zipIdx.filterMap fun (node, i) =>
+    let kind := (declared[i]?.map (·.kind)).getD .type
+    if kind == .logical then none else some (kind, node)
 
 /-- `gen.impl.const`: in the head of an implementation each array length and each const
 argument of a struct or enum is a const parameter, written once (`P0295`), as (file,
@@ -183,8 +290,13 @@ def constHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
       let mut seen : List Ty := []
       for (head, i) in heads.toList.zipIdx.reverse do
         -- the implemented trait is no type: its arguments are
-        let types := if f.has n "For" && i == 0 then (argNodes f (segments f head).2).toList else [head]
-        for a in types.flatMap (fun t => constArguments w (readTy w sc t)) do
+        let slots := if f.has n "For" && i == 0 then traitHeadSlots w fi head else [(.type,head)]
+        let counts := slots.flatMap fun (kind, site) =>
+          match kind with
+          | .type => constArguments w (readTy w sc site)
+          | .const => [constArg w sc site]
+          | .logical | .other => []
+        for a in counts do
           match a with
           -- the first wrong one of each type is reported
           | .number _ =>

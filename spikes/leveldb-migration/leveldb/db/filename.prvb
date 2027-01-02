@@ -1,0 +1,94 @@
+//! `db/filename.cc`: what a file in the directory of a database is.
+use crate::util::logging::logging_get_decimal;
+
+/// `kind` is a `FileType`, or 255 for a name that is none of LevelDB's.
+#[derive(Copy, Discard)]
+pub extern struct FileName {
+    pub kind: u8,
+    pub number: u64,
+}
+
+const LOG: u8 = 0;
+
+const LOCK: u8 = 1;
+
+const TABLE: u8 = 2;
+
+const DESCRIPTOR: u8 = 3;
+
+const CURRENT: u8 = 4;
+
+const TEMP: u8 = 5;
+
+const INFO_LOG: u8 = 6;
+
+const OTHER: u8 = 255;
+
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && starts_with(&a, &b)
+}
+
+fn starts_with(s: &[u8], with: &[u8]) -> bool {
+    if s.len() < with.len() {
+        return false;
+    }
+    for i in 0..with.len() {
+        if s[i] != with[i] {
+            return false;
+        }
+    }
+    true
+}
+
+pub extern fn file_name_parse(s: &[u8]) -> FileName {
+    // The compiler has no literal for the bytes of a text yet.
+    let current = [b'C', b'U', b'R', b'R', b'E', b'N', b'T'];
+    let lock = [b'L', b'O', b'C', b'K'];
+    let log = [b'L', b'O', b'G'];
+    let log_old = [b'L', b'O', b'G', b'.', b'o', b'l', b'd'];
+    let manifest = [b'M', b'A', b'N', b'I', b'F', b'E', b'S', b'T', b'-'];
+    let dot_log = [b'.', b'l', b'o', b'g'];
+    let dot_sst = [b'.', b's', b's', b't'];
+    let dot_ldb = [b'.', b'l', b'd', b'b'];
+    let dot_dbtmp = [b'.', b'd', b'b', b't', b'm', b'p'];
+    if same(&s, &current[..]) {
+        return FileName { kind: CURRENT, number: 0 };
+    }
+    if same(&s, &lock[..]) {
+        return FileName { kind: LOCK, number: 0 };
+    }
+    if same(&s, &log[..]) || same(&s, &log_old[..]) {
+        return FileName { kind: INFO_LOG, number: 0 };
+    }
+    let manifest = starts_with(&s, &manifest[..]);
+    let prefix = if manifest {
+        9
+    } else {
+        0
+    };
+    if prefix > s.len() {
+        return FileName { kind: OTHER, number: 0 };
+    }
+    let digits = &s[prefix..];
+    let n = logging_get_decimal(&digits);
+    if !n.fits || n.len == 0 {
+        return FileName { kind: OTHER, number: 0 };
+    }
+    let rest = &digits[n.len..];
+    let kind = if manifest {
+        if rest.len() == 0 {
+            DESCRIPTOR
+        } else {
+            OTHER
+        }
+    } else if same(&rest, &dot_log[..]) {
+        LOG
+    } else if same(&rest, &dot_sst[..]) || same(&rest, &dot_ldb[..]) {
+        TABLE
+    } else if same(&rest, &dot_dbtmp[..]) {
+        TEMP
+    } else {
+        OTHER
+    };
+    FileName { kind: kind, number: n.value }
+}

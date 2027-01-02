@@ -23,12 +23,12 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
   from `//` to the end of its line.
 - A name starts with a letter or `_` and continues with letters, digits and
   `_`. `_` alone is not a name.
-- Keywords: `as break const continue else enum exists extern false fn for
+- Keywords: `as asm break const continue else enum exists extern false fn for
   forall if impl in let logic loop match move mut prop prove pub return
-  rewrite self Self static struct trait true trusted try type unfold union use
+  self Self static struct trait true trusted try type unfold union use
   using where while`.
 - Reserved words, which are not names and begin nothing: `export`,
-  `import`, `interface`.
+  `import`, `interface`, `rewrite`.
 - Contextual words include `needs` and `gives` in signatures, `gives` on
   loops, `by` before a proof, `take` before a name, `derive` before `impl`, `open` before `logic`,
   and the module and visibility words below.
@@ -42,6 +42,7 @@ either; `list(x)` is zero or more `x` separated by `,` with an optional
   each run of text (escapes, `{{` and `}}` included), each hole as `{`,
   the tokens of its place, the format from its `:` to before its `}` as
   one token, and `}`, then the closing `"`. It too ends on its line.
+- `.*` is one token, and `.**` is an error: a space goes after `.*`.
 - `<`, `>`, `&` and `|` are always tokens of one character. Two that touch
   are read as one operator (`<<`, `>=`, `&&`, `||`, `<==>`) where an
   operator can stand.
@@ -58,7 +59,11 @@ file        = shebang? frontmatter? item*
 item        = attr* vis? ( use | import | function | trait | impl | const | static | module
                          | `extern`? (struct | enum | type-item | prop) )
 attr        = `#` `[` `derive` `(` list(derive-entry) `)` `]`   -- at most one
+            | `#` `[` `repr` `(` layout `)` `]`
+            | `#` `[` `check` `(` expr `)` `]`   -- a proof field
             | `#` `[` tokens `]`
+layout      = `C` | `transparent` | (`C` `,`)? (`align` `(` expr `)` | tag-type)
+tag-type    = `i8` | `i16` | `i32` | `i64` | `isize` | `u8` | `u16` | `u32` | `u64` | `usize`
 derive-entry = `!`? type (`(` list(name (`(` list(derive-entry) `)`)? ) `)`)?
 
 -- Explicit modules. An impl mod has no visibility.
@@ -74,7 +79,7 @@ vis         = `pub` ( `(` (`mod` | `pkg`) `)` )?
 use         = `use` name (`::` name)* (`::` `{` list(name (`as` name)?) `}`)? (`as` name)? `;`
 import      = `import` name string `{` (item | `..`)* `}`   -- either mode
 
-function    = (`trusted` string)? (`open`? `logic` | `extern`)? `fn` name generics?
+function    = (`trusted` string)? (`open`? `logic` | `extern` | `const`)? `fn` name generics?
               `(` list(param) `)` (`->` result)? (where | needs | gives)*
               ( block | `;` )
 param       = attr* (`&` `mut`? `self` | `self` (`:` type)? | `mut`? name `:` type)
@@ -96,7 +101,7 @@ struct      = (`trusted` string)? `struct` name generics? where?
             | (`trusted` string)? `struct` name generics? `(` list(attr* vis? type) `)` where? `;`   -- a tuple struct
             -- `struct Name(index: T)`, an old permission record, is one error: indices are generic parameters
 enum        = (`enum` | `union`) name generics? where?
-              `{` list( attr* name (`(` list(type) `)`)? ) `}`
+              `{` list( attr* name (`(` list(type) `)`)? (`=` `-`? integer)? ) `}`
 trait       = `trait` name generics? (`:` bounds)? where? `{` (item | `..`)* `}`
 impl        = `derive`? `impl` generics? type (`for` type)? where? `{` (item | `..`)* `}`
 type-item   = `type` name generics? (`:` bounds)? (`=` type)? `;`
@@ -118,7 +123,7 @@ type1       = path-type | `!`
             | `[` type `]` | `[` type `;` expr `]`
             | `(` list((name `:`)? type) `)`            -- later parts may name earlier ones
             | `const` path-type                         -- a C pointer to constant data
-            | `extern`? `fn` `(` list(type) `)` (`->` type)?
+            | `extern`? `fn` `(` list(type) `)` (`->` type)?   -- then `needs`, `gives`, unless after a result
             | `|` list((name `:`)? type) `|` (`->` type)?   -- of a closure
             | `<` type `as` type `>` (`::` name generic-args?)*
 path-type   = segment (`::` segment)* (`(` list(expr) `)`)?   -- with logical indices
@@ -157,20 +162,14 @@ binding a value from naming its proof.
 block       = `{` statement* expr? `}`
 statement   = `;` | item
             | `let` pattern bindings? (`:` type)? (`=` expr)? `;`
-            | `rewrite` expr `=>` expr (`by` proof)? `;`    -- logic.rewrite.by
             | expr `;`
 bindings    = `#` (binding | `(` list(binding) `)` | `{` list(name `:` (name | `_`)) `}`)
 binding     = `mut`? name | `_`
 entries     = `#` (`(` list(expr) `)` | `{` list(name `:` expr) `}`)
 ```
 
-`proof` after a rewrite is what may follow `by` in `e by p`: a postfix
-expression, `_`, `compute` or `linear`. A `by` after the right side is the
-rewrite's, even when the right side ends in a `prove!`, a quantifier or a
-closure; a proof with a `by` of its own is parenthesized.
-
 An expression that ends with its own block (`if`, `match`, `while`,
-`loop`, `for`, `using .. { }`, `try`, a block) needs no `;` as a statement.
+`loop`, `for`, `using .. { }`, `try`, `asm`, a block) needs no `;` as a statement.
 
 ## Expressions
 
@@ -193,12 +192,12 @@ From loosest to tightest. Operators on one line hold equally.
 | `*` `/` `%` | to the left |
 | `as` type | to the left |
 | prefix `-` `!` `*` `&` `&mut` `take` | |
-| postfix: call, index, `.name`, `.name(..)`, `?`, `#(..)`, `@ proof` | |
+| postfix: call, index, `.name`, `.name(..)`, `.*`, `?`, `#(..)`, `@ proof` | |
 
 ```
-prefix      = (`-` | `!` | `*` | `&` `mut`? | `take`) prefix
+prefix      = (`-` | `!` | `*` | `&` `mut`? | `take`) prefix   -- `*x`: the value that `x` leads to
             | `..` expr? | `..=` expr
-            | (`move` | captures)? `|` list(alternative (`:` type)?) `|` (`->` type)?
+            | (`move` | captures generics?)? `|` list(alternative (`:` type)?) `|` (`->` type)?
               (needs block | expr)               -- a closure; needs only outside a condition or subject
             | (`forall` | `exists`) `|` list(alternative (`:` type)?) `|` expr
             | `return` expr? | `break` (expr | entries)?
@@ -207,6 +206,7 @@ postfix     = atom ( `(` list(expr) `)`
                    | `[` expr `]`
                    | `.` name generic-args? (`(` list(expr) `)`)?
                    | `.` number
+                   | `.*`                            -- the same as a prefix `*`, until no file uses it
                    | `?`
                    | entries                         -- permissions and proofs passed
                    | `@` ( name | `_` | `(` list(expr) `)` )   -- the proof it is built from
@@ -226,12 +226,13 @@ atom        = literal | `_` | path | `<` type `as` type `>` `::` path
             | `for` pattern bindings? `in` expr gives? block (`else` block)?
             | `using` (`<` alternative `>`)? expr (`as` alternative)? block
             | `try` block                    -- where the `?`s in it go
+            | `asm` name (`[` list(name `=` expr) `]`)? block   -- instructions, after the registers' first values
             | `continue`
             | `prove` `!`? `(` expr `)` (`by` expr)?
             | `unfold` `!` `(` expr `)`
             | name `!` `(` bang-args `)`                -- a built-in form
             | format
-captures    = `[` list(`&`? `mut`? (name | `self`)) `]`    -- manifest builds only, move in loose sources only
+captures    = `[` list((`&` `mut`? `*`?)? (name | `self`) | `mut` name) `]`    -- manifest builds only, move in loose sources only
 format      = `f"` ( text | `{` expr (`:` format-spec)? `}` )* `"`
 format-spec = ([fill] (`<` | `^` | `>`))? `+`? `#`? `0`? digits? (`.` digits)?
               (`?` | `x` | `X` | `b` | `e`)?
@@ -249,6 +250,7 @@ parentheses:
 | `matches!` | an expression, a pattern and an optional `if` guard |
 | `assume!` | one proposition, or `_` |
 | `cfg!` | one configuration predicate |
+| `offset_of!` | a type, a comma, and the name or number of a field |
 | `abort!` | none |
 | `debug!` | one formatting literal |
 | `assert!` | a condition, then optionally a message |
@@ -351,6 +353,7 @@ fn capture(n: u32) {
             x + n
         },
     );
+    spawn([n]<t> || on<t>(n));
 }
 
 spec mod api {
@@ -365,6 +368,8 @@ import c "math.h" {
     extern fn abs(x: i32) -> i32;
 
     extern fn strlen(s: const Ptr<u8>) -> usize;
+
+    fn each(items: &[u32], f: extern fn(&u32) needs(&Abort)) needs(&Abort);
 }
 
 import c "list.h" {
@@ -376,6 +381,10 @@ import c "list.h" {
 ### Data and signatures
 
 ```proverb
+pub const fn first(n: u32) -> u32 {
+    n
+}
+
 #[derive(Clone, Model(derive(Eq)))]
 pub struct Pair<T>(pub T, T);
 
@@ -384,9 +393,35 @@ struct Buffer<T, const N: usize = 4> {
     ..,
 }
 
+#[repr(C)]
+#[derive(TryFromBytes)]
+struct Span {
+    lo: u32,
+    hi: u32,
+    #[check(lo <= hi)]
+    ordered: @(lo <= hi),
+}
+
+#[repr(transparent)]
+struct Meters<T> {
+    value: T,
+}
+
+#[repr(C, align(16))]
+struct Block {
+    data: [u8; 16],
+}
+
 #[repr(align(ALIGN))]
 struct Aligned<T, const ALIGN: usize> {
     value: T,
+}
+
+#[repr(C, i8)]
+enum Message<T> {
+    Empty = -1,
+    Data(T) = 4,
+    Done,
 }
 
 enum Maybe<T> {
@@ -400,6 +435,7 @@ extern enum Event {
     Moved(i32, i32),
 }
 
+#[repr(C)]
 union Bits {
     Byte(u8),
     Word(u32),
@@ -495,6 +531,13 @@ fn walk(xs: Items) {
         let x # known = first(xs)?;
         x + second(xs)?
     };
+    let high = asm x86_64 [rax = a, rcx = b] {
+        mul(rcx);
+        rdx.get()
+    };
+    asm aarch64 {
+        nop();
+    }
     if ok: (h: valid(x)) && ready {
         return x;
     } else {
@@ -559,15 +602,13 @@ fn reasoning() {
     let t = Now() @ proof;
     prove!(true) by compute;
     prove!(_) by |g: Goal| g.open(names!(max, a::min)).linear();
-    rewrite a => b by p;
-    rewrite a => b by (prove!(a === b) by p);
-    rewrite a => b by linear;
     unfold!(valid(0));
     assume!(true);
     decide!(false);
     classical!(false);
     assert!(a);
     assert_eq!(x, y);
+    let offset = offset_of!(Packet, values);
     let state = (snap!(x), model!(x), final!(x), held!(x), cfg!(test));
 }
 ```
@@ -576,7 +617,8 @@ fn reasoning() {
 
 ```proverb
 fn update() {
-    x = *p as u32;
+    x = p.* as u32;
+    p.*.at[1] = r.*[0] * r.*.*;
     x += 1 by proof;
     x -= 2;
     x *= 3;

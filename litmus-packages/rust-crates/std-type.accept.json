@@ -1,0 +1,15 @@
+{
+  "question": "May a program use a type of Rust's own library, in an instance that the package's Rust names?",
+  "spec": [
+    "rust.names",
+    "rust.instances"
+  ],
+  "rfc": "0228",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "use std::collections::HashMap;\n\npub type Counts = HashMap<String, u32>;\n",
+    "app/src/main.prvb": "use rust::helpers::Counts;\nuse rust::std::string::String;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let mut c = Counts::new();\n    let old = c.insert(String::new(), 3);\n   match c.get(\"\") { Some(n) => n - n, None => 1 }\n}\n"
+  }
+}

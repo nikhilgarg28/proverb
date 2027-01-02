@@ -4,8 +4,8 @@
 
 use super::fill::Map;
 use super::{
-    Bound, BoundDecl, EnumDecl, Ev, FnResult, FnSig, Impl, List, LogicalTy, NeedsParam, Program,
-    Shape, StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam,
+    Bound, BoundDecl, EnumDecl, Ev, FnResult, FnSig, Impl, LogicalTy, NeedsParam, Program, Shape,
+    StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam,
 };
 use crate::proof_kernel::Inductive;
 use crate::shared::SharedTerm;
@@ -109,7 +109,10 @@ impl Ty {
             | Ty::Never
             | Ty::Param { .. }
             | Ty::Const { .. } => {}
-            Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => t.ids(m),
+            Ty::Ptr { target: t }
+            | Ty::Static { target: t }
+            | Ty::Array { elem: t, .. }
+            | Ty::Slice { elem: t } => t.ids(m),
             Ty::Tuple { elems, .. } => types(elems, m),
             Ty::Named {
                 name: _,
@@ -142,7 +145,10 @@ impl Ty {
                 body,
             } => {
                 for (bounds, _) in binders {
-                    named(bounds, m, |args: &mut List<Ty>, m| types(args, m));
+                    for b in bounds {
+                        types(&mut b.1, m);
+                        named(&mut b.2, m, Ty::ids);
+                    }
                 }
                 logicals.iter_mut().for_each(|a| a.ids(m));
                 body.ids(m);
@@ -226,6 +232,9 @@ impl Stmt {
 impl StructDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         let StructDecl {
+            fixed_layout: _,
+            coerce_field: _,
+            closed: _,
             c_abi: _,
             name: _,
             merged: _,
@@ -234,6 +243,7 @@ impl StructDecl {
             indices,
             fields,
             proofs: _,
+            conditions,
             proof_indices: _,
             plain: _,
             linear: _,
@@ -246,10 +256,15 @@ impl StructDecl {
             align: _,
             foreign: _,
             order: _,
+            cell,
         } = self;
         ty_params(type_params, m);
         logical(indices, m);
         named(fields, m, Ty::ids);
+        conditions.iter_mut().for_each(|k| k.proof = m.tm(k.proof));
+        if let Some(t) = cell {
+            t.ids(m);
+        }
         if let Some(t) = model {
             *t = m.tm(*t);
         }
@@ -271,6 +286,7 @@ impl super::snaps::SnapDecl {
 impl EnumDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         let EnumDecl {
+            closed: _,
             linear: _,
             name: _,
             derived_drop: _,
@@ -280,12 +296,18 @@ impl EnumDecl {
             copy: _,
             drop: _,
             model,
+            storage,
             union: _,
-            phantom: _,
             // an integer type, which has no ids
             tag: _,
+            tag_values: _,
+            fixed_layout: _,
+            phantom: _,
         } = self;
         ty_params(type_params, m);
+        if let Some(t) = storage {
+            *t = m.tm(*t);
+        }
         named(variants, m, |ts, m| types(ts, m));
         if let Some(t) = model {
             *t = m.tm(*t);
@@ -332,6 +354,7 @@ impl TraitDecl {
 impl Impl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         let Impl {
+            closed: _,
             name: _,
             type_params,
             indices,

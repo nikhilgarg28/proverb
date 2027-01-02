@@ -26,7 +26,7 @@ pub trait PartialEq: ?Send + Model where ModelOf<Self>: PartialEquiv {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other));
 
     fn ne(&self, other: &Self) -> (r: bool) gives(@(r <==> !(self == other))) {
-        !self.eq(&other)
+        !self.eq(other)
     }
 }
 
@@ -38,7 +38,7 @@ pub trait Eq: ?Send + PartialEq where ModelOf<Self>: Equiv {}
 // the primitive comparison.
 impl PartialEq for bool {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
+        *self == *other
     }
 }
 
@@ -46,7 +46,7 @@ impl Eq for bool {}
 
 impl PartialEq for char {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
-        self == other
+        *self == *other
     }
 }
 

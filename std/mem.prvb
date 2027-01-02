@@ -4,11 +4,48 @@
 // here and at `foundation::mem` by rule, as the same declaration (RFC
 // 0085). The layout functions are `foundation`'s.
 
+use std::ops::Deref;
+
 pub use foundation::corp::{range_slice, range_slice_mut};
 pub use foundation::mem::{size_of, align_of, layout_size, layout_align};
 pub use std::inline::INLINE;
 pub use std::mem_block::MemBlock;
 pub use std::static_mut::{StaticCell, StaticMut};
+
+use std::perm::Globals;
+
+// A `Static<T>` leads to a value of the compiled program, which exists for the
+// whole run and is never written (`types.static.read`). The compiler makes one
+// where a constant, a text or the name of a static stands for it. `Static` is
+// declared by rule, as `Ptr` is.
+impl<T: Literal> Static<T> {
+    // The value. Reading it takes no permission, and the place does not borrow
+    // the handle.
+    #[attr(Lang { item: "mem.static_get" })]
+    pub fn get(self) -> (r: &T) gives(@(snap!(r) === snap!(self)));
+}
+
+impl<T: Literal> Deref for Static<T> {
+    type Target = T;
+
+    type Needs = ();
+
+    logic fn shows(p: Snap<Self>, v: Snap<T>) -> Prop {
+        v === p
+    }
+
+    fn deref(&self) -> (r: &T)
+        needs(&Self::Needs)
+        gives(@(unfold!(Self::shows(snap!(self), snap!(r)))))
+    {
+        self.get()
+    }
+}
+
+// The use of a shared static's name (`static.shared`): the compiler calls this
+// with the static itself, and nothing else can.
+#[attr(Lang { item: "mem.static_shared" })]
+fn shared<T>(it: &T) -> (place: &T) needs(&Globals);
 
 //
 // Still to be written here: the primitives of `mem.trusted`, `PointsTo`,
@@ -27,8 +64,8 @@ pub use std::static_mut::{StaticCell, StaticMut};
 pub fn replace<T: ?Discard + ?Send>(dest: &mut T, value: T) -> (old: T)
     gives(@(old === dest), @(final!(dest) === value))
 {
-    let old = dest;
-    dest = value;
+    let old = *dest;
+    *dest = value;
     old
 }
 
@@ -36,9 +73,9 @@ pub fn replace<T: ?Discard + ?Send>(dest: &mut T, value: T) -> (old: T)
 pub fn swap<T: ?Discard + ?Send>(a: &mut T, b: &mut T)
     gives(@(final!(a) === b), @(final!(b) === a))
 {
-    let x = a;
-    a = b;
-    b = x;
+    let x = *a;
+    *a = *b;
+    *b = x;
 }
 
 // Lets a value go here instead of at the end of its scope: the parameter is

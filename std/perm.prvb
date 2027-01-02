@@ -2,18 +2,12 @@
 //
 use std::marker::Phantom;
 
-pub use foundation::perm::{Fungible, Merged, Charter, Asset, Share};
+pub use foundation::perm::{Abort, Fungible, Merged, Charter, Asset, Share};
 pub use std::heap::Heap;
 
 // The roots (`perm.root`): the authority to end the process, to use the
-// heap, and to use globals. Each is `Phantom` and sealed: only this module
-// builds one, and `start` builds them once for the entry (RFC 0080 D7).
-#[attr(Lang { item: "root.abort" })]
-#[derive(Phantom)]
-pub struct Abort {
-    _seal: (),
-}
-
+// heap, and to use globals. Each is `Phantom` and sealed. Only `start`
+// supplies them, once for the entry (RFC 0080 D7).
 #[attr(Lang { item: "root.globals" })]
 #[derive(Phantom)]
 pub struct Globals {
@@ -25,20 +19,20 @@ pub struct Globals {
 #[attr(Lang { item: "start" })]
 #[attr(Erase)]
 trusted "Start grants the roots once, to the entry"
-fn start() -> (Abort, Heap, Globals, Spawn);
+fn start() -> (Abort, Heap, Globals, Spawn, Deadlock);
 
-impl Fungible for Abort {
-    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
-        _
-    }
+// The value that an entry by type in a closure's capture list stands for
+// (`fn.capture.by-type`). The compiler writes these calls.
+pub fn held<T: ?Discard + ?Send + Fungible>() -> (t: &T) needs(value: &T) {
+    &value
 }
 
-impl Abort {
-    // A second right of the same kind, for a thread that needs one of its
-    // own. Who is lent this one with `&` can't make another.
-    #[attr(Erase)]
-    pub trusted "There may be any number of `Abort`: each may end the process"
-    fn duplicate(&mut self) -> Self;
+pub fn held_mut<T: ?Discard + ?Send + Fungible>() -> (t: &mut T) needs(value: &mut T) {
+    &mut value
+}
+
+pub fn taken<T: ?Discard + ?Send + Fungible>() -> T needs(value: T) {
+    value
 }
 
 impl Fungible for Globals {

@@ -67,6 +67,26 @@ pub(super) fn link_roots(
     .map(|(program, _)| program)
 }
 
+/// Both counts come from the same validated prefix. A declaration
+/// without a body in that prefix cannot be used to inline a client body.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Prebuilt {
+    pub(super) fns: usize,
+    pub(super) bodies: usize,
+}
+
+pub(super) fn prebuilt(
+    st: &proverb_store::terms::Store,
+    p: &c::Program,
+    library: Option<&c::kernel::LibraryKernel>,
+) -> Prebuilt {
+    let library = library.and_then(|library| library.prefix(st, p));
+    library.map_or_else(Prebuilt::default, |library| Prebuilt {
+        fns: library.fns.len(),
+        bodies: library.bodies.len(),
+    })
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Roots<'a> {
     /// Every function that can start a program, but for those of a library
@@ -122,6 +142,11 @@ type MemberAt = (Name, Option<Name>, usize);
 impl Index {
     pub fn function(&self, key: &Key) -> Option<usize> {
         self.functions.get(key).copied()
+    }
+
+    /// How many functions have a slot.
+    pub fn held(&self) -> usize {
+        self.functions.len()
     }
 
     fn set(&mut self, t: &RTy, id: TypeId) {
@@ -336,6 +361,7 @@ impl Drawing {
     fn new(cx: &Cx<'_>, (table, t, evidence): &TableAt, receiver: &ClosedType) -> Result<Self> {
         let key = match table {
             Table::Record => super::DataKey::Record(receiver.clone()),
+            Table::Enum => super::DataKey::Enum(receiver.clone()),
             Table::Members(b) => super::DataKey::members(cx.st, receiver.clone(), b)?,
         };
         Ok(Self {
@@ -447,7 +473,7 @@ pub(super) fn link_with<M: Send>(
         }
     } else {
         // Skip before indexing. Iterating through a mapped prefix decodes every signature.
-        for i in cx.prebuilt..cx.p.fns.len() {
+        for i in cx.prebuilt.fns..cx.p.fns.len() {
             let (name, sig) = &cx.p.fns[i];
             let Some(root) = Instance::root(name, sig) else {
                 continue;
@@ -648,6 +674,54 @@ impl<'a, 'p> Linker<'a, 'p> {
     }
 
     fn table(
+        &mut self,
+        at: &TableAt,
+        receiver: &ClosedType,
+        pending: &mut Pending<Job>,
+    ) -> Result<usize> {
+        let slot = self.table_slot(at, receiver, pending)?;
+        let (Table::Members(b), t, evidence) = at else {
+            return Ok(slot);
+        };
+        let decl = trait_decl(self.cx, &b.r#trait)?;
+        if decl.assoc_bounds.is_empty() {
+            return Ok(slot);
+        }
+        let Some((imp, si, ei)) = evidence.first().and_then(|e| self.cx.named_impl(e)) else {
+            return Err(unsupported(
+                "an associated bound without implementation evidence",
+            ));
+        };
+        let sigma = std::iter::once(Name::new("Self"))
+            .chain(decl.params.iter().copied())
+            .zip(std::iter::once(t.clone()).chain(b.args.iter().cloned()))
+            .collect();
+        let first = self.program.statics[slot].init.len() - decl.assoc_bounds.len();
+        for (i, (name, bound)) in decl.assoc_bounds.iter().enumerate() {
+            let k = decl.assoc_bounds[..i]
+                .iter()
+                .filter(|(n, _)| n == name)
+                .count();
+            let ev = c::kernel::lookup(&imp.assoc_evidence, name.as_str())
+                .and_then(|es| es.get(k))
+                .and_then(|e| self.cx.subst_ev(&si, &ei, &imp.type_params, e))
+                .ok_or_else(|| unsupported("missing evidence for an associated bound"))?;
+            let recv = data::assoc_at(self.cx, b, t, evidence, name);
+            let bound = super::bound_at(self.cx, bound, &[], &sigma, &vec![], &[]);
+            let key = self.cx.closed_type(&recv, std::slice::from_ref(&ev))?;
+            // A projected receiver uses one link. Do not recursively
+            // materialize an unbounded family of further projections.
+            let child = self.table_slot(
+                &(Table::Members(bound.into()), recv, vec![ev].into()),
+                &key,
+                pending,
+            )?;
+            self.write(slot, first + i, Operand::Address(child));
+        }
+        Ok(slot)
+    }
+
+    fn table_slot(
         &mut self,
         at: &TableAt,
         receiver: &ClosedType,
@@ -934,6 +1008,16 @@ impl<'a, 'p> Linker<'a, 'p> {
             let imported = &mut self.image().imported_instances;
             imported.insert(slot, declared.clone());
         }
+        if let Some(call) = &l.rust {
+            let mut call = call.clone();
+            for own in &mut call.own {
+                // a type without bytes at run time is as one that is empty
+                own.ty = self
+                    .id(&l.types[own.ty.0])?
+                    .unwrap_or(self.runtime(&RTy::unit())?);
+            }
+            self.image().rust_calls.insert(slot, call);
+        }
         let data: Vec<_> = l
             .data
             .iter()
@@ -979,14 +1063,22 @@ impl<'a, 'p> Linker<'a, 'p> {
         Ok(f)
     }
 
-    /// Complete the new data. The slots of older data that got another
-    /// value and those of new data follow, in order.
+    /// Complete the new data, and that of the statics whose addresses it
+    /// holds. The slots of older data that got another value and those of new
+    /// data follow, in order.
     pub fn define_data(&mut self) -> Result<Vec<usize>> {
-        for (slot, data) in std::mem::take(&mut self.data) {
+        let mut unfinished = std::collections::VecDeque::from(std::mem::take(&mut self.data));
+        while let Some((slot, data)) = unfinished.pop_front() {
             let types = match data {
                 Data::Table(types) => types,
                 Data::Source(i) => {
-                    let recipe = data::source(self.cx, &self.cx.statics[i])?;
+                    let mut recipe = data::source(self.cx, &self.cx.statics[i])?;
+                    for word in &mut recipe.item.init {
+                        if let Operand::Address(held) = word {
+                            *held = self.source(recipe.statics[*held]);
+                        }
+                    }
+                    unfinished.extend(self.data.drain(..));
                     self.image().statics[slot] = recipe.item;
                     recipe.types
                 }
@@ -998,7 +1090,12 @@ impl<'a, 'p> Linker<'a, 'p> {
             let item = &mut self.image().statics[slot];
             item.ty = types[item.ty.0];
             for word in &mut item.init {
-                if let Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) = word {
+                if let Operand::SizeOf(t)
+                | Operand::AlignOf(t)
+                | Operand::OffsetOf(t, _)
+                | Operand::SpareOf(t, _)
+                | Operand::EnumOf(t, _) = word
+                {
                     *t = types[t.0];
                 }
             }
@@ -1031,6 +1128,9 @@ pub(super) fn runtime_type(t: &RTy) -> Ty {
         RTyKind::Ptr(t) => Ty::Ptr {
             target: Box::new(runtime_type(t)),
         },
+        RTyKind::Static(t) => Ty::Static {
+            target: Box::new(runtime_type(t)),
+        },
         RTyKind::Array(t, n) => Ty::Array {
             elem: Box::new(runtime_type(t)),
             len: c::Len::Lit { n: *n },
@@ -1047,7 +1147,7 @@ pub(super) fn runtime_type(t: &RTy) -> Ty {
                     (
                         group
                             .iter()
-                            .map(|i| (c::Name::new(i), List::new()))
+                            .map(|i| c::AnyBound(c::Name::new(i), List::new(), List::new()))
                             .collect(),
                         c::BinderMarks::default(),
                     )
@@ -1056,12 +1156,18 @@ pub(super) fn runtime_type(t: &RTy) -> Ty {
             logicals: List::new(),
             body: Box::new(runtime_type(payload)),
         },
-        RTyKind::Named { name, args } => Ty::Named {
-            name: *name,
-            args: all(args).into(),
-            indices: List::new(),
-            evidence: Default::default(),
-        },
+        RTyKind::Named { name, args, impls } => {
+            let mut ty = Ty::Named {
+                name: *name,
+                args: all(args).into(),
+                indices: List::new(),
+                evidence: Default::default(),
+            };
+            if let Ty::Named { evidence, .. } = &mut ty {
+                evidence.0 = super::ty::RImpl::list(impls).into();
+            }
+            ty
+        }
         RTyKind::FnPtr(ps, r) | RTyKind::ExternFn(ps, r) => {
             let modes = ps.iter().map(|p| match p.0 {
                 Mode::Value => c::Mode::Val,
@@ -1145,6 +1251,7 @@ impl Linker<'_, '_> {
             let ty = RTyKind::Named {
                 name: name.as_str().into(),
                 args: vec![],
+                impls: vec![],
             };
             let id = self.runtime(&ty.into())?;
             let linkage = match self.program.types[id.0] {
@@ -1182,6 +1289,7 @@ impl Linker<'_, '_> {
             fields: vec![],
             align: None,
             shared_writes: false,
+            numbers: vec![],
         });
         let mut fields = vec![];
         for (i, e) in parts.iter().enumerate() {
@@ -1226,6 +1334,14 @@ impl Linker<'_, '_> {
             }
             RTyKind::Tuple(ts) if ts.is_empty() => Type::Unit,
             RTyKind::Ptr(e) => Type::Pointer(self.runtime(e)?),
+            RTyKind::Static(e) => match **e {
+                RTyKind::Slice(_) | RTyKind::Str => return self.id(e),
+                // a value with no run-time part has the address of no bytes
+                _ => {
+                    let target = self.id(e)?.unwrap_or_else(|| self.node(Type::Unit));
+                    Type::Pointer(target)
+                }
+            },
             RTyKind::Array(e, n) => Type::Array(self.runtime(e)?, *n),
             RTyKind::Slice(e) => Type::Slice(self.runtime(e)?),
             RTyKind::Str => Type::Slice(self.node(Type::Integer {
@@ -1293,6 +1409,7 @@ impl Linker<'_, '_> {
                     fields: vec![],
                     align: None,
                     shared_writes: false,
+                    numbers: vec![],
                 });
                 let word = self.runtime(&self.cx.usize_rty())?;
                 let bp = super::body::byte_ptr();
@@ -1313,11 +1430,13 @@ impl Linker<'_, '_> {
                         name: "drop".into(),
                         ty: drop,
                     },
-                    Field {
-                        name: "pointer".into(),
-                        ty: self.runtime(&RTy::bool())?,
-                    },
                 ];
+                for name in ["at", "bytes", "first", "last", "never", "integer"] {
+                    fields.push(Field {
+                        name: name.into(),
+                        ty: self.runtime(&RTy::int(64, false))?,
+                    });
+                }
                 if *n > 0 {
                     fields.push(Field {
                         name: "args".into(),
@@ -1338,6 +1457,7 @@ impl Linker<'_, '_> {
                     has_erased_fields: false,
                     foreign: false,
                     shared_writes: false,
+                    numbers: vec![],
                     fields: vec![],
                     align: None,
                 });
@@ -1363,6 +1483,7 @@ impl Linker<'_, '_> {
                     variants: vec![],
                     untagged: true,
                     tag: None,
+                    tag_values: vec![],
                 });
                 let mut variants = vec![];
                 for (name, held) in super::body::result::payloads(self.cx, of)? {
@@ -1370,6 +1491,7 @@ impl Linker<'_, '_> {
                     variants.push(Variant {
                         name,
                         fields: vec![ty],
+                        never: false,
                     });
                 }
                 self.image().enums[e].variants = variants;
@@ -1388,6 +1510,7 @@ impl Linker<'_, '_> {
                     fields: vec![],
                     align: None,
                     shared_writes: false,
+                    numbers: vec![],
                 });
                 let mut fields = vec![];
                 for (i, (_, sig)) in runtime_members(self.cx, r#trait)?.into_iter().enumerate() {
@@ -1403,12 +1526,18 @@ impl Linker<'_, '_> {
                     vec![(crate::Mode::Value, bp), (crate::Mode::Value, bp)],
                     RTy::unit(),
                 ))?;
+                let spare = self.runtime(&RTy::int(64, false))?;
                 for a in &trait_decl(self.cx, r#trait)?.assocs {
                     let record = [
                         ("size", word),
                         ("align", word),
                         ("drop", drop),
-                        ("pointer", self.runtime(&RTy::bool())?),
+                        ("at", spare),
+                        ("bytes", spare),
+                        ("first", spare),
+                        ("last", spare),
+                        ("never", spare),
+                        ("integer", spare),
                     ];
                     for (w, ty) in record {
                         fields.push(Field {
@@ -1424,12 +1553,18 @@ impl Linker<'_, '_> {
                         ty: bytes,
                     });
                 }
+                for i in 0..trait_decl(self.cx, r#trait)?.assoc_bounds.len() {
+                    fields.push(Field {
+                        name: format!("bound{i}"),
+                        ty: bytes,
+                    });
+                }
                 self.image().structs[s].fields = fields;
                 return Ok(Some(id));
             }
             // the pointer is all of the struct that runs, and foreign code
             // sees no more (`foreign.own.cross`)
-            RTyKind::Named { name, args }
+            RTyKind::Named { name, args, .. }
                 if let [object] = &args[..]
                     && let Some(decl) = declared(&self.cx.p.structs, name)
                     && decl.owns_foreign() =>
@@ -1448,7 +1583,7 @@ impl Linker<'_, '_> {
                     let s = self.program.structs.len();
                     let id = self.reserve(t, Type::Struct(s));
                     let align = self.cx.declared_align(&ty);
-                    let shared_writes = self.cx.static_mut_of(&ty).is_some();
+                    let shared_writes = decl.cell.is_some() || self.cx.static_mut_of(&ty).is_some();
                     self.image().structs.push(Struct {
                         name: t.to_string(),
                         // A checked C layout survives direct Core erasure.
@@ -1465,6 +1600,7 @@ impl Linker<'_, '_> {
                         fields: vec![],
                         align,
                         shared_writes,
+                        numbers: vec![],
                     });
                     if foreign {
                         let byte = self.id(&RTy::int(8, false))?;
@@ -1477,11 +1613,56 @@ impl Linker<'_, '_> {
                             .collect();
                         return Ok(Some(id));
                     }
+                    if let Some(rust) = self.cx.rust.filter(|r| r.rooms.contains(&**name)) {
+                        let RTyKind::Named { args, .. } = &**t else {
+                            unreachable!("a struct has a name")
+                        };
+                        let known = rust.sizes.get(&t.to_string()).copied();
+                        let (size, align) = known.unwrap_or((0, 1));
+                        let bytes = RTy::array(RTy::int(8, false), size);
+                        let ty = self.runtime(&bytes)?;
+                        let mut own = vec![];
+                        let arguments = super::body::rust::arguments(self.cx, args, &mut own);
+                        let own = own.iter().map(|t| {
+                            Ok(crate::RustType {
+                                name: t.to_string(),
+                                ty: self.id(t)?.unwrap_or(self.runtime(&RTy::unit())?),
+                                copy: self.cx.plain(&runtime_type(t)),
+                                cell: self.cx.holds_cell(&runtime_type(t)),
+                            })
+                        });
+                        let own = own.collect::<Result<Vec<_>>>()?;
+                        let program = self.image();
+                        program.structs[s].align = Some(align);
+                        program.structs[s].fields = vec![Field {
+                            name: "bytes".into(),
+                            ty,
+                        }];
+                        program.rust_rooms.push(crate::RustRoom {
+                            shown: t.to_string(),
+                            name: name.to_string(),
+                            arguments,
+                            own,
+                            size,
+                            align,
+                        });
+                        return Ok(Some(id));
+                    }
                     let decl_fields = self.cx.struct_fields(&ty)?;
-                    let mut fields = vec![];
+                    let (mut fields, mut numbers) = (vec![], vec![]);
                     for (f, ft) in &decl_fields {
                         let rt = self.cx.rty(ft)?;
+                        let bounds = self.cx.bounded_number(decl, &ty, f, ft);
                         if let Some(ty) = self.id(&rt)? {
+                            match bounds {
+                                c::conditions::Read::Nothing => {}
+                                c::conditions::Read::Spare(s) => {
+                                    numbers.push((fields.len(), s.map(|s| (s.first, s.last))));
+                                }
+                                c::conditions::Read::Open => {
+                                    return Err(unsupported("an unsubstituted type parameter"));
+                                }
+                            }
                             fields.push(Field {
                                 name: f.to_string(),
                                 ty,
@@ -1491,12 +1672,14 @@ impl Linker<'_, '_> {
                     let d = &mut self.image().structs[s];
                     d.has_erased_fields = fields.len() != decl_fields.len();
                     d.fields = fields;
+                    d.numbers = numbers;
                     return Ok(Some(id));
                 }
                 let e = self.program.enums.len();
                 let id = self.reserve(t, Type::Enum(e));
                 let decl = declared(&self.cx.p.enums, name);
                 let tag = decl.and_then(|d| d.tag.as_ref());
+                let tag_values = decl.map(|d| d.tag_values.clone()).unwrap_or_default();
                 self.image().enums.push(Enum {
                     name: t.to_string(),
                     linkage: match tag {
@@ -1506,6 +1689,7 @@ impl Linker<'_, '_> {
                     variants: vec![],
                     untagged: decl.is_some_and(|d| d.union),
                     tag: None,
+                    tag_values,
                 });
                 if let Some(tag) = tag {
                     let tag = self.runtime(&self.cx.rty(tag)?)?;
@@ -1518,7 +1702,12 @@ impl Linker<'_, '_> {
                         let rt = self.cx.rty(ft)?;
                         fields.extend(self.id(&rt)?);
                     }
-                    variants.push(Variant { name: v, fields });
+                    let never = self.cx.any_never(&payload)?;
+                    variants.push(Variant {
+                        name: v,
+                        fields,
+                        never,
+                    });
                 }
                 self.image().enums[e].variants = variants;
                 return Ok(Some(id));
@@ -1565,7 +1754,7 @@ pub(super) fn too_large(args: &[Ty]) -> bool {
         *size -= 1;
         let mut part = |t: &Ty| fits(t, depth - 1, size);
         match t {
-            Ty::Ptr { target } => part(target),
+            Ty::Ptr { target } | Ty::Static { target } => part(target),
             Ty::Any { body, .. } => part(body),
             Ty::Array { elem, .. } | Ty::Slice { elem } => part(elem),
             Ty::Tuple { elems, .. } => elems.iter().all(part),

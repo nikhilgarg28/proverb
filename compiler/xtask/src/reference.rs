@@ -148,19 +148,77 @@ fn corpus(root: &Path) -> Vec<Case> {
             });
         }
     }
-    // the examples of bounds on associated types, each a package of one file
-    for path in repo::files(&root.join("litmus-packages/projected-bounds"), "json") {
-        let case: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(&path).unwrap_or_default())
-                .unwrap_or_default();
-        let text = case["files"]["app/src/lib.prvb"]
-            .as_str()
-            .unwrap_or_default();
+    // RFC 0244 has both one-file examples and a client of a library.
+    // Fixture paths supply module membership to both type checkers.
+    // The driver tests load the same cases with the manifest loader.
+    for path in repo::files(&root.join("litmus-packages/blanket"), "json") {
+        let case: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let mut text = String::new();
+        let files = case["files"].as_object().unwrap();
+        let mut sources: Vec<_> = files.iter().filter(|(p, _)| p.ends_with(".prvb")).collect();
+        sources.sort_by_key(|(p, _)| (p.starts_with("app/"), !p.ends_with("/lib.prvb")));
+        for (p, source) in sources {
+            let (package, file) = p.split_once("/src/").unwrap();
+            let file = match file {
+                "lib.prvb" => "main.prvb".to_owned(),
+                file => format!("{}/{file}", file.trim_end_matches(".prvb")),
+            };
+            text.push_str(&format!("// file: {package}/{file}\n"));
+            for line in source.as_str().unwrap().lines() {
+                // A fixture declares modules by directory. A qualified
+                // import in its root starts with the package name.
+                if let Some(module) = line.strip_prefix("mod ").and_then(|m| m.strip_suffix(';')) {
+                    assert!(files.contains_key(&format!("{package}/src/{module}.prvb")));
+                } else if let Some(import) = line.strip_prefix("use self::") {
+                    text.push_str(&format!("use {package}::{import}"));
+                } else {
+                    text.push_str(line);
+                }
+                text.push('\n');
+            }
+        }
         cases.push(Case {
             pointer_bits: 64,
             name: repo::rel(root, &path),
-            packages: PackageSource::from_example(text),
+            packages: PackageSource::from_example(&text),
         });
+    }
+    // the examples of these topics are packages of one crate
+    for topic in [
+        "bytes-class",
+        "coerce",
+        "deref",
+        "ignored-let-fields",
+        "ignored-match-fields",
+        "layout-repr",
+        "linear-parts-in-place",
+        "projected-bounds",
+        "representation-change",
+        "transmute",
+    ] {
+        let topic = root.join("litmus-packages").join(topic);
+        for path in repo::files(&topic, "json") {
+            let case: serde_json::Value =
+                serde_json::from_str(&fs::read_to_string(&path).unwrap_or_default())
+                    .unwrap_or_default();
+            // written as one example that names its files
+            let text: String = case["files"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(path, text)| {
+                    let path = path.strip_prefix("app/")?;
+                    Some((path.strip_prefix("src/").unwrap_or(path), text.as_str()?))
+                })
+                .filter(|(path, _)| path.ends_with(".prvb"))
+                .map(|(path, text)| format!("// file: {path}\n{text}\n"))
+                .collect();
+            cases.push(Case {
+                pointer_bits: 64,
+                name: repo::rel(root, &path),
+                packages: PackageSource::from_example(&text),
+            });
+        }
     }
     for path in repo::files(&root.join("diagnostics"), "md") {
         let text = fs::read_to_string(&path).unwrap_or_default();
@@ -182,11 +240,45 @@ fn corpus(root: &Path) -> Vec<Case> {
     cases
 }
 
+/// Resolution supplies trait names and their lexical regions. The
+/// reference selects methods itself, including the case where an
+/// unimported library trait would otherwise make a call ambiguous.
+fn method_scopes(r: &Resolved, file: FileId) -> Vec<((u32, u32), String)> {
+    use proverb_resolve::package::ItemKind;
+    let w = &r.world;
+    let f = w.file(file);
+    let all = f.parsed.tree.root().span();
+    let mut scopes = Vec::new();
+    let mut add = |range, id| {
+        if w.item(id).kind == ItemKind::Interface {
+            scopes.push((range, item_key(w, id)));
+        }
+    };
+    for &id in w.module(f.module).names.values().flatten() {
+        add((all.start, all.end), id);
+    }
+    for def in w.prelude.values().flatten().flatten() {
+        if let Def::Item(id) = def {
+            add((all.start, all.end), *id);
+        }
+    }
+    r.trait_imports(file, all, |block, traits| {
+        let span = block.unwrap_or(all);
+        for &id in traits {
+            add((span.start, span.end), id);
+        }
+    });
+    scopes.sort_unstable();
+    scopes.dedup();
+    scopes
+}
+
 /// A package, its files with their trees, as the reference reads them.
 fn package_json(
     p: &PackageSource,
     kinds: &mut Vec<(&'static str, bool)>,
-    world: Option<&World>,
+    resolved: Option<&Resolved>,
+    stage: Stage,
 ) -> Value {
     let files: Vec<Value> = p
         .files
@@ -197,7 +289,7 @@ fn package_json(
             // basename, including paired spec and implementation blocks.
             use proverb_resolve::package::Layout;
             let module = match &p.layout {
-                Layout::Embedded(input) => Some(&input.modules[index].logical_path),
+                Layout::Embedded(input, _) => Some(&input.modules[index].logical_path),
                 Layout::Fixture(paths) => paths.get(physical),
                 Layout::Root => None,
             };
@@ -212,7 +304,8 @@ fn package_json(
             // A token index only has meaning in the tree that assigned it.
             // Share syntax after selection and expansion, never the answers
             // of the stage under comparison.
-            let selected = world.and_then(|w| {
+            let selected = resolved.and_then(|resolved| {
+                let w = &resolved.world;
                 w.files.iter().enumerate().find_map(|(i, f)| {
                     let module = w.module(f.module);
                     if w.is_library(module.package) != p.standard
@@ -221,15 +314,37 @@ fn package_json(
                     {
                         return None;
                     }
-                    Some((f.text.as_str(), &f.parsed))
+                    let expansion = f.expansion.as_ref();
+                    let derives: Vec<_> = expansion
+                        .into_iter()
+                        .flat_map(|e| &e.origins)
+                        .filter(|o| {
+                            f.expanded_derives
+                                .iter()
+                                .any(|&n| f.parsed.tree.node(n).span() == o.at)
+                        })
+                        .map(|o| ((o.generated.start, o.generated.end), o.at.start))
+                        .collect();
+                    let scopes = if stage == Stage::Types {
+                        method_scopes(resolved, FileId(i as u32))
+                    } else {
+                        Vec::new()
+                    };
+                    Some((
+                        f.text.as_str(),
+                        &f.parsed,
+                        expansion.map(|e| e.written),
+                        derives,
+                        scopes,
+                    ))
                 })
             });
             let raw;
-            let (text, parsed) = match selected {
+            let (text, parsed, generated_from, derives, scopes) = match selected {
                 Some(selected) => selected,
                 None => {
                     raw = proverb_syntax::parse(text);
-                    (text.as_str(), &raw)
+                    (text.as_str(), &raw, None, Vec::new(), Vec::new())
                 }
             };
             let mut elems = Vec::with_capacity(parsed.tree.len() * 4);
@@ -248,7 +363,7 @@ fn package_json(
             // Share the loader's source blocks. Name lookup and pairing
             // are performed independently by the reference.
             let block = match &p.layout {
-                Layout::Embedded(input) => {
+                Layout::Embedded(input, _) => {
                     input.modules[index].block.as_ref().map(|b| match b.kind {
                         proverb_resolve::organization::BlockKind::Spec => "spec",
                         proverb_resolve::organization::BlockKind::Implementation => "impl",
@@ -257,7 +372,8 @@ fn package_json(
                 _ => None,
             };
             json!({ "path": path, "text": text, "elems": elems, "block": block,
-                    "syntaxErrors": parsed.diags.len() })
+                    "generatedFrom": generated_from, "deriveItems": derives,
+                    "methodScopes": scopes, "syntaxErrors": parsed.diags.len() })
         })
         .collect();
     json!({ "name": p.name, "standard": p.standard, "files": files })
@@ -319,7 +435,7 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
     // Serialize the selected syntax once per target, as for client files.
     let mut library_json = |library: &PackageSource| {
         let selected = proverb_resolve::resolve(vec![library.clone()]);
-        package_json(library, &mut kinds, Some(&selected.world))
+        package_json(library, &mut kinds, Some(&selected), stage)
     };
     let std = library_json(&standard);
     let std32 = library_json(&standard32);
@@ -343,7 +459,7 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
                     // the shipped foundation crate is given once, beside the cases
                     !shipped(&shipped_foundation) && (stage != Stage::Types || !shipped(shared))
                 })
-                .map(|p| package_json(p, &mut kinds, Some(&r.world)))
+                .map(|p| package_json(p, &mut kinds, Some(r), stage))
                 .collect();
             let mut case =
                 json!({ "name": c.name, "packages": packages, "pointer_bits": c.pointer_bits, "alone": c.packages.is_empty() || c.packages.iter().all(|p| p.standard) });
@@ -505,8 +621,8 @@ fn answer_of(r: &Resolved, alone: bool) -> Answer {
 }
 
 /// A type in the written form both sides use.
-fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
-    let list = |l| -> Vec<String> { v.list(l).iter().map(|t| ty_text(v, w, *t)).collect() };
+fn ty_text(v: View<'_>, w: &World, sigs: &proverb_types::items::Sigs, t: Ty) -> String {
+    let list = |l| -> Vec<String> { v.list(l).iter().map(|t| ty_text(v, w, sigs, *t)).collect() };
     let args = |l| -> String {
         let parts = list(l);
         if parts.is_empty() {
@@ -530,8 +646,8 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
                 format!("({})", parts.join(", "))
             }
         }
-        Kind::Array(e, n) => format!("[{}; {}]", ty_text(v, w, e), ty_text(v, w, n)),
-        Kind::Slice(e) => format!("[{}]", ty_text(v, w, e)),
+        Kind::Array(e, n) => format!("[{}; {}]", ty_text(v, w, sigs, e), ty_text(v, w, sigs, n)),
+        Kind::Slice(e) => format!("[{}]", ty_text(v, w, sigs, e)),
         Kind::Adt(id, l) => format!("{}{}", item_key(w, id), args(l)),
         Kind::Std(s, l) => format!("{}{}", s.name(), args(l)),
         // the Lean reference does not represent an associated type's own
@@ -545,7 +661,7 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::Param(p) => format!("param {p}"),
         Kind::ScopedIndex(scope, _) => format!("scope {scope}"),
         Kind::ScopeKey(using) => format!("scope key {using}"),
-        Kind::KeyPart(key, i) => format!("{}.{i}", ty_text(v, w, key)),
+        Kind::KeyPart(key, i) => format!("{}.{i}", ty_text(v, w, sigs, key)),
         Kind::LocalIndex(decl, _) => format!("logical binder {decl}"),
         Kind::Never => "!".to_string(),
         Kind::Var(_) => "_".to_string(),
@@ -555,8 +671,22 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::LogicInt => "Int".to_string(),
         Kind::Prop => "Prop".to_string(),
         Kind::Proof => "proof".to_string(),
-        Kind::Arrow(a, b) => format!("({} -> {})", ty_text(v, w, a), ty_text(v, w, b)),
-        Kind::Any(l, body) => format!("Any<|{}| -> {}>", list(l).join(", "), ty_text(v, w, body)),
+        Kind::Arrow(a, b) => format!("({} -> {})", ty_text(v, w, sigs, a), ty_text(v, w, sigs, b)),
+        Kind::Some(l, body) => format!(
+            "Some<|{}| -> {}>",
+            list(l).join(", "),
+            ty_text(v, w, sigs, body)
+        ),
+        Kind::Opaque(f, k, l) => {
+            let f = &sigs.fns[f.0 as usize];
+            let (pkg, path) = file_key(w, f.file);
+            format!("opaque {pkg}/{path}#{}.{k}{}", f.node, args(l))
+        }
+        Kind::Any(l, body) => format!(
+            "Any<|{}| -> {}>",
+            list(l).join(", "),
+            ty_text(v, w, sigs, body)
+        ),
         Kind::Hidden(l, flags) => {
             let mut parts = list(l);
             for (bit, name) in [
@@ -570,20 +700,24 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
             }
             format!("hidden({})", parts.join(" + "))
         }
-        Kind::HiddenValue(t) => format!("value {}", ty_text(v, w, t)),
+        Kind::HiddenValue(t) => format!("value {}", ty_text(v, w, sigs, t)),
         Kind::Trait(id, l) => format!("trait {}{}", item_key(w, id), args(l)),
-        Kind::Equal(a, b) => format!("{} = {}", ty_text(v, w, a), ty_text(v, w, b)),
+        Kind::Equal(a, b) => format!("{} = {}", ty_text(v, w, sigs, a), ty_text(v, w, sigs, b)),
         Kind::BoundVar(depth, i) => format!("bound {depth}.{i}"),
         Kind::FnPtr(l, r, ext) => format!(
             "{}fn({}) -> {}",
             if ext { "extern " } else { "" },
             list(l).join(", "),
-            ty_text(v, w, r)
+            ty_text(v, w, sigs, r)
         ),
-        Kind::Lent(t, m) => format!("{}{}", if m { "&mut " } else { "&" }, ty_text(v, w, t)),
+        Kind::Lent(t, m) => format!(
+            "{}{}",
+            if m { "&mut " } else { "&" },
+            ty_text(v, w, sigs, t)
+        ),
         Kind::Entry(t, gives) => {
             let word = if gives { "gives" } else { "needs" };
-            format!("{word} {}", ty_text(v, w, t))
+            format!("{word} {}", ty_text(v, w, sigs, t))
         }
         Kind::Numeral(n) => n.to_string(),
         Kind::ValueParam(i) => format!("param{i}"),
@@ -642,12 +776,16 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
             let mut receiver = format!("{}self", mode_text(m));
             if let Some(ty) = f.written_receiver {
                 receiver.push(':');
-                receiver.push_str(&ty_text(v, w, ty));
+                receiver.push_str(&ty_text(v, w, sigs, ty));
             }
             params.push(receiver);
         }
         for p in &f.params {
-            params.push(format!("{}{}", mode_text(p.mode), ty_text(v, w, p.ty)));
+            params.push(format!(
+                "{}{}",
+                mode_text(p.mode),
+                ty_text(v, w, sigs, p.ty)
+            ));
         }
         fa.uses.insert(
             f.node,
@@ -658,7 +796,7 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
                 f.generics.len(),
                 params.join(", "),
                 mode_text(f.ret_mode),
-                ty_text(v, w, f.ret)
+                ty_text(v, w, sigs, f.ret)
             ),
         );
         let Some(body) = checked.bodies[i].as_ref().or(checked.logical[i].as_ref()) else {
@@ -669,7 +807,8 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
             local: &body.local,
         };
         for (n, t) in &body.exprs {
-            fa.uses.insert(*n, format!("expr {}", ty_text(v, w, *t)));
+            fa.uses
+                .insert(*n, format!("expr {}", ty_text(v, w, sigs, *t)));
         }
         for (d, l) in &body.locals {
             fa.uses.insert(
@@ -678,7 +817,7 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
                     "local {}{}{}",
                     if l.mutable { "mut " } else { "" },
                     mode_text(l.mode),
-                    ty_text(v, w, l.ty)
+                    ty_text(v, w, sigs, l.ty)
                 ),
             );
         }
@@ -704,7 +843,8 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
             local: &body.local,
         };
         for (n, t) in &body.exprs {
-            fa.uses.insert(*n, format!("expr {}", ty_text(v, w, *t)));
+            fa.uses
+                .insert(*n, format!("expr {}", ty_text(v, w, sigs, *t)));
         }
     }
     for (i, ft) in checked.files.iter().enumerate() {
@@ -854,7 +994,7 @@ pub fn shared_input(
         let packages = PackageSource::from_example(&source);
         let packages: Vec<_> = packages
             .iter()
-            .map(|package| package_json(package, &mut kinds, None))
+            .map(|package| package_json(package, &mut kinds, None, Stage::Resolve))
             .collect();
         cases.push(json!({ "name": name, "packages": packages }));
     }
@@ -948,8 +1088,20 @@ pub fn shared_lower(root: &Path, list: &Path, out: &Path) -> bool {
     }
 }
 
+/// Whether one of the changed files, given from the repository's root, is
+/// part of the case: its file, a file under its folder, or for the standard
+/// library alone, a file of `std`.
+fn from_one_of(case: &str, changed: &[String]) -> bool {
+    let path = case.split('#').next().unwrap_or(case);
+    changed.iter().any(|file| {
+        file.strip_prefix(path)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
 /// Compare the stage with its reference. `filter` keeps only the cases
-/// whose name contains it, and `pointer_bits` one of the two widths that
+/// whose name contains it, `changed` only those one of these files is part
+/// of, and `pointer_bits` one of the two widths that
 /// type checking is compared for.
 pub fn compare(
     root: &Path,
@@ -957,6 +1109,7 @@ pub fn compare(
     filter: Option<&str>,
     verbose: bool,
     pointer_bits: Option<u32>,
+    changed: Option<&[String]>,
 ) -> bool {
     if stage == "configuration" {
         return crate::configuration_reference::compare(root);
@@ -970,12 +1123,12 @@ pub fn compare(
         let mut agree = true;
         for bits in [32, 64] {
             if pointer_bits.is_none_or(|only| only == bits) {
-                agree &= compare_target(root, stage, filter, verbose, bits);
+                agree &= compare_target(root, stage, filter, verbose, bits, changed);
             }
         }
         agree
     } else {
-        compare_target(root, stage, filter, verbose, 64)
+        compare_target(root, stage, filter, verbose, 64, changed)
     }
 }
 
@@ -989,6 +1142,7 @@ fn compare_target(
     filter: Option<&str>,
     verbose: bool,
     pointer_bits: u32,
+    changed: Option<&[String]>,
 ) -> bool {
     let stage = match stage {
         "resolve" => Stage::Resolve,
@@ -1004,6 +1158,9 @@ fn compare_target(
         return false;
     }
     let mut cases = corpus(root);
+    if let Some(changed) = changed {
+        cases.retain(|c| from_one_of(&c.name, changed));
+    }
     if let Some(f) = filter {
         cases.retain(|c| c.name.contains(f));
     }
@@ -1267,5 +1424,27 @@ mod tests {
             1
         );
         assert_eq!(serialized["cases"][0]["alone"], true);
+    }
+}
+
+#[cfg(test)]
+mod changed_tests {
+    use super::from_one_of;
+
+    #[test]
+    fn a_case_is_selected_by_its_file_or_one_under_its_folder() {
+        let changed = |file: &str| vec![file.to_string()];
+        assert!(from_one_of("litmus/a.prvb", &changed("litmus/a.prvb")));
+        assert!(from_one_of("litmus/a.md#2", &changed("litmus/a.md")));
+        assert!(from_one_of(
+            "c/ui/one",
+            &changed("c/ui/one/app/src/main.prvb")
+        ));
+        assert!(from_one_of("std", &changed("std/src/any.prvb")));
+        assert!(!from_one_of(
+            "c/ui/one",
+            &changed("c/ui/one-more/app/src/main.prvb")
+        ));
+        assert!(!from_one_of("litmus/a.prvb", &[]));
     }
 }

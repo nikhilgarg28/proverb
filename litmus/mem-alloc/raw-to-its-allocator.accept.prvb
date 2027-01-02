@@ -7,7 +7,7 @@ use foundation::mem::Loc;
 use std::alloc::{Allocator, Raw};
 
 fn back<A: Allocator, B: Allocator, a: Loc, n: Nat>(from: &mut A, to: &mut B, raw: Raw<a, n>)
-    needs(&A::Needs, &mut A::NeedsMut, @(n > 0), @(raw.ticket.issuer() === A::id()))
+    needs(&A::Needs, &mut A::NeedsMut, @(n > 0), @(snap!(raw.ticket).issuer() === A::id()))
 {
     from.free(raw)
 }

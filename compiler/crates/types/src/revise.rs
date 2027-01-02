@@ -74,9 +74,12 @@ impl ReportReads {
     pub fn note(&self, row: Row) -> Option<Recording<impl FnMut(&[Dep]) + use<>>> {
         let rows = self.0.clone()?;
         Some(Recording::new(move |deps| {
-            let sets = deps
-                .iter()
-                .filter(|dep| matches!(dep, Dep::Whole | Dep::ImplsOf(_) | Dep::ImplsOfTrait(_)));
+            let sets = deps.iter().filter(|dep| {
+                matches!(
+                    dep,
+                    Dep::Whole | Dep::ImplsOf(_) | Dep::ImplsOfTrait(_) | Dep::Blanket(_)
+                )
+            });
             let mut rows = rows.lock().expect("no report panicked");
             for &dep in sets {
                 rows.entry(dep).or_default().insert(row);
@@ -253,6 +256,7 @@ impl ImplSig {
             self_ty: Ty(0),
             interface: None,
             interface_args: None,
+            const_trait_arguments: Box::default(),
             interface_indices: Vec::new(),
             generics: Vec::new(),
             logical_tys: Vec::new(),
@@ -372,7 +376,7 @@ impl Sigs {
             Some((Def::Item(id), _)) => Some(Dep::ImplsOfTrait(id)),
             _ => None,
         };
-        of.into_iter().chain(of_trait)
+        of.into_iter().chain(of_trait).chain(self.blanket_sets(i))
     }
 
     /// Go on to a revision in which only `changes` have other signatures.
@@ -391,11 +395,11 @@ impl Sigs {
         let reader = Reader::new(resolved);
         let mut revised = Revised::default();
         let old = self.rows_of(positions, known.iter().chain(&changes.gone))?;
-        let impl_equalities = |sigs: &Self| {
+        let impl_conditions = |sigs: &Self| {
             let mut impls = sigs.impls.unrecorded().iter();
-            impls.any(|imp| !imp.equalities.is_empty())
+            impls.any(|imp| !imp.equalities.is_empty() || imp.generics.iter().any(|g| g.closed))
         };
-        let had_equalities = impl_equalities(self);
+        let had_conditions = impl_conditions(self);
 
         let generated = |sigs: &Self, i: usize| {
             let receiver = sigs.impls.unrecorded()[i].self_ty;
@@ -491,7 +495,7 @@ impl Sigs {
             self.index_impl(i);
             revised.reaches(self.sets_of(i), generated(self, i));
         }
-        if (!old.impls.is_empty() || !impls.is_empty()) && impl_equalities(self) != had_equalities {
+        if (!old.impls.is_empty() || !impls.is_empty()) && impl_conditions(self) != had_conditions {
             return None;
         }
         revised.settle();
@@ -525,12 +529,13 @@ impl Sigs {
         self.pending = Some(pending.clone());
         inherit_values(self);
         inherit_bounds(self, resolved);
-        runtime_parameters_in_logic(self);
+        runtime_parameters_in_logic(self, resolved);
         if !functions_only {
             self.solver = Default::default();
             crate::finite::hold_inline(self);
             crate::send::reach_all(self);
         }
+        crate::implied_bindings(self);
         crate::implied_equalities(self);
         crate::defaults::lower(&reader, self);
 
@@ -603,6 +608,7 @@ impl Sigs {
     fn remove(&mut self, d: &Declared) {
         let Some(id) = d.item else { return };
         self.adts.remove(&id);
+        self.foreign_adts.remove(&id);
         self.held_inline.remove(&id);
         self.reached.remove(&id);
         self.traits.remove(&id);
@@ -620,42 +626,8 @@ impl Sigs {
     /// declared at the same addresses, and the others after all rows. The
     /// old ones that have no successor are gone.
     fn take_in(&mut self, part: Sigs, old: &Rows, revised: &mut Revised) -> Pending {
-        let from = part.interner;
-        let mut memo = FastMap::default();
-        let interner = &mut self.interner;
-        let mut mv = |t: Ty| interner.import(&from, t, &mut memo);
-        let by_item = |items: &mut Vec<ItemId>| items.sort_unstable_by_key(|id| id.0);
-
-        let mut pending = Pending::default();
-        let mut adts: FastMap<ItemId, AdtSig> = part.adts.into_iter().collect();
-        pending.adts = adts.keys().copied().collect();
-        by_item(&mut pending.adts);
-        for id in &pending.adts {
-            adts.get_mut(id).expect("a row").map_types(&mut mv);
-        }
         let mut fns: Vec<FnSig> = part.fns.into_iter().collect();
-        fns.iter_mut().for_each(|f| f.map_types(&mut mv));
         let mut impls: Vec<ImplSig> = part.impls.into_iter().collect();
-        impls.iter_mut().for_each(|imp| imp.map_types(&mut mv));
-        let mut traits: FastMap<ItemId, TraitSig> = part.traits.into_iter().collect();
-        pending.traits = traits.keys().copied().collect();
-        by_item(&mut pending.traits);
-        for id in &pending.traits {
-            traits.get_mut(id).expect("a row").map_types(&mut mv);
-        }
-        let mut values: Vec<(ItemId, Ty)> = part.values.into_iter().collect();
-        values.sort_unstable_by_key(|(id, _)| id.0);
-        values.iter_mut().for_each(|(_, ty)| *ty = mv(*ty));
-        let mut props: Vec<(ItemId, PropSig)> = part.props.into_iter().collect();
-        props.sort_unstable_by_key(|(id, _)| id.0);
-        props.iter_mut().for_each(|(_, p)| p.map_types(&mut mv));
-        let written: Vec<_> = (from.written.iter())
-            .map(|&(t, file, node)| (mv(t), file, node))
-            .collect();
-        for (t, file, node) in written {
-            Store::written(&mut self.interner, t, file, node);
-        }
-
         // Implementations first: a function names the one that it is in.
         let first = self.impls.unrecorded().len();
         let mut next = first;
@@ -685,6 +657,52 @@ impl Sigs {
             revised.gone.iter().map(|(_, id)| id.0 as usize),
             numbers.collect::<Vec<_>>().into_iter().zip(fns),
         );
+        // Opaque types name their declaring function, not its position
+        // in this edit. Relocate those identities before interning types,
+        // just as we do for methods and associated constants below.
+        let mut from = part.interner;
+        from.map_items(Some, &mut |id, _| Some(id), &mut |id| {
+            Some(FnId(now[id.0 as usize] as u32))
+        })
+        .expect("the part keeps all its declarations");
+        let mut memo = FastMap::default();
+        let interner = &mut self.interner;
+        let mut mv = |t: Ty| interner.import(&from, t, &mut memo);
+        let by_item = |items: &mut Vec<ItemId>| items.sort_unstable_by_key(|id| id.0);
+
+        let mut pending = Pending::default();
+        let mut adts: FastMap<ItemId, AdtSig> = part.adts.into_iter().collect();
+        pending.adts = adts.keys().copied().collect();
+        by_item(&mut pending.adts);
+        for id in &pending.adts {
+            adts.get_mut(id).expect("a row").map_types(&mut mv);
+        }
+        for &i in &now {
+            self.fns
+                .original_mut(i)
+                .expect("a revised function")
+                .map_types(&mut mv);
+        }
+        impls.iter_mut().for_each(|imp| imp.map_types(&mut mv));
+        let mut traits: FastMap<ItemId, TraitSig> = part.traits.into_iter().collect();
+        pending.traits = traits.keys().copied().collect();
+        by_item(&mut pending.traits);
+        for id in &pending.traits {
+            traits.get_mut(id).expect("a row").map_types(&mut mv);
+        }
+        let mut values: Vec<(ItemId, Ty)> = part.values.into_iter().collect();
+        values.sort_unstable_by_key(|(id, _)| id.0);
+        values.iter_mut().for_each(|(_, ty)| *ty = mv(*ty));
+        let mut props: Vec<(ItemId, PropSig)> = part.props.into_iter().collect();
+        props.sort_unstable_by_key(|(id, _)| id.0);
+        props.iter_mut().for_each(|(_, p)| p.map_types(&mut mv));
+        let written: Vec<_> = (from.written.iter())
+            .map(|&(t, file, node)| (mv(t), file, node))
+            .collect();
+        for (t, file, node) in written {
+            Store::written(&mut self.interner, t, file, node);
+        }
+
         for (&i, &at) in now.iter().zip(&places) {
             let id = FnId(i as u32);
             match old.fns.get(&at) {
@@ -714,7 +732,7 @@ impl Sigs {
         }
         revised.gone_impls.sort_unstable_by_key(|(_, id)| id.0);
         for (id, adt) in adts {
-            self.adts.insert(id, adt);
+            self.insert_adt(id, adt);
         }
         for (id, mut tr) in traits {
             tr.methods.iter_mut().for_each(number);

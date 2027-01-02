@@ -1,0 +1,16 @@
+{
+  "question": "Is the value known when the reference went into a collection?",
+  "spec": [
+    "refs.final"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn f() -> (n: u32) needs(a: Abort) gives(@(n === 42)) {\n    let mut x = 1u32;\n    let mut v = Vec::new();\n    v.push(&mut x);\n    match v.pop() { Some(r) => { *r = 42; } None => {} }\n    x\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "n === 42"
+  }
+}

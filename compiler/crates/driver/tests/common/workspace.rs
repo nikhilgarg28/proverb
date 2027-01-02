@@ -9,7 +9,10 @@ pub struct Workspace(pub PathBuf);
 impl Workspace {
     pub fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let p = std::env::temp_dir().join(format!(
+        // Diagnostics name the folder as the system does, which on macOS is
+        // not how `TMPDIR` names it.
+        let tmp = fs::canonicalize(std::env::temp_dir()).unwrap();
+        let p = tmp.join(format!(
             "proverb-cli-test-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)

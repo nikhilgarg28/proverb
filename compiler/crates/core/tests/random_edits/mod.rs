@@ -43,7 +43,7 @@ fn corpus() -> Vec<Value> {
         .collect();
     files.sort();
     let programs = files.iter().filter_map(|path| {
-        let mut file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let mut file: Value = c::terms::from_json(&std::fs::read_to_string(path).unwrap()).unwrap();
         file.get_mut("program").map(Value::take)
     });
     // What a session never follows is no part of an edit.
@@ -249,7 +249,7 @@ fn replace(all: &mut c::Program, old: &c::Program, new: &c::Program) {
 
 /// The rows of `part` as elaboration gives them: with the snapshot types of
 /// its structs and enums, which a change of one of those changes too.
-fn completed(st: &mut Store, part: &c::Program) -> c::Program {
+pub fn completed(st: &mut Store, part: &c::Program) -> c::Program {
     let library = c::prelude();
     let done = part.clone().complete_after(st, library);
     let mut own = c::Program::default();
@@ -283,7 +283,7 @@ fn edit(p: &mut c::Program, random: &mut Random) {
             &mut rows[i]
         })
     }
-    match random.below(12) {
+    match random.below(13) {
         0..=3 => {
             let Some(d) = any(&mut p.structs, random) else {
                 return;
@@ -342,6 +342,19 @@ fn edit(p: &mut c::Program, random: &mut Random) {
         }
         9 if !p.structs.is_empty() => drop(p.structs.swap_remove(random.below(p.structs.len()))),
         10 if !p.traits.is_empty() => drop(p.traits.swap_remove(random.below(p.traits.len()))),
+        11 if !p.statics.is_empty() => {
+            let i = random.below(p.statics.len());
+            match &mut p.statics[i].init {
+                c::Datum::Const { c } => match c {
+                    c::Const::Bool { value } => *value = !*value,
+                    c::Const::Str { value } if random.chance(50) => value.push('x'),
+                    c::Const::Str { value } => drop(value.pop()),
+                    _ => {}
+                },
+                c::Datum::Array { xs } => drop(xs.pop()),
+                _ => {}
+            }
+        }
         _ => {
             let Some(d) = any(&mut p.inductives, random) else {
                 return;

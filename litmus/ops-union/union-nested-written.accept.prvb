@@ -1,0 +1,21 @@
+//~ question: Does a write to the payload of a union inside a union reach the outer value?
+//~ spec: ops.union, core.asm.select
+
+union Slot { Empty, Full(u32) }
+union Nest { In(Slot), No }
+
+fn f(s: &mut Nest)
+    needs(@(s === Nest::In(Slot::Full(3))))
+    gives(@(final!(s) === Nest::In(Slot::Full(8))))
+{
+    match s {
+        Nest::In(i) => {
+            prove!(matches!(i, Slot::Full(_)));
+            match i {
+                Slot::Full(v) => { *v = 8; }
+                Slot::Empty => unreachable(_),
+            }
+        }
+        Nest::No => unreachable(_),
+    }
+}

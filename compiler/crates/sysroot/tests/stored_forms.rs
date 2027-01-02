@@ -88,12 +88,16 @@ fn fields_left_out_of_json_read_back() {
         round_trip(
             st,
             &c::StructDecl {
+                fixed_layout: false,
+                coerce_field: None,
+                closed: vec![],
                 foreign: false,
                 c_abi,
                 merged: false,
                 name: "Wire".into(),
                 type_params: vec![],
                 indices: vec![],
+                conditions: vec![],
                 proof_indices: vec!["x".into()],
                 fields: vec![("x".into(), u32_ty())],
                 proofs: vec![],
@@ -108,10 +112,35 @@ fn fields_left_out_of_json_read_back() {
                 sealed: None,
                 align: None,
                 order: None,
+                cell: None,
             },
         );
     }
     round_trip(st, &sig(vec!["T".into()]));
+}
+
+#[test]
+fn a_static_reads_back_shared_or_not() {
+    let st = &mut c::new_store();
+    for shared in [false, true] {
+        round_trip(
+            st,
+            &c::StaticDecl {
+                name: "LIMIT".into(),
+                ty: u32_ty(),
+                init: c::Datum::Const {
+                    c: c::Const::Int {
+                        value: "7".parse().unwrap(),
+                        width: 32,
+                        signed: false,
+                        size: false,
+                    },
+                },
+                mutable: false,
+                shared,
+            },
+        );
+    }
 }
 
 #[test]

@@ -1,0 +1,12 @@
+{
+  "question": "Can a blanket forward its receiver's item?",
+  "spec": [
+    "core.check.impl.founded.assoc"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Iter { type Item; }\ntrait Stream { type Item; }\nimpl<I: Iter> Stream for I { type Item = I::Item; }\n"
+  }
+}

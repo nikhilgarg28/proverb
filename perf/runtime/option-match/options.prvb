@@ -1,0 +1,35 @@
+fn is_some<T>(value: &Option<T>) -> u32 {
+    match &*value {
+        Some(_) => 1,
+        None => 0,
+    }
+}
+
+// All three entries use the same calling convention. The C harness passes a
+// live pointer, and each entry chooses the arm inside Proverb.
+pub extern fn bench_ptr(n: u32, p: Ptr<u8>) -> u32 {
+    let value = if n & 1 == 0 {
+        None
+    } else {
+        Some(p)
+    };
+    is_some(&value)
+}
+
+pub extern fn bench_u32(n: u32, _p: Ptr<u8>) -> u32 {
+    let value = if n & 1 == 0 {
+        None
+    } else {
+        Some(n)
+    };
+    is_some(&value)
+}
+
+pub extern fn bench_bool(n: u32, _p: Ptr<u8>) -> u32 {
+    let value = if n & 1 == 0 {
+        None
+    } else {
+        Some(n & 2 != 0)
+    };
+    is_some(&value)
+}

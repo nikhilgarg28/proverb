@@ -1,0 +1,17 @@
+{
+  "question": "May a temporary lose a linear part under a wildcard?",
+  "spec": [
+    "ops.pat.linear"
+  ],
+  "rfc": "0223",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "#[derive(!Discard)]\nstruct Ticket { n: u32 }\n\nfn make() -> (Ticket, u32) { (Ticket { n: 1 }, 2) }\n\nfn f() -> u32 {\n    let (_, n) = make();\n    n\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "code": "P0245",
+    "contains": "the pattern would drop it"
+  }
+}

@@ -1,4 +1,4 @@
-import Reference.FinishImport
+import Reference.LogicImport
 
 namespace Reference.Shared.Sample
 open Lean Proverb.CoreSpec
@@ -11,7 +11,8 @@ private structure IndexedSite where
 private def indexedSites (p : String) (live : List String) : Plan Term SortOf → List IndexedSite
   | .bind x _ _ next => indexedSites (p ++ ".next") (x :: live) next
   | .bindCall x _ c _ next => indexedSites (p ++ ".next") (callResultName p x c.after :: x :: live) next
-  | .call _ _ next => indexedSites (p ++ ".next") live next
+  | .store _ next | .call _ _ next => indexedSites (p ++ ".next") live next
+  | .prepare steps next => indexedSites p (constructionNames steps ++ live) next
   | .unpack _ next => indexedSites p live next
   | .elements c _ _ _ _ next => ⟨p,c,live⟩ :: indexedSites (p ++ ".next") (live ++ indexedNames p c) next
   | .branch _ _ a b next => indexedSites (p ++ ".yes") live a ++ indexedSites (p ++ ".no") live b ++
@@ -25,7 +26,7 @@ hole itself, using the guard snapshots actually in scope there. -/
 def contradictoryHole (input : Input) (node : Node) : Bool := Id.run do
   if node.stage != .lower || node.rule != "elab.hole" then return false
   let .accept p := ((typing input).run allRules Work.done).result | return false
-  let .accept plan := ((source logic (sourceRules logic) p).run allRules Work.done).result | return false
+  let .accept plan := ((source (logicFor p.world) (sourceRules (logicFor p.world)) p).run allRules Work.done).result | return false
   return (indexedSites "body" (headerNames p.header) plan).any fun site =>
     let facts := site.call.before.logic
     ([".left", ".right", ".apart"].any fun suffix => node.site == site.path ++ suffix) &&
@@ -56,8 +57,8 @@ posts and continuation are the original lowering's. Apply the same freshness
 premise as the declarative indexed-call constructor. -/
 def alternateChecks (input : Input) : List (String × String) := Id.run do
   let .accept p := ((typing input).run allRules Work.done).result | return []
-  let .accept plan := ((source logic (sourceRules logic) p).run allRules Work.done).result | return []
-  let work := program logic search input
+  let .accept plan := ((source (logicFor p.world) (sourceRules (logicFor p.world)) p).run allRules Work.done).result | return []
+  let work := program (logicFor input.world) search input
   let .accept body := work.result | return []
   if (checkedCore p work).isSome then return []
   return (indexedSites "body" (headerNames p.header) plan).flatMap fun site =>
@@ -97,14 +98,14 @@ private def splitBreaks (w : World) : Plan Term SortOf → Bool
   | .branch _ _ a b next => splitBreaks w a || splitBreaks w b || splitBreaks w next
   | .tail _ a b => splitBreaks w a || splitBreaks w b
   | .bind _ _ _ next | .bindCall _ _ _ _ next | .call _ _ next | .elements _ _ _ _ _ next
-  | .unpack _ next => splitBreaks w next
+  | .store _ next | .prepare _ next | .unpack _ next => splitBreaks w next
   | _ => false
 
 /-- A whole and a moved arrival for the same Drop local at one loop's exits,
 before the source rules insert branch-specific cleanup. -/
 def hasSplitBreak (input : Input) : Bool := Id.run do
   let .accept p := ((typing input).run allRules Work.done).result | return false
-  let .accept plan := ((source logic (sourceRules logic) p).run allRules Work.done).result | return false
+  let .accept plan := ((source (logicFor p.world) (sourceRules (logicFor p.world)) p).run allRules Work.done).result | return false
   return splitBreaks p.world plan
 
 end Reference.Shared.Sample

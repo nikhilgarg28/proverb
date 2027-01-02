@@ -2,14 +2,15 @@
 //! compute, and propositions that hold or fail by others.
 
 use super::terms::{
-    Computes, case, cases_of, decides, given, is_literal, is_value, made, scrutinee, spelled,
+    Computes, case, cases_of, decides, given, is_literal, is_value, made, number, scrutinee,
+    spelled,
 };
 use super::{Cx, LINKS, Later, Link, NodeId, Op, PROOF, Table, Undo, Why};
 use crate::from_typed::arrays::array_length;
 use crate::from_typed::search::{CtorValue, compares, decided, prop, split_fact};
 use crate::from_typed::term::{
     Along, At, Tm, args_of, bool_const, bool_eq, bool_value, eq_at, equation, field, has_loose,
-    head_const, is_nat, konst, negation, tm,
+    head_const, is_const, is_nat, konst, negation, tm,
 };
 use crate::from_typed::{decisions, powers};
 use proverb_core::chapter13::terms::{Terms, View, mk};
@@ -78,8 +79,8 @@ impl Table {
         let node = &mut self.nodes[into as usize];
         node.size += size;
         node.value = value.or(other);
-        node.holds = holds.or(yes);
-        node.fails = fails.or(no);
+        node.holds = super::Known::prefer(holds, yes);
+        node.fails = super::Known::prefer(fails, no);
         // What names the class that changed its number, or learned a value.
         if value.is_none() && other.is_some() {
             self.again
@@ -91,7 +92,10 @@ impl Table {
         // Two sides that were apart are now together.
         self.again.extend_from_slice(&theirs);
         self.nodes[into as usize].uses.extend(theirs);
-        if holds.is_some() != yes.is_some() || fails.is_some() != no.is_some() {
+        // A previously built formula may now have an independent proof.
+        if holds.map(|k| k.origin) != yes.map(|k| k.origin)
+            || fails.map(|k| k.origin) != no.map(|k| k.origin)
+        {
             self.decided(st, into);
         }
         if let (Some(a), Some(b)) = (value, other) {
@@ -152,10 +156,11 @@ impl Table {
             let truth = konst(st, "True");
             let arm = |_: &mut Store, w| if w == v { truth } else { never };
             if let Some(body) = cases_of(cx, st, s, value, arm) {
-                let snap = mk::shape_ty(st, s);
                 let holds = konst(st, "True.intro");
-                let proof = Along::new(snap, x, y, is).forward(st, body, holds);
-                self.contradict(proof);
+                if let Some(at) = self.type_of(cx, st, x) {
+                    let proof = at.along(x, y, is).forward(st, body, holds);
+                    self.contradict(proof);
+                }
             }
         }
         if let (View::Nat { .. }, View::Nat { .. }) = (st.tm_view(x), st.tm_view(y)) {
@@ -183,7 +188,7 @@ impl Table {
             let (truth, never) = (konst(st, "True"), konst(st, "False"));
             let at = |_: &mut Store, j, _| if j == x.ctor { truth } else { never };
             let term = self.term(left);
-            if let Some(body) = x.by_cases(st, at, None)
+            if let Some(body) = x.by_cases(cx.k, st, at, None)
                 && let Some(at) = self.type_of(cx, st, term)
             {
                 let is = self.name(st, Later::Equal(left, right));
@@ -194,7 +199,7 @@ impl Table {
             }
             return;
         }
-        let Some((types, _)) = x.telescope(st, x.ctor) else {
+        let Some((types, _)) = x.telescope(st, x.ctor, false) else {
             return;
         };
         let first = self.of(left).parts.len() - types.len();
@@ -216,7 +221,12 @@ impl Table {
     /// What a node that changed, or whose parts did, says.
     pub(super) fn read(&mut self, cx: Cx, st: &mut Store, n: NodeId) {
         let (op, term) = (self.of(n).op, self.term(n));
-        if let Some(proof) = self.holds(st, n) {
+        if self
+            .of(self.class(n))
+            .holds
+            .is_some_and(|k| k.independent(n))
+            && let Some(proof) = self.holds(st, n)
+        {
             self.holding(cx, st, n, proof);
         }
         match op {
@@ -261,6 +271,7 @@ impl Table {
                         self.computes(cx, st, n, Along::new(ty, term, length, proof));
                     }
                 }
+                Some("List.get") if self.of(n).reduct.is_none() => self.element(cx, st, n),
                 Some(head) if decides(head) => self.decider(cx, st, n),
                 _ if self.of(n).reduct.is_none() => {
                     if let Some(e) = powers::power(cx.k, st, cx.l, term) {
@@ -269,6 +280,31 @@ impl Table {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Joins `n`, an element of a list, with the value that the kernel finds
+    /// there: after a call that wrote `a[2]`, that is the variable that the
+    /// facts of the call name.
+    fn element(&mut self, cx: Cx, st: &mut Store, n: NodeId) {
+        let term = self.term(n);
+        let Some(value) = cx.k.whnf(st, cx.l, &term) else {
+            return;
+        };
+        // an element that the kernel does not find
+        let (head, _) = mk::spine(st, value);
+        if value == term
+            || matches!(st.tm_view(head), View::Cases { .. })
+            || mk::as_const(st, head).is_some_and(|h| h.ends_with(".rec") || h == "List.get")
+        {
+            return;
+        }
+        let value = self.plain(st, value);
+        let (from, to, why) = (n, self.node(cx, st, value), Why::Same);
+        if from != to {
+            self.joins.push(Link { from, to, why });
+            self.nodes[n as usize].reduct = Some(to);
+            self.undo.push(Undo::Reduct(n));
         }
     }
 
@@ -315,7 +351,7 @@ impl Table {
             Op::Field(_) | Op::Cases(_) | Op::Model(_) => 0,
             Op::App => match mk::as_const(st, self.term(node.parts[0]))? {
                 "PSigma.fst" | "PSigma.snd" => 3,
-                name => scrutinee(cx.k, name)? + 1,
+                name => scrutinee(cx.k, name, node.parts.len() - 1)? + 1,
             },
             _ => return None,
         };
@@ -396,6 +432,20 @@ impl Table {
             }
             Op::Cases(_) | Op::Model(_) => {
                 let known = of(self);
+                // of an element of a list, what this is of the element's
+                // value, which is a node of its own
+                let part = self.of(n).parts[0];
+                if known.is_none() && head_const(st, self.term(part)) == Some("List.get") {
+                    if self.of(part).reduct.is_none() {
+                        self.element(cx, st, part);
+                    }
+                    if let Some(value) = self.of(part).reduct {
+                        let value = self.term(value);
+                        let at_value = made(st, op, &[value]);
+                        self.node(cx, st, at_value);
+                        return None;
+                    }
+                }
                 let t = known.unwrap_or_else(|| self.term(self.of(n).parts[0]));
                 let at_value = made(st, op, &[t]);
                 let result = known.and_then(|_| case(cx, st, at_value));
@@ -420,7 +470,7 @@ impl Table {
                 if is_value(cx.k, st, term) {
                     return None;
                 }
-                let scrutinee = scrutinee(cx.k, name);
+                let scrutinee = scrutinee(cx.k, name, args.len());
                 let mut known = false;
                 for i in 0..args.len() {
                     let part = self.of(n).parts[i + 1];
@@ -453,7 +503,11 @@ impl Table {
                     return None;
                 }
                 let at_value = mk::apps(st, head, args);
-                (at_value, case(cx, st, at_value)?)
+                let result = match computes {
+                    Computes::Numbers => number(cx, st, at_value),
+                    _ => case(cx, st, at_value),
+                };
+                (at_value, result?)
             }
             _ => return None,
         };
@@ -483,8 +537,7 @@ impl Table {
             return None;
         }
         let at_value = mk::apps(st, head, args);
-        let result = cx.k.whnf(st, cx.l, &at_value)?;
-        is_literal(st, result).then_some((at_value, result))
+        Some((at_value, number(cx, st, at_value)?))
     }
 
     /// A `match` or an `if` whose cases take the proof of which case it is,
@@ -565,32 +618,52 @@ impl Table {
             let node = t.of(t.class(n));
             (node.holds.is_some(), node.fails.is_some())
         };
+        let independent = |part| {
+            self.of(self.class(n))
+                .holds
+                .is_some_and(|k| k.independent(n) && !k.uses(self, part))
+        };
         match (class(self, n), class(self, p), class(self, q)) {
-            ((true, _), (true, _), (false, _)) => {
+            ((true, _), (true, _), _)
+                if independent(p)
+                    && self
+                        .of(self.class(q))
+                        .holds
+                        .is_none_or(|k| k.origin.is_some()) =>
+            {
                 let (f, x) = (self.holds(st, n).unwrap(), self.holds(st, p).unwrap());
                 let proof = tm!(st, [f x]);
                 self.hold(st, q, proof);
             }
-            ((true, _), (_, false), (_, true)) => {
+            ((true, _), (_, _), (_, true))
+                if independent(q)
+                    && self
+                        .of(self.class(p))
+                        .fails
+                        .is_none_or(|k| k.origin.is_some()) =>
+            {
                 let (f, no) = (self.holds(st, n).unwrap(), self.fails(st, q).unwrap());
                 let proof = tm!(st, [fun from [no [f {0}]]]);
                 self.fail(st, p, proof);
             }
-            ((false, _), _, (true, _)) => {
+            // Lifting a known conclusion to a constant function would
+            // turn False into the denial of every proposition. Let under
+            // check whether the new premise can close that proof instead.
+            ((false, _), _, (true, _)) if !is_const(st, to, "False") => {
                 let y = self.holds(st, q).unwrap();
                 let proof = mk::lam(st, from, y);
-                self.hold(st, n, proof);
+                self.record_hold(st, n, proof, Some(q));
             }
             ((false, _), (_, true), _) => {
                 let no = self.fails(st, p).unwrap();
                 let proof = tm!(st, [fun from ["False.elim" @[0] to [no {0}]]]);
-                self.hold(st, n, proof);
+                self.record_hold(st, n, proof, Some(p));
             }
             ((_, false), (true, _), (_, true)) => {
                 let (x, no) = (self.holds(st, p).unwrap(), self.fails(st, q).unwrap());
                 let whole = self.term(n);
                 let proof = tm!(st, [fun whole [no [{0} x]]]);
-                self.fail(st, n, proof);
+                self.record_failure(st, n, proof, Some(n));
             }
             _ => {}
         }
@@ -600,59 +673,78 @@ impl Table {
     pub(super) fn conjunction(&mut self, st: &mut Store, n: NodeId, p: NodeId, q: NodeId) {
         let (whole, a, b) = (self.term(n), self.term(p), self.term(q));
         let state = self.of(self.class(n));
-        let (holds, fails) = (state.holds.is_some(), state.fails.is_some());
+        let holds = state.holds.is_some();
+        let denial = state.fails;
         let (hp, hq) = (self.holds(st, p), self.holds(st, q));
         if !holds && let (Some(x), Some(y)) = (hp, hq) {
             let proof = tm!(st, ["And.intro" a b x y]);
-            self.hold(st, n, proof);
+            self.record_hold(st, n, proof, Some(n));
         }
-        if fails {
+        if let Some(known) = denial {
+            if !known.independent(n) {
+                return;
+            }
             let no = self.fails(st, n).unwrap();
-            if let Some(x) = hp {
+            if let Some(x) = hp
+                && !known.uses(self, p)
+            {
                 let proof = tm!(st, [fun b [no ["And.intro" a b x {0}]]]);
                 self.fail(st, q, proof);
             }
-            if let Some(y) = hq {
+            if let Some(y) = hq
+                && !known.uses(self, q)
+            {
                 let proof = tm!(st, [fun a [no ["And.intro" a b {0} y]]]);
                 self.fail(st, p, proof);
             }
         } else if let Some(no) = self.fails(st, p) {
             let proof = tm!(st, [fun whole [no ["And.left" a b {0}]]]);
-            self.fail(st, n, proof);
+            self.record_failure(st, n, proof, Some(p));
         } else if let Some(no) = self.fails(st, q) {
             let proof = tm!(st, [fun whole [no ["And.right" a b {0}]]]);
-            self.fail(st, n, proof);
+            self.record_failure(st, n, proof, Some(q));
         }
     }
 
     /// `n` is `p || q`.
     pub(super) fn disjunction(&mut self, st: &mut Store, n: NodeId, p: NodeId, q: NodeId) {
         let (whole, a, b) = (self.term(n), self.term(p), self.term(q));
-        if let Some(either) = self.holds(st, n) {
-            if let Some(no) = self.fails(st, p) {
-                let left = tm!(st, [fun a ["False.elim" @[0] b [no {0}]]]);
-                let proof = tm!(st, ["Or.elim" a b b either left [fun b {0}]]);
-                self.hold(st, q, proof);
-            } else if let Some(no) = self.fails(st, q) {
-                let right = tm!(st, [fun b ["False.elim" @[0] a [no {0}]]]);
-                let proof = tm!(st, ["Or.elim" a b a either [fun a {0}] right]);
-                self.hold(st, p, proof);
+        if let Some(known) = self.of(self.class(n)).holds {
+            if known.independent(n) {
+                let either = self.holds(st, n).unwrap();
+                if let Some(no) = self.fails(st, p)
+                    && !known.uses(self, p)
+                {
+                    let left = tm!(st, [fun a ["False.elim" @[0] b [no {0}]]]);
+                    let proof = tm!(st, ["Or.elim" a b b either left [fun b {0}]]);
+                    self.hold(st, q, proof);
+                } else if let Some(no) = self.fails(st, q)
+                    && !known.uses(self, q)
+                {
+                    let right = tm!(st, [fun b ["False.elim" @[0] a [no {0}]]]);
+                    let proof = tm!(st, ["Or.elim" a b a either [fun a {0}] right]);
+                    self.hold(st, p, proof);
+                }
             }
         } else if let Some(x) = self.holds(st, p) {
             let proof = tm!(st, ["Or.inl" a b x]);
-            self.hold(st, n, proof);
+            self.record_hold(st, n, proof, Some(p));
         } else if let Some(y) = self.holds(st, q) {
             let proof = tm!(st, ["Or.inr" a b y]);
-            self.hold(st, n, proof);
+            self.record_hold(st, n, proof, Some(q));
         }
-        if let Some(no) = self.fails(st, n) {
+        if let Some(known) = self.of(self.class(n)).fails {
+            if !known.independent(n) {
+                return;
+            }
+            let no = self.fails(st, n).unwrap();
             let left = tm!(st, [fun a [no ["Or.inl" a b {0}]]]);
             let right = tm!(st, [fun b [no ["Or.inr" a b {0}]]]);
             self.fail(st, p, left);
             self.fail(st, q, right);
         } else if let (Some(x), Some(y)) = (self.fails(st, p), self.fails(st, q)) {
             let proof = tm!(st, [fun whole ["Or.elim" a b ["False"] {0} x y]]);
-            self.fail(st, n, proof);
+            self.record_failure(st, n, proof, Some(n));
         }
     }
 

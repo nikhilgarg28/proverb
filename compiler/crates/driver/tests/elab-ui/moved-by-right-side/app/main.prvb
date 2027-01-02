@@ -1,0 +1,12 @@
+// The right side of an assignment runs before its left side is looked at, so
+// it may be what moved the value whose field is assigned.
+
+struct Held { v: u32 }
+
+fn value(h: Held) -> u32 { h.v }
+
+fn refill() -> u32 {
+    let mut h = Held { v: 1 };
+    h.v = value(h);
+    h.v
+}

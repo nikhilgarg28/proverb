@@ -57,7 +57,17 @@ pub fn string_value(token: &str) -> Option<String> {
     if let Some(raw) = token.strip_prefix("r\"") {
         return Some(raw.strip_suffix('"')?.into());
     }
-    let body = token.strip_prefix('"')?.strip_suffix('"')?;
+    unescape(token.strip_prefix('"')?.strip_suffix('"')?, false)
+}
+
+/// Return the bytes of a byte string token, `b".."`.
+pub fn byte_string_value(token: &str) -> Option<Vec<u8>> {
+    let text = unescape(token.strip_prefix("b\"")?.strip_suffix('"')?, true)?;
+    text.chars().map(|c| u8::try_from(c).ok()).collect()
+}
+
+/// Replace the escapes in what stands between the quotes of a string token.
+fn unescape(body: &str, byte: bool) -> Option<String> {
     if !body.contains('\\') {
         return Some(body.into());
     }
@@ -65,7 +75,7 @@ pub fn string_value(token: &str) -> Option<String> {
     let mut rest = body;
     while !rest.is_empty() {
         if let Some(escape) = rest.strip_prefix('\\') {
-            let (consumed, value) = decode_escape(escape, false);
+            let (consumed, value) = decode_escape(escape, byte);
             text.push(value.ok()?);
             rest = &escape[consumed..];
         } else {
@@ -75,21 +85,6 @@ pub fn string_value(token: &str) -> Option<String> {
         }
     }
     Some(text)
-}
-
-/// The bytes of a byte string. Copy unescaped source bytes verbatim.
-/// An escape always contributes one byte, including above 0x7f.
-pub fn byte_string_value(token: &str) -> Option<Vec<u8>> {
-    let mut rest = token.strip_prefix("b\"")?.strip_suffix('"')?;
-    let mut bytes = Vec::with_capacity(rest.len());
-    while let Some((plain, escape)) = rest.split_once('\\') {
-        bytes.extend_from_slice(plain.as_bytes());
-        let (consumed, value) = decode_escape(escape, true);
-        bytes.push(u8::try_from(value.ok()?).ok()?);
-        rest = &escape[consumed..];
-    }
-    bytes.extend_from_slice(rest.as_bytes());
-    Some(bytes)
 }
 
 /// Return the value of a character or byte token: `'a'`, `'\\n'`, `b'a'`.
@@ -829,6 +824,7 @@ impl Lexer<'_> {
             (b"->", Arrow),
             (b"::", ColonColon),
             (b"..", DotDot),
+            (b".*", DotStar),
             (b"+=", PlusEq),
             (b"-=", MinusEq),
             (b"*=", StarEq),
@@ -881,6 +877,7 @@ impl Lexer<'_> {
             b'.' => match (at(1), at(2)) {
                 (b'.', b'=') => (3, DotDotEq),
                 (b'.', _) => (2, DotDot),
+                (b'*', _) => (2, DotStar),
                 _ => (1, Dot),
             },
             b'-' if at(1) == b'>' => (2, Arrow),
@@ -956,6 +953,16 @@ mod tests {
         let lexed = lex(text);
         assert!(lexed.diags.is_empty(), "{:?}", lexed.diags);
         lexed.toks.iter().map(|t| t.kind).collect()
+    }
+
+    #[test]
+    fn a_byte_string_has_its_bytes() {
+        assert_eq!(
+            byte_string_value(r#"b"a\n\xff""#),
+            Some(vec![b'a', b'\n', 0xff])
+        );
+        assert_eq!(byte_string_value(r#""a""#), None);
+        assert_eq!(byte_string_value(r#"b"\u{100}""#), None);
     }
 
     #[test]

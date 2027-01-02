@@ -1,8 +1,19 @@
+import Reference.ContractCallTests
+import Reference.LogicFunctionsTests
+import Reference.FinishDiscardTests
+import Reference.FinishBorrowTests
+import Reference.FinishAggregateRules
 import Reference.FinishBaseline
 import Reference.FinishThirdReview
 import Reference.FinishFourthReview
 import Reference.FinishFifthReview
 import Reference.FinishValidityTests
+import Reference.FinishOwnedTests
+import Reference.StraightWitness
+import Reference.StraightSearch
+import Reference.BranchSearch
+import Reference.NestedTests
+import Reference.LoopSearch
 
 namespace Reference.Shared.Sample
 set_option maxHeartbeats 1200000
@@ -27,8 +38,8 @@ def laterReview := [
   fourth_ret_loop_value, fourth_loop_break_no_value, fourth_same_index_absurd, fourth_same_index,
   fourth_copy_then_use, fourth_move_twice]
 
-def corpus := baseline ++ review ++ joins ++ [unreachableLoop, afterReturn, conditionalReturn, noBreak]
-  ++ laterReview ++ fifthReview
+def corpus := baseline ++ review ++ joins ++ ownedCases ++ [unreachableLoop, afterReturn, conditionalReturn, noBreak]
+  ++ laterReview ++ fifthReview ++ borrowCases
 
 def programsUsing (id : String) : List String :=
   (corpus.filter fun c => c.inputs.any fun p => (task p).used.contains id).map Case.name
@@ -40,9 +51,17 @@ def decided := corpus.filter fun c => match c.status with
 def traces (cases : List Case) := (cases.flatMap Case.inputs).map fun p => (task p).used
 def ids (cases : List Case) := (traces cases).flatten.eraseDups
 
+def declaredChecks : List (String × String) :=
+  let parts := fun {I A : Type} (rs : List (Rule I A)) =>
+    rs.flatMap fun r => r.checkParts.map (r.id, ·)
+  parts typingRules ++ parts (sourceRules logic) ++ parts (lowerRules logic)
+
+#guard (corpus.flatMap Case.inputs).all fun p =>
+  (task p).checked.all fun c => declaredChecks.contains (c.rule,c.part)
+
 -- Every rule seen in the suite has a decided body to which Case.traceKnockout
 -- applies. No separate syntax inventory is consulted by the pipeline.
-#guard corpus.length == 169
+#guard corpus.length == 206 + borrowCases.length
 #guard (ids corpus).all (fun id => id ∈ ids decided)
 
 def documentedRules : List String :=
@@ -66,7 +85,7 @@ def exercise (p : Input) (tags : List String) : Bool :=
   let w := task p
   tags.all fun id =>
     let enabled := withoutRule id
-    let r := (programWith logic search enabled p).replay enabled
+    let r := (programWith (logicFor p.world) search enabled p).replay enabled
     if id ∈ w.used then
       match r with
       | .unspecified n (.disabled why) => n.rule == id && why == id
@@ -93,15 +112,28 @@ def exercise (p : Input) (tags : List String) : Bool :=
         | "types.array" => part == "array element type"
         | "ops.statement.value" | "ops.statement.result" => part == "statement result"
         | "types.class.copy" => part == "Copy declaration"
-        | "values.open.owned" => part == "owned field access"
+        | "types.enum" => part == "payload count"
+        | "ops.pat.linear" => part == "discardable parts"
+        | "ops.pat.forms" => part == "pattern count"
+        | "ops.pat.let-place" => part == "ignored parts"
+        | "values.open.owned" => ["owned field access","owned payload access"].contains part
+        | "values.match.move" => ["arm payload","ignored parts"].contains part
+        | "ops.match.unreachable" => part == "distinct variant arms"
+        | "ops.match.exhaustive" => part == "all variants covered"
         | "types.struct" | "values.open.move" => part == "field mode"
-        | "values.local" => part == "initialized local"
+        | "values.local" => ["initialized local","assignment permitted","place availability"].contains part
+        | "values.open.use" => part == "initialized field"
+        | "values.open.assign" => part == "moved field destination"
+        | "core.check.hold.exit" => part == "holds at exit"
+        | "values.open.borrowed" => part == "borrowed parameters restored"
+        | "values.open.close" => part == "whole place"
         | "ops.loop" => part == "loop target" || part == "loop writes"
         | "elab.join" => part == "listed roots"
         | "elab.decides" => part == "Core literal"
         | "logic.hole.fact" | "logic.hole" => part == "hole term"
         | "elab.hole" => part == "no counterexample"
         | "elab.element" => part == "index model"
+        | "types.class.discard" => part == "linear values consumed"
         | "values.drop" => part == "drop place" || part == "drop action"
         | _ => false
       | _ => false

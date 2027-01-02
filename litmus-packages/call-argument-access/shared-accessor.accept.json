@@ -1,0 +1,12 @@
+{
+  "question": "May a later argument read the receiver of a shared accessor?",
+  "spec": [
+    "values.exclusive.extent"
+  ],
+  "rfc": "0224",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct P { a: u32, b: u32 }\nimpl P { fn sh(&self) -> &u32 { &self.a } }\nfn get(x: &u32, v: u32) {}\nfn f(p: P) { let mut p = p; get(p.sh(), p.b); }\n"
+  }
+}

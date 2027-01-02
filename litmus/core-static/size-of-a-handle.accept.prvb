@@ -1,0 +1,24 @@
+//~ question: Is a handle as large as a pointer, with a length for a slice or a text, and one or nothing no larger?
+//~ spec: mach.value, mach.value.size
+//~ rfc: 0161
+
+use foundation::mem::layout_size;
+
+logic fn sized() -> @(layout_size<Static<u8>>() === layout_size<usize>()) {
+    _
+}
+
+logic fn text() -> @(layout_size<Static<str>>() === 2 * layout_size<usize>()) {
+    _
+}
+
+logic fn slice() -> @(layout_size<Static<[u64]>>() === 2 * layout_size<usize>()) {
+    _
+}
+
+// null stands for `None`
+logic fn option() -> @(layout_size<Option<Static<u8>>>() === layout_size<usize>()) {
+    _
+}
+
+fn main() {}

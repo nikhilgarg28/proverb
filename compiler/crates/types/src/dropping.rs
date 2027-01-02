@@ -8,7 +8,7 @@ use proverb_resolve::{Def, ItemId, Resolved};
 
 /// How values of a type end, the most permissive first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(crate) enum Ending {
+pub enum Ending {
     /// `Discard`: any code may let one go.
     Free,
     /// Its `drop` borrows or gives something, so letting one go is a call
@@ -53,7 +53,7 @@ fn walk<S: Store>(
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Str | Kind::Never => {
             Some(Ending::Free)
         }
-        Kind::Std(Std::Ptr, _) | Kind::FnPtr(..) => Some(Ending::Free),
+        Kind::Std(Std::Ptr | Std::Static, _) | Kind::FnPtr(..) => Some(Ending::Free),
         // logical values are copied and dropped freely
         k if k.logical() => Some(Ending::Free),
         Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => {

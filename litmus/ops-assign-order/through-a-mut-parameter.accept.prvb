@@ -1,0 +1,14 @@
+//~ question: Is the order the same where the place on the left was lent by `&mut`?
+//~ spec: ops.assign.order
+//~ rfc: 0161
+
+fn add(x: &mut u32) gives(@(final!(x) === 102)) {
+    *x += { *x = 100; 2 };
+}
+
+fn main() -> u32 {
+    let mut x = 40u32;
+    add(&mut x);
+    x
+}
+//~ run: main() => 102

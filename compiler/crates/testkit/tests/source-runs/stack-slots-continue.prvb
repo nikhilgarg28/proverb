@@ -1,0 +1,48 @@
+//~ exit 42
+// `a` is declared before a `continue` and read by `work` after the
+// loop; `b` is declared after the loop and read by `work` too. Both
+// are 2048 bytes and their contents are checked, so sharing their slot
+// is only sound if `a`'s lifetime ends after the loop. The frame-size
+// test in stack_slots.rs asserts the sharing. `work` is recursive, so
+// the optimizer cannot fold the arrays away.
+fn work(a: &mut [u8; 2048], n: u32) -> u32 {
+    let mut i = 0usize;
+    let mut sum = 0u32;
+    while i < 2048 {
+        a[i] = a[i].wrapping_add(1);
+        sum = sum.wrapping_add(a[i] as u32);
+        i = i + 1;
+    }
+    if n == 0 {
+        sum
+    } else {
+        sum.wrapping_add(work(a, n - 1))
+    }
+}
+
+fn stack_f(v: u8) -> u32 {
+    let mut s = 0u32;
+    {
+        let mut a = [v; 2048];
+        let mut i = 0usize;
+        while i < 2048 {
+            if i == 100 {
+                i = i + 1;
+                continue;
+            }
+            s = s.wrapping_add(a[i] as u32);
+            i = i + 1;
+        }
+        s = s.wrapping_add(work(&mut a, 1));
+    }
+    let mut b = [v.wrapping_add(1); 2048];
+    s.wrapping_add(work(&mut b, 1))
+}
+
+fn main() -> u32 {
+    if stack_f(1) == 24576u32.wrapping_add(2047) && stack_f(2) == 32768u32.wrapping_add(4094) {
+        42
+    } else {
+        0
+    }
+}

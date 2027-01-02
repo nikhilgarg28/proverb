@@ -4,11 +4,16 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable};
 use proverb_codegen::native_layout::most_elements;
-use proverb_codegen::{Binding, Result};
+use proverb_codegen::{Binding, Result, wait};
 use proverb_erase::*;
 use std::collections::{HashMap, HashSet};
 
 const MAX_INLINE_BYTES: u32 = 16;
+
+/// The type of a number of `bytes` bytes that says which variant an enum is.
+fn number(bytes: u32) -> ir::Type {
+    types::Type::int_with_byte_size(bytes as u16).expect("the number of an enum")
+}
 
 /// The alignment of a frame, and so of any stack slot in it.
 const FRAME_ALIGN: u32 = 16;
@@ -155,28 +160,6 @@ impl Lower<'_, '_> {
         } else {
             self.copy(ptr, value.value, self.shared.layouts[value.ty.0].size);
         }
-    }
-    /// The type of the tag that the enum of type `ty` stores.
-    fn tag(&self, ty: TypeId) -> types::Type {
-        let Type::Enum(e) = self.shared.p.types[ty.0] else {
-            unreachable!("verified enum")
-        };
-        types::Type::int(self.shared.p.tag_bits(e) as u16).expect("verified tag")
-    }
-    /// The variant of the enum of type `ty` at `ptr`, as wide as its tag, or
-    /// an `i32` if it has none.
-    fn variant(&mut self, ptr: ir::Value, ty: TypeId) -> ir::Value {
-        let flags = MemFlagsData::new();
-        let Some(null) = self.shared.layouts[ty.0].null else {
-            let tag = self.tag(ty);
-            return self.b.ins().load(tag, flags, ptr, 0);
-        };
-        let pointer = self.b.ins().load(types::I64, flags, ptr, 0);
-        let is_null = self.b.ins().icmp_imm_u(IntCC::Equal, pointer, 0);
-        let (null, full) = (null as i64, 1 - null as i64);
-        let null = self.b.ins().iconst(types::I32, null);
-        let full = self.b.ins().iconst(types::I32, full);
-        self.b.ins().select(is_null, null, full)
     }
     /// The address of a place and its type.
     fn place(&mut self, place: &Place) -> (ir::Value, TypeId) {
@@ -695,23 +678,37 @@ impl Lower<'_, '_> {
                 ty: self.type_id(Type::Bool),
                 value: self.b.ins().iconst(types::I8, i64::from(b)),
             },
-            Operand::IsPointer(t) => Value {
-                ty: self.type_id(Type::Bool),
-                value: self
-                    .b
-                    .ins()
-                    .iconst(types::I8, i64::from(self.shared.p.is_pointer(t))),
+            Operand::SpareOf(t, part) => Value {
+                ty: self.type_id(Type::Integer {
+                    bits: 64,
+                    signed: false,
+                }),
+                value: {
+                    let n = self.shared.layouts[t.0].spare(part);
+                    self.b.ins().iconst(types::I64, n.cast_signed())
+                },
             },
+            Operand::EnumOf(t, i) => {
+                let order = self.shared.p.target.unwrap_or_default().endian;
+                let n = self.shared.layouts[t.0].enum_word(i, order);
+                Value {
+                    ty: self.type_id(Type::Integer {
+                        bits: 64,
+                        signed: false,
+                    }),
+                    value: self.b.ins().iconst(types::I64, n.cast_signed()),
+                }
+            }
             Operand::Unit => Value {
                 ty: self.type_id(Type::Unit),
                 value: self.b.ins().iconst(types::I64, 0),
             },
-            Operand::SizeOf(t) | Operand::AlignOf(t) => {
+            Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::OffsetOf(t, _) => {
                 let l = &self.shared.layouts[t.0];
-                let n = if matches!(o, Operand::SizeOf(_)) {
-                    l.size
-                } else {
-                    l.align
+                let n = match *o {
+                    Operand::SizeOf(_) => l.size,
+                    Operand::OffsetOf(_, i) => l.fields[i],
+                    _ => l.align,
                 };
                 let ty = self.shared.p.usize_type();
                 let word = if self.shared.p.pointer_bits() == 32 {
@@ -871,9 +868,14 @@ impl Lower<'_, '_> {
         for (value, pass) in values.iter().zip(&abi.args) {
             match pass {
                 Pass::Scalar(_) | Pass::Pointer => args.push(value.value),
-                Pass::Chunks(n) => args.extend(self.chunks(*value, *n)?),
+                Pass::Chunks { count, skipped } => {
+                    for _ in 0..*skipped {
+                        args.push(self.b.ins().iconst(types::I64, 0));
+                    }
+                    args.extend(self.chunks(*value, *count)?);
+                }
                 Pass::ForeignSlice => args.extend(self.foreign_parts(*value)),
-                Pass::Stack(_) => args.push(self.padded(*value)?),
+                Pass::Stack | Pass::Copy => args.push(self.padded(*value)?),
                 Pass::Void => (),
             }
         }
@@ -888,7 +890,7 @@ impl Lower<'_, '_> {
                 ty: result,
                 value: self.b.ins().iconst(types::I64, 0),
             },
-            Pass::Chunks(_) => {
+            Pass::Chunks { .. } => {
                 let ptr = self.stack(result)?;
                 for (i, value) in returned.iter().enumerate() {
                     self.b
@@ -902,7 +904,7 @@ impl Lower<'_, '_> {
                 self.foreign_slice(ptr, result, returned[0], returned[1]);
                 self.load(ptr, result)
             }
-            Pass::Stack(_) => unreachable!(),
+            Pass::Stack | Pass::Copy => unreachable!(),
         };
         Ok(value)
     }
@@ -938,10 +940,10 @@ impl Lower<'_, '_> {
                 self.store(self.sret.unwrap(), value);
                 vec![]
             }
-            Pass::Chunks(n) => self.chunks(value, n)?,
+            Pass::Chunks { count, .. } => self.chunks(value, count)?,
             Pass::Void => vec![],
             Pass::ForeignSlice => self.foreign_parts(value).to_vec(),
-            Pass::Stack(_) => unreachable!(),
+            Pass::Stack | Pass::Copy => unreachable!(),
         };
         self.b.ins().return_(&returned);
         Ok(())
@@ -980,6 +982,7 @@ impl Lower<'_, '_> {
         args.iter()
             .map(|a| match a {
                 Arg::Value(o) => self.operand(o),
+                Arg::Moved(p) => self.operand(&Operand::Read(p.clone())),
                 Arg::Shared(p) | Arg::Mutable(p) => {
                     let (value, ty) = self.place(p);
                     Value { ty, value }
@@ -1011,7 +1014,7 @@ impl Lower<'_, '_> {
                 };
                 let ptr = self.stack(expected)?;
                 let stride = self.shared.layouts[t.0].size;
-                if stride != 0 {
+                if count != 0 && stride != 0 {
                     let elem = self.operand(o);
                     self.store(ptr, elem);
                     let mut filled = 1;
@@ -1039,6 +1042,13 @@ impl Lower<'_, '_> {
                 Value {
                     ty: expected,
                     value: ptr,
+                }
+            }
+            proverb_erase::Value::SliceData(p) => {
+                let (ptr, _) = self.place(p);
+                Value {
+                    ty: expected,
+                    value: self.b.ins().load(types::I64, MemFlagsData::new(), ptr, 0),
                 }
             }
             proverb_erase::Value::Len(p, _) => {
@@ -1247,6 +1257,7 @@ impl Lower<'_, '_> {
                     .iter()
                     .map(|a| match a {
                         Arg::Value(o) => self.operand(o),
+                        Arg::Moved(p) => self.operand(&Operand::Read(p.clone())),
                         Arg::Shared(p) | Arg::Mutable(p) => {
                             let (value, ty) = self.place(p);
                             Value { ty, value }
@@ -1274,12 +1285,13 @@ impl Lower<'_, '_> {
                 let ty = self.type_id(Type::Enum(*e));
                 let ptr = self.stack(ty)?;
                 self.zero(ptr, self.shared.layouts[ty.0].size);
-                // a union stores no tag (`types.union`), and the zeroed
-                // pointer of a nullable enum is already null
-                if !self.shared.p.enums[*e].untagged && self.shared.layouts[ty.0].null.is_none() {
-                    let bits = self.tag(ty);
-                    let tag = self.b.ins().iconst(bits, *variant as i64);
-                    self.b.ins().store(MemFlagsData::new(), tag, ptr, 0);
+                // a union stores no tag (`types.union`)
+                if let Some(tag) = &self.shared.layouts[ty.0].tag {
+                    for (at, bytes, n) in tag.writes(*variant) {
+                        let n = self.b.ins().iconst(number(bytes), n.cast_signed());
+                        let at = at.cast_signed();
+                        self.b.ins().store(MemFlagsData::new(), n, ptr, at);
+                    }
                 }
                 for (i, field) in fields.iter().enumerate() {
                     let value = self.operand(field);
@@ -1302,6 +1314,10 @@ impl Lower<'_, '_> {
                 };
                 self.load(ptr.value, t)
             }
+            proverb_erase::Value::PointerAddress(o) => Value {
+                ty: expected,
+                value: self.operand(o).value,
+            },
             proverb_erase::Value::PointerCast(o, ty) => Value {
                 ty: *ty,
                 value: self.operand(o).value,
@@ -1402,7 +1418,17 @@ impl Lower<'_, '_> {
                     value: (self.b.ins()).load(types::I64, MemFlagsData::new(), state, 8),
                 }
             }
-            proverb_erase::Value::Offset(base, bytes) => {
+            proverb_erase::Value::PointerClear(p, mask) => {
+                let p = self.operand(p).value;
+                let mask = self.operand(mask).value;
+                let keep = self.b.ins().bnot(mask);
+                Value {
+                    ty: expected,
+                    value: self.b.ins().band(p, keep),
+                }
+            }
+            proverb_erase::Value::PointerTag(base, bytes)
+            | proverb_erase::Value::Offset(base, bytes) => {
                 let base = self.operand(base).value;
                 let bytes = self.operand(bytes).value;
                 Value {
@@ -1419,6 +1445,24 @@ impl Lower<'_, '_> {
             self.store(to, Value { ty, value });
         }
     }
+    /// Sleep at an address while it holds `old`, or wake those that do.
+    fn wait(&mut self, step: wait::Step, at: &Operand, old: Option<&Operand>) {
+        let at = self.operand(at).value;
+        let old = old.map(|old| {
+            let old = self.operand(old).value;
+            self.b.ins().uextend(types::I64, old)
+        });
+        let call = wait::call(self.shared.convention, step);
+        let args: Vec<_> = (call.args.iter())
+            .map(|arg| match arg {
+                wait::Arg::At => at,
+                wait::Arg::Old => old.expect("a wait names the value"),
+                wait::Arg::Number(n) => self.b.ins().iconst(types::I64, i64::from(*n)),
+            })
+            .collect();
+        let shared = self.shared;
+        self.raw_call(&shared.waits[call.function], &args);
+    }
     /// Return whether control can reach the following statement.
     fn stmt(&mut self, id: StmtId) -> Result<bool> {
         match &self.f.statements[id.0] {
@@ -1427,6 +1471,8 @@ impl Lower<'_, '_> {
                 let p = self.operand(o).value;
                 self.raw_call(free, &[p]);
             }
+            Stmt::Wait(at, old) => self.wait(wait::Step::Wait, at, Some(old)),
+            Stmt::Wake { at, all } => self.wait(wait::Step::Wake { all: *all }, at, None),
             Stmt::SlotRelease(mark) => {
                 let mark = self.operand(mark).value;
                 let state = self.slot_stack();
@@ -1589,7 +1635,7 @@ impl Lower<'_, '_> {
                     }
                     _ => unreachable!(),
                 };
-                let tag = self.variant(saved, ty);
+                let tag = (self.shared.layouts[ty.0].tag.as_ref()).expect("verified case");
                 let join = self.b.create_block();
                 let invalid = self.b.create_block();
                 let blocks = arms
@@ -1597,10 +1643,22 @@ impl Lower<'_, '_> {
                     .map(|_| self.b.create_block())
                     .collect::<Vec<_>>();
                 let mut switch = Switch::new();
+                let mut other = invalid;
                 for (arm, block) in arms.iter().zip(&blocks) {
-                    switch.set_entry(arm.variant as u128, *block);
+                    if let Some(n) = tag.value(arm.variant) {
+                        switch.set_entry(n.into(), *block);
+                    } else if tag.held == Some(arm.variant) {
+                        other = *block;
+                    }
                 }
-                switch.emit(&mut self.b, tag, invalid);
+                if tag.bytes == 0 {
+                    self.b.ins().jump(other, &[]);
+                } else {
+                    let at = tag.at.cast_signed();
+                    let flags = MemFlagsData::new();
+                    let n = self.b.ins().load(number(tag.read()), flags, saved, at);
+                    switch.emit(&mut self.b, n, other);
+                }
                 self.b.switch_to_block(invalid);
                 self.abort(6);
                 let mut falls = false;
@@ -1687,7 +1745,7 @@ impl Lower<'_, '_> {
                 self.abort(4);
                 return Ok(false);
             }
-            Stmt::End(_) => (),
+            Stmt::Start(_) | Stmt::End(_) => (),
             Stmt::Assert(o) => {
                 let value = self.operand(o);
                 self.require(value.value, 3);
@@ -1752,18 +1810,21 @@ impl Lower<'_, '_> {
             Binding::ReadU32 | Binding::TakeU32 => self.load(args[0].value, self.f.result),
             Binding::AlignedAlloc => {
                 // C11 takes only a nonzero multiple of the alignment as the
-                // size; any block of at least the size asked for meets the
+                // size, and macOS only an alignment of a pointer or more. Any
+                // block of at least the size and alignment asked for meets the
                 // contract.
+                let word = self.b.ins().iconst(types::I64, 8);
+                let align = self.b.ins().umax(args[0].value, word);
                 let one = self.b.ins().iconst(types::I64, 1);
                 let zero = self.b.ins().icmp_imm_u(IntCC::Equal, args[1].value, 0);
                 let n = self.b.ins().select(zero, one, args[1].value);
-                let mask = self.b.ins().iadd_imm_s(args[0].value, -1);
+                let mask = self.b.ins().iadd_imm_s(align, -1);
                 let (sum, over) = self.b.ins().uadd_overflow(n, mask);
                 let fits = self.b.ins().icmp_imm_u(IntCC::Equal, over, 0);
                 self.require(fits, 5);
                 let keep = self.b.ins().bnot(mask);
                 let size = self.b.ins().band(sum, keep);
-                let ptr = self.raw_call(&self.shared.imports[&id], &[args[0].value, size])[0];
+                let ptr = self.raw_call(&self.shared.imports[&id], &[align, size])[0];
                 let present = self.b.ins().icmp_imm_s(IntCC::NotEqual, ptr, 0);
                 self.require(present, 5);
                 Value {
@@ -1862,18 +1923,19 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
                 );
                 next += 1;
             }
-            Pass::Pointer | Pass::Stack(_) => {
+            Pass::Pointer | Pass::Copy | Pass::Stack => {
                 lower.copy(ptr, params[next], shared.layouts[ty.0].size);
                 next += 1;
             }
-            Pass::Chunks(n) => {
-                for i in 0..*n {
+            Pass::Chunks { count, skipped } => {
+                next += skipped;
+                for i in 0..*count {
                     lower
                         .b
                         .ins()
                         .store(MemFlagsData::new(), params[next + i], ptr, (i * 8) as i32);
                 }
-                next += n;
+                next += count;
             }
             Pass::Void | Pass::ForeignSlice => unreachable!(),
         }

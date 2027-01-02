@@ -10,8 +10,10 @@ from pathlib import Path
 import random
 import re
 import runpy
+import signal
 import subprocess
-from tempfile import TemporaryDirectory
+import sys
+from tempfile import TemporaryDirectory, TemporaryFile
 import time
 
 
@@ -327,32 +329,239 @@ def structural_text(source):
 
 UNCOVERED = {
     ("types.primitive", "contract operand types"): "indexed contracts use correctly typed parameters",
-    ("types.primitive", "integer type choice"): "generated integers have explicit suffixes",
+    ("types.primitive", "integer type choice"): "generated integers use suffixes or a fixed field or parameter type",
     ("ops.int.neg", "signed negation"): "unsigned literals are nonnegative",
-    ("types.struct.literal", "literal fields"): "records enter as parameters, rather than aggregate literals",
     ("values.element.move", "element can be copied"): "the generator borrows, but does not move array elements",
     ("types.array", "array element type"): "array elements stay u32 through swap",
     ("ops.statement.value", "statement result"): "scalar call results are used or bound",
     ("ops.statement.result", "statement result"): "mutations rarely leave an isolated value in statement position",
-    ("types.class.copy", "Copy declaration"): "the generator declares no explicit Copy derives",
+    ("types.class.copy", "Copy declaration"): "derived Copy enums only carry scalar payloads",
     ("mod.names.collision", "distinct declarations"): "generated declaration names are fresh",
-    ("types.decl.finite", "finite inline records"): "record fields are scalars",
+    ("types.decl.finite", "finite inline records"): "declaration dependencies are acyclic",
     ("values.open.join", "join agreement"): "construction tracks moves and avoids reusing partially moved roots",
-    ("values.open.owned", "owned field access"): "record field reads copy scalar fields",
+    ("values.open.owned", "owned field access"): "generated moves come from owners without a Drop implementation",
     ("values.local", "initialized local"): "each generated let has an initializer",
     ("ops.loop", "loop target"): "generated transfers reside within loops",
 }
 
 
+def aggregate(rng, family):
+    """Generate related ownership tests with one varying producer and consumer."""
+    pick = rng.choice
+    if family == "linear":
+        # Keep the enclosing obligation live by returning the owner.
+        ty = pick(("u32", "bool", "(u32, bool)"))
+        fields = pick(("a: L, b: L", "b: L, a: L"))
+        pat = pick(("a: _, ..", "b: _, ..", "..", "a: _, b: _"))
+        return (f"#[derive(!Discard)] struct L {{ n: {ty} }}\n"
+                f"#[derive(!Discard)] struct Pair {{ {fields} }}\n"
+                f"fn f(p: Pair) -> Pair {{ let Pair {{ {pat} }} = p; p }}\n")
+
+    path, other = rng.sample(("a", "b"), 2)
+    fields = pick(("a: R, b: R", "b: R, a: R"))
+    variants = pick(("A(R, R), B(P), C", "C, B(P), A(R, R)"))
+    header = ("struct R { n: u32 }\n" + DROP +
+              f"struct P {{ {fields} }}\nstruct Q {{ p: P, c: R }}\nenum E {{ {variants} }}\n"
+              "fn eat(_g: R) {}\nfn pair(_p: P) {}\nfn whole(_q: Q) {}\n"
+              "fn pass(g: R) -> R { g }\nfn num(x: u32) -> u32 { x }\n")
+    arg = pick(("g", "pass(g)", "R { n: num(3) }", "pass(R { n: 4 })"))
+    second = pick(("h", "pass(h)", "R { n: 2 }", "g"))
+    record = f"P {{ {path}: {arg}, {other}: {second} }}"
+    args = "g: R, h: R"
+    if family == "borrow_pair":
+        left, right = pick(("x", "y")), pick(("x", "y"))
+        first, second = pick(("&", "&mut ")), pick(("&", "&mut "))
+        return ("struct N { x: u32, y: u32 }\n"
+                f"fn call(a: {first}u32, b: {second}u32) {{}}\n"
+                f"fn f(n: &mut N) {{ call({first}n.{left}, {second}n.{right}); }}\n")
+    if family in ("borrow_refill", "borrow_early"):
+        args = "p: &mut P, g: R"
+        body = f"eat(p.{path}); "
+        if family == "borrow_early":
+            args += ", c: bool"
+            body += pick(("if c { return; } ", f"if c {{ p.{path} = g; return; }} "))
+        body += f"p.{path} = {arg};"
+    elif family in ("arm_sibling_overwrite", "loop_sibling_overwrite"):
+        args = "p: P, c: bool"
+        replace = pick(("R { n: 1 }", "pass(R { n: 2 })"))
+        refill = pick(("R { n: 3 }", "R { n: num(4) }"))
+        action = f"eat(p.{path}); p.{other} = {replace}; p.{path} = {refill};"
+        if family == "arm_sibling_overwrite":
+            control = f"if c {{ {action} }} else {{}}"
+        else:
+            control = f"loop {{ {action} if c {{ break; }} else {{ continue; }} }}"
+        body = f"let mut p = p; {control} pair(p);"
+    elif family == "build":
+        value = pick((record, f"P {{ {path}: {arg} }}", f"P {{ a: {arg}, a: h }}",
+                      f"P {{ a: {arg}, extra: h }}"))
+        variant = pick((f"E::B({value})", f"E::A({arg}, {second})", f"E::A({arg})"))
+        body = f"let e = {variant}; " + pick(("", "eat(g);", "eat(h);"))
+    elif family == "nested":
+        args += ", q: Q"
+        body = f"let mut q = q; eat(q.p.{path}); "
+        if rng.getrandbits(1):
+            body += f"q.p.{path} = {arg}; "
+        body += pick(("whole(q);", "pair(q.p);", "eat(q.c);", f"eat(q.p.{other});",
+                      f"eat(q.p.{path});", f"q.p.{other} = {second}; whole(q);"))
+    elif family == "assign":
+        args += ", p: P"
+        body = pick((f"let mut x = h; x = {arg}; eat(x);",
+                     f"let mut p = p; p.{path} = {arg}; pair(p);",
+                     f"let mut p = p; p = {record}; pair(p);"))
+        body += pick(("", " eat(g);", " eat(h);"))
+    elif family == "pattern":
+        args += ", e: E"
+        pat = pick(("a, _", "_, a", "a", "a, _, _"))
+        scrutinee = pick(("e", f"E::A({arg}, {second})", f"E::B({record})", "E::C"))
+        arms = [f"E::A({pat}) => {{ eat(a); }}", "E::B(p) => { pair(p); }", "E::C => {}"]
+        rng.shuffle(arms)
+        if rng.randrange(5) == 0:
+            arms.pop()
+        body = f"match {scrutinee} {{ {', '.join(arms)}, }}"
+    elif family in ("arm_build", "loop_build"):
+        args += ", c: bool"
+        fresh = pick(("R { n: 1 }", "R { n: num(2) }", "pass(R { n: 3 })"))
+        action = pick((f"eat(pass({fresh}));", f"let r = {fresh}; eat(r);",
+                       f"pair(P {{ {path}: {fresh}, {other}: R {{ n: 4 }} }});",
+                       f"let e = E::A({fresh}, R {{ n: 5 }});"))
+        if family == "arm_build":
+            body = f"if c {{ {action} }} else {{ }}"
+        else:
+            body = f"loop {{ {action} if c {{ break; }} else {{ }} }}"
+    elif family in ("partial_local", "partial_field"):
+        local = family == "partial_local"
+        root, dest = ("p", "p") if local else ("q", "q.p")
+        args += (", p: P" if local else ", q: Q") + ", replacement: P"
+        rhs = pick(("replacement", record, f"P {{ {path}: {dest}.{other}, {other}: {arg} }}"))
+        body = (f"let mut {root} = {root}; eat({dest}.{path}); {dest} = {rhs}; "
+                + ("pair(p);" if local else "whole(q);"))
+    elif family == "loop_field":
+        header += "struct N { x: u32, y: u32 }\n"
+        args += ", c: bool, n: N"
+        field = pick(("x", "y"))
+        rhs = pick(("1", "num(2)", "n.x", "n.y"))
+        leave = pick(("break;", "if c { break; } else { }"))
+        body = f"let mut n = n; loop {{ n.{field} = {rhs}; {leave} }} let k = n.{field};"
+    elif family == "tuple":
+        args += ", t: (R, R)"
+        which = rng.randrange(2)
+        pat = pick(("x, _", "_, x", "x, _, _"))
+        body = pick((f"let ({pat}) = t; eat(x); eat(t.{which});",
+                     f"match t {{ ({pat}) => {{ eat(x); }}, }} eat(t.{which});"))
+    elif family == "deferred":
+        args += ", e: E"
+        init = pick(("x = g;", "x = h;", ""))
+        again = pick(("", "x = h;"))
+        body = ("let x: R; match e { E::A(a, _) => { x = a; }, "
+                f"E::B(p) => {{ x = p.{path}; }}, E::C => {{ {init} }}, }} {again} eat(x);")
+    elif family == "copy":
+        header += "#[derive(Copy)] enum Flag { Off, On(u32) }\n"
+        value = pick(("Flag::Off", "Flag::On(num(3))", "Flag::On(g.n)"))
+        body = (f"let flag = {value}; match flag {{ Flag::Off => {{}}, Flag::On(x) => {{}}, }} "
+                + pick(("let again = flag;", "eat(g);", "eat(h);")))
+    elif family == "temporary":
+        pat = pick((f"{path}: x, ..", f"{path}: x, {other}: _"))
+        body = pick((f"let P {{ {pat} }} = {record}; eat(x);",
+                     f"match ({record}) {{ P {{ {pat} }} => {{ eat(x); }}, }}"))
+        body += pick(("", " eat(h);", " eat(g);"))
+    else:
+        args += ", e: E, c: bool"
+        use = pick(("eat(g);", "eat(h);", ""))
+        alt = pick(("eat(g);", "eat(h);", ""))
+        arms = f"E::A(x, _) => {{ eat(x); {use} }}, E::B(_) => {{ {alt} }}, E::C => {{}},"
+        if family == "loop":
+            body = f"loop {{ match e {{ {arms} }} break; }}"
+        else:
+            body = f"if c {{ match e {{ {arms} }} }} else {{ {alt} }}"
+        body += pick(("", " eat(h);", " eat(g);"))
+    return header + f"fn f({args}) {{ {body} }}\n"
+
+
+def joined_bound(rng, loop, contract):
+    length = rng.randint(2, 9)
+    initial = rng.randrange(2 * length)
+    param = ", k: usize" if contract else ""
+    needs = f" needs(@(k < {length}))" if contract else ""
+    value = "k" if contract else str(rng.randrange(length + 2))
+    assign = f"i = {value};"
+    branch = (f"loop {{ {assign} if c {{ break; }} }}" if loop else
+              f"if c {{ {assign} }} else {{ {assign} }}")
+    return ("fn set(x: &mut u32, v: u32) { x = v; }\n"
+            f"fn f(xs: [u32; {length}], c: bool{param}){needs} {{ "
+            f"let mut xs = xs; let mut i = {initial}usize; {branch} set(&mut xs[i], 1); }}\n")
+
+
+def nested_join(rng, shape):
+    initial = rng.randrange(12)
+    if shape == "record":
+        other = rng.choice([initial, initial + 1])
+        return ("struct N { x: u32, y: u32 }\n"
+                "fn f(n: N, c: bool, v: u32) { let mut n = n; "
+                f"if c {{ n = N {{ x: v, y: {initial} }}; }} "
+                f"else {{ n = N {{ x: v, y: {other} }}; }} prove!(n.x === v); }}\n")
+    bound = shape.endswith("_bound")
+    length = rng.randint(2, 9)
+    rhs = "k" if bound else rng.choice(["k", str(rng.randrange(12))])
+    assign = f"x = {rhs};"
+    inner = f"if d {{ {assign} }} else {{ {assign} }}"
+    body = (f"loop {{ {inner} if c {{ break; }} }}" if shape.startswith("loop") else
+            f"if c {{ {inner} }} else {{ {assign} }}")
+    if bound:
+        return ("fn set(x: &mut u32, v: u32) { x = v; }\n"
+                f"fn f(xs: [u32; {length}], c: bool, d: bool, k: usize) needs(@(k < {length})) {{ "
+                f"let mut xs = xs; let mut x = {initial}usize; {body} set(&mut xs[x], 1); }}\n")
+    return (f"fn f(c: bool, d: bool, k: u32) {{ let mut x = {initial}u32; "
+            f"{body} prove!(x === {rhs}); }}\n")
+
+
+def joined_call(rng, mutable):
+    before = "".join(f"set(&mut z, {rng.randrange(10)}); " for _ in range(rng.randrange(1, 4)))
+    call = ("let mut y = v; set(&mut y, v);" if mutable else "let y = get(&v);")
+    getter = "" if mutable else "fn get(x: &u32) -> u32 { 4 }\n"
+    return ("fn set(x: &mut u32, v: u32) { x = v; }\n" + getter
+            + "fn f(c: bool, d: bool, v: u32) { let mut z = 1u32; let mut x = 0u32; "
+            + f"if d {{ {before} }} {call} if c {{ x = y; }} else {{ x = y; }} prove!(x === y); }}\n")
+
+
 def generate(seed, count):
     rng = random.Random(seed)
     cases, seen = [], set()
+    families = ("build", "nested", "assign", "pattern", "temporary", "loop", "branch",
+                "linear", "tuple", "deferred", "copy", "arm_build", "loop_build",
+                "partial_local", "partial_field", "loop_field", "borrow_pair",
+                "borrow_refill", "borrow_early", "arm_sibling_overwrite",
+                "loop_sibling_overwrite")
     while len(cases) < count:
-        source = Grow(rng).program()
+        # Rotate through every family before sampling further combinations.
+        # Small families eventually exhaust their distinct shapes.
+        if len(cases) % 4 == 0:
+            index = len(cases) // 4
+            family = families[index % len(families)]
+            source = aggregate(rng, family)
+            for _ in range(8):
+                if structural_text(source) not in seen:
+                    break
+                source = aggregate(rng, rng.choice(("nested", "pattern", "build", "temporary")))
+            else:
+                source = Grow(rng).program()
+        else:
+            source = Grow(rng).program()
         shape = structural_text(source)
         if shape not in seen:
             cases.append(source)
             seen.add(shape)
+    # An independent stream preserves the numbering of earlier regressions.
+    bounds = random.Random(seed)
+    for index in (30, 31, 62, 63):
+        if index < count:
+            cases[index] = joined_bound(bounds, loop=index % 2, contract=index >= 62)
+    shapes = ("branch_eq", "loop_eq", "branch_bound", "loop_bound", "record")
+    for index, shape in enumerate(shapes, 64):
+        if index < count:
+            cases[index] = nested_join(bounds, shape)
+    for index in (69, 70):
+        if index < count:
+            cases[index] = joined_call(bounds, mutable=index == 69)
     return cases
 
 
@@ -373,6 +582,48 @@ def category(source, core, actual):
     if core["verdict"] in ("gap", "unsupported"):
         return core["verdict"]
     return actual["verdict"] if actual["verdict"] == "unavailable" else core["verdict"]
+
+
+# These accepted programs need borrowed pattern semantics. Pin the blocking
+# rule and reason so a different gap or newly supported case needs review.
+BORROW_GAPS = {
+    "borrowed_tail.prvb": ("values.match.move", "match pattern on borrowed place"),
+    "shared_enum_match.prvb": ("values.match.move", "match pattern on borrowed place"),
+    "mut_enum_match.prvb": ("values.match.move", "match pattern on borrowed place"),
+}
+
+
+# Distinguish a move through &, a missing Deref implementation and a non-boolean condition.
+STAR_REJECTIONS = {
+    "star_shared.prvb": "values.modes.meaning",
+    "star_plain.prvb": "ops.deref.star",
+    "star_if_plain.prvb": "ops.deref.star",
+    "star_if_type.prvb": "types.primitive",
+}
+
+
+def check_borrows(rows):
+    missing = (BORROW_GAPS.keys() | STAR_REJECTIONS.keys()) - {row["fixture"] for row in rows}
+    if missing:
+        print("Missing borrow fixtures:", sorted(missing))
+    passed = not missing
+    for row in rows:
+        expected = BORROW_GAPS.get(row["fixture"])
+        rejection = STAR_REJECTIONS.get(row["fixture"])
+        if rejection:
+            matches = (row["result"] == "agree" and row["model"] == "reject"
+                       and row["detail"] == [rejection])
+        elif expected is None:
+            matches = row["result"] == "agree"
+        else:
+            rule, reason = expected
+            matches = (row["result"] == "gap" and row["gapRules"] == [rule]
+                       and row["detail"] == [reason] and row["compiler"]["verdict"] == "accept")
+        if not matches:
+            print(f'{row["fixture"]}: expected {expected or rejection or "agree"}, got {row["result"]} '
+                  f'{row["gapRules"]} {row["detail"]}, compiler {row["compiler"]["verdict"]}')
+            passed = False
+    return passed
 
 
 def recognize_split_breaks(trees, work, rows):
@@ -443,6 +694,7 @@ def evaluate(args, work, cases):
         rows.append({
             "name": path.name,
             "source": front["verdict"], "model": verdict["verdict"], "detail": verdict["detail"],
+            "gapRules": verdict.get("gapRules", []),
             "compiler": seen, "result": category(front, verdict, seen), "isolated": isolated,
         })
     recognize_split_breaks(trees, work, rows)
@@ -454,54 +706,121 @@ def heartbeat_timeout(detail):
     return detail.startswith("(deterministic) timeout at ") and "maximum number of heartbeats" in detail
 
 
+CERTIFICATE_MEMORY_MIB = 4096
+CERTIFICATE_RESIDENT_MIB = 5120
+
+
+def is_memory_failure(detail):
+    detail = detail.lower()
+    return any(message in detail for message in
+               ("out of memory", "maximum memory", "memory limit", "bad_alloc"))
+
+
+def certificate_environment():
+    script = ("import json,os; keys=('LEAN','LEAN_PATH','LEAN_SRC_PATH','LEAN_SYSROOT','PATH'); "
+              "print(json.dumps({k:os.environ[k] for k in keys if k in os.environ}))")
+    result = subprocess.run(["lake", "env", sys.executable, "-c", script], cwd=LEAN,
+                            text=True, capture_output=True, check=True)
+    return dict(os.environ, **json.loads(result.stdout))
+
+
+def process_resident_kib(pid):
+    try:
+        status = (Path("/proc") / str(pid) / "status").read_text()
+        return next((int(line.split()[1]) for line in status.splitlines()
+                     if line.startswith("VmRSS:")), 0)
+    except (FileNotFoundError, ProcessLookupError):
+        return 0
+
+
+def run_certificate(file, env):
+    lean = env.get("LEAN", "lean")
+    command = [lean, "-j1", f"-M{CERTIFICATE_MEMORY_MIB}", "--json", file]
+    if not sys.platform.startswith("linux"):
+        result = subprocess.run(command, cwd=LEAN, env=env, text=True, capture_output=True)
+        return result, None
+    # Lean's heap budget does not include all kernel allocations.
+    with TemporaryFile() as stdout, TemporaryFile() as stderr:
+        with subprocess.Popen(command, cwd=LEAN, env=env, stdout=stdout, stderr=stderr,
+                              start_new_session=True) as process:
+            exceeded = None
+            while process.poll() is None:
+                used_kib = process_resident_kib(process.pid)
+                if used_kib > CERTIFICATE_RESIDENT_MIB * 1024:
+                    exceeded = f"Lean used {used_kib // 1024} MiB, above the {CERTIFICATE_RESIDENT_MIB} MiB limit"
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    break
+                time.sleep(0.05)
+            returncode = process.wait()
+        stdout.seek(0)
+        stderr.seek(0)
+        return subprocess.CompletedProcess(command, returncode, stdout.read().decode(errors="replace"),
+                                           stderr.read().decode(errors="replace")), exceeded
+
+
 def certify(rows, work, seed, limit, jobs):
     pool = [row["name"] for row in rows if row["model"] == "accept"]
     names = random.Random(seed).sample(pool, min(limit, len(pool)))
     if not names:
-        return [], {}, {}
+        return [], {}, {}, {}
     exported = json.loads((work / "trees.json").read_text())
     by_name = {case["name"]: case for case in exported["cases"]}
     exported["cases"] = [by_name[name] for name in names]
     (work / "certified.json").write_text(json.dumps(exported))
-    tests = [
+    imports = [
         "import Reference.FinishTestSupport", "",
         "namespace Reference.Shared.Sample", "set_option maxHeartbeats 1200000",
         "set_option maxRecDepth 8000", "",
     ]
-    def check(start):
-        batch = names[start:start + 10]
-        witnesses = [f'agreementWitness generated_{index} from compilerFixture% "certified.json" {index}'
-                     for index in range(start, start + len(batch))]
-        file = work / f"GeneratedAgreement{start}.lean"
-        file.write_text("\n".join(tests + witnesses + ["end Reference.Shared.Sample"]) + "\n")
-        result = subprocess.run(["lake", "env", "lean", "--json", file], cwd=LEAN, text=True, capture_output=True)
-        failures = {}
+
+    env = certificate_environment()
+
+    def check(pair):
+        index, name = pair
+        file = work / f"GeneratedAgreement{index}.lean"
+        witness = f'agreementWitness generated_{index} from compilerFixture% "certified.json" {index}'
+        file.write_text("\n".join(imports + [witness, "end Reference.Shared.Sample"]) + "\n")
+        result, memory_limit = run_certificate(file, env)
+        if memory_limit is not None:
+            return name, "memory", memory_limit
+        errors = []
         for line in result.stdout.splitlines():
             try:
                 message = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if message.get("severity") != "error":
-                continue
-            index = (message.get("pos") or {}).get("line", 0) - len(tests) - 1
-            detail = str(message.get("data", "Lean certificate failed"))
-            if not 0 <= index < len(batch):
-                return {}, dict.fromkeys(batch, detail)
-            previous = failures.get(batch[index])
-            if previous is None or heartbeat_timeout(previous):
-                failures[batch[index]] = detail
-        if result.returncode and not failures:
-            detail = result.stderr.strip() or f"Lean exited with status {result.returncode}"
-            return {}, dict.fromkeys(batch, detail)
-        timeouts = {name: detail for name, detail in failures.items() if heartbeat_timeout(detail)}
-        return timeouts, {name: detail for name, detail in failures.items() if name not in timeouts}
+            if message.get("severity") == "error":
+                errors.append(str(message.get("data", "Lean certificate failed")))
+        if result.returncode and result.stderr.strip():
+            errors.append(result.stderr.strip())
+        memory = next((detail for detail in errors if is_memory_failure(detail)), None)
+        if memory is not None:
+            return name, "memory", memory
+        if not result.returncode and not errors:
+            return name, "verified", ""
+        for detail in errors:
+            if not heartbeat_timeout(detail):
+                return name, "failure", detail
+        if errors:
+            return name, "timeout", errors[0]
+        return name, "failure", f"Lean exited with status {result.returncode}"
 
-    with ThreadPoolExecutor(max_workers=min(jobs, 4)) as pool:
-        timeouts, failures = {}, {}
-        for batch_timeouts, batch_failures in pool.map(check, range(0, len(names), 10)):
-            timeouts.update(batch_timeouts)
-            failures.update(batch_failures)
-    return [name for name in names if name not in failures and name not in timeouts], timeouts, failures
+    # Each worker can reach the Lean heap limit independently.
+    with ThreadPoolExecutor(max_workers=min(jobs, 2)) as pool:
+        verified, timeouts, memories, failures = [], {}, {}, {}
+        for name, result, detail in pool.map(check, enumerate(names)):
+            if result == "verified":
+                verified.append(name)
+            elif result == "timeout":
+                timeouts[name] = detail
+            elif result == "memory":
+                memories[name] = detail
+            else:
+                failures[name] = detail
+    return verified, timeouts, memories, failures
 
 
 def difference(row):
@@ -542,6 +861,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--xtask", type=Path, default=ROOT / "compiler/target/debug/xtask")
     parser.add_argument("--proverb", type=Path, default=ROOT / "compiler/target/debug/proverb")
+    parser.add_argument("--logic-only", action="store_true", help="only compare pure logic functions")
     parser.add_argument("--bodies", action="store_true", help="run Lean checkFn on the ten preselected compiler bodies")
     parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--cases", type=int, default=2000)
@@ -551,6 +871,8 @@ def main():
     parser.add_argument("--mutations", action="store_true", help="replay the generated inputs against the known bugs")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    if args.bodies and args.logic_only:
+        parser.error("choose either bodies or logic functions")
     if args.cases < 1 or args.jobs < 1 or args.certificates < 0:
         parser.error("provide positive case and job counts and a nonnegative certificate count")
     args.xtask, args.proverb = args.xtask.resolve(), args.proverb.resolve()
@@ -569,11 +891,19 @@ def main():
                 else row["kernel"] != "accept"
                 for row in rows
             )
-        else:
+        elif not args.logic_only:
             print(f"seed {args.seed}, {args.cases} generated programs", flush=True)
             cases = generate(args.seed, args.cases)
+            # Compare directed borrow programs through the very same compiler
+            # and model paths, without perturbing the seeded sample below.
+            borrows = sorted((LEAN / "Reference/finish/borrows").glob("*.prvb"))
+            cases.extend(path.read_text() for path in borrows)
             start = time.monotonic()
             _, rows, checks = evaluate(args, work, cases)
+            directed = rows[args.cases:]
+            for path, row in zip(borrows, directed, strict=True):
+                row["fixture"] = path.name
+            print("Borrow fixtures:", dict(Counter(row["result"] for row in directed)), flush=True)
             counts = dict(Counter(row["result"] for row in rows))
             elapsed = round(time.monotonic() - start, 2)
             print(f"{len(rows)} comparisons in {elapsed}s: {counts}", flush=True)
@@ -617,7 +947,10 @@ def main():
                 print(f"{reason}: found at program {n}", flush=True)
             summary["first_known_difference"] = min(first.values(), default=None)
             summary["first_known_difference_by_cause"] = first
-            failed = any(counts.get(k, 0) for k in ("different", "core-refusal", "unavailable"))
+            failed = any(key not in {"agree", "known-difference", "gap", "unsupported"} for key in counts)
+            failed |= not check_borrows(directed)
+            # A conflict or silent site must fail even if another stage masks it.
+            failed |= any(row[phase] in {"conflict", "silent"} for row in rows for phase in ("source", "model"))
             failed |= any(verdict in ("core-refusal", "rewrite-error") for _, verdict in alternates)
             if args.mutations:
                 mutations = runpy.run_path(str(LEAN / "shared-mutations.py"))["generated"](work)
@@ -627,23 +960,35 @@ def main():
                 failed |= any(result["outcome"] != "detected" for result in mutations.values())
             cert_start = time.monotonic()
             try:
-                verified, timeouts, refusals = certify(rows, work, args.seed, args.certificates, args.jobs)
+                verified, timeouts, memories, refusals = certify(rows[:args.cases], work, args.seed, args.certificates, args.jobs)
             except subprocess.CalledProcessError as error:
                 summary["certificate_error"] = str(error)
                 failed = True
             else:
                 cert_seconds = round(time.monotonic() - cert_start, 2)
                 print(f"{len(verified)} Core certificates, {len(timeouts)} heartbeat timeouts, "
-                      f"{len(refusals)} failures in {cert_seconds}s", flush=True)
+                      f"{len(memories)} memory-limit failures, {len(refusals)} other failures in {cert_seconds}s",
+                      flush=True)
                 summary["certificates"] = verified
                 summary["certificate_seconds"] = cert_seconds
                 summary["certificate_timeouts"] = timeouts
+                summary["certificate_memory_failures"] = memories
                 summary["certificate_failures"] = refusals
                 for name, why in timeouts.items():
                     print(f'{name}: heartbeat timeout: {why.splitlines()[0]}', flush=True)
+                for name, why in memories.items():
+                    print(f'{name}: memory-limit failure: {why.splitlines()[0]}', flush=True)
                 for name, why in refusals.items():
                     print(f'{name}: {why.splitlines()[0]}', flush=True)
-                failed |= bool(refusals)
+                failed |= bool(memories or refusals)
+        if not args.bodies:
+            compare_logic = runpy.run_path(str(LEAN / "logic-functions.py"))["compare"]
+            logic, logic_failed = compare_logic(args, work / "logic", evaluate)
+            if args.logic_only:
+                summary, failed = logic, logic_failed
+            else:
+                summary["logic"] = logic
+                failed |= logic_failed
     if args.out:
         args.out.write_text(json.dumps(summary, indent=2) + "\n")
     return int(failed)

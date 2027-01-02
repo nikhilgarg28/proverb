@@ -1,0 +1,17 @@
+{
+  "question": "Can a claim that is only lent with `&mut` be turned back into the right?",
+  "spec": [
+    "cell.right.shared"
+  ],
+  "rfc": "0217",
+  "issue": "issues/cells.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::cell::{AtomicRight, CellId, Free, PrimitiveCell, Right};\n\nfn split<i: CellId>(c: &mut PrimitiveCell<u32>, claim: &mut AtomicRight<i, Free>) -> Right<i, u32>\n    needs(@(c.id() === i))\n{\n    let (right, _) = claim.into_right(c);\n    right\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`claim`"
+  }
+}

@@ -6,7 +6,7 @@ enum Outcome<T: ?Discard, E: ?Discard> { Value(T), Error(E) }
 
 fn filled<T: ?Discard>(x: &Slot<T>) -> (r: bool)
     gives(@(r <==> match x { Slot::Full(_) => true, Slot::Empty => false })) {
-    match &x { Slot::Full(_) => false, Slot::Empty => false } //~ error[P0312]: no fact in scope proves what this needs
+    match &*x { Slot::Full(_) => false, Slot::Empty => false } //~ error[P0312]: no fact in scope proves what this needs
 }
 
 fn fallback<T>(x: Slot<T>, d: T) -> (r: T)

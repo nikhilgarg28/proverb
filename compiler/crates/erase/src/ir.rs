@@ -129,13 +129,25 @@ pub struct Struct {
     /// fields would align it to less.
     pub align: Option<u64>,
     /// Its bytes change behind a `&`: the place of a `static mut`
-    /// (`static.mut.handle`), which is written through its address.
+    /// (`static.mut.handle`), which is written through its address, and the
+    /// content of a cell (`cell.holds`).
     pub shared_writes: bool,
+    /// The fields whose numbers a proof field of the struct bounds
+    /// (`layout.spare.read`), by position, with the first and the last
+    /// number that a value has there, where 0 follows the largest. None where no
+    /// number is left over.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numbers: Vec<(usize, Option<(u128, u128)>)>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Variant {
     pub name: String,
     pub fields: Vec<TypeId>,
+    /// One of its fields has a type without values, which may have nothing at
+    /// run time and then isn't in `fields`. If none of them has bytes, the
+    /// variant takes no part in the layout (`layout.enum.absent`).
+    #[serde(default)]
+    pub never: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Enum {
@@ -145,11 +157,16 @@ pub struct Enum {
     /// A union (`types.union`): no tag is stored, every payload starts at
     /// offset 0.
     pub untagged: bool,
-    /// The integer type of the tag of an `extern enum` (`layout.repr.tag`): a
-    /// value is a struct of C of the tag and a union of the payloads. The tag
-    /// of any other enum that stores one is a `u32`.
+    /// The integer type of a declared tag (`layout.repr.tag`): a value is a
+    /// struct of C of the tag and a union of the payloads. How any other enum
+    /// says which variant it is follows from its variants
+    /// (`proverb_codegen::native_layout`).
     #[serde(default)]
     pub tag: Option<TypeId>,
+    /// The stored bit pattern of a declared tag, by variant. Empty when the
+    /// compiler chooses the tag.
+    #[serde(default)]
+    pub tag_values: Vec<u64>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct LocalId(pub usize);
@@ -478,6 +495,94 @@ pub struct Program {
     /// of its declaration (`foreign.callback`): C has one for all of them.
     #[serde(default)]
     pub imported_instances: std::collections::BTreeMap<usize, String>,
+    /// The functions without a body that are instances of generic Rust
+    /// functions (`rust.generic.instances`).
+    #[serde(default)]
+    pub rust_calls: std::collections::BTreeMap<usize, RustCall>,
+    /// The generic Rust types of which the program has values.
+    #[serde(default)]
+    pub rust_rooms: Vec<RustRoom>,
+}
+
+/// The generic Rust code that a program can use, as the bridge to its crates
+/// declares it, by the paths of the declarations.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Rust {
+    /// What no other program has, for the names of the C functions.
+    pub names: String,
+    /// The generic imports that are functions of Rust, and how many of their
+    /// parameters are values.
+    pub functions: std::collections::BTreeMap<String, usize>,
+    /// The types that are Rust's, with and without type parameters.
+    pub types: std::collections::BTreeSet<String>,
+    /// The structs for the bytes of a value of a generic Rust type. What they
+    /// declare says nothing about their size.
+    pub rooms: std::collections::BTreeSet<String>,
+    /// Rust's traits that a program can implement, and the functions by which
+    /// Rust calls such an implementation, with the number of their parameters
+    /// that are values (`rust.generic.implement`).
+    pub traits: std::collections::BTreeMap<String, Vec<(String, usize)>>,
+    /// The size and alignment that rustc gives such a struct at its type
+    /// arguments, by the name of that instance. An unknown one is taken to
+    /// be empty, and a build asks rustc for it (`rust.generic.sizes`).
+    pub sizes: std::collections::BTreeMap<String, (u64, u64)>,
+}
+
+/// An instance of a generic Rust function. The C function takes the address of
+/// the place for the result, that of each argument, and for each of `own` the
+/// address of a pointer to the function that drops a value, or null.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct RustCall {
+    /// The name of the C function.
+    pub symbol: String,
+    /// The name of the import.
+    pub function: String,
+    pub arguments: Vec<RustArgument>,
+    /// The types of the program in the arguments, each once.
+    pub own: Vec<RustType>,
+    /// What these implement of Rust's traits, as far as the bounds ask for it:
+    /// the position in `own`, and the trait with its type arguments. After the
+    /// addresses for `own`, the function takes those of pointers to each
+    /// function of these traits.
+    pub implemented: Vec<(usize, String, Vec<RustArgument>)>,
+    /// How many addresses the C function takes.
+    pub parameters: usize,
+}
+
+/// A type argument of generic Rust code.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub enum RustArgument {
+    /// A type that is the same in both languages, by its name.
+    Same(String),
+    /// A Rust type by the path of its declaration, at its arguments.
+    Rust(String, Vec<RustArgument>),
+    /// A type of the program, by its position in `own`.
+    Own(usize),
+}
+
+/// A type of the program that Rust code is used with.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct RustType {
+    pub name: String,
+    pub ty: TypeId,
+    /// A copy of its bytes is a value too.
+    pub copy: bool,
+    /// It holds a cell (`cell.holds`).
+    pub cell: bool,
+}
+
+/// The bytes of a value of a generic Rust type at these arguments, with the
+/// size and alignment that the program was erased with.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct RustRoom {
+    /// The name of the instance in [`Rust::sizes`].
+    pub shown: String,
+    /// The path of the struct.
+    pub name: String,
+    pub arguments: Vec<RustArgument>,
+    pub own: Vec<RustType>,
+    pub size: u64,
+    pub align: u64,
 }
 
 pub(crate) fn source_symbol(name: &str) -> [u8; 32] {
@@ -510,9 +615,22 @@ impl Program {
         self.shared_writes(s.ty)
     }
 
-    /// Whether the bytes of a `t` change behind a `&`.
+    /// Whether some byte of a `t` changes behind a `&`: a value of it holds
+    /// a cell (`cell.holds`) or is a `static mut`. What a pointer leads to
+    /// does not count.
     pub fn shared_writes(&self, t: TypeId) -> bool {
-        matches!(self.types[t.0], Type::Struct(i) if self.structs[i].shared_writes)
+        match &self.types[t.0] {
+            Type::Struct(i) => {
+                let s = &self.structs[*i];
+                s.shared_writes || s.fields.iter().any(|f| self.shared_writes(f.ty))
+            }
+            Type::Enum(i) => {
+                let mut held = self.enums[*i].variants.iter().flat_map(|v| &v.fields);
+                held.any(|&t| self.shared_writes(t))
+            }
+            Type::Array(t, _) | Type::Slice(t) => self.shared_writes(*t),
+            _ => false,
+        }
     }
 
     /// The width in bits of the target's pointers and of `usize`.
@@ -626,8 +744,9 @@ pub enum Operand {
     /// The address by which foreign code calls the function, a
     /// [`Type::ForeignFn`]. Its linkage is not internal.
     ForeignFn(usize),
-    /// The address of a static, as a byte pointer. Only the value of another
-    /// static has it. A function borrows the static instead.
+    /// The address of a static: a pointer to its type, or a byte pointer in a
+    /// member table. Only the value of another static has it. A function
+    /// borrows the static instead.
     Address(usize),
     Read(Place),
     U32(u32),
@@ -644,13 +763,50 @@ pub enum Operand {
     SizeOf(TypeId),
     /// The alignment in bytes of a concrete type, as a `usize`.
     AlignOf(TypeId),
-    /// Whether a value of a concrete type is one pointer and nothing else
-    /// ([`Program::is_pointer`]), as a `bool`.
-    IsPointer(TypeId),
+    /// The byte offset of a concrete struct field, counting retained fields.
+    OffsetOf(TypeId, usize),
+    /// What is known of the spare values of a concrete type
+    /// (`layout.spare`).
+    SpareOf(TypeId, Spare),
+    /// A word of what shared code is told of an enum without a declared tag, a
+    /// `u64`. They lie as in the table of `chapter13::body::enum_layout`, where
+    /// each field of a variant has [`ENUM_PART`] words.
+    EnumOf(TypeId, usize),
+}
+
+/// The words in front of the variants in that table ([`Operand::EnumOf`]).
+pub const ENUM_RESULT: usize = 14;
+/// The words in front of the fields of a variant.
+pub const ENUM_HEADER: usize = 7;
+pub const ENUM_PART: usize = 7;
+
+/// A part of the spare values of a type (`layout.spare`), a `u64`: a number in
+/// each value of it is from `First` to `Last`, where 0 follows the largest number.
+/// These four are 0 for a type without spare values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+pub enum Spare {
+    /// The offset of the number.
+    At,
+    /// How many bytes it has.
+    Bytes,
+    /// The lowest 64 bits of the number. One of 16 bytes is near to 0 as a
+    /// signed number, so it is these with the sign.
+    First,
+    Last,
+    /// 1 for a type without values (`layout.enum.absent`), and 0 for others.
+    Never,
+}
+
+impl Spare {
+    pub const ALL: [Self; 5] = [Self::At, Self::Bytes, Self::First, Self::Last, Self::Never];
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Arg {
     Value(Operand),
+    /// A by-value argument whose operand was a `move` of a whole place: the
+    /// operand is `Read(p)`. A backend may lend the place itself to the
+    /// callee; every other by-value argument is a `Value`.
+    Moved(Place),
     Shared(Place),
     Mutable(Place),
 }
@@ -721,10 +877,18 @@ pub enum Value {
     Struct(usize, Vec<Operand>),
     Enum(usize, usize, Vec<Operand>),
     Address(Place),
+    /// The data pointer stored in a slice descriptor, even for an empty range.
+    SliceData(Place),
     Load(LocalId),
     /// Internal layout adapter: object pointers only, never function pointers.
     /// Erasure introduces this after the original generic body was checked.
     PointerCast(Operand, TypeId),
+    /// Observe the address as a target word. This does not grant access.
+    PointerAddress(Operand),
+    /// A non-inbounds byte displacement by tag bits known to be clear,
+    /// and its inverse. Both preserve the base pointer's provenance.
+    PointerTag(Operand, Operand),
+    PointerClear(Operand, Operand),
     /// A pointer plus a number of bytes (a `usize`), as a pointer of the
     /// destination's type: how a shared generic body reaches a field whose
     /// offset it computes from witnesses.
@@ -793,6 +957,11 @@ pub enum Stmt {
     /// Core proved that no run gets here (`core.check.absurd`).
     Unreachable,
     Abort,
+    /// Where a local's lifetime starts: only for a local that also has an
+    /// [`End`](Stmt::End) in the function. The LLVM backend tells it so that
+    /// slots of locals never live together may share one place; other
+    /// backends ignore it.
+    Start(LocalId),
     End(LocalId),
     Assert(Operand),
     Store(LocalId, Operand),
@@ -837,6 +1006,15 @@ pub enum Stmt {
     },
     /// A fence of an order other than `relaxed`.
     Fence(Order),
+    /// Stop the thread until another one wakes it, if the word at the pointer
+    /// holds this `u32`. It may also go on without a cause.
+    Wait(Operand, Operand),
+    /// Wake one of the threads that wait at the pointer, or all of them. The
+    /// pointer is not read through.
+    Wake {
+        at: Operand,
+        all: bool,
+    },
 }
 
 /// An index interpreted in the surrounding program or instance. Statement
@@ -878,7 +1056,7 @@ macro_rules! globals {
                     Operand::ForeignFn(id) => visit(GlobalRef::ForeignFn(id)),
                     Operand::Address(id) => visit(GlobalRef::Static(id)),
                     Operand::Read(p) => place(p, visit),
-                    Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
+                    Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::OffsetOf(t, _) | Operand::SpareOf(t, _) | Operand::EnumOf(t, _) => {
                         visit(GlobalRef::Type(t))
                     }
                     Operand::U32(_) | Operand::Integer { .. } | Operand::Bool(_)
@@ -892,7 +1070,7 @@ macro_rules! globals {
                 for arg in args {
                     match arg {
                         Arg::Value(o) => operand(o, visit)?,
-                        Arg::Shared(p) | Arg::Mutable(p) => place(p, visit)?,
+                        Arg::Moved(p) | Arg::Shared(p) | Arg::Mutable(p) => place(p, visit)?,
                     }
                 }
                 Ok(())
@@ -903,12 +1081,12 @@ macro_rules! globals {
                     match v {
                         Value::Use(o) | Value::CharConversion(o) | Value::FloatBitConversion(o)
                         | Value::Not(o) | Value::Count(_, o) | Value::Neg(_, o)
-                        | Value::IsNull(o) | Value::JoinThread(o) | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
+                        | Value::PointerAddress(o) | Value::IsNull(o) | Value::JoinThread(o) | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
                         Value::Convert(_, o, t) | Value::PointerCast(o, t) => {
                             operand(o, &mut visit)?;
                             visit(GlobalRef::Type(t))?;
                         }
-                        Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) | Value::TryAlloc(a, b)
+                        Value::Prim(_, _, a, b) | Value::PointerTag(a, b) | Value::PointerClear(a, b) | Value::Offset(a, b) | Value::Slot(a, b) | Value::TryAlloc(a, b)
                         | Value::StartThread(a, b) => {
                             operand(a, &mut visit)?;
                             operand(b, &mut visit)?;
@@ -932,7 +1110,7 @@ macro_rules! globals {
                         Value::Array(os) => {
                             for o in os { operand(o, &mut visit)?; }
                         }
-                        Value::Address(p) | Value::Range(p, ..) | Value::Len(p, ..) => {
+                        Value::Address(p) | Value::SliceData(p) | Value::Range(p, ..) | Value::Len(p, ..) => {
                             place(p, &mut visit)?;
                         }
                         Value::EmptyPtr | Value::NullPtr | Value::SlotMark | Value::Load(_) => {}
@@ -942,8 +1120,12 @@ macro_rules! globals {
                     place(p, &mut visit)?;
                 }
                 Stmt::If(o, ..) | Stmt::Case(o, _) | Stmt::Return(o)
-                | Stmt::Assert(o) | Stmt::Free(o) | Stmt::SlotRelease(o) | Stmt::Store(_, o) => {
+                | Stmt::Assert(o) | Stmt::Free(o) | Stmt::SlotRelease(o) | Stmt::Store(_, o)
+                | Stmt::Wake { at: o, .. } => {
                     operand(o, &mut visit)?;
+                }
+                Stmt::Wait(a, b) => {
+                    for o in [a, b] { operand(o, &mut visit)?; }
                 }
                 Stmt::CopyBytes(a, b, n) | Stmt::MoveBytes(a, b, n) | Stmt::SetBytes(a, b, n) => {
                     for o in [a, b, n] { operand(o, &mut visit)?; }
@@ -958,7 +1140,7 @@ macro_rules! globals {
                     for o in [expected, new] { operand(o, &mut visit)?; }
                 }
                 Stmt::Block(_) | Stmt::Loop(..) | Stmt::Break(_) | Stmt::Continue(_)
-                | Stmt::Unreachable | Stmt::Abort | Stmt::End(_) | Stmt::Fence(_) => {}
+                | Stmt::Unreachable | Stmt::Abort | Stmt::Start(_) | Stmt::End(_) | Stmt::Fence(_) => {}
             }
             Ok(())
         }
@@ -975,6 +1157,8 @@ impl Stmt {
     /// statements it contains, nor indices and places).
     pub fn for_each_operand<'a>(&'a self, mut visit: impl FnMut(&'a Operand)) {
         fn args(args: &[Arg]) -> impl Iterator<Item = &Operand> {
+            // A `Moved` place is a `Read` of its place, which carries no
+            // implicit type of its own.
             args.iter().filter_map(|a| match a {
                 Arg::Value(o) => Some(o),
                 _ => None,
@@ -989,11 +1173,14 @@ impl Stmt {
                 | Value::Convert(_, o, _)
                 | Value::CharConversion(o)
                 | Value::FloatBitConversion(o)
+                | Value::PointerAddress(o)
                 | Value::PointerCast(o, _)
                 | Value::IsNull(o)
                 | Value::JoinThread(o)
                 | Value::ArrayRepeat(o) => visit(o),
                 Value::Prim(_, _, a, b)
+                | Value::PointerTag(a, b)
+                | Value::PointerClear(a, b)
                 | Value::Offset(a, b)
                 | Value::Slot(a, b)
                 | Value::TryAlloc(a, b)
@@ -1010,6 +1197,7 @@ impl Stmt {
                     os.iter().for_each(visit)
                 }
                 Value::Address(_)
+                | Value::SliceData(_)
                 | Value::Load(_)
                 | Value::Range(..)
                 | Value::Len(..)
@@ -1027,7 +1215,11 @@ impl Stmt {
                 visit(b);
                 visit(n);
             }
-            Stmt::Free(o) | Stmt::SlotRelease(o) => visit(o),
+            Stmt::Free(o) | Stmt::SlotRelease(o) | Stmt::Wake { at: o, .. } => visit(o),
+            Stmt::Wait(at, old) => {
+                visit(at);
+                visit(old);
+            }
             Stmt::Atomic { value, .. } => value.iter().for_each(visit),
             Stmt::CompareExchange { expected, new, .. } => {
                 visit(expected);
@@ -1042,6 +1234,7 @@ impl Stmt {
             | Stmt::Continue(_)
             | Stmt::Unreachable
             | Stmt::Abort
+            | Stmt::Start(_)
             | Stmt::End(_)
             | Stmt::Fence(_) => {}
         }
@@ -1070,6 +1263,12 @@ impl Program {
                 )
             })
         })
+    }
+
+    /// Whether a function waits to be woken, or wakes others.
+    pub fn uses_waits(&self) -> bool {
+        let waits = |s: &Stmt| matches!(s, Stmt::Wait(..) | Stmt::Wake { .. });
+        (self.functions.iter()).any(|f| f.statements.iter().any(waits))
     }
 
     /// Whether a function starts threads or waits for them.
@@ -1152,6 +1351,18 @@ impl Program {
                     path.pop();
                     z
                 }
+                // one variant at most is there, and has nothing to store
+                Type::Enum(e) if p.enums[e].tag.is_none() => {
+                    path.push(t);
+                    let mut there = 0;
+                    let z = p.enums[e].variants.iter().all(|v| {
+                        let z = v.fields.iter().all(|&f| visit(p, f, path));
+                        there += usize::from(!(z && v.never));
+                        z && there < 2
+                    });
+                    path.pop();
+                    z
+                }
                 _ => false,
             }
         }
@@ -1175,13 +1386,24 @@ impl Program {
         }
         Some((path, t))
     }
-    /// The width in bits of the tag of an enum that stores one.
-    pub fn tag_bits(&self, e: usize) -> u32 {
-        match self.enums[e].tag.map(|t| &self.types[t.0]) {
-            Some(Type::Integer { bits, .. }) => *bits,
-            _ => 32,
+    /// The width in bits of the declared tag of an enum.
+    pub fn tag_bits(&self, e: usize) -> Option<u32> {
+        match self.types[self.enums[e].tag?.0] {
+            Type::U32 => Some(32),
+            Type::Integer { bits, .. } => Some(bits),
+            _ => unreachable!("a tag that is no integer"),
         }
     }
+
+    /// The bit pattern of a declared tag for a variant.
+    pub fn tag_value(&self, e: usize, variant: usize) -> u64 {
+        self.enums[e]
+            .tag_values
+            .get(variant)
+            .copied()
+            .unwrap_or(variant as u64)
+    }
+
     /// Whether some variant of the enum has a payload with bytes.
     pub fn has_payload(&self, e: usize) -> bool {
         let mut fields = self.enums[e].variants.iter().flat_map(|v| &v.fields);
@@ -1193,12 +1415,9 @@ impl Program {
         let sole = live.next()?;
         live.next().is_none().then_some(sole)
     }
-    /// Whether a value of the type is one pointer and nothing else: a
-    /// pointer or the address of a foreign function, alone or in structs whose other fields have no bytes.
-    pub fn is_pointer(&self, ty: TypeId) -> bool {
-        self.sole_pointer(ty).is_some()
-    }
-    /// The pointer that a value of the type is, with the path to it. It is
+    /// The pointer that a value of the type is: a pointer or the address of a
+    /// foreign function, alone or in structs whose other fields have no bytes,
+    /// with the path to it. It is
     /// none in a struct declared with more than a pointer's alignment, which
     /// has bytes besides the pointer's.
     fn sole_pointer(&self, ty: TypeId) -> Option<(Vec<Proj>, TypeId)> {
@@ -1208,7 +1427,8 @@ impl Program {
         for part in &path {
             if let (Type::Struct(s), Proj::Field(i)) = (&self.types[t.0], part) {
                 let s = &self.structs[*s];
-                if s.align.is_some_and(|n| n > word) {
+                // what lies in a cell gives no spare values (`cell.bytes`)
+                if s.shared_writes || s.align.is_some_and(|n| n > word) {
                     return None;
                 }
                 t = s.fields[*i].ty;
@@ -1217,10 +1437,10 @@ impl Program {
         matches!(self.types[pointer.0], Type::Pointer(_) | Type::ForeignFn)
             .then_some((path, pointer))
     }
-    /// How an enum of two variants is stored when one has no runtime
-    /// payload and the other's runtime payload is one pointer: as that
-    /// pointer, which is null for the variant without one. A pointer is
-    /// never null (`types.ptr`), so no tag is needed, and `Option<Ptr<T>>`
+    /// An enum of two variants that C sees as a pointer: one has no runtime
+    /// payload and the other's runtime payload is one pointer. It is stored as that
+    /// pointer, which is null for the variant without one, since null is the
+    /// one spare value of a pointer (`layout.enum.spare`). So `Option<Ptr<T>>`
     /// is a nullable C pointer (`trust.layout`).
     pub fn nullable(&self, e: usize) -> Option<Nullable> {
         let Enum {
@@ -1236,20 +1456,16 @@ impl Program {
             return None;
         };
         let holds_nothing = |v: &Variant| v.fields.iter().all(|&t| self.zero_sized(t));
-        let (null, variant) = match (holds_nothing(a), holds_nothing(b)) {
-            (true, false) => (0, 1),
-            (false, true) => (1, 0),
+        let variant = match (holds_nothing(a), holds_nothing(b)) {
+            (true, false) => 1,
+            (false, true) => 0,
             _ => return None,
         };
         let (field, held) = self.sole_field(variants[variant].fields.iter().copied())?;
         let (rest, pointer) = self.sole_pointer(held)?;
         let mut path = vec![Proj::Payload { variant, field }];
         path.extend(rest);
-        Some(Nullable {
-            null,
-            path,
-            pointer,
-        })
+        Some(Nullable { path, pointer })
     }
     /// The value C sees for a parameter or result of type `ty` of an
     /// imported function, and the path to it (`trust.import.types`): a
@@ -1284,11 +1500,9 @@ impl Program {
     }
 }
 
-/// An enum stored as a pointer (`Program::nullable`).
+/// An enum that C sees as a pointer (`Program::nullable`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Nullable {
-    /// The variant stored as the null pointer.
-    pub null: usize,
     /// From the enum to the pointer, which starts at offset 0.
     pub path: Vec<Proj>,
     pub pointer: TypeId,

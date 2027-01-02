@@ -94,7 +94,7 @@ impl P<'_> {
                 format!("expected {what}"),
             );
             if p.at_any(&[
-                Let, If, While, For, Loop, Match, Return, Using, Prove, Rewrite,
+                Let, If, While, For, Loop, Match, Return, Using, Prove, OldRewrite,
             ]) {
                 d.note("a statement belongs in the body of a function")
             } else {
@@ -175,11 +175,11 @@ impl P<'_> {
     /// One declaration, with the current token one that starts one.
     pub(crate) fn item(&mut self) {
         let m = self.open();
-        let mut derives = 0;
+        // where the declaration's derive list is written
+        let mut derives: Option<Span> = None;
         while self.at(Hash) && self.nth(1) == LBracket {
             if self.at_word(2, "derive") && self.nth(3) == LParen {
-                derives += 1;
-                if derives == 2 {
+                if derives.is_some() {
                     self.report(|p| {
                         Diagnostic::new(
                             codes::EXPECTED,
@@ -190,6 +190,8 @@ impl P<'_> {
                         .help("write its classes and traits in the first list")
                     });
                 }
+                let start = self.tok(0).span().start;
+                derives.get_or_insert(Span::new(start, self.tok(2).span().end));
                 self.derive();
             } else {
                 self.attr();
@@ -302,6 +304,7 @@ impl P<'_> {
                 self.trusted_note();
                 self.structure()
             }
+            Const if self.nth(1) == Fn => self.function(),
             Trusted | Logic | Extern | Fn => self.function(),
             Struct => self.structure(),
             Enum | Union => self.enumeration(),
@@ -350,6 +353,19 @@ impl P<'_> {
                 Error
             }
         };
+        if let Some(list) = derives
+            && !matches!(kind, StructItem | EnumItem | UnionItem | Error)
+        {
+            self.report(|_| {
+                Diagnostic::new(
+                    codes::EXPECTED,
+                    "only a struct, an enum or a union takes `#[derive(..)]`",
+                    list,
+                    "what follows is none of these",
+                )
+                .help("remove it, or move it to the type")
+            });
+        }
         self.close(m, kind);
     }
 
@@ -419,13 +435,25 @@ impl P<'_> {
     }
 
     /// `#[...]`: its contents are kept as tokens, but for the measure of
-    /// `#[decreases(e)]`, for `#[decidable(p)]` and for the alignment of
+    /// `#[decreases(e)]`, for `#[check(c)]`, for `#[decidable(p)]` and for the alignment of
     /// `#[repr(align(e))]`.
     fn attr(&mut self) {
         let m = self.open();
         self.bump();
         let open = self.tok(0);
         self.bump();
+        // The executable test of a proof field (`bytes.class.derive`).
+        if self.at_word(0, "check") {
+            let check = self.open();
+            self.bump();
+            self.expect(LParen, "`(` before the field test");
+            self.expr();
+            self.expect(RParen, "`)`");
+            self.close(check, FieldCheck);
+            self.expect(RBracket, "`]` after the field test");
+            self.close(m, Attr);
+            return;
+        }
         // `#[decreases(e)]`: the measure is an expression of the function's
         // parameters (logic.fn.total), so it is parsed as one.
         if self.at_word(0, "decreases") && self.nth(1) == LParen {
@@ -446,13 +474,19 @@ impl P<'_> {
         }
         // `#[repr(align(e))]`: a const argument, an expression of the
         // struct's const parameters (layout.repr.align)
+        let align_at = if self.at_word(2, "C") && self.nth(3) == Comma {
+            4
+        } else {
+            2
+        };
         if self.at_word(0, "repr")
             && self.nth(1) == LParen
-            && self.at_word(2, "align")
-            && self.nth(3) == LParen
+            && self.at_word(align_at, "align")
+            && self.nth(align_at + 1) == LParen
         {
-            self.bump();
-            self.bump();
+            for _ in 0..align_at {
+                self.bump();
+            }
             let align = self.open();
             self.bump();
             self.bump();
@@ -706,7 +740,7 @@ impl P<'_> {
             self.bump();
             self.close(m, OpenMark);
         }
-        if !self.eat(Logic) {
+        if !self.eat(Const) && !self.eat(Logic) {
             self.eat(Extern);
         }
         if !self.expect(Fn, "`fn`") {
@@ -1215,6 +1249,10 @@ impl P<'_> {
                             P::at_type_element,
                             P::type_element,
                         );
+                    }
+                    if p.eat(Eq) {
+                        p.eat(Minus);
+                        p.expect(Int, "the integer tag");
                     }
                     p.close(m, Variant);
                 },

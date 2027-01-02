@@ -11,6 +11,7 @@
 //! the same term; when no arm is taken nothing is folded.
 
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::snaps::Eliminator;
 use proverb_core::chapter13::tree::{apps, at_levels};
 use proverb_core::proof_kernel::Level;
 use std::sync::Arc;
@@ -89,7 +90,8 @@ pub(super) fn adt<'e>(env: &'e Env, name: &str) -> Option<&'e LogicalAdt> {
 /// value of a type whose recursive fields are the type itself.
 fn iota(env: &Env, t: &c::TmTree) -> Option<c::TmTree> {
     let (name, levels, args) = spine(t)?;
-    let a = adt(env, name.strip_suffix(".rec")?)?;
+    let (ty, by) = Eliminator::read(name)?;
+    let a = adt(env, ty)?;
     let (n, m) = (a.params.len(), a.ctors.len());
     let major = n + 1 + m;
     let (ctor, _, values) = spine(args.get(major)?)?;
@@ -113,7 +115,7 @@ fn iota(env: &Env, t: &c::TmTree) -> Option<c::TmTree> {
         values[n..].iter().map(|x| (*x).clone()),
     );
     for ((_, ty), v) in fields.iter().zip(&values[n..]) {
-        if spine(ty).is_some_and(|(h, _, _)| h == a.name) {
+        if by.hypotheses() && spine(ty).is_some_and(|(h, _, _)| h == a.name) {
             out = apps(out, [apps(rec.clone(), [(*v).clone()])]);
         }
     }
@@ -331,14 +333,14 @@ pub(super) fn same_site(a: &c::TmTree, b: &c::TmTree) -> bool {
 // explicit proof, a strategy request or a hole in data is not a plain
 // proof slot. Keep the opening's evidence, which still owes every need.
 fn same_call(a: &c::TmTree, b: &c::TmTree) -> bool {
-    use super::holes::{as_written, is_written};
+    use super::holes::{as_written, is_continued};
     use c::TmTree::{App, Hole};
 
     let (mut a, mut b) = (a, b);
     while let (App { f, a: x }, App { f: g, a: y }) = (a, b) {
         let same = match (as_written(x), as_written(y)) {
             (Some((i, p, Hole { .. })), Some((j, q, Hole { .. })))
-                if !is_written(i) && !is_written(j) =>
+                if !is_continued(i) && !is_continued(j) =>
             {
                 same_site(p, q)
             }

@@ -1,0 +1,117 @@
+//~ exit 42
+// A member with a type parameter of its own gets the places of the cells that
+// are lent to it in a tuple, also when it is called through a bound.
+use std::sync::{Atomic, Relaxed};
+
+trait Tick {
+    fn tick(&self);
+
+    fn peek(&self) -> u32;
+}
+
+impl Tick for Atomic<u32> {
+    fn tick(&self) {
+        let _ = self.fetch_add(1, Relaxed {});
+    }
+
+    fn peek(&self) -> u32 {
+        self.load(Relaxed {})
+    }
+}
+
+impl<A: Tick, B: Tick> Tick for (A, B) {
+    fn tick(&self) {
+        self.0.tick();
+        self.1.tick();
+    }
+
+    fn peek(&self) -> u32 {
+        self.0.peek().wrapping_add(self.1.peek())
+    }
+}
+
+fn bump<T: Tick>(t: &T) -> u32 {
+    t.tick();
+    t.peek()
+}
+
+trait Visit {
+    fn go<T: Tick>(&self, t: &T) -> u32;
+
+    fn twice<T: Tick>(&self, t: &T) -> u32 {
+        t.tick();
+        bump(t)
+    }
+}
+
+struct Plain {}
+
+impl Visit for Plain {
+    fn go<T: Tick>(&self, t: &T) -> u32 {
+        bump(t)
+    }
+}
+
+fn through<X: Visit>(v: &X, a: &Atomic<u32>, b: &Atomic<u32>) -> u32 {
+    X::go(v, (&*a, &*b))
+}
+
+fn through_default<X: Visit>(v: &X, a: &Atomic<u32>, b: &Atomic<u32>) -> u32 {
+    X::twice(v, (&*a, &*b))
+}
+
+fn through_whole<X: Visit>(v: &X, t: &(Atomic<u32>, Atomic<u32>)) -> u32 {
+    X::go(v, t)
+}
+
+trait Look<T: ?Send> {
+    fn look(&self, t: &T) -> u32;
+}
+
+impl Look<(Atomic<u32>, Atomic<u32>)> for Plain {
+    fn look(&self, t: &(Atomic<u32>, Atomic<u32>)) -> u32 {
+        bump(t)
+    }
+}
+
+fn through_trait<X: Look<(Atomic<u32>, Atomic<u32>)>>(
+    v: &X,
+    a: &Atomic<u32>,
+    b: &Atomic<u32>,
+) -> u32 {
+    X::look(v, (&*a, &*b))
+}
+
+fn main() -> u32 {
+    let v = Plain {};
+    let a = Atomic::new(1u32);
+    let b = Atomic::new(2u32);
+    if through(&v, &a, &b) != 5 {
+        return 1;
+    }
+    if a.load(Relaxed {}) != 2 {
+        return 2;
+    }
+    if b.load(Relaxed {}) != 3 {
+        return 3;
+    }
+    if through_default(&v, &a, &b) != 9 {
+        return 4;
+    }
+    if a.load(Relaxed {}) != 4 {
+        return 5;
+    }
+    if through_whole(&v, (&a, &b)) != 11 {
+        return 6;
+    }
+    if a.load(Relaxed {}) != 5 {
+        return 7;
+    }
+    if through_trait(&v, &a, &b) != 13 {
+        return 8;
+    }
+    if a.load(Relaxed {}) != 6 {
+        return 9;
+    }
+    42
+}

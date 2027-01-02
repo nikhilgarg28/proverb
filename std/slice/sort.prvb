@@ -1627,7 +1627,7 @@ fn only_child<T: ?Discard + ?Send + Model + Ord>(s: &[T], j: usize, end: usize) 
             a,
             a,
             <ModelOf<T> as TotalOrder>::le_refl(T::model(read_at(xs, l, a))),
-            |_bad, _r| _,
+            |_bad, _r| unreachable(_),
         );
     l
 }
@@ -1853,8 +1853,8 @@ fn sift_down<T: ?Discard + ?Send + Model + Ord, original: List<Snap<T>>>(
         )
     ) = entry;
     while j < pairs {
-        let m = larger_child(&s, j, end);
-        if !sink_once<T, original, start, end>(&mut s, j, m) {
+        let m = larger_child(s, j, end);
+        if !sink_once<T, original, start, end>(s, j, m) {
             return;
         }
         size = _;
@@ -1864,9 +1864,9 @@ fn sift_down<T: ?Discard + ?Send + Model + Ord, original: List<Snap<T>>>(
         state = _;
     }
     if j < half(end) {
-        let m = only_child(&s, j, end);
+        let m = only_child(s, j, end);
         let last: @(end <= 2 * m + 1) = _;
-        if !sink_once<T, original, start, end>(&mut s, j, m) {
+        if !sink_once<T, original, start, end>(s, j, m) {
             return;
         }
         let _done =
@@ -1965,7 +1965,7 @@ fn build_heap<T: ?Discard + ?Send + Model + Ord>(s: &mut [T])
                 next,
                 state,
             );
-        sift_down<T, original>(&mut s, j, n);
+        sift_down<T, original>(s, j, n);
         size = _;
         lo = j;
         within = _;
@@ -2009,7 +2009,7 @@ pub(super) fn unstable<T: ?Discard + ?Send + Model + Ord>(s: &mut [T])
         return;
     }
     let n = s.len();
-    build_heap(&mut s);
+    build_heap(s);
     let mut end = n;
     let mut size: @(s.len() === n) = _;
     let mut within: @(end <= n) = _;
@@ -2070,7 +2070,7 @@ pub(super) fn unstable<T: ?Discard + ?Send + Model + Ord>(s: &mut [T])
                 ),
                 state,
             );
-        sift_down<T, original>(&mut s, 0, e);
+        sift_down<T, original>(s, 0, e);
         size = _;
         end = e;
         within = _;
@@ -2136,7 +2136,7 @@ fn larger_child_by<T: ?Discard + ?Send, F: ?Send + SliceOrder<T>>(
 {
     let l = 2 * j + 1;
     let r = l + 1;
-    l + one_if(precedes(&s, &mut compare, l, r))
+    l + one_if(precedes(s, compare, l, r))
 }
 
 fn sink_once_by<T: ?Discard + ?Send + Model, F: ?Send + SliceOrder<T>, original: List<Snap<T>>>(
@@ -2148,7 +2148,7 @@ fn sink_once_by<T: ?Discard + ?Send + Model, F: ?Send + SliceOrder<T>, original:
     needs(@(j < s.len()), @(m < s.len()), entry: @(permutation(original, snapshots<T>(snap!(s)))))
     gives(@(final!(s).len() === s.len()), @(permutation(original, snapshots<T>(snap!(final!(s))))))
 {
-    if !precedes(&s, &mut compare, j, m) {
+    if !precedes(s, compare, j, m) {
         return false;
     }
     let xs: List<Snap<T>> = snapshots<T>(snap!(s));
@@ -2183,8 +2183,8 @@ fn sift_down_by<T: ?Discard + ?Send + Model, F: ?Send + SliceOrder<T>, original:
     let mut size: @(s.len() === n) = _;
     let mut perm: @(permutation(original, snapshots<T>(snap!(s)))) = entry;
     while j < pairs {
-        let m = larger_child_by(&s, &mut compare, j);
-        if !sink_once_by<T, F, original>(&mut s, &mut compare, j, m) {
+        let m = larger_child_by(s, compare, j);
+        if !sink_once_by<T, F, original>(s, compare, j, m) {
             return;
         }
         size = _;
@@ -2193,7 +2193,7 @@ fn sift_down_by<T: ?Discard + ?Send + Model, F: ?Send + SliceOrder<T>, original:
     }
     if j < half(end) {
         let m = left_child(j, end);
-        let _moved = sink_once_by<T, F, original>(&mut s, &mut compare, j, m);
+        let _moved = sink_once_by<T, F, original>(s, compare, j, m);
     }
 }
 
@@ -2202,7 +2202,7 @@ fn ascends_by<T: ?Discard + ?Send, F: ?Send + SliceOrder<T>>(s: &[T], compare: &
     let mut i = 1usize;
     let mut later: @(1 <= i) = _;
     while i < s.len() {
-        if precedes(&s, &mut compare, i, i - 1) {
+        if precedes(s, compare, i, i - 1) {
             return false;
         }
         i += 1;
@@ -2223,7 +2223,7 @@ pub(super) fn unstable_by<T: ?Discard + ?Send + Model, F: ?Send + SliceOrder<T>>
 {
     let original: List<Snap<T>> = snapshots<T>(snap!(s));
     let mut perm: @(permutation(original, snapshots<T>(snap!(s)))) = unchanged(original);
-    if ascends_by(&s, &mut compare) {
+    if ascends_by(s, compare) {
         return;
     }
     let n = s.len();
@@ -2234,7 +2234,7 @@ pub(super) fn unstable_by<T: ?Discard + ?Send + Model, F: ?Send + SliceOrder<T>>
         let _some: @(0 < n) = _;
         lo -= 1;
         within = _;
-        sift_down_by<T, F, original>(&mut s, &mut compare, lo, n);
+        sift_down_by<T, F, original>(s, compare, lo, n);
         size = _;
         perm = _;
     }
@@ -2258,7 +2258,7 @@ pub(super) fn unstable_by<T: ?Discard + ?Send + Model, F: ?Send + SliceOrder<T>>
         ) = _;
         perm = exchange_permutation(original, xs, ys, 0, model!(end), a, b, exact, perm);
         size = _;
-        sift_down_by<T, F, original>(&mut s, &mut compare, 0, end);
+        sift_down_by<T, F, original>(s, compare, 0, end);
         size = _;
         perm = _;
     }

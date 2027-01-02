@@ -16,7 +16,8 @@ DESIGN = ('spec/', 'design/', 'litmus/', 'litmus-packages/')
 # Nothing outside `spikes/` depends on one (AGENTS.md).
 ALLOWED = DESIGN + ('issues/', 'diagnostics/', 'examples/', 'spikes/', '.github/')
 DOCUMENTS = {'AGENTS.md', 'README.md', 'CHANGELOG.md', 'QUESTIONS.md',
-             'lean/Reference/rule-status.tsv', 'lean/Reference/rule-revisions.tsv'}
+             'lean/Reference/rule-status.tsv', 'lean/Reference/rule-revisions.tsv',
+             'lean/Reference/rule-unbuilt.tsv'}
 
 
 def design_only(paths):
@@ -34,6 +35,27 @@ def git(root, *args):
     return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
 
 
+def check_chapter13_removals(root, base, head):
+    deleted = git(root, 'diff', '--no-renames', '--diff-filter=D', '--name-only',
+                  '-z', base, head, '--', 'litmus-chapter13/')
+    if not deleted:
+        return
+    records = git(root, 'diff', '--no-renames', '--diff-filter=AM', '--name-only',
+                  '-z', base, head, '--', 'litmus-chapter13-removals/').split('\0')
+    missing = []
+    for path in filter(None, deleted.split('\0')):
+        program = Path(path).stem
+        record = f'litmus-chapter13-removals/{program}.md'
+        if (program == 'prelude' or record not in records
+                or not git(root, 'show', f'{head}:{record}')):
+            missing.append(path)
+    if missing:
+        raise SystemExit('Chapter 13 corpus files disappeared:\n  '
+                         + '\n  '.join(missing)
+                         + '\nRestore missing files or document each intentional program removal '
+                           'under litmus-chapter13-removals/. Keep prelude.json.')
+
+
 def prepare(root, base, head, destination):
     root = Path(root).resolve()
     head = git(root, 'rev-parse', '--verify', head + '^{commit}')
@@ -41,6 +63,7 @@ def prepare(root, base, head, destination):
     base = git(root, 'merge-base', base, head)
     changed = git(root, 'diff', '--no-renames', '--name-only', '-z', base, head).split('\0')
     changed = [p for p in changed if p]
+    check_chapter13_removals(root, base, head)
     isolated = design_only(changed)
     selected = root
     if isolated:

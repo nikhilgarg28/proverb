@@ -1,0 +1,15 @@
+{
+ "question": "Is a type with bytes refused as the argument of a parameter with the bound `Phantom`?",
+ "spec": [
+  "types.class.phantom"
+ ],
+ "rfc": "0230",
+ "entry": "app",
+ "files": {
+  "app/main.prvb": "fn pass<D: Phantom>(d: D) -> D { d }\n\nfn main() {\n    let _ = pass(3u32);\n}\n"
+ },
+ "error": {
+  "path": "app/main.prvb",
+  "contains": "Phantom"
+ }
+}

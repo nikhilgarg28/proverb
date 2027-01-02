@@ -1,0 +1,12 @@
+{
+  "question": "Does the sole applicable method win?",
+  "spec": [
+    "mod.method.clash"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait First { fn count(&self) -> u32; }\ntrait Second { fn count(&self) -> u32; }\ntrait Ready {}\nimpl<T> First for T { fn count(&self) -> u32 { 1u32 } }\nimpl<T: Ready> Second for T { fn count(&self) -> u32 { 2u32 } }\nfn f(x: &u8) -> u32 { x.count() }\n"
+  }
+}

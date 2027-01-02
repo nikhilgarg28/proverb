@@ -5,7 +5,7 @@
 use super::{Emit, R, is_pattern, item_path, unsupported};
 use crate::items::{ArmSig, condition_parts};
 use proverb_resolve::{Def, ItemId, ItemKind};
-use proverb_syntax::{Kind as K, Node};
+use proverb_syntax::{Kind as K, Node, identity::is_declaration};
 use proverb_typed as t;
 
 impl<'a> Emit<'a> {
@@ -29,6 +29,8 @@ impl<'a> Emit<'a> {
         for s in written.iter().take(written.len().saturating_sub(1)) {
             match s.kind() {
                 K::LetStmt => stmts.push(self.let_stmt(*s)?),
+                // it is checked on its own (`mod.names.block`)
+                k if is_declaration(k) => {}
                 _ => return unsupported(*s, "a statement before the condition"),
             }
         }

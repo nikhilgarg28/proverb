@@ -164,6 +164,146 @@ fn llvm_text(source: &str, roots: &[&str], optimize: bool) -> String {
     out.ir.unwrap()
 }
 
+/// The two recursive calls of `step` move a 520-byte value without a
+/// whole-value copy at either call boundary: each argument is lent at the
+/// place the caller already holds it, the first result goes straight to
+/// `d`, and the second straight to the result address. The only whole-value
+/// copies left in that branch are the two the core inserts between two
+/// locals of one function (`let $t7 = move(b)`, `let $t10 = move(d)`),
+/// which are out of scope. Before lending and direct results, the branch
+/// also copied each argument into a call temporary and each result out
+/// of one.
+#[test]
+fn llvm_step_moves_its_large_values_without_call_boundary_copies() {
+    let source = "
+pub struct Big { pub a: [u64; 64], pub n: u64 }
+fn step(b: Big, k: u64) -> Big {
+    if k < 2 { let mut c = b; c.n = c.n.wrapping_add(k); return c; }
+    let d = step(b, k - 1);
+    step(d, k - 2)
+}
+pub fn main() -> u32 {
+    let b = Big { a: [0; 64], n: 0 };
+    let r = step(b, 2);
+    if r.n == 1 { 42 } else { 0 }
+}
+";
+    let target = Target::host();
+    let ir = checked::with_program(source, target, |checked, main| {
+        let module = main.strip_suffix("main").unwrap();
+        let root = format!("{module}step");
+        let roots = checked.roots([root.as_str()]).unwrap();
+        Erasure::new(&checked, target, Specialization::AlwaysSpecialize)
+            .unwrap()
+            .collect_roots(&roots, 1)
+            .unwrap()
+    })
+    .unwrap();
+    let native = proverb_backend_llvm::NativeOptions {
+        optimize: false,
+        retain_ir: true,
+        ..Default::default()
+    };
+    let text = proverb_backend_llvm::emit(&ir, &test_options(), &native)
+        .unwrap()
+        .ir
+        .unwrap();
+    let define = text
+        .lines()
+        .find(|l| {
+            l.starts_with("define internal swiftcc void @")
+                && l.contains("(ptr %a0, ptr %a1, i64 %a2)")
+        })
+        .unwrap_or_else(|| panic!("{text}"));
+    let name = define
+        .split_whitespace()
+        .find(|w| w.starts_with("@pv_f"))
+        .unwrap()
+        .split('(')
+        .next()
+        .unwrap()
+        .to_string();
+    let body: Vec<&str> = text[text.find(define).unwrap() + define.len()..]
+        .lines()
+        .take_while(|l| !l.starts_with('}'))
+        .collect();
+    // The whole function keeps exactly four whole-value copies: two in
+    // the base case (making `c` out of `b`, then returning it; `step` has
+    // two different returns, so no local lives at the result address) and
+    // the two in the two-call branch.
+    assert_eq!(
+        body.iter().filter(|l| whole_value_copy(l)).count(),
+        4,
+        "{text}"
+    );
+    // The block with both recursive calls.
+    let mut blocks: Vec<Vec<&str>> = Vec::new();
+    for line in &body {
+        // Labels are unindented and end in a colon before any comment.
+        if !line.starts_with(' ')
+            && line
+                .split([' ', ';'])
+                .next()
+                .is_some_and(|w| w.ends_with(':'))
+        {
+            blocks.push(vec![]);
+        }
+        if let Some(last) = blocks.last_mut() {
+            last.push(line);
+        }
+    }
+    let block = blocks
+        .into_iter()
+        .find(|b| b.iter().filter(|l| l.contains(&name)).count() == 2)
+        .unwrap_or_else(|| panic!("{text}"));
+    let copies: Vec<(&str, &str)> = block
+        .iter()
+        .filter(|l| whole_value_copy(l))
+        .map(|l| pointer_pair(l))
+        .collect();
+    assert_eq!(
+        copies.len(),
+        2,
+        "the two-call branch keeps only the core's two local-to-local copies: {block:?}"
+    );
+    let calls: Vec<(&str, &str)> = block
+        .iter()
+        .filter(|l| l.contains(&name))
+        .map(|l| pointer_pair(l))
+        .collect();
+    assert_eq!(calls.len(), 2, "{block:?}");
+    // Each argument is the destination of a copy already in the block: it
+    // is lent at the caller's place, not copied into a call temporary.
+    for (_, arg) in &calls {
+        assert!(
+            copies.iter().any(|(dest, _)| dest == arg),
+            "argument {arg} was not lent from a place in the block: {block:?}"
+        );
+    }
+    // The first result goes straight to `d`, the source of the second
+    // copy, and the second straight to the result address.
+    assert_eq!(copies[1].1, calls[0].0, "{block:?}");
+    assert_eq!(calls[1].0, "%a0", "{block:?}");
+}
+
+/// A 520-byte `memcpy`/`memmove`: the whole `Big` value.
+fn whole_value_copy(line: &str) -> bool {
+    (line.contains("@llvm.memcpy") || line.contains("@llvm.memmove")) && line.contains("i64 520")
+}
+
+/// The two pointer arguments of a call or a copy, in order: the result
+/// and the argument for a call, the destination and the source for a copy.
+fn pointer_pair(line: &str) -> (&str, &str) {
+    let args: Vec<&str> = line
+        .split(['(', ')', ',', ' '])
+        .filter(|word| word.starts_with('%'))
+        .collect();
+    let [first, second, ..] = args[..] else {
+        panic!("{line}")
+    };
+    (first, second)
+}
+
 /// The backend tells LLVM that a borrowed place is exclusive for the call.
 /// Core is what makes it so: no other argument may overlap the place. A copy of
 /// that place is no overlap, because the callee gets a pointer to the copy.
@@ -219,6 +359,40 @@ pub fn main() -> u32 {{ kernel(7) }}"
     let rejected = checked::with_program(&source("set(p, &q, &mut q)"), Target::host(), |_, _| ());
     let error = format!("{:?}", rejected.unwrap_err());
     assert!(error.contains("two places overlap"), "{error}");
+}
+
+/// What lies in a cell may change behind `&` (`cell.holds`), so LLVM is told
+/// nothing about a `&` to a type with a cell.
+#[test]
+fn llvm_may_not_assume_that_a_cell_stays_the_same() {
+    let source = "use std::cell::{CellId, PrimitiveCell, Right};
+struct Counted { hits: PrimitiveCell<u32>, rest: [u32; 9] }
+fn step<i: CellId>(c: &Counted, plain: &[u32; 9], right: &mut Right<i, u32>) -> u32
+    needs(@(snap!(c).hits.id() === i))
+{
+    let was = c.hits.get(&right).wrapping_add(plain[0]);
+    c.hits.get_mut(&mut right) = was;
+    c.rest[0].wrapping_add(was)
+}
+pub fn kernel(n: u32) -> u32 {
+    let (_, hits, mut right) = PrimitiveCell::new(n);
+    let c = Counted { hits, rest: [5; 9] };
+    let plain = [1u32; 9];
+    let first = step(&c, &plain, &mut right);
+    first.wrapping_add(step(&c, &plain, &mut right))
+}
+pub fn main() -> u32 { kernel(7) }";
+    let text = llvm_kernel(source, false);
+    let step = text
+        .lines()
+        .find(|l| l.starts_with("define internal swiftcc i32") && l.contains("readonly"))
+        .unwrap_or_else(|| panic!("{text}"));
+    let params: Vec<&str> = step.split("ptr").skip(1).collect();
+    assert_eq!(params.len(), 2, "{step}");
+    for told in ["noalias", "readonly", "dereferenceable"] {
+        assert!(!params[0].contains(told), "{step}");
+        assert!(params[1].contains(told), "{step}");
+    }
 }
 
 /// Both sides of a `Merged` may be one place (`perm.merged`), so LLVM is told
@@ -625,6 +799,103 @@ pub fn main() -> u32 { kernel(7) }",
     assert!(!text.contains("abort"), "{text}");
 }
 
+/// One function reports every failed check, so a check costs the function that
+/// holds it one call and does not stop it from being inlined.
+#[test]
+fn llvm_reports_every_check_through_one_function() {
+    let text = llvm_kernel(
+        "use std::ops::{abort};
+use std::perm::Abort;
+pub fn kernel(n: u32) -> u32 needs(Abort) {
+    if n == 1 { abort() }
+    if n == 2 { abort() }
+    n
+}
+pub fn main() -> u32 needs(Abort) { kernel(7) }",
+        false,
+    );
+    assert_eq!(text.matches("call i32 @fputs(").count(), 1, "{text}");
+    assert!(
+        text.matches("call void @pv_abort(ptr").count() >= 2,
+        "{text}"
+    );
+}
+
+/// A match on an enum that only checked code can write trusts its tag in a
+/// release build: no range check, no abort. Development still checks it, and
+/// an `extern enum`, whose tag C can write, is checked in both.
+#[test]
+fn llvm_trusts_a_tag_only_checked_code_can_write() {
+    let ordinary = |optimize: bool| {
+        llvm_kernel(
+            "enum Pick { Left(u32), Right(u32) }
+pub fn kernel(n: u32) -> u32 {
+    let pick = if n == 0 { Pick::Left(n) } else { Pick::Right(n) };
+    match pick { Pick::Left(x) => x, Pick::Right(x) => x.wrapping_add(1) }
+}
+pub fn main() -> u32 { kernel(7) }",
+            optimize,
+        )
+    };
+    // Development checks every tag. (The declaration of `@abort` and the
+    // `@pv_message6` global are emitted unconditionally, so the call is
+    // what counts.)
+    let text = ordinary(false);
+    assert!(text.contains("call void @abort"), "{text}");
+    assert!(text.contains("@pv_message6"), "{text}");
+    // Release trusts a tag that checked code alone wrote. LLVM may
+    // fold the match away altogether, so nothing is asserted about the
+    // `unreachable` arm itself: only that no check remains.
+    let text = ordinary(true);
+    assert!(!text.contains("call void @abort"), "{text}");
+    assert!(!text.contains("@pv_message6"), "{text}");
+
+    let foreign = |optimize: bool| {
+        llvm_kernel(
+            "#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind { Deletion, Value }
+pub fn kernel(k: Kind) -> u32 {
+    match k { Kind::Deletion => 0, Kind::Value => 1 }
+}
+pub fn main() -> u32 { kernel(Kind::Value) }",
+            optimize,
+        )
+    };
+    for optimize in [false, true] {
+        let text = foreign(optimize);
+        assert!(
+            text.contains("call void @abort"),
+            "optimize={optimize}\n{text}"
+        );
+        assert!(text.contains("@pv_message6"), "optimize={optimize}\n{text}");
+    }
+
+    // An `extern enum` inside an ordinary one is still checked when the
+    // inner value is matched, in release as in development.
+    let nested = |optimize: bool| {
+        llvm_kernel(
+            "#[repr(u8)] #[derive(Copy)]
+pub extern enum Color { Red, Green }
+pub fn kernel(c: &Option<Color>) -> u32 {
+    match c {
+        Some(color) => match color { Color::Red => 1, Color::Green => 2 },
+        None => 0,
+    }
+}
+pub fn main() -> u32 { let c = Some(Color::Red); kernel(&c) }",
+            optimize,
+        )
+    };
+    for optimize in [false, true] {
+        let text = nested(optimize);
+        assert!(
+            text.contains("call void @abort"),
+            "optimize={optimize}\n{text}"
+        );
+        assert!(text.contains("@pv_message6"), "optimize={optimize}\n{text}");
+    }
+}
+
 /// A conversion that Core proved exact says so to LLVM; one that drops bits
 /// does not.
 #[test]
@@ -748,8 +1019,14 @@ pub fn main() -> u32 {
         .position(|s| s.name.ends_with("MixedZero"))
         .unwrap_or_else(|| panic!("no MixedZero in {:?}", ir.structs));
     let c = proverb_backend_c::emit(&ir, &test_options()).unwrap();
+    let slot = ir
+        .types
+        .iter()
+        .position(|t| *t == proverb_erase::Type::Struct(mixed))
+        .unwrap();
+    let ty = proverb_backend_c::c_type(&ir, proverb_erase::TypeId(slot));
     let checks = format!(
-        "_Static_assert(sizeof(pv_s{mixed}) == sizeof(uint32_t), \"zero-sized fields took storage\");\n_Static_assert(_Alignof(pv_s{mixed}) == _Alignof(uint32_t), \"zero-sized fields changed alignment\");\nint main(void) {{ return 0; }}\n"
+        "_Static_assert(sizeof({ty}) == sizeof(uint32_t), \"zero-sized fields took storage\");\n_Static_assert(_Alignof({ty}) == _Alignof(uint32_t), \"zero-sized fields changed alignment\");\nint main(void) {{ return 0; }}\n"
     );
     let c = c + &proverb_backend_c::namespace_types(&ir, &checks);
     assert_eq!(run_c(&c, false, true).unwrap(), "");

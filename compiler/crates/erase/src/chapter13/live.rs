@@ -137,6 +137,7 @@ fn store_independent(ty: &c::Ty) -> bool {
         | Ty::Char
         | Ty::Float { .. }
         | Ty::Ptr { .. }
+        | Ty::Static { .. }
         | Ty::Slice { .. }
         | Ty::Str
         | Ty::Tuple { .. }
@@ -599,6 +600,7 @@ impl Snapshot {
             let old = ir.functions.replace(i, self.index.empty());
             ir.generated_symbols.remove(&i);
             ir.imported_instances.remove(&i);
+            ir.rust_calls.remove(&i);
             due.written.entry(i).or_insert(Some(old));
             due.slots.remove(&i);
         }
@@ -664,7 +666,7 @@ impl Snapshot {
                 }
             }
         } else if wanted.is_none() {
-            for f in (cx.prebuilt..cx.p.fns.len()).map(|i| &cx.p.fns[i]) {
+            for f in (cx.prebuilt.fns..cx.p.fns.len()).map(|i| &cx.p.fns[i]) {
                 start(f, &mut jobs)?;
             }
             for i in 0..cx.statics.len() {
@@ -817,7 +819,10 @@ impl Snapshot {
             let key = &entry.input.key;
             let own = matches!(
                 **key,
-                InstanceKey::Function { .. } | InstanceKey::Shared(_) | InstanceKey::Entry { .. }
+                InstanceKey::Function { .. }
+                    | InstanceKey::Shared(_)
+                    | InstanceKey::Entry { .. }
+                    | InstanceKey::CResult { .. }
             );
             if !own || !gone(key) {
                 return true;
@@ -906,6 +911,7 @@ impl LinkedPatch {
             &ir.imported_instances,
             &self.functions,
         );
+        symbols(&mut copy.rust_calls, &ir.rust_calls, &self.functions);
         copy.statics.update(&ir.statics, &self.statics);
         symbols(&mut copy.generated_data, &ir.generated_data, &self.statics);
         copy.types.extend_from_slice(&ir.types[self.before.types..]);
@@ -1028,7 +1034,7 @@ impl<C> LiveSession<C> {
                 && (at.target, at.policy) == (target, policy)
         };
         if !link.at.as_ref().is_some_and(same) {
-            let (plan, _) = Erasure::prepare(&checked, target, policy, None, true)?;
+            let (plan, _) = Erasure::prepare(&checked, target, policy, None)?;
             let mut plan = plan.beside(library.map(|known| &*known.library));
             plan.cx.track_reads = true;
             let roots = (None, true);
@@ -1046,13 +1052,17 @@ impl<C> LiveSession<C> {
         let rest = link.rest.take();
         let mut plan =
             Erasure::with(&checked, target, policy)?.beside(library.map(|known| &*known.library));
-        plan.cx.constraints = super::Sharing::Complete(at.constraints);
+        plan.cx.constraints = std::sync::Mutex::new(at.constraints);
         plan.cx.overridden = at.overridden.map(OnceLock::from).unwrap_or_default();
         plan.cx.track_reads = true;
         let roots = (None, false);
         let linked = Snapshot::advance(rest, checked, &plan, roots, library, threads);
         link.at = Some(Checkpoint {
-            constraints: plan.cx.constraints.into_complete(),
+            constraints: plan
+                .cx
+                .constraints
+                .into_inner()
+                .expect("sharing constraints"),
             overridden: plan.cx.overridden.into_inner(),
             ..at
         });
@@ -1099,7 +1109,20 @@ impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
         program: &'p mut c::Program,
         threads: usize,
     ) -> std::result::Result<PendingRevision<'s, 'p>, c::error::CoreError> {
-        let (retained, functions) = self.checker.check_and_fill_indexed(st, program, threads)?;
+        self.check_and_fill_written(st, program, threads, None)
+    }
+
+    /// [`Self::check_and_fill`] of a program whose functions are not in the
+    /// order of their source: `written` gives that order.
+    pub fn check_and_fill_written<'s, 'p>(
+        &'s mut self,
+        st: &'p mut Store,
+        program: &'p mut c::Program,
+        threads: usize,
+        written: Option<c::check::Written<'_>>,
+    ) -> std::result::Result<PendingRevision<'s, 'p>, c::error::CoreError> {
+        let (retained, functions) =
+            (self.checker).check_and_fill_written(st, program, threads, written)?;
         Ok(self.link.prepare(
             Checked13 {
                 st,
@@ -1277,7 +1300,7 @@ impl<'p> PendingRevision<'_, 'p> {
                 checked,
                 ir: old.ir.clone(),
                 retained_checks,
-                retained_instances: old.slots.iter().flatten().count(),
+                retained_instances: old.index.held(),
                 lowered_instances: 0,
                 linked_instances: 0,
                 patch: Some((old.given.clone(), LinkedPatch::of(&old.ir))),
@@ -1293,7 +1316,7 @@ impl<'p> PendingRevision<'_, 'p> {
         let (prior, before) = known.map_or((None, None), |(at, delta)| {
             (Some((at.constraints, delta)), at.overridden)
         });
-        let (plan, changed) = Erasure::prepare(&checked, target, policy, prior, projected)?;
+        let (plan, changed) = Erasure::prepare(&checked, target, policy, prior)?;
         let mut plan = plan.beside(library.map(|known| &*known.library));
         plan.cx.track_reads = true;
         let mut overridden = Overridden::default();
@@ -1324,7 +1347,11 @@ impl<'p> PendingRevision<'_, 'p> {
         publish.rest = rest;
         publish.at = Some(Checkpoint {
             functions,
-            constraints: plan.cx.constraints.into_complete(),
+            constraints: plan
+                .cx
+                .constraints
+                .into_inner()
+                .expect("sharing constraints"),
             overridden: plan.cx.overridden.into_inner(),
             target,
             policy,
@@ -1357,12 +1384,13 @@ impl Snapshot {
         let Some((mut old, (lowered, patch))) = patched else {
             return Self::link(checked, plan, roots, library, threads);
         };
+        debug_assert_eq!(old.index.held(), old.slots.iter().flatten().count());
         let base = std::mem::replace(&mut old.given, Arc::downgrade(&old.ir));
         let revision = Revision {
             checked,
             ir: old.ir.clone(),
             retained_checks: 0,
-            retained_instances: old.slots.iter().flatten().count() - lowered,
+            retained_instances: old.index.held() - lowered,
             lowered_instances: lowered,
             linked_instances: patch.functions.len(),
             patch: Some((base, patch)),

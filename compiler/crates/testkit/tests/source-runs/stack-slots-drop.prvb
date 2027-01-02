@@ -1,0 +1,61 @@
+//~ exit 42
+// Each `Big` holds a 2048-byte array whose contents its drop adds to
+// a global. The first is dropped when a `break` leaves its loop, the
+// second when its block ends; both are checked through the total. The
+// frame-size test in stack_slots.rs asserts the two share one slot.
+use std::perm::Globals;
+
+static mut SEEN: u32 = 0;
+
+struct Big {
+    a: [u8; 2048],
+}
+
+impl Drop for Big {
+    type Needs = Globals;
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {
+        let mut i = 0usize;
+        let mut s = 0u32;
+        while i < 2048 {
+            s = s.wrapping_add(self.a[i] as u32);
+            i = i + 1;
+        }
+        if let Some(mut cell) = SEEN.acquire() {
+            *cell.get_mut() = cell.get().wrapping_add(s);
+            SEEN.release(cell);
+        }
+    }
+}
+
+fn count() -> u32 needs(&Globals) {
+    let Some(cell) = SEEN.acquire() else {
+        return 100;
+    };
+    let n = *cell.get();
+    SEEN.release(cell);
+    n
+}
+
+fn stack_f() -> u32 needs(&Globals) {
+    loop {
+        let first = Big { a: [1u8; 2048] };
+        break;
+    }
+    {
+        let second = Big { a: [2u8; 2048] };
+    }
+    count()
+}
+
+fn main() -> u32 needs(Globals) {
+    if stack_f() == 6144 {
+        42
+    } else {
+        0
+    }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "May one branch write a place whose borrow is used after the `if`?",
+  "spec": [
+    "refs.end"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn f(c: bool) -> u32 {\n    let mut n = 41u32;\n    let kept = Some(&n);\n    if c { n = 1; }\n    match kept { Some(r) => *r, None => 0 }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "the borrow is used"
+  }
+}

@@ -1,0 +1,21 @@
+//~ question: Does a union inside a union keep its old value after its payload is written?
+//~ spec: ops.union, core.asm.select
+
+union Slot { Empty, Full(u32) }
+union Nest { In(Slot), No }
+
+fn f(s: &mut Nest)
+    needs(@(s === Nest::In(Slot::Full(3))))
+    gives(@(final!(s) === Nest::In(Slot::Full(3))))
+{
+    match s { //~ error[P0312]: cannot prove the function's guarantee at this return
+        Nest::In(i) => {
+            prove!(matches!(i, Slot::Full(_)));
+            match i {
+                Slot::Full(v) => { *v = 8; }
+                Slot::Empty => unreachable(_),
+            }
+        }
+        Nest::No => unreachable(_),
+    }
+}

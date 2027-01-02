@@ -19,9 +19,13 @@ proverb-types = { path = "../crates/types" }
 proverb-elab = { path = "../crates/elab" }
 proverb-c-headers = { path = "../crates/c_headers" }
 proverb-erase = { path = "../crates/erase" }
+proverb-eval = { path = "../crates/eval" }
 proverb-backend-c = { path = "../crates/backend_c" }
 proverb-testkit = { path = "../crates/testkit" }
 mimalloc = { version = "3.7.3", default-features = false }
 serde = "1"
 serde_json = { version = "1", features = ["unbounded_depth"] }
 proverb-backend-llvm = { path = "../crates/backend_llvm" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"

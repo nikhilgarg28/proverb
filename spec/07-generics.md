@@ -122,26 +122,27 @@ An implementation may be conditional on bounds:
 `impl<T: Eq> Eq for Vec<T> { .. }`.
 
 r[gen.impl.no-blanket]
-There are no general blanket implementations (`impl<T: A> B for T`). The one
-exception is a *derived trait*: a trait declared with exactly one
-blanket implementation, which no other implementation may add to.
-
-*(informative)* Every type has a derived trait's members, from its one
-implementation, so a call of one has nothing to select: it calls that implementation's
-function at the receiver's type (`p.lend()`, [life.lend](10-lifetimes.md)).
-The implementation reaches the core as an inherent one would, and the
-core has no blanket implementation to check.
+A blanket implementation has a bare type parameter as its receiver after
+alias expansion. Write it in the module that declares the trait. Its
+plain trait bounds may only be on that parameter. The class defaults
+and the restrictions on compiler-supplied implementations in
+[chapter 244](244-proposed-blanket-impls.md#headers) apply.
 
 r[gen.impl.coherence]
-Proposed ownership revision by RFC 0006: an implementation satisfies the ordered
-local-type test in mod.coherence.orphan. Implementations of one trait may not have
+An implementation satisfies the ordered local-type test in
+`mod.coherence.orphan`. Implementations of one trait may not have
 overlapping receiver and ordinary trait-argument patterns, ignoring logical
-indices. Different bounds, associated outputs or logical inequality proofs do not
-separate overlapping heads. The frontend diagnoses overlap across the selected
+indices. Two patterns overlap if some types for their parameters make them one
+type, however each is written: `Snap<usize>` and `Snap<u64>` overlap on a target
+with 64-bit addresses, and `Snap<T>` and `Nat` everywhere. Different bounds,
+associated outputs or logical inequality proofs do not separate overlapping
+heads. The frontend diagnoses overlap across the selected
 build graph before bodies are checked, and the core checks it independently even
 without a use. Applying the unique candidate still requires all bounds and logical-
-index constraints. Ownership does not waive trait laws, no-blanket restrictions or
-the ban on specialization. Associated item definitions do not select an impl.
+index constraints. Check blanket implementations and implementations generated
+for derives and closures. Give each head its own parameters and use one
+substitution for repeated occurrences of a parameter. Const arguments do not separate
+heads. Ownership does not waive trait laws or the ban on specialization. Associated item definitions do not select an impl.
 
 r[gen.impl.no-specialization]
 There is no specialization: no implementation overrides another.

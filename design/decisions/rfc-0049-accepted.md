@@ -7,3 +7,4 @@
 - **Serves:** cleanup that cannot be forgotten, for types whose cleanup needs an allocator or has to wait
 - **Recorded in:** RFC 0049, issues/drop-needs-and-gives.md
 - **Audit:** Builds on the decisions of 2026-12-10 and 2026-12-26 on `drop`, one file each
+- **Superseded by:** [One `Needs<'a>`](one-needs-with-a-lifetime.md) for the two borrowed types only.

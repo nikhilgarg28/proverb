@@ -1,10 +1,10 @@
 struct Pair { first: u32, second: u32 }
 struct Envelope { pair: Pair, keep: u32 }
-fn set(x: &mut u32) { x = 42; }
+fn set(x: &mut u32) { *x = 42; }
 fn change(x: &mut Envelope) {
     let p = &mut x.pair;
     let n = &mut p.second;
-    set(&mut n);
+    set(n);
 }
 fn main() -> u32 {
     let mut x = Envelope { pair: Pair { first: 3, second: 7 }, keep: 5 };

@@ -162,8 +162,10 @@ impl Pairs<'_> {
                     paired
                 }
                 (Operand::SizeOf(t), Operand::SizeOf(u))
-                | (Operand::AlignOf(t), Operand::AlignOf(u))
-                | (Operand::IsPointer(t), Operand::IsPointer(u)) => self.ty(t, *u),
+                | (Operand::OffsetOf(t, _), Operand::OffsetOf(u, _))
+                | (Operand::AlignOf(t), Operand::AlignOf(u)) => self.ty(t, *u),
+                (Operand::SpareOf(t, a), Operand::SpareOf(u, b)) => a == b && self.ty(t, *u),
+                (Operand::EnumOf(t, a), Operand::EnumOf(u, b)) => a == b && self.ty(t, *u),
                 _ => true,
             };
         }
@@ -227,7 +229,9 @@ impl Program {
             |i| clean.statics[i].name.clone(),
         )?;
         for (i, f) in self.functions.iter().enumerate() {
-            if !f.linkage.is_internal() && !functions.contains_key(&i) {
+            // A call through a pointer to foreign code is no symbol.
+            let publishes = !f.linkage.is_internal() && f.linkage != Linkage::Through;
+            if publishes && !functions.contains_key(&i) {
                 return Err(format!("{} is published", f.name));
             }
         }

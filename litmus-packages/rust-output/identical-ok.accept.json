@@ -1,0 +1,13 @@
+{
+  "question": "Does this candidate pass the whole-module byte comparison?",
+  "spec": [
+    "rustout.self"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "// Preserve the byte.\nfn eval(x: u32) -> u32 {\n    x & 255\n}\n",
+    "app/candidate.rs": "// Preserve the byte.\nfn eval(x: u32) -> u32 {\n    x & 255\n}\n"
+  }
+}

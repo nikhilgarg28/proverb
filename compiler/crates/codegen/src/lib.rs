@@ -1,4 +1,5 @@
 //! Shared backend preparation. This is an invariant check, not a proof checker.
+pub mod c_call;
 mod entry;
 mod foreign;
 pub use foreign::{
@@ -9,6 +10,7 @@ pub mod native_layout;
 pub use entry::{CheckedMain, Entry, validate_entry_roots};
 mod unit;
 mod verify;
+pub mod wait;
 use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -70,7 +72,9 @@ impl Options {
         let imports = imports
             .iter()
             .map(|(name, symbol)| (name.clone(), external(symbol)));
-        self.bindings.extend(imports.chain(instances));
+        let rust = (p.rust_calls.iter())
+            .map(|(&id, call)| (p.functions[id].name.clone(), external(&call.symbol)));
+        self.bindings.extend(imports.chain(instances).chain(rust));
         self
     }
 }
@@ -539,34 +543,32 @@ impl Selection {
                 let function = program.functions.get(id).ok_or_else(|| {
                     PreparationError::Invalid("compiler bug: invalid executable root".into())
                 })?;
+                let mut held = vec![];
                 references(function, |referenced| match referenced {
                     Reference::Function(id) | Reference::ForeignFn(id) => {
                         called.insert(id);
                         todo.push(id);
                     }
-                    Reference::Static(id) => {
-                        // A dictionary stores addresses of methods, drop glue
-                        // and other dictionaries. The methods' bodies may
-                        // themselves reference further tables.
-                        let statics = statics.as_mut().unwrap();
-                        let mut data = vec![id];
-                        while let Some(id) = data.pop() {
-                            if !statics.insert(id) {
-                                continue;
+                    Reference::Static(id) => held.push(id),
+                });
+                while let Some(id) = held.pop() {
+                    if !statics.as_mut().unwrap().insert(id) {
+                        continue;
+                    }
+                    // A dictionary stores addresses of methods, drop glue and
+                    // other dictionaries. The methods' bodies may themselves
+                    // reference further tables.
+                    for operand in &program.statics[id].init {
+                        match operand {
+                            Operand::Function(g) => {
+                                called.insert(*g);
+                                todo.push(*g);
                             }
-                            for operand in &program.statics[id].init {
-                                match operand {
-                                    Operand::Function(g) => {
-                                        called.insert(*g);
-                                        todo.push(*g);
-                                    }
-                                    Operand::Address(id) => data.push(*id),
-                                    _ => {}
-                                }
-                            }
+                            Operand::Address(id) => held.push(*id),
+                            _ => {}
                         }
                     }
-                });
+                }
             }
             Some(selected)
         } else {

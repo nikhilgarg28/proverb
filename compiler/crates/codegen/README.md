@@ -63,7 +63,8 @@ grants only the requested root permissions, each once and by value, to main or a
 use `validate_entry_roots` before erasure. Ordinary calls must still supply
 the evidence. Pure postconditions remain checked. Library emission needs no entry.
 
-`native_layout` computes the shared Linux x86-64 layout for Cranelift and LLVM.
+`native_layout` computes the shared 64-bit layout for Cranelift and LLVM, and
+`c_call` how C passes values on Linux (x86-64 and ARM) and macOS (ARM).
 It is only used after verification; it does not establish source soundness.
 Extern layouts obey C field order/padding. Other layouts remain private.
 
@@ -246,3 +247,35 @@ functions at unchanged slots. Recheck each one that uses a changed slot,
 including calls, function addresses and static places. Check all new or
 edited bodies. Parallel checks report errors in program order.
 The driver reports retained checks as `verified-ir-body`.
+
+## Comparing aggregate layouts
+
+`cargo test -p proverb-codegen --test layout_abi` compares the Rust kernel's
+closed layouts and field offsets with the layout used by the backends. A
+fixed seed generates 10,000 nested types per target. Each batch starts at
+the four unsigned integer widths, a pointer and an empty array. Later types
+can refer to earlier declarations. Cases include generic records, logical
+fields, raised alignments, enums around spare values with up to four
+variants, and sparse three-way tags with signed, unsigned and pointer-sized
+types. Equal layouts have the same spare values and the same number for each
+variant, and not only the same size.
+
+The rule itself is in `proverb-target` (`layout.rs`). Its test
+`tests/rustc.rs` compares 15,000 random enums and structs with `rustc`, also
+where each number lies and the bytes of each variant.
+
+The model job in CI also checks the same layouts against Lean and C11
+static assertions. To run it locally, use Clang with the x86, Arm and SystemZ targets
+enabled. Set `CLANG` to the compiler path if it is not named `clang`.
+From the repository root run
+
+```sh
+(cd lean && lake build Proverb.CoreSpec.Layout)
+export LEAN_PATH="$PWD/lean/.lake/build/lib/lean"
+cd compiler
+PROVERB_LAYOUT_ORACLES=1 cargo test -p proverb-codegen --test layout_abi
+```
+
+No target headers, cross-linker or emulator are needed. The C assertions
+check the storage width and position of a tag. The driver tests also run
+programs that construct and match values with sparse and signed tags.

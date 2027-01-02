@@ -38,6 +38,7 @@ impl Place {
             | Place::Payload { p: q, .. }
             | Place::AnyPayload { p: q } => q.mentions(p),
             Place::Elem { p: q, index, proof } => q.mentions(p) || index.mentions(p) || p.tm(proof),
+            Place::Fixed { p: q, proof, .. } => q.mentions(p) || p.tm(proof),
             Place::Range {
                 p: q,
                 lo,
@@ -51,8 +52,10 @@ impl Place {
 impl Operand {
     fn mentions(&self, p: Is<'_>) -> bool {
         match self {
-            Operand::Copy { p: q } | Operand::Move { p: q } => q.mentions(p),
-            Operand::Const { .. } | Operand::Param { .. } => false,
+            Operand::Copy { p: q } | Operand::Move { p: q } | Operand::StaticAddr { p: q } => {
+                q.mentions(p)
+            }
+            Operand::Const { .. } | Operand::Param { .. } | Operand::OffsetOf { .. } => false,
             Operand::FnAddr { indices, .. } => terms(indices, p),
         }
     }
@@ -193,8 +196,14 @@ impl Stmt {
                     }
                     rest
                 }
-                Stmt::Enter { f, key, rest, .. } => {
-                    if terms(&f.indices, p) || p.var(key) {
+                Stmt::Enter {
+                    f,
+                    args: a,
+                    binds,
+                    rest,
+                    ..
+                } => {
+                    if terms(&f.indices, p) || args(a, p) || binds.iter().any(|y| p.var(y)) {
                         return true;
                     }
                     rest

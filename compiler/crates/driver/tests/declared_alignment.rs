@@ -25,7 +25,7 @@ fn each_instance_has_its_own_alignment() {
     let main = r#"
 logic fn none() -> @(layout_size<Empty<16>>() === 0 && layout_align<Empty<16>>() === 1) { _ }
 logic fn null_is_none() -> @(layout_size<Option<Held<8>>>() === 8) { _ }
-logic fn tagged() -> @(layout_size<Option<Held<16>>>() === 32) { _ }
+logic fn null_is_none_beside_padding() -> @(layout_size<Option<Held<16>>>() === 16) { _ }
 logic fn no_power() -> @(layout_align<At<u8, 100>>() === 1) { _ }
 
 fn shared<T, const A: usize>() -> (usize, usize, usize, usize) {
@@ -40,7 +40,7 @@ fn optional<const A: usize>() -> usize { size_of<Option<Held<A>>>() }
 
 fn main() -> u32 {
     if size_of<Empty<16>>() != 0 || align_of<Empty<16>>() != 1 { return 1; }
-    if optional<8>() != 8 || optional<16>() != 32 { return 2; }
+    if optional<8>() != 8 || optional<16>() != 16 { return 2; }
     let (one, row, beside, align) = shared<u8, 32>();
     if one != 32 || row != 96 || beside != 64 || align != 32 { return 3; }
     let (one, row, beside, align) = shared<u8, 1>();
@@ -129,5 +129,314 @@ fn a_struct_of_a_spec_is_aligned_as_the_spec_says() {
         &module("", "#[repr(align(B))]", "64"),
         "P0252",
         "in the spec",
+    );
+}
+
+#[test]
+fn fixed_layouts_reduce_in_proofs_and_in_shared_code() {
+    runs(
+        r#"
+use foundation::mem::{align_of, layout_align, layout_size, size_of};
+#[repr(transparent)]
+struct Wrapper<T> { inner: T }
+#[repr(C)]
+struct Rgb<T> { r: T, g: T, b: T }
+#[repr(C, align(16))]
+struct Packet { values: Rgb<u8> }
+#[repr(C)]
+union Word { Number(u32), Bytes([u8; 6]) }
+
+logic fn same<T>() -> @(layout_size<Wrapper<T>>() === layout_size<T>()
+    && layout_align<Wrapper<T>>() === layout_align<T>()) { _ }
+logic fn triple<T>() -> @(layout_size<Rgb<T>>() === layout_size<[T; 3]>()) { _ }
+logic fn word() -> @(layout_size<Word>() === 8 && layout_align<Word>() === 4) { _ }
+fn width<T>() -> usize { size_of<Wrapper<Rgb<T>>>() }
+fn main() -> u32 {
+    if width<u8>() != 3 || width<u64>() != 24 { return 1; }
+    if size_of<Packet>() != 16 || align_of<Packet>() != 16 { return 2; }
+    if size_of<Word>() != 8 { return 3; }
+    42
+}
+"#,
+    );
+}
+
+#[test]
+fn two_fields_that_may_have_bytes_cannot_be_transparent() {
+    refused(
+        "#[repr(transparent)] struct Pair<T, U> { x: T, y: U } fn main() {}",
+        "P0296",
+        "may both have bytes",
+    );
+}
+
+#[test]
+fn sparse_tags_round_trip_in_shared_and_concrete_code() {
+    runs(
+        r#"
+use foundation::mem::{align_of, layout_size, size_of};
+#[repr(i8)]
+enum Code { Bad = -1, Ok, Last = 127 }
+#[repr(C, u16)]
+enum Message<T> { Empty = 4, Data(T) = 550, Done }
+#[repr(C, u8)]
+enum Slot { Empty, Full(Ptr<u32>) }
+
+logic fn stored() -> @(layout_size<Slot>() === 2 * layout_size<usize>()) { _ }
+logic fn small() -> @(layout_size<Code>() === 1 && layout_size<Message<u32>>() === 8) { _ }
+fn code(c: Code) -> u32 {
+    match c { Code::Bad => 1, Code::Ok => 2, Code::Last => 3 }
+}
+fn read<T>(x: Message<T>) -> u32 {
+    match x { Message::Empty => 1, Message::Data(_) => 2, Message::Done => 3 }
+}
+fn width<T>() -> usize { size_of<Message<T>>() }
+fn main() -> u32 {
+    if width<u32>() != 8 || width<u8>() != 4 || align_of<Code>() != 1 { return 1; }
+    if code(Code::Bad) != 1 || code(Code::Ok) != 2 || code(Code::Last) != 3 { return 2; }
+    if read(Message::Data(9u32)) != 2 || read<u8>(Message::Done) != 3 { return 3; }
+    42
+}
+"#,
+    );
+}
+
+#[test]
+fn offsets_include_padding_and_require_a_visible_stored_field() {
+    runs(
+        r#"
+#[repr(C)]
+struct Row { flag: u8, count: u32, last: u8 }
+#[repr(transparent)]
+struct Key<T> { data: T }
+logic fn start<T>() -> @(offset_of!(Key<T>, data) === 0) { _ }
+fn first<T>() -> usize { offset_of!(Key<T>, data) }
+logic fn offsets() -> @(offset_of!(Row, count) === 4 && offset_of!(Row, last) === 8) { _ }
+fn main() -> u32 {
+    if offset_of!(Row, count) != 4 || offset_of!(Row, last) != 8 { return 1; }
+    if offset_of!(Key<u64>, data) != 0 || first<u32>() != 0 { return 2; }
+    42
+}
+"#,
+    );
+    refused(
+        include_str!("../../../../litmus/layout-repr/c-offset-is-padded.reject.prvb"),
+        "P0312",
+        "cannot prove",
+    );
+    for source in [
+        include_str!("../../../../litmus/layout-repr/offset-of-a-proof.reject.prvb"),
+        include_str!("../../../../litmus/layout-repr/offset-without-repr.reject.prvb"),
+        "#[repr(align(8))] struct Row { x: u32 } fn f() -> usize { offset_of!(Row, x) }",
+    ] {
+        refused(source, "P0329", "no known offset");
+    }
+}
+
+#[test]
+fn oversized_offsets_are_zero_in_proofs_but_cannot_be_built() {
+    let big = "
+#[repr(C)]
+struct Big { a: [u8; 9223372036854775807], b: u32 }
+logic fn proof() -> @(offset_of!(Big, b) === 0) { _ }
+";
+    let w = workspace::Workspace::new();
+    w.write("main.prvb", format!("{big}fn main() {{}}"));
+    let out = w.run(&["build", "main.prvb"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Even the first field has to check the rest of the record. A part
+    // exceeding the limit can itself have size zero in the proof layout.
+    for (record, field) in [("Big", "b"), ("Big", "a"), ("Nested", "last")] {
+        w.write(
+            "main.prvb",
+            format!(
+                "{big}
+#[repr(C)]
+struct Nested {{ first: u8, middle: Big, last: u8 }}
+fn main() -> u32 {{ if offset_of!({record}, {field}) == 0 {{ 1 }} else {{ 2 }} }}"
+            ),
+        );
+        let out = w.run(&["build", "main.prvb"]);
+        let shown = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{record}.{field}");
+        assert!(
+            shown.contains("P0901") && shown.contains("size limit"),
+            "{record}.{field}: {shown}"
+        );
+    }
+}
+
+#[test]
+fn unsupported_alignment_identifies_the_expression() {
+    refused(
+        "fn four() -> usize { 4 }
+         #[repr(align(four()))] struct S { n: u8 }
+         fn main() {}",
+        "P0300",
+        "this alignment expression",
+    );
+}
+
+#[test]
+fn an_alignment_may_be_the_size_of_another_type() {
+    runs(
+        "use std::mem::{align_of, size_of};
+struct B { x: u32, y: u32 }
+#[repr(align(size_of<B>()))] struct S { n: u8 }
+fn main() -> u32 { if align_of<S>() == 8 && size_of<S>() == 8 { 42 } else { 1 } }",
+    );
+}
+
+#[test]
+fn field_offsets_use_the_instantiated_layout() {
+    runs(
+        r#"
+#[repr(C)]
+struct P<T> { a: u8, h: @(a === a), b: T, c: u16 }
+#[repr(C)]
+struct Q<T> { a: u64, b: u8, c: T }
+#[repr(C)]
+struct A<const N: usize> { a: [u8; N], b: u32 }
+fn second<T>() -> (n: usize) gives(@(n === offset_of!(P<T>, b))) { offset_of!(P<T>, b) }
+fn third<T>() -> usize { offset_of!(P<T>, c) }
+fn unpadded<T>() -> usize { offset_of!(Q<T>, c) }
+fn after<const N: usize>() -> usize { offset_of!(A<N>, b) }
+fn word() -> (n: usize) gives(@(n === 4)) { second<u32>() }
+fn main() -> u32 {
+    if word() != 4 || second<u8>() != 1 || second<u64>() != 8 { return 1; }
+    if third<u8>() != 2 || third<u64>() != 16 { return 2; }
+    if second<()>() != 1 || third<()>() != 2 { return 3; }
+    if unpadded<u16>() != 10 || unpadded<u8>() != 9 { return 4; }
+    if after<3>() != 4 || after<5>() != 8 { return 5; }
+    42
+}
+"#,
+    );
+}
+
+#[test]
+fn a_generic_offset_is_neither_constant_nor_exempt_from_the_size_limit() {
+    refused(
+        "#[repr(C)] struct P<T> { a: u8, b: T }
+         fn offset<T>() -> (n: usize) gives(@(n === offset_of!(P<T>, b))) { offset_of!(P<T>, b) }
+         fn wrong() -> (n: usize) gives(@(n === 1)) { offset<u32>() }
+         fn main() {}",
+        "P0312",
+        "cannot prove",
+    );
+
+    let w = workspace::Workspace::new();
+    for field in ["first", "last"] {
+        w.write(
+            "main.prvb",
+            format!(
+                "#[repr(C)] struct Big<T> {{ first: [u8; 9223372036854775807], last: T }}
+                 fn offset<T>() -> usize {{ offset_of!(Big<T>, {field}) }}
+                 fn main() -> u32 {{ if offset<u32>() == 0 {{ 1 }} else {{ 2 }} }}"
+            ),
+        );
+        let out = w.run(&["build", "main.prvb"]);
+        let shown = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && shown.contains("P0901"),
+            "{field}: {shown}"
+        );
+    }
+}
+
+#[test]
+fn transparent_text_and_slice_tails_can_be_borrowed() {
+    runs(
+        "#[repr(transparent)] struct Path { text: str }
+         #[repr(transparent)] struct Data<T> { items: [T] }
+         fn text(p: &Path) -> &str { &p.text }
+         fn bytes(data: &mut Data<u8>) -> &mut [u8] { &mut data.items }
+         fn main() -> u32 { 42 }",
+    );
+    refused(
+        include_str!("../../../../litmus/coerce/text-by-value.reject.prvb"),
+        "P0263",
+        "`Path` is unsized",
+    );
+}
+
+#[test]
+fn layout_fits_distinguishes_overflow_from_an_empty_value() {
+    let prelude = "
+use foundation::mem::{layout_align, layout_fits, layout_size};
+#[repr(C)]
+struct Big { a: [u8; 9223372036854775807], b: u32 }
+#[repr(C)]
+struct Small { a: u8, b: Big }
+#[repr(C, u8)]
+enum Tagged { A, B(Big) }
+#[repr(transparent)]
+struct Words { data: [u32] }
+#[repr(transparent)]
+struct WithEmpty { empty: [Big; 0], data: [u8] }
+fn main() {}
+";
+    let w = workspace::Workspace::new();
+    w.write(
+        "main.prvb",
+        format!(
+            "{prelude}
+             logic fn empty() -> @(layout_fits<()>() && layout_fits<[u16; 0]>()) {{ _ }}
+             logic fn sizes() -> @(layout_size<Big>() === 0 && layout_size<Small>() === 1) {{ _ }}
+             logic fn over() -> @(!layout_fits<Big>() && !layout_fits<Small>()) {{ _ }}
+             logic fn text() -> @(layout_align<str>() === 1 && layout_fits<str>()) {{ _ }}
+             logic fn words() -> @(layout_align<Words>() === 4 && layout_fits<[u32]>()) {{ _ }}"
+        ),
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for name in [
+        "Big",
+        "Small",
+        "[Big; 0]",
+        "[Big]",
+        "WithEmpty",
+        "Tagged",
+        "T",
+    ] {
+        refused(
+            &format!("{prelude}logic fn bad<T>() -> @(layout_fits<{name}>()) {{ _ }}"),
+            "P0312",
+            "",
+        );
+    }
+    refused(
+        &format!("{prelude}logic fn bad() -> @(layout_size<Words>() === 4) {{ _ }}"),
+        "P0263",
+        "",
+    );
+}
+
+#[test]
+fn repeating_a_value_zero_times_still_evaluates_it_once() {
+    runs::runs(
+        "fn bump(n: &mut u32) -> u8 {
+             if n == 0 { n = 1; } else { n = 2; }
+             7
+         }
+         fn repeat<const N: usize>(x: u8) -> [u8; N] { [x; N] }
+         fn main() -> u32 {
+             let mut n = 0u32;
+             let empty = [bump(&mut n); 0];
+             if n != 1 || empty.len() != 0 { return 1; }
+             let a = repeat<0>(3);
+             let b = repeat<2>(4);
+             if a.len() != 0 || b[1] != 4 { return 2; }
+             42
+         }",
     );
 }

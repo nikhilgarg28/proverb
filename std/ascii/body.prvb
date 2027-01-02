@@ -542,7 +542,7 @@ logic fn keeps_rest(
         List::Nil => {
             let z: @(length(rest) === 0) = _;
             let no: @(Impossible) = _;
-            _
+            unreachable(_)
         },
         List::Cons(c, more) => end_keeps(x, c, take_list(k, more), e),
     }
@@ -900,7 +900,7 @@ impl [u8] {
             ),
         )
     {
-        recase<Lower>(&mut self);
+        recase<Lower>(self);
     }
 
     fn make_ascii_uppercase(&mut self)
@@ -913,24 +913,24 @@ impl [u8] {
             ),
         )
     {
-        recase<Upper>(&mut self);
+        recase<Upper>(self);
     }
 
     fn trim_ascii(&self) -> (v: &[u8]) gives(@(trimmed_end(trimmed_start(self)) === v)) {
-        let from = &self.trim_ascii_start();
-        let v = &from.trim_ascii_end();
+        let from = &*self.trim_ascii_start();
+        let v = &*from.trim_ascii_end();
         let _v = both_ends(prove!(trimmed_start(self) === from), prove!(trimmed_end(from) === v));
         v
     }
 
     fn trim_ascii_start(&self) -> (v: &[u8]) gives(@(trimmed_start(self) === v)) {
-        sized<u8>(&self);
+        sized<u8>(self);
         let mut lo = 0usize;
         let mut le: @(lo <= self.len()) = _;
         let mut kept: @(trimmed_start(drop_list<Nat>(lo, self)) === trimmed_start(self)) =
             start_whole(prove!(lo === 0), prove!(length<Nat>(self) === length<Nat>(self)));
         while lo < self.len() {
-            rest_opens<u8>(&self, lo);
+            rest_opens<u8>(self, lo);
             let white = self[lo].is_ascii_whitespace();
             let seen: @(white === whitespace(self[lo])) = _;
             if white {
@@ -962,23 +962,23 @@ impl [u8] {
                     trimmed_start(self) === drop_list<Nat>(lo, take_list<Nat>(self.len(), self))
                 ) =
                     rest_of(done, prove!(length<Nat>(self) === self.len()));
-                viewed(&self, lo, self.len());
+                viewed(self, lo, self.len());
                 let _v: @(trimmed_start(self) === self[lo..self.len()]) = trans(_r, _);
-                return self[lo..self.len()];
+                return &self[lo..self.len()];
             }
         }
-        at_end<u8>(&self, lo);
+        at_end<u8>(self, lo);
         let _none: @(trimmed_start(drop_list<Nat>(lo, self)) === drop_list<Nat>(lo, self)) =
             start_over(prove!(length(drop_list<Nat>(lo, self)) === 0));
         let _r: @(trimmed_start(self) === drop_list<Nat>(lo, take_list<Nat>(self.len(), self))) =
             rest_of(trans(sym(_none), kept), prove!(length<Nat>(self) === self.len()));
-        viewed(&self, lo, self.len());
+        viewed(self, lo, self.len());
         let _v: @(trimmed_start(self) === self[lo..self.len()]) = trans(_r, _);
-        self[lo..self.len()]
+        &self[lo..self.len()]
     }
 
     fn trim_ascii_end(&self) -> (v: &[u8]) gives(@(trimmed_end(self) === v)) {
-        sized<u8>(&self);
+        sized<u8>(self);
         let mut hi = self.len();
         let mut le: @(hi <= self.len()) = _;
         let mut kept: @(trimmed_end(take_list<Nat>(hi, self)) === trimmed_end(self)) =
@@ -990,7 +990,7 @@ impl [u8] {
             let seen: @(white === whitespace(self[last])) = _;
             if white {
                 let here: @(whitespace(self[last]) === true) = trans(sym(seen), _);
-                end_white(&self, last);
+                end_white(self, last);
                 let next =
                     end_skips(
                         prove!(last + 1 === hi),
@@ -1005,7 +1005,7 @@ impl [u8] {
                 kept = next;
             } else {
                 let here: @(whitespace(self[last]) === false) = trans(sym(seen), _);
-                end_black(&self, last);
+                end_black(self, last);
                 let stop =
                     end_ends(
                         prove!(last + 1 === hi),
@@ -1017,16 +1017,16 @@ impl [u8] {
                     );
                 let _r: @(trimmed_end(self) === drop_list<Nat>(0, take_list<Nat>(hi, self))) =
                     from_first(stop);
-                viewed(&self, 0, hi);
+                viewed(self, 0, hi);
                 let _v: @(trimmed_end(self) === self[0..hi]) = trans(_r, _);
-                return self[0..hi];
+                return &self[0..hi];
             }
         }
         let _r: @(trimmed_end(self) === drop_list<Nat>(0, take_list<Nat>(hi, self))) =
             from_first(end_none_left(prove!(hi === 0), kept));
-        viewed(&self, 0, hi);
+        viewed(self, 0, hi);
         let _v: @(trimmed_end(self) === self[0..hi]) = trans(_r, _);
-        self[0..hi]
+        &self[0..hi]
     }
 }
 

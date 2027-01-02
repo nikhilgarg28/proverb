@@ -1,0 +1,75 @@
+//~ exit 42
+// A `Static` leads to a value in the compiled program: a text, a table, a
+// static or another handle (`types.static.form`). It is a value itself, which
+// structs, enums, arrays, constants and statics may hold.
+
+#[derive(Copy, Literal)]
+struct Field {
+    name: Static<str>,
+    offset: u32,
+}
+
+#[derive(Literal)]
+enum Label {
+    None,
+    Some(Static<str>),
+}
+
+static PRIMES: [u32; 4] = [2, 3, 5, 7];
+
+static NAMES: [Static<str>; 2] = ["north", "south"];
+
+static LATER: Static<[u32]> = PRIMES;
+
+static CHAIN: Static<Static<str>> = "x";
+
+const NORTH: Static<str> = "north";
+
+const DEFAULT: Label = Label::Some(NORTH);
+
+const TWICE: [Static<str>; 2] = ["ab"; 2];
+
+// The bound is proved for the table, although a handle to a slice doesn't say
+// in its type how long the slice is.
+fn pick(i: usize) -> u32 needs(@(i < 3)) {
+    let table: Static<[u32]> = [10, 20, 30];
+    table.get()[i]
+}
+
+// One static, seen as an array and as a slice.
+fn both() -> bool {
+    let whole: Static<[u32; 4]> = PRIMES;
+    let run: Static<[u32]> = PRIMES;
+    whole.get()[2] == 5 && run.get()[0] == 2 && LATER[3] == 7
+}
+
+fn labelled() -> usize {
+    match DEFAULT {
+        Label::Some(s) => s.len(),
+        Label::None => 0,
+    }
+}
+
+// The place outlives the handle, which is moved in.
+fn name_of(f: Field) -> &str {
+    f.name.get()
+}
+
+fn length(s: Static<str>) -> usize {
+    s.len()
+}
+
+fn main() -> u32 {
+    let zeros: Static<[u8]> = [0; 16];
+    let pair: Static<(u8, bool)> = (1u8, true);
+    let texts =
+        labelled() == 5 && NAMES[1].len() == 5 && TWICE[1].len() == 2 && (*CHAIN).len() == 1
+            && name_of(Field { name: "offset", offset: 0 }).len() == 6
+            && length("hi") == 2
+            && length(NORTH) == 5;
+    if texts && both() && pick(2) == 30 && zeros.len() == 16 && pair.get().1 {
+        42
+    } else {
+        1
+    }
+}

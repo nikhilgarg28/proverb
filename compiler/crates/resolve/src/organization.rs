@@ -2,6 +2,7 @@
 
 use crate::source::{PackageSource, Vis};
 use proverb_syntax::configuration::{Configuration, decode_string, select};
+use proverb_syntax::hash::FastMap;
 use proverb_syntax::tree::TokenEdit;
 use proverb_syntax::{Kind, Node, Parsed, SourceText, Span, Tree, parse_module};
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,7 +13,29 @@ use std::sync::Arc;
 
 /// The std build script and the resolver must select exactly the same files.
 pub fn standard_configuration(test: bool) -> Configuration {
+    library_configuration(test, proverb_target::Target::host())
+}
+
+/// The build script uses the host only for module discovery. When
+/// selecting the declarations in those modules use the requested ABI.
+pub(crate) fn library_configuration(test: bool, target: proverb_target::Target) -> Configuration {
+    use proverb_syntax::configuration::Atom;
     let mut cfg = Configuration::default();
+    let little_endian = target.endian == proverb_target::Endian::Little;
+    for width in [32, 64] {
+        let atom = Atom::Value("target_pointer_width".into(), width.to_string());
+        cfg.declared.insert(atom.clone());
+        if target.pointer_width.bits() == width {
+            cfg.enabled.insert(atom);
+        }
+    }
+    for order in ["little", "big"] {
+        let atom = Atom::Value("target_endian".into(), order.into());
+        cfg.declared.insert(atom.clone());
+        if (order == "little") == little_endian {
+            cfg.enabled.insert(atom);
+        }
+    }
     let flag = proverb_syntax::configuration::Atom::Flag("test".into());
     cfg.declared.insert(flag.clone());
     if test {
@@ -141,6 +164,17 @@ pub trait Sources {
     /// A number that is another one once `canonical` or `exists` answers
     /// something else than before. None if nobody watches for that.
     fn answers(&mut self) -> Option<u64> {
+        None
+    }
+    /// The revision of all the texts that were read. None if nobody keeps
+    /// track of them.
+    fn texts(&mut self) -> Option<u64> {
+        None
+    }
+    /// The files whose text may be another one than at the revision
+    /// `since`. The load takes all others as they were. None if it has to
+    /// ask for each text.
+    fn changed(&mut self, _since: u64) -> Option<Vec<PathBuf>> {
         None
     }
 }
@@ -506,7 +540,13 @@ struct Last {
     root: PathBuf,
     configuration: Configuration,
     answers: Option<u64>,
+    /// the revision of the texts of `files`
+    texts: Option<u64>,
     files: Vec<Loaded>,
+    /// Where each file is in `files`. Links can give two modules one file.
+    places: FastMap<PathBuf, Vec<usize>>,
+    /// Those that had errors at the last load, and are here as before.
+    broken: Vec<usize>,
     rows: Rows,
 }
 
@@ -590,15 +630,23 @@ impl CrateSession {
             ..
         } = loader;
         self.work = work;
+        let texts = sources.texts();
         let rows = Arc::new(rows);
         // The last revision without errors is the one that the next one is
         // compared with.
         if rows.iter().all(|row| row.parsed.diags.is_empty()) {
+            let mut places = FastMap::<_, Vec<_>>::default();
+            for (i, file) in files.iter().enumerate() {
+                places.entry(file.canonical.clone()).or_default().push(i);
+            }
             self.last = Some(Last {
                 package,
                 root: root.to_owned(),
                 configuration: cfg.clone(),
                 answers,
+                texts,
+                places,
+                broken: Vec::new(),
                 files,
                 rows: rows.clone(),
             });
@@ -613,7 +661,19 @@ impl Last {
     fn replace(&mut self, sources: &mut dyn Sources) -> Option<(Rows, Work)> {
         let mut work = Work::default();
         let mut changed = Vec::new();
-        for (i, file) in self.files.iter().enumerate() {
+        let asked = self.asked(sources);
+        if cfg!(debug_assertions) {
+            for (i, file) in self.files.iter().enumerate() {
+                let same = |text: SourceText| text.same(&file.text);
+                let same = sources.read(&file.canonical).is_ok_and(same);
+                assert!(same || asked.contains(&i), "{:?}", file.canonical);
+            }
+        }
+        // The root is the first file.
+        (work.root, work.same) = (true, self.files.len() - 1);
+        work.same -= asked.iter().filter(|&&i| i != 0).count();
+        for i in asked {
+            let file = &self.files[i];
             let text = sources.read(&file.canonical).ok()?;
             if text.same(&file.text) {
                 work.count(file, true, false);
@@ -635,10 +695,26 @@ impl Last {
             self.files[i] = file;
         }
         let mut rows = self.rows.clone();
-        for (_, file) in broken {
+        self.broken.clear();
+        for (i, file) in broken {
             file.replace(&mut rows);
+            self.broken.push(i);
         }
+        self.texts = sources.texts();
         Some((rows, work))
+    }
+
+    /// The places in `files` of those that may have another text now.
+    fn asked(&self, sources: &mut dyn Sources) -> Vec<usize> {
+        let changed = self.texts.and_then(|since| sources.changed(since));
+        let Some(changed) = changed else {
+            return (0..self.files.len()).collect();
+        };
+        let places = changed.iter().filter_map(|file| self.places.get(file));
+        let mut asked: Vec<_> = places.flatten().chain(&self.broken).copied().collect();
+        asked.sort_unstable();
+        asked.dedup();
+        asked
     }
 }
 
