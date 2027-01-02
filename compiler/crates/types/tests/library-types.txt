@@ -13946,9 +13946,9 @@ std/boxed.prvb:
 std/macros.prvb:
   93:21 a: <Fragments<K> as Model>::M
   93:47 b: <Fragments<K> as Model>::M
-  97:26 self: Fragments<K>
-  97:32 rhs: Fragments<K>
-  97:55 r: Fragments<K>
+  97:34 self: Fragments<K>
+  97:40 rhs: Fragments<K>
+  97:63 r: Fragments<K>
   98:26 bound: @(..)
   101:13 defined: @(..)
   102:17 g: Goal
@@ -13956,8 +13956,8 @@ std/macros.prvb:
   103:17 h: @(..)
   109:28 a: <Fragments<K> as Model>::M
   109:54 b: <Fragments<K> as Model>::M
-  113:38 self: Fragments<K>, held by `&mut`
-  113:44 rhs: Fragments<K>
+  113:46 self: Fragments<K>, held by `&mut`
+  113:52 rhs: Fragments<K>
   114:26 bound: @(..)
   120:13 ok: @(..)
   121:17 g: Goal

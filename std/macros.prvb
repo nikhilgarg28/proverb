@@ -94,7 +94,7 @@ impl<K: Copy> Add<Fragments<K>> for Fragments<K> {
         a === a
     }
 
-    fn add<A: Assurance>(self, rhs: Fragments<K>) -> (r: Fragments<K>)
+    fn add<A: ?Send + Assurance>(self, rhs: Fragments<K>) -> (r: Fragments<K>)
         needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
         gives(@(Self::add_ok(self, rhs)), @(widen(model!(r)) === model!(self) + model!(rhs)))
     {
@@ -110,7 +110,7 @@ impl<K: Copy> AddAssign<Fragments<K>> for Fragments<K> {
         a === a
     }
 
-    fn add_assign<A: Assurance>(&mut self, rhs: Fragments<K>)
+    fn add_assign<A: ?Send + Assurance>(&mut self, rhs: Fragments<K>)
         needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
         gives(
             @(Self::add_assign_ok(self, rhs)),

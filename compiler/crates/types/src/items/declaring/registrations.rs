@@ -111,6 +111,7 @@ pub(super) fn conforms(
         if declared.erase
             || declared.generics.len() != 1
             || decl.child(K::WhereClause).is_some()
+            || member.child(K::WhereClause).is_some()
             || decl.child(K::Needs).is_some()
             || declared.written_receiver.is_some()
             || declared

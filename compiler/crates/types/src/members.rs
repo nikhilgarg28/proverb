@@ -589,16 +589,16 @@ impl Member<'_, '_> {
     /// here. A condition on other types (`where Self::Item: Ord`) may be
     /// left out: the implementation fixes those types.
     fn bound_difference(&mut self, impl_count: usize, args: &[Ty]) -> Option<(String, Span)> {
-        let (own, declared, imp) = (
-            self.own,
-            self.declared,
-            self.imp.map(|id| &self.sigs.impls[id.0 as usize]),
-        );
+        // Fixed templates admit neither method generics nor where clauses.
+        // Their bounds belong to the producer and the trait, not the method.
+        // Each placed implementation has its own row and is checked here.
+        let imp = &self.sigs.impls[self.imp?.0 as usize];
+        let (own, declared) = (self.own, self.declared);
         // a method also has the bounds of its implementation
         let mut normal = |bounds: &[TraitApplication]| -> Vec<_> {
             bounds.iter().map(|b| self.normal_bound(b, None)).collect()
         };
-        let (mut ours, outer) = (normal(&own.bounds), normal(imp.map_or(&[], |i| &i.bounds)));
+        let (mut ours, outer) = (normal(&own.bounds), normal(&imp.bounds));
         ours.retain(|b| !outer.contains(b));
         let theirs: Vec<_> = (declared.bounds.iter())
             .map(|b| self.normal_bound(b, Some(args)))
@@ -644,7 +644,7 @@ impl Member<'_, '_> {
                 .collect()
         };
         let mut ours = normal(&own.equalities, None);
-        let outer = normal(imp.map_or(&[], |i| &i.equalities), None);
+        let outer = normal(&imp.equalities, None);
         ours.retain(|e| !outer.contains(e));
         let theirs = normal(&declared.equalities, Some(args));
         for (side, others, here) in [(&ours, &theirs, true), (&theirs, &ours, false)] {
