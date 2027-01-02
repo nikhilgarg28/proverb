@@ -1,0 +1,4 @@
+use std::logical::Nat;
+#[derive(Logical)]
+struct Q { n: Nat, ok: @(n < 2) }
+fn main() -> i32 { 0 }

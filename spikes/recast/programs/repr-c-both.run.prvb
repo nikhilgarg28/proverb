@@ -1,0 +1,4 @@
+use foundation::mem::reinterpret;
+#[repr(C)] #[derive(Copy)] struct Local { a: u32, b: u32 }
+#[repr(C)] #[derive(Copy)] struct Wire { x: u32, y: u32 }
+fn main() -> u32 { let w: Wire = reinterpret(Local { a: 40, b: 2 }, snap!(Wire { x: 40, y: 2 })); if w.x == 40 && w.y == 2 { 42 } else { 1 } }

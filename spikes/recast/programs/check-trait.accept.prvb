@@ -1,0 +1,11 @@
+#[derive(Logical)]
+struct Recast<X, Y> { when: X -> Prop, map: X -> Y }
+trait Transmute<B> { logic fn recast() -> Recast<Snap<Self>, Snap<B>>; }
+trait Check<B>: Transmute<B> {
+    fn check(&self) -> (ok: bool) gives(@(ok ==> (<Self as Transmute<B>>::recast().when)(snap!(self))));
+}
+fn conv<A, B>(x: A, c: Recast<Snap<A>, Snap<B>>) -> (y: u32) needs(w: @((c.when)(snap!(x)))) { 42 }
+fn read<B, A: Check<B> + Copy>(x: A) -> u32 {
+    if <A as Check<B>>::check(&x) { conv<A, B>(x, <A as Transmute<B>>::recast()) } else { 1 }
+}
+fn main() -> u32 { 42 }

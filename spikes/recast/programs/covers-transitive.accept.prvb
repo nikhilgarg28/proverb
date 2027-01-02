@@ -1,0 +1,32 @@
+use std::logical::{List, Nat, Snap};
+use std::proof::Goal;
+#[derive(Logical)]
+enum Byte { Data(Nat), Pad }
+logic fn covers(x: List<Byte>, y: List<Byte>) -> Prop {
+    match y {
+        List::Nil => true,
+        List::Cons(q, ys) => match x {
+            List::Nil => false,
+            List::Cons(p, xs) => (q === Byte::Pad || p === q) && covers(xs, ys),
+        },
+    }
+}
+logic fn covers_trans(x: List<Byte>, y: List<Byte>, z: List<Byte>, h: @(covers(x, y)), k: @(covers(y, z))) -> @(covers(x, z)) {
+    match z {
+        List::Nil => prove!(_) by |g: Goal| g.open(names!(covers)).check(),
+        List::Cons(r, zs) => match y {
+            List::Nil => { let no: @(unfold!(covers(List::Nil, List::Cons(r, zs)))) = k; unreachable(_) },
+            List::Cons(q, ys) => match x {
+                List::Nil => { let no: @(unfold!(covers(List::Nil, List::Cons(q, ys)))) = h; unreachable(_) },
+                List::Cons(p, xs) => {
+                    let a: @(unfold!(covers(List::Cons(p, xs), List::Cons(q, ys)))) = h;
+                    let b: @(unfold!(covers(List::Cons(q, ys), List::Cons(r, zs)))) = k;
+                    let t = covers_trans(xs, ys, zs, _, _);
+                    prove!(_) by |g: Goal| g.open(names!(covers)).search(names!())
+                },
+            },
+        },
+    }
+}
+trait Bytes { logic fn bytes(x: Snap<Self>) -> List<Byte>; }
+fn main() -> i32 { 0 }

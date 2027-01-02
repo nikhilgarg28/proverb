@@ -1,0 +1,49 @@
+use std::logical::{List, Nat, Snap};
+use std::proof::Goal;
+#[repr(C)] #[derive(Copy)] struct A { a: u8, b: u8, c: u8, d: u32 }
+#[repr(C)] #[derive(Copy)] struct B { x: u16, y: u8, z: u32 }
+#[derive(Logical)]
+enum Byte { Data(Nat), Pad }
+logic fn covers(x: List<Byte>, y: List<Byte>) -> Prop {
+    match y {
+        List::Nil => true,
+        List::Cons(q, ys) => match x {
+            List::Nil => false,
+            List::Cons(p, xs) => (q === Byte::Pad || p === q) && covers(xs, ys),
+        },
+    }
+}
+logic fn u32_then(n: Nat, rest: List<Byte>) -> List<Byte> {
+    List::Cons(Byte::Data(n % 256), List::Cons(Byte::Data(n / 256 % 256), List::Cons(Byte::Data(n / 65536 % 256), List::Cons(Byte::Data(n / 16777216), rest))))
+}
+logic fn bytes_a(v: Snap<A>) -> List<Byte> {
+    List::Cons(Byte::Data(v.a.as_nat()), List::Cons(Byte::Data(v.b.as_nat()), List::Cons(Byte::Data(v.c.as_nat()), List::Cons(Byte::Pad, u32_then(v.d.as_nat(), List::Nil)))))
+}
+logic fn bytes_b(v: Snap<B>) -> List<Byte> {
+    List::Cons(Byte::Data(v.x.as_nat() % 256), List::Cons(Byte::Data(v.x.as_nat() / 256), List::Cons(Byte::Data(v.y.as_nat()), List::Cons(Byte::Pad, u32_then(v.z.as_nat(), List::Nil)))))
+}
+logic fn nil(x: List<Byte>) -> @(covers(x, List::Nil)) { prove!(_) by |g: Goal| g.open(names!(covers)).check() }
+logic fn data(p: Nat, q: Nat, xs: List<Byte>, ys: List<Byte>, e: @(p === q), r: @(covers(xs, ys))) -> @(covers(List::Cons(Byte::Data(p), xs), List::Cons(Byte::Data(q), ys))) {
+    prove!(_) by |g: Goal| g.open(names!(covers)).search(names!())
+}
+logic fn pad(p: Byte, xs: List<Byte>, ys: List<Byte>, r: @(covers(xs, ys))) -> @(covers(List::Cons(p, xs), List::Cons(Byte::Pad, ys))) {
+    prove!(_) by |g: Goal| g.open(names!(covers)).search(names!())
+}
+logic fn self_(x: List<Byte>) -> @(covers(x, x)) {
+    match x {
+        List::Nil => nil(List::Nil),
+        List::Cons(_p, xs) => { let t = self_(xs); prove!(_) by |g: Goal| g.open(names!(covers)).search(names!()) },
+    }
+}
+logic fn low(a: Nat, b: Nat, h: @(a < 256)) -> @(a === (a + 256 * b) % 256) { _ }
+logic fn high(a: Nat, b: Nat, h: @(a < 256)) -> @(b === (a + 256 * b) / 256) { _ }
+logic fn same32(m: Nat, n: Nat, e: @(n === m)) -> @(covers(u32_then(m, List::Nil), u32_then(n, List::Nil))) { let t = self_(u32_then(m, List::Nil)); prove!(_) by |g: Goal| g.substitute().check() }
+logic fn same(v: Snap<A>, w: Snap<B>, x: @(w.x.as_nat() === v.b.as_nat() + 256 * v.a.as_nat()), y: @(w.y === v.c), z: @(w.z === v.d), small: @(v.a.as_nat() < 256)) -> @(covers(bytes_a(v), bytes_b(w))) {
+    let d: @(covers(u32_then(v.d.as_nat(), List::Nil), u32_then(w.z.as_nat(), List::Nil))) = same32(v.d.as_nat(), w.z.as_nat(), _);
+    let p = pad(Byte::Pad, u32_then(v.d.as_nat(), List::Nil), u32_then(w.z.as_nat(), List::Nil), d);
+    let c = data(v.c.as_nat(), w.y.as_nat(), List::Cons(Byte::Pad, u32_then(v.d.as_nat(), List::Nil)), List::Cons(Byte::Pad, u32_then(w.z.as_nat(), List::Nil)), _, p);
+    let b = data(v.b.as_nat(), w.x.as_nat() / 256, List::Cons(Byte::Data(v.c.as_nat()), List::Cons(Byte::Pad, u32_then(v.d.as_nat(), List::Nil))), List::Cons(Byte::Data(w.y.as_nat()), List::Cons(Byte::Pad, u32_then(w.z.as_nat(), List::Nil))), _, c);
+    let a = data(v.a.as_nat(), w.x.as_nat() % 256, List::Cons(Byte::Data(v.b.as_nat()), List::Cons(Byte::Data(v.c.as_nat()), List::Cons(Byte::Pad, u32_then(v.d.as_nat(), List::Nil)))), List::Cons(Byte::Data(w.x.as_nat() / 256), List::Cons(Byte::Data(w.y.as_nat()), List::Cons(Byte::Pad, u32_then(w.z.as_nat(), List::Nil)))), _, b);
+    prove!(_) by |g: Goal| g.open(names!(bytes_a, bytes_b)).check()
+}
+fn main() -> i32 { 0 }

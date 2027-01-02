@@ -1,0 +1,15 @@
+use foundation::mem::{reinterprets, reinterpret};
+#[repr(C)] #[derive(Copy)] struct Local { a: u32, b: u32 }
+#[repr(C)] #[derive(Copy)] struct Wire { x: u32, y: u32 }
+fn transmute_by<A, B>(x: A, map: Snap<A> -> Snap<B>) -> (y: B)
+    needs(s: @(forall |v: Snap<A>| reinterprets<A, B>(v, map(v))))
+    gives(@(snap!(y) === map(snap!(x))))
+{
+    let h: @(reinterprets<A, B>(snap!(x), map(snap!(x)))) = s(snap!(x));
+    reinterpret(x, map(snap!(x)))
+}
+fn main() -> u32 {
+    let m: Snap<Local> -> Snap<Wire> = |v: Snap<Local>| Wire { x: v.a, y: v.b };
+    let w: Wire = transmute_by(Local { a: 40, b: 2 }, m);
+    if w.x == 40 && w.y == 2 { 42 } else { 1 }
+}

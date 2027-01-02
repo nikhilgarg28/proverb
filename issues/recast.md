@@ -22,3 +22,5 @@ holds a map and the proof that it agrees with the bytes. It would replace the fu
 - 2027-01-02: written from a design discussion. Small programs tried the `Recast` struct; nothing of `bytes` is built.
 - 2027-01-02: added conversion of whole runs of slots, and checks at run time as functions that return a `bool` and a fact, in
   place of conversions that check.
+- 2027-01-02: added Rust's `Vec` and `Box`, `repr(Rust)` and a command that shows layouts (part 8). Proposed, not agreed. The
+  trial programs are in `spikes/recast`.

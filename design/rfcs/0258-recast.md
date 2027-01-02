@@ -299,6 +299,61 @@ A `&Cell<u8>` never becomes a `&Cell<bool>`, checked or not: whoever still has t
 stays until it is clear whether `transmute_ref_by` with a smaller target can do its work. An old function goes in the step that
 replaces it.
 
+### 8. Rust's types, `repr(Rust)` and seeing the bytes
+
+**None of this part is agreed.** It was proposed last and not answered. Rust's side belongs to the interop work, which has its own RFC
+to come.
+
+**Rust's owners.** No module sees the fields of both `Vec`s, so what relates them is trusted. The trusted fact is itself a
+`Recast`, and so it combines with the rest:
+
+```proverb
+trusted logic fn vec_to_rust<T>() -> Recast<Vec<T, Malloc>, rust::Vec<T>>;
+trusted logic fn vec_from_rust<T>() -> Recast<rust::Vec<T>, Vec<T, Malloc>>;
+// and the same two for `Box`
+
+let r = transmute_by(v, vec_to_rust());      // Vec<T>
+let r = transmute_ref_by(&v, vec_to_rust()); // &Vec<T>
+let r = v.transmute_by(vec_to_rust());       // Vec<Vec<T>> to Vec<rust::Vec<T>>
+```
+
+Each speaks of one `T`. `v.transmute_by(c)` changes the elements first. It claims that both types have the same bytes and own
+the same memory, so `rust::Vec<T>` counts as holding the permissions that ours holds.
+
+| Type | Same bytes | Needs |
+|---|---|---|
+| numbers, `bool`, `char`, arrays | yes | nothing |
+| `Option`, `Result` | yes, by RFC 0212 | a comparison with rustc for each type used |
+| `Box<T, Malloc>` | yes | one trusted pair |
+| `Vec<T, Malloc>` | no: rustc 1.101.0 has capacity, pointer, length, and ours is pointer, length, capacity | one trusted pair, and Rust's order in our `Vec` |
+| `HashMap`, `Rc`, `Arc` | no | Rust's own type is used |
+
+Until `Vec` has Rust's order, a trusted function moves the three words by value, and the elements stay where they are
+(#1330). Conditions, not worked out here: Rust's allocator frees as `Malloc` does, so a program with a `#[global_allocator]` is
+refused; elements of size zero; the largest capacity; and a pointer that isn't null for an empty vector.
+
+`Recast<A, B>` does not give one from `Option<A>` to `Option<B>`. A `u8` known to be below 2 has spare values and its `Option` takes 1
+byte, while `Option<u8>` takes 2. Concrete types go by their bytes. Generic code needs a condition that both have the same spare values.
+
+**`repr`.** `bytes` of a struct is known to proofs only if its layout is fixed. A conversion needs both layouts to be known and the bytes
+to agree, not the same `repr`: `C` to `transparent` works. Without a `repr` the compiler may reorder fields and proofs learn
+nothing. `#[repr(Rust)]` would be new: laid out as the release's pinned rustc does, and known to proofs. It is for
+structs that are shared with Rust. Between two Proverb types `repr(C)` is better, since it never changes.
+
+**Seeing the bytes.** A command prints layouts without running a program, one type or two side by side:
+
+```text
+$ proverb layout A B
+      A (repr C, 8 bytes)     B (repr C, 8 bytes)
+ 0    a: u8                   x: u16, byte 0
+ 1    b: u8                   x: u16, byte 1
+ 2    c: u8                   y: u8
+ 3    padding                 padding
+ 4    d: u32                  z: u32
+```
+
+A refused conversion prints the first row that differs. A type without a `repr` shows its real layout, marked as not promised.
+
 ### Who proves what
 
 | Fact | Who |
@@ -325,8 +380,7 @@ mechanical and would be a PR of its own.
 
 ## What has been tried
 
-Small programs on main (with the branch of PR 1355), 2027-01-02. They were written for the draft and are not in the
-repository.
+Small programs on main (with the branch of PR 1355), 2027-01-02. They are in `spikes/recast`, with a script that runs them.
 
 **The API over today's `reinterprets`:**
 
@@ -358,7 +412,10 @@ repository.
 | `if x == 0 { .. }`, then a call that needs `c.when(x)`, where `when` is `v === snap!(0u8)` | refused, P0312: the condition gives a fact about the number, and `when` is about the snapshot |
 | `v < 2` for a snapshot `v` of a `u8`, as `when` | refused, P0300 |
 
-The last two are gaps in proofs about integers and have to be closed first. The longer forms of `transmute_slots_by`,
+**`repr`:** the same conversion between two structs is proved when both are `repr(C)`, and refused (P0312) when one or both have no
+`repr`. From `repr(C)` to `repr(transparent)`, with one field, it is proved.
+
+The last two checks are gaps in proofs about integers and have to be closed first. The longer forms of `transmute_slots_by`,
 `is_utf8` and the table on cells were not tried.
 
 `Ref`, `Cell`, `lends`, `keeps` and `aligned` were not tried. The first example can't run before the core checker has `bytes`.

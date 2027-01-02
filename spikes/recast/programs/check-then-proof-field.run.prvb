@@ -1,0 +1,5 @@
+struct B { n: u8, ok: @(n < 2) }
+fn is_small(x: &u8) -> (ok: bool) gives(@(ok <==> x < 2)) { *x < 2 }
+fn mk(x: u8) -> u32 { if is_small(&x) { let b = B { n: x, ok: _ }; 42 } else { 1 } }
+fn mk2(x: u8) -> u32 { if x < 2 { let b = B { n: x, ok: _ }; 42 } else { 1 } }
+fn main() -> u32 { mk(1) }
