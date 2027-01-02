@@ -6441,6 +6441,7 @@ partial def lentPlace (g : Nat) (m : Mode) (exp : Option Ty) : B Ty := do
       return t
   if place.isSome then
     -- the place in memory that an instruction writes
+    if written != m then report "P0202" g
     if !(← isPlaceExpr inner) || (← namesRegister inner) then
       let found ← expr inner none
       report "P0200" inner
@@ -6452,6 +6453,7 @@ partial def lentPlace (g : Nat) (m : Mode) (exp : Option Ty) : B Ty := do
     if !(← unify t found) then report "P0200" inner
     return found
   if code && m == .val && (← isPlaceExpr inner) then
+    if written != m then report "P0202" g
     inFrame inner t
     -- a pointer in memory is read as its address (`core.asm.mem.ptr`)
     if t == .int "u64" && ["PathExpr", "FieldExpr", "IndexExpr"].contains (f.kind inner) then
@@ -7497,7 +7499,7 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
         if let .adt key _ := view then
           let own := w.methods.getD key #[] ++ w.ifaceMethods.getD key #[]
           if own.any (fun i => w.fns[i]!.name == name) then rt := view
-    if (← get).asmCode && !(← get).logic then
+  if (← get).asmCode && !(← get).logic then
     if let some held ← registerHolds rt then
       let given := ((f.child n "Args").map f.nodes).getD #[]
       if isRead name && !given.isEmpty then
