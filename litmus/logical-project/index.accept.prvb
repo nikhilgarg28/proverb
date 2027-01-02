@@ -1,0 +1,8 @@
+//~ question: Does indexing through a list view keep the upper bound obligation?
+//~ spec: logic.project.use
+//~ rfc: 0186
+use std::logical::{Project, List};
+
+logic fn read<X: Project<Target = List<Nat>>>(x: X, i: Nat, h: @(i < x.len())) -> Nat {
+    x[i]
+}
