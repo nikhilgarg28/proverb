@@ -38,7 +38,7 @@ fn partial_use(c: bool, n: u32, m: u32) -> u32 needs(@(n > 0), @(m > 0)) {
    evidence for `pos`. Neither example could name `eq`. This keeps
    useful evidence available when a function adds another guarantee.
 
-Leave the compiler unchanged pending the owner's decision.
+Leave the compiler unchanged pending Nikhil's decision.
 
 ## Log
 

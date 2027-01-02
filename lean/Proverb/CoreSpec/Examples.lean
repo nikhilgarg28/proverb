@@ -188,7 +188,8 @@ example : FnChecks toy decls mainSig useOnce := by
     · apply Passes.intro
       · rfl
       · exact ⟨True.intro, rfl, fun _ _ h => h, rfl, True.intro, rfl, IndicesOk.nil, by simp [consumeSig]⟩
-      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
+      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil,
+          fun _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
       · apply ArgsOk.val
@@ -375,6 +376,7 @@ example : FnChecks toy decls cellSig roundTrip := by
   apply Checks.pack (ts := ["b.v", "b.own"])
   · exact PlaceOk.loc rfl
   · rfl
+  · exact ⟨fun _ h => absurd h List.not_mem_nil, fun _ h => absurd h List.not_mem_nil⟩
   · rfl
   · exact .cons (by simp; rfl) (.cons (by simp; rfl) .nil)
   · intro c hc U hU
@@ -444,7 +446,7 @@ example : ¬ FnChecks toy decls cellSig packWithoutPut := by
   simp [State.lookup, State.setContent, State.forget, State.addLocal, List.lookup] at hl; subst hl
   cases hrep
   cases h with
-  | pack hp _ _ hall _ _ _ _ =>
+  | pack hp _ _ _ hall _ _ _ _ =>
     obtain ⟨rfl, _, hl⟩ := hp.loc_inv
     simp [State.lookup, State.setContent, State.forget, State.addLocal, RPlace.push,
       RPlace.prefixOf] at hl
@@ -493,7 +495,8 @@ example : FnChecks toy decls pairSig takeApart := by
     · apply Passes.intro
       · rfl
       · exact ⟨True.intro, rfl, fun _ _ h => h, rfl, True.intro, rfl, IndicesOk.nil, by simp [sinkSig]⟩
-      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
+      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil,
+          fun _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
       · apply ArgsOk.val
@@ -620,7 +623,8 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
     · apply Passes.intro
       · rfl
       · exact ⟨True.intro, rfl, fun _ _ h => h, rfl, True.intro, rfl, IndicesOk.nil, by simp [bothSig]⟩
-      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil⟩
+      · exact ⟨fun _ _ h => absurd h List.not_mem_nil, fun _ _ h => absurd h List.not_mem_nil,
+          fun _ h => absurd h List.not_mem_nil⟩
       · exact fun _ _ h => absurd h List.not_mem_nil
       · intro h; simp_all
       · apply ArgsOk.mutElem (v := "x'")

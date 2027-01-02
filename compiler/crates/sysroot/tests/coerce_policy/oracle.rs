@@ -285,6 +285,7 @@ mod tests {
                 foreign: false,
                 merged: false,
                 order: None,
+                closed: vec![],
             });
         }
         p

@@ -1,0 +1,17 @@
+{
+  "question": "What happens to an unmodified module on a second run with identical input?",
+  "spec": [
+    "rustout.update"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn id(x: u32) -> u32 { x }\n",
+    "app/candidate.txt": "Rewrite it with the same bytes and a later modification time.\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "unchanged"
+  }
+}

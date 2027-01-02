@@ -1,0 +1,17 @@
+{
+  "question": "May the printer remove a constant needed only for readability?",
+  "spec": [
+    "rustout.source"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "const MASK: u32 = 15;\nfn low(x: u32) -> u32 { x & MASK }\n",
+    "app/candidate.rs": "fn low(x: u32) -> u32 { x & 15 }\n"
+  },
+  "error": {
+    "path": "app/candidate.rs",
+    "contains": "MASK"
+  }
+}
