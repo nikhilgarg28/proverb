@@ -5448,7 +5448,12 @@ def declarationScopeCases : List TraitCase :=
     { plain "a trait value type's logical binder names itself" with
       structs := [holder (.ptr (.any [] [.ty (eq (c "Nat") (v (anyLogical 0 0)) (.nat 0))] .bool))] },
     family "an associated type's own parameter has the name of its implementation's" "k" F scope,
-    family "an associated type names its own parameter in a field's type" "n" T "ok",
+    { family "an associated type names its own parameter in a field's type" "n" T "ok" with
+      fns := [get, ("pf_prove", { generic := [("k", .ty boolTy)], params := [("x", .val, pf (v "k"))], ret := .owned .bool, gives := [("pf", claim (v "k"))] }),
+        ("same", { params := [("x", .val, .assoc "Family" "A" [ownTy T] [T] [.impl "family_own" [] [T] []])], ret := .owned (pf T) })]
+      bodies := [getBody, ("pf_prove", finish "x"), ("same", .ret (.move (loc "x")) [])]
+      body := .var "x" (pf T) (.assign (loc "x") (.struct (pf T) [("b", .const (.bool true))] [("pf", refl boolTy T)])
+        (.var "y" (pf T) (.assign (loc "y") (.call { callee := .fn "same" } [.val (.move (loc "x"))] [] [] []) (finish "y")))) },
     family "an associated type at a parameter that its value doesn't have" "n" F "core.check.call",
     { plain "an implementation binds a logical parameter twice" with
       structs := [ownDecl], impls := [flagImpl, { name := "loose_own", ty := ownTy (v "k"), trait := "Loose", indices := [("k", .ty boolTy), ("k", .ty boolTy)], witness := T }]

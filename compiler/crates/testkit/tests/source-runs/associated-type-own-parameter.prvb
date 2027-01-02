@@ -14,6 +14,7 @@ fn back(x: <Own<1> as Family>::A<2>) -> Pf<2> { x }
 fn other(x: <Other<2> as Family>::A<1>) -> Pf<1> { x }
 
 fn main() -> u32 {
-    let p = other(Pf<1> { b: 7u32, pf: _ });
-    p.b
+    let p: Pf<1> = Pf { b: 7u32, pf: _ };
+    let q: Pf<1> = other(p);
+    q.b
 }

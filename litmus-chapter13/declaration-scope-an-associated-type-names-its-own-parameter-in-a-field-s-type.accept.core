@@ -97,16 +97,16 @@ fn pf_prove<; k: Bool>(x: Pf<; k>) -> (result: val bool; pf: Eq.{1} Bool k Bool.
     return (false; q)
 }
 
-fn g<T: Family>(x: Family::A<T; Bool.true>) -> (result: val bool; pf: Eq.{1} Bool Bool.true Bool.true) {
-    var r: bool;
-    r := Tagged<Family::A<T; Bool.true>; Bool.true>::prove(move x) -> (q);
-    return (copy r; q)
+fn same(x: Family::A<Own<; Bool.true>; Bool.true>) -> (result: val Pf<; Bool.true>) {
+    return (move x)
 }
 
 fn main() -> (result: val bool; pf: Eq.{1} Bool Bool.true Bool.true) {
     var x: Pf<; Bool.true>;
     x := Pf<; Bool.true> { b = true; pf = Eq.refl.{1} Bool Bool.true };
-    var r: bool;
-    r := g<Own<; Bool.true>>(move x) -> (q);
-    return (copy r; q)
+    var y: Pf<; Bool.true>;
+    y := same(move x);
+    unpack y;
+    bind q := y.pf;
+    return (false; q)
 }
