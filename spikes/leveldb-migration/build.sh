@@ -15,6 +15,7 @@ if [ ! -d "$work/src" ]; then
 fi
 git -C "$work/src" checkout -q -- util db table CMakeLists.txt
 cp -r "$here/leveldb/." "$work/src/"
+git -C "$work/src" apply "$here/version_set.patch"
 
 if [ -f "$here/leveldb/Proverb.toml" ]; then
   : "${PROVERB:?set PROVERB to the compiler}"
@@ -23,7 +24,7 @@ if [ -f "$here/leveldb/Proverb.toml" ]; then
   "$PROVERB" build --lib --profile release --emit obj \
     -o "$work/leveldb_prvb.o" "$here/leveldb"
   # The ported files call it, so it goes where they go: into the library.
-  printf '\ntarget_sources(leveldb PRIVATE "%s")\n' "$work/leveldb_prvb.o" \
+  printf '\ntarget_sources(leveldb PRIVATE "%s" db/version_picker.cc)\n' "$work/leveldb_prvb.o" \
     >>"$work/src/CMakeLists.txt"
 fi
 

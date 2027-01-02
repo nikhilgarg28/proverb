@@ -19,6 +19,9 @@ side() { # side <name> <source tree> <flags>
     util/cache db/version_edit db/log_writer db/memtable db/write_batch
     table/block table/block_builder
     table/filter_block table/format table/iterator"
+  if [ "$1" = after ]; then
+    files="$files db/version_picker"
+  fi
   for f in $files; do
     echo "g++ $flags $3 $inc -c $2/$f.cc -o $out/$1/$(basename $f).o"
   done

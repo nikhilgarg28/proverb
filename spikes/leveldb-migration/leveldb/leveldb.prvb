@@ -11,6 +11,8 @@ pub mod db {
 
     pub mod version_edit;
 
+    pub mod version_picker;
+
     pub mod write_batch;
 }
 
