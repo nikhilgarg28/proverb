@@ -5144,7 +5144,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn compared_model(&mut self, t: Ty) -> Ty {
         let has_model = match self.kind(t) {
             Kind::Adt(id, _) => self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical),
-            Kind::Array(..) | Kind::Slice(_) | Kind::Tuple(..) => !self.f.logic,
+            Kind::Array(..) | Kind::Slice(_) | Kind::Str | Kind::Tuple(..) => !self.f.logic,
             _ => false,
         };
         if has_model {
@@ -16114,22 +16114,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let implementation = self.nominal_comparison(id, t, &interfaces, selected);
                 (implementation.is_some(), implementation)
             }
-            // a tuple compares through std's implementation for its arity
-            // (`gen.std.tuple-impl`), once its components compare
-            Kind::Tuple(_) => {
+            // A tuple compares through std's implementation for its arity
+            // (`gen.std.tuple-impl`). Text uses its byte comparison.
+            Kind::Tuple(_) | Kind::Str => {
                 if !self.comparable_as(t, &interfaces, selected) {
                     return (false, None);
                 }
-                (true, self.tuple_comparison(t, &interfaces, selected))
+                (true, self.builtin_comparison(t, &interfaces, selected))
             }
             _ => (self.comparable_as(t, &interfaces, selected), None),
         }
     }
 
-    /// std's implementation of one of `interfaces` for the tuple `actual`
-    /// (`gen.std.tuple-impl`). `None` where std declares none, as a test
-    /// world without std does not.
-    fn tuple_comparison(
+    /// A library implementation of one of `interfaces` for the built-in
+    /// type `actual`.
+    fn builtin_comparison(
         &mut self,
         actual: Ty,
         interfaces: &[&str],
@@ -16147,15 +16146,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
             for id in candidates.for_receiver(self.kind(actual)) {
                 let head = sigs.impls[id.0 as usize].self_ty;
-                // the arity exactly, so an erroneous component cannot pick
-                // another arity's implementation
-                let same_arity = match (self.kind(head), self.kind(actual)) {
+                // Match tuple arity even if a component has an error.
+                let same_form = match (self.kind(head), self.kind(actual)) {
                     (Kind::Tuple(h), Kind::Tuple(a)) => {
                         self.tys.list(h).len() == self.tys.list(a).len()
                     }
+                    (Kind::Str, Kind::Str) => true,
                     _ => false,
                 };
-                if same_arity && crate::coherence::receiver_may_match(sigs, &self.tys, head, actual)
+                if same_form && crate::coherence::receiver_may_match(sigs, &self.tys, head, actual)
                 {
                     if self.cx.locals {
                         selected.push(id);

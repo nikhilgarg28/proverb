@@ -10996,3 +10996,136 @@ pub logic fn checked_record(
 ) -> @(yes <==> (length_ok && (representable ==> fields))) {
     _
 }
+
+// A shared reinterpretation carries the same byte snapshots as the text.
+logic fn text_octets(
+    s: Snap<str>,
+    b: Snap<[u8]>,
+    view: @(<[u8] as TryFromBytes>::reads(<str as IntoBytes>::bytes(s), b)),
+) -> @(snapshots<u8>(b) === text_bytes(s)) {
+    let _viewed = read_octets(<str as IntoBytes>::bytes(s), b, view);
+    let _actual = byte_slice(b);
+    let _original = prove!(<str as IntoBytes>::bytes(s) === text_bytes(s))
+        by |g: Goal| g.open(names!(<str as IntoBytes>::bytes)).check();
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+open logic fn byte_models(xs: List<Snap<u8>>) -> List<Nat> {
+    project(xs, |x: Snap<u8>| x.as_nat())
+}
+
+// Total indexing lets the prefix proof use an ordinary equality at each index.
+logic fn model_byte(xs: List<Nat>, i: Nat) -> Nat {
+    head_or(skip(xs, i), 0)
+}
+
+logic fn model_byte_at(xs: List<Nat>, i: Nat, h: @(i < length(xs))) -> @(
+    read_at(xs, i, h) === model_byte(xs, i)
+) {
+    let _len = length_is_len(xs);
+    let bound: @(i < len(xs)) = _;
+    let _suffix = suffix_at(xs, i, bound);
+    let _head = head_cons(get(xs, i) # (bound), skip(xs, i + 1), 0);
+    let _read = read_is_get(xs, i, h, bound);
+    prove!(_) by |g: Goal| g.open(names!(model_byte)).check()
+}
+
+logic fn slice_model_byte(
+    b: Snap<[u8]>,
+    i: Nat,
+    bound: @(i < length(snapshots<u8>(b))),
+) -> @(read_at(snapshots<u8>(b), i, bound).as_nat() === model_byte(byte_models(snapshots<u8>(b)), i)) {
+    let xs = snapshots<u8>(b);
+    let byte: Snap<u8> -> Nat = |x: Snap<u8>| x.as_nat();
+    let _size = project_length(xs, byte);
+    let model_bound: @(i < length(project(xs, byte))) = _;
+    let _read = project_read(xs, byte, i)(bound, model_bound);
+    let _index = model_byte_at(project(xs, byte), i, model_bound);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+impl foundation::cmp::PartialEq for str {
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+        let a = &self.view<[u8]>();
+        let b = &other.view<[u8]>();
+        let _a_octets = text_octets(snap!(self), snap!(a), _);
+        let _b_octets = text_octets(snap!(other), snap!(b), _);
+        let xs = byte_models(snapshots<u8>(snap!(a)));
+        let ys = byte_models(snapshots<u8>(snap!(b)));
+        let _left_model: @(xs === byte_models(text_bytes(snap!(self)))) =
+            prove!(_) by |g: Goal| g.substitute().check();
+        let _right_model: @(ys === byte_models(text_bytes(snap!(other)))) =
+            prove!(_) by |g: Goal| g.substitute().check();
+        let _equivalence: @((self == other) <==> (xs == ys)) =
+            prove!(_) by |g: Goal| g.open(names!(byte_models)).substitute().check();
+        let byte: Snap<u8> -> Nat = |x: Snap<u8>| x.as_nat();
+        let _size_a = project_length(snapshots<u8>(snap!(a)), byte);
+        let _size_b = project_length(snapshots<u8>(snap!(b)), byte);
+        if a.len() != b.len() {
+            let _different: @(!(xs == ys)) = |h| {
+                let _same: @(xs === ys) = <List<Nat> as logical::ExactEquiv>::exact(xs, ys, h);
+                let _size: @(length(xs) === length(ys)) =
+                    prove!(_) by |g: Goal| g.substitute().check();
+                _
+            };
+            let _not_equal: @(!(self == other)) = |_h| _different(_);
+            return false;
+        }
+        let _same_size: @(a.len() === b.len()) = _;
+        let mut i = 0usize;
+        let mut fits: @(i <= a.len()) = _;
+        let mut prefix: @(forall |j: Nat| j < i ==> model_byte(xs, j) === model_byte(ys, j)) =
+            |_j, _less| unreachable(_);
+        while i < a.len() {
+            let left = a.project_element(i);
+            let right = b.project_element(i);
+            let at: Nat = model!(i);
+            let _left = slice_model_byte(snap!(a), at, _);
+            let _right = slice_model_byte(snap!(b), at, _);
+            let _left_at: @(left === model_byte(xs, at)) = _;
+            let _right_at: @(right === model_byte(ys, at)) = _;
+            if left != right {
+                let _different: @(!(xs == ys)) = |h| {
+                    let _same: @(xs === ys) = <List<Nat> as logical::ExactEquiv>::exact(xs, ys, h);
+                    let _byte: @(model_byte(xs, at) === model_byte(ys, at)) =
+                        prove!(_) by |g: Goal| g.substitute().check();
+                    _
+                };
+                let _not_equal: @(!(self == other)) = |_h| _different(_);
+                return false;
+            }
+            let same: @(model_byte(xs, at) === model_byte(ys, at)) = _;
+            let next: @(forall |j: Nat| j < i + 1 ==> model_byte(xs, j) === model_byte(ys, j)) =
+                |j, _less| if decide!(j < at) {
+                    prefix(j, _)
+                } else {
+                    let equal: @(at === j) = _;
+                    subst(
+                        equal,
+                        |k: Nat| model_byte(xs, k) === model_byte(ys, k),
+                        same,
+                    )
+                };
+            i += 1;
+            fits = _;
+            prefix = next;
+        }
+        let pointwise: @(
+            forall |j: Nat|
+                forall |p: @(j < length(xs))|
+                    forall |q: @(j < length(ys))| read_at(xs, j, p) === read_at(ys, j, q)
+        ) = |j, p, q| {
+            let _left = model_byte_at(xs, j, p);
+            let _right = model_byte_at(ys, j, q);
+            let _same = prefix(j, _);
+            prove!(_) by |g: Goal| g.substitute().check()
+        };
+        let same: @(xs === ys) = same_list(xs)(ys, _, pointwise);
+        let refl: @(xs == xs) = <List<Nat> as logical::Equiv>::refl(xs);
+        let _equal: @(xs == ys) = subst(same, |bytes: List<Nat>| xs == bytes, refl);
+        let _strings_equal: @(self == other) = _;
+        true
+    }
+}
+
+impl foundation::cmp::Eq for str {}

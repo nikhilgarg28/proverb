@@ -1,0 +1,27 @@
+//~ question: Does text equality compare the UTF-8 byte sequences?
+//~ spec: text.str, gen.std, logic.eq.equiv
+
+fn equal(a: &str, b: &str) -> (same: bool) gives(@(same <==> a == b)) {
+    a == b
+}
+
+fn unequal(a: &str, b: &str) -> (different: bool) gives(@(different <==> !(a == b))) {
+    a != b
+}
+
+fn main() -> u32 {
+    if equal("", "")
+        && equal("猫\0", "猫\0")
+        && unequal("a\0b", "a\0c")
+        && unequal("猫", "犬")
+        && unequal("猫", "猫\0")
+        && unequal("\u{e9}", "e\u{301}")
+        && unequal("abc", "abd")
+    {
+        42
+    } else {
+        0
+    }
+}
+
+//~ run: main() => 42
