@@ -11,7 +11,7 @@ merge base. New semantic expectations are listed explicitly as pending in
 the job summary. When such a range also leaves `.github/` alone, its compiler,
 model and regression corpus are exactly the base's, which main has already
 checked, so CI skips the jobs that only run them (`skip_implementation`):
-the tests in `repository`, and `model`, `model-proofs`, `model-types`,
+`compiler-tests`, `program-tests`, `cold-builds`, `model`, `model-proofs`, `model-types`,
 `reproducible-linux-c`, `arm-linux` and `compile-time`. A range that changes CI itself still runs them. On a push to main the pre-push commit is the base; on a PR or restack
 run it is the merge base with the target branch. The
 original checkout retains every proposed fixture for repository, syntax and
@@ -31,6 +31,12 @@ requires the same repository, branch, commit and main base; absent approval
 runs the gate and a failed API read fails the job. Tests reject missing labels,
 stale commits, other branches/repositories and closed PRs.
 
+The x86-64 tests run in two jobs side by side: `compiler-tests` for the
+compiler from inside, and `program-tests` for the driver and testkit, which
+compile and run Proverb programs. `cold-builds` runs only on a push to main: the
+tests that check a whole library from nothing. Both start from
+[`actions/test-setup`](../actions/test-setup/action.yml).
+
 The comparisons with the Lean model run in four jobs side by side: `model`
 has the model's own tests, `model-proofs` proof terms and execution, and
 `model-types` name resolution and type checking, once for each pointer width.
@@ -49,8 +55,8 @@ programs it does not touch: for such a pull request, run
 
 `arm-linux` runs the tests of the backends, testkit, the driver and Jitter on
 64-bit ARM, where C calls, atomics and machine code differ from x86-64. The
-tests of the checker give the same answers on every host, so only `repository`
-runs them.
+tests of the checker give the same answers on every host, so only
+`compiler-tests` runs them.
 
 ## Reproduce a Linux C executable
 

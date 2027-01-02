@@ -1,0 +1,47 @@
+# What each job of x86-64 tests starts from. The jobs run side by side and
+# share one Rust cache, which only `compiler-tests` saves on main.
+name: test-setup
+description: The regression corpus, Rust, LLVM and nextest
+inputs:
+  base:
+    description: The revision that the range under test starts from
+    required: true
+  save-cache:
+    description: Whether this job saves the shared Rust cache
+    default: 'false'
+outputs:
+  root:
+    description: The tree to run the tests in
+    value: ${{ steps.validation.outputs.root }}
+runs:
+  using: composite
+  steps:
+    - name: Install the Rust version that rust-toolchain.toml names
+      shell: bash
+      run: rustup toolchain install --no-self-update
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: compiler
+        shared-key: tests
+        save-if: ${{ inputs.save-cache == 'true' && github.ref == 'refs/heads/main' }}
+    - name: Select regression corpus
+      id: validation
+      shell: bash
+      env:
+        BASE_REVISION: ${{ inputs.base }}
+      run: python3 .github/scripts/validation_scope.py --base "$BASE_REVISION" --destination "$RUNNER_TEMP/proverb-validation"
+    - name: Select LLVM 23 (the model-proofs job runs LLVM 19)
+      shell: bash
+      run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
+    - uses: taiki-e/install-action@v2
+      with:
+        tool: cargo-nextest
+    # Test programs that abort must not be core-dumped: the runner pipes
+    # dumps to a crash reporter, and dumping a sanitized program (its shadow
+    # memory) can outlast a run's 10 s deadline. Each step that runs tests
+    # also sets `ulimit -c 0`.
+    - name: Do not pipe core dumps to the crash reporter
+      shell: bash
+      run: |
+        echo "core dumps were: $(cat /proc/sys/kernel/core_pattern), limit $(ulimit -c)"
+        sudo sysctl -q -w kernel.core_pattern=core

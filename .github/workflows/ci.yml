@@ -16,6 +16,24 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
 
+env:
+  # Tests that check a whole library from nothing: another target, another
+  # standard library or a proof replay. They run after a merge, in
+  # `cold-builds`. The same tests as the `threads-required` override in
+  # compiler/.config/nextest.toml.
+  COLD_TESTS: >-
+    (package(proverb-driver) & (test(=a_standard_library_directory_replaces_the_built_in_one)
+    | test(=chapter13_uses_the_selected_library_from_resolution_through_execution)
+    | test(=selected_target_reaches_source_checks_and_emitted_artifacts)
+    | test(=cfg_platform_facts_are_declared_and_follow_selected_layout)
+    | test(=chapter13_pointer_width_proofs_are_target_independent)))
+    | (package(proverb-sysroot) & test(a_stored_library_reads_back))
+    | (package(proverb-elab) & (binary(=std_library) | binary(=std_coverage) | binary(=accessor_holds)
+    | test(detached_place_laws) | test(the_library_view_extended_is_the_whole_view)))
+  # Tests that compile and run Proverb programs. The other packages test the
+  # compiler from inside.
+  PROGRAM_TESTS: package(proverb-driver) | package(proverb-testkit)
+
 jobs:
   # Whether the range is design-only and leaves CI alone (see
   # .github/scripts/README.md). The compiler, the model and the corpus they
@@ -103,43 +121,6 @@ jobs:
       - name: Lint
         working-directory: compiler
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Select LLVM 23 (the model-proofs job runs LLVM 19)
-        if: steps.validation.outputs.skip_implementation != 'true'
-        run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
-      - uses: taiki-e/install-action@v2
-        if: steps.validation.outputs.skip_implementation != 'true'
-        with:
-          tool: cargo-nextest
-      # Every test binary side by side (compiler/.config/nextest.toml). The
-      # workspace has no doctests, so this runs every test `cargo test` does.
-      - name: Test
-        if: steps.validation.outputs.skip_implementation != 'true'
-        working-directory: ${{ steps.validation.outputs.root }}/compiler
-        # Test programs that abort must not be core-dumped: the runner pipes
-        # dumps to a crash reporter, and dumping a sanitized program (its
-        # shadow memory) can outlast a run's 10 s deadline.
-        run: |
-          echo "core dumps were: $(cat /proc/sys/kernel/core_pattern), limit $(ulimit -c)"
-          sudo sysctl -q -w kernel.core_pattern=core
-          ulimit -c 0
-          # The full library replay runs separately below, exactly once.
-          cargo nextest run --workspace --profile ci -E 'not (package(proverb-elab) & test(=filled_library_and_source_clients_replay_without_search))'
-      - name: Standard library unit tests
-        if: steps.validation.outputs.skip_implementation != 'true'
-        working-directory: ${{ steps.validation.outputs.root }}/compiler
-        run: cargo run -p proverb-driver --bin proverb -- test --std -- --require-match
-      - name: Replay filled standard library and source clients without proof search
-        if: steps.validation.outputs.skip_implementation != 'true'
-        working-directory: ${{ steps.validation.outputs.root }}/compiler
-        run: >-
-          cargo nextest run --workspace --profile ci --no-tests=fail
-          -E 'package(proverb-elab) & test(=filled_library_and_source_clients_replay_without_search)'
-      - name: Replay serialized filled Core without proof search
-        if: steps.validation.outputs.skip_implementation != 'true'
-        working-directory: ${{ steps.validation.outputs.root }}/compiler
-        run: >-
-          cargo nextest run --workspace --profile ci --no-tests=fail
-          -E 'package(proverb-core) & test(=filled_erased_step_replays_in_a_new_store_without_search)'
       - name: Repository checks
         working-directory: compiler
         run: cargo xtask check
@@ -162,6 +143,84 @@ jobs:
           if [ "$ALLOW_EXPECTATION_CHANGES" = true ]; then args+=(--allow-expectation-changes); fi
           if [ "$LANDING_STEP" = true ]; then args+=(--allow-design-and-build); fi
           cargo xtask pr-check --base origin/${{ github.base_ref || 'main' }} "${args[@]}"
+
+  # The tests of the compiler from inside, side by side with `program-tests`.
+  # The workspace has no doctests, so the three test jobs run every test
+  # that `cargo test` does.
+  compiler-tests:
+    needs: scope
+    if: needs.scope.outputs.skip_implementation != 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/test-setup
+        id: setup
+        with:
+          base: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
+          save-cache: 'true'
+      - name: Test
+        working-directory: ${{ steps.setup.outputs.root }}/compiler
+        run: |
+          ulimit -c 0
+          # The full library replay runs separately below, exactly once.
+          cargo nextest run --workspace --profile ci -E "not (${PROGRAM_TESTS}) & not (${COLD_TESTS}) \
+            & not (package(proverb-elab) & test(=filled_library_and_source_clients_replay_without_search))"
+      - name: Replay filled standard library and source clients without proof search
+        working-directory: ${{ steps.setup.outputs.root }}/compiler
+        run: |
+          ulimit -c 0
+          cargo nextest run --workspace --profile ci --no-tests=fail \
+            -E 'package(proverb-elab) & test(=filled_library_and_source_clients_replay_without_search)'
+      - name: Replay serialized filled Core without proof search
+        working-directory: ${{ steps.setup.outputs.root }}/compiler
+        run: |
+          ulimit -c 0
+          cargo nextest run --workspace --profile ci --no-tests=fail \
+            -E 'package(proverb-core) & test(=filled_erased_step_replays_in_a_new_store_without_search)'
+
+  program-tests:
+    needs: scope
+    if: needs.scope.outputs.skip_implementation != 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/test-setup
+        id: setup
+        with:
+          base: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
+      - name: Test
+        working-directory: ${{ steps.setup.outputs.root }}/compiler
+        run: |
+          ulimit -c 0
+          cargo nextest run --workspace --profile ci -E "(${PROGRAM_TESTS}) & not (${COLD_TESTS})"
+      - name: Standard library unit tests
+        working-directory: ${{ steps.setup.outputs.root }}/compiler
+        run: |
+          ulimit -c 0
+          cargo run -p proverb-driver --bin proverb -- test --std -- --require-match
+
+  # Only after a merge: they take every test slot, so they run one at a time.
+  cold-builds:
+    needs: scope
+    if: needs.scope.outputs.skip_implementation != 'true' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/test-setup
+        id: setup
+        with:
+          base: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
+      - name: Test
+        working-directory: ${{ steps.setup.outputs.root }}/compiler
+        run: |
+          ulimit -c 0
+          cargo nextest run --workspace --profile ci --no-tests=fail -E "${COLD_TESTS}"
 
   reproducible-linux-c:
     needs: scope
@@ -199,7 +258,7 @@ jobs:
 
   # What depends on the processor: machine code, C calls, atomics, and the
   # programs that the driver builds. The other tests give the same answers on
-  # every host, and `repository` runs them.
+  # every host, and `compiler-tests` runs them.
   arm-linux:
     needs: scope
     if: needs.scope.outputs.skip_implementation != 'true'
@@ -223,9 +282,12 @@ jobs:
         run: |
           sudo sysctl -q -w kernel.core_pattern=core
           ulimit -c 0
+          # The cold builds run after a merge, in `cold-builds`, and here too.
+          skip='all()'
+          if [ "$GITHUB_EVENT_NAME" != push ]; then skip="not (${COLD_TESTS})"; fi
           cargo nextest run --locked --profile ci -p proverb-codegen -p proverb-target \
             -p proverb-backend-c -p proverb-backend-cranelift -p proverb-backend-llvm \
-            -p proverb-testkit -p proverb-driver
+            -p proverb-testkit -p proverb-driver -E "$skip"
       - name: Standard library unit tests
         working-directory: compiler
         run: cargo run --locked -p proverb-driver --bin proverb -- test --std -- --require-match

@@ -22,7 +22,8 @@ status-level = "fail"
 # different target, a custom std, or a proof replay). Four simultaneous
 # builds can exhaust the runner before it reports a single assertion.
 # Reserve the CI test slots for each cold build. Keep ordinary clients
-# parallel and run the same corpus, including the separate replay jobs.
+# parallel and run the same corpus, including the separate replay jobs. CI
+# runs these after a merge: COLD_TESTS in .github/workflows/ci.yml.
 [[profile.ci.overrides]]
 filter = '''
     (package(proverb-driver) & (
