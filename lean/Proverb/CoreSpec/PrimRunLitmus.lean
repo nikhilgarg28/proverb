@@ -133,6 +133,7 @@ def shiftCases : List RunCase :=
   shift "a wrapping left shift into the sign bit" .shl .wrapping 32 true 1 8 false 31,
   shift "a wrapping left shift far past the width" .shl .wrapping 64 false 12345 64 false
     9223372036854775808,
+  shift "a signed right shift by two to the power 127" .shr .wrapping 32 true (-5) 128 false (2 ^ 127),
   shift "a right shift past the width" .shr .wrapping 8 false 255 32 false 9,
   shift "a right shift of a negative value past the width" .shr .wrapping 8 true (-128) 8 false 200,
   shift "a right shift rounds toward negative infinity" .shr .wrapping 32 true (-7) 32 false 1,
