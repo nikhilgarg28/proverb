@@ -341,6 +341,10 @@ and evidence of an implementation name nothing more. The evidence for a bound
 on an associated type may name what that type's definition may. A static's type
 names no variable at all.
 
+A trait or an implementation binds each name once: its type parameters, its
+logical indices and, for each associated type, that type's own logical
+parameters. Two associated types may use the same name.
+
 ```
 trait I<a..>: I' + .. { type N; fn m..; logic fn l..; }
 impl<a..> I<T..> for T { type N = U; m = f<..>; l = h<..>; }
