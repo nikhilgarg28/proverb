@@ -418,11 +418,16 @@ struct BodyReads {
     /// (`logic.strategy.crate`). Everything else reads an opaque definition
     /// by its type.
     ran: std::collections::BTreeSet<String>,
+    /// The block entry and any helpers inspected for core.check.run.
+    array: Vec<String>,
 }
 
 impl BodyReads {
     fn is_empty(&self) -> bool {
-        self.statics.is_empty() && self.signatures.is_empty() && self.ran.is_empty()
+        self.statics.is_empty()
+            && self.signatures.is_empty()
+            && self.ran.is_empty()
+            && self.array.is_empty()
     }
 
     fn lookup<'p>(&mut self, k: &Kernel<'p>, name: &str) -> Option<&'p super::StaticDecl> {
@@ -4237,6 +4242,86 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     s1,
                 ))
             }
+            RVal::ArrayMade { f, x, n } => {
+                let bad =
+                    || CoreError::new(Rule::CheckRun, "the initializer does not stand on its own");
+                let Callee::Fn { g } = &f.callee else {
+                    return Err(bad());
+                };
+                let closed = k.scoped(vec![]);
+                let (sig, _) = closed.functions().runtime(g).ok_or_else(bad)?;
+                if !super::made::closed(self.st, f) {
+                    return Err(bad());
+                }
+                let inst = Checker::new(&closed, self.st)
+                    .instantiate(&[], &sig.type_params, &sig.generic, f)
+                    .map_err(|_| bad())?;
+                let mut seen = Default::default();
+                let t =
+                    super::made::instance(&closed, self.st, g, &inst, &mut seen).ok_or_else(bad)?;
+                self.reads.array.extend(seen);
+                need!(
+                    super::made::shape(&closed, self.st, &t, x),
+                    Rule::CheckArrayMade,
+                    "the data does not match the element type"
+                );
+                // Snap of the array constrains the length alone. Never turn
+                // the supplied bytes (or a missing proof) into a term.
+                let ty = Ty::Array {
+                    elem: Box::new(t),
+                    len: n.clone(),
+                };
+                let r = self.fresh(&s)?;
+                let s = s.add_logic([(r.clone(), k.snap(self.st, &ty))]);
+                Ok((ty, var(self.st, &r), s))
+            }
+            RVal::ArrayConst { f, model, n } => {
+                let bad = || {
+                    CoreError::new(
+                        Rule::CheckArrayMade,
+                        "the constant must give its element model",
+                    )
+                };
+                let (fs, inst, _, _, _) = self.passes(s.clone(), f, &[], &[], &[])?;
+                let (Callee::Fn { g }, FnResult::Owned { ty }, [(_, promise)]) =
+                    (&f.callee, &fs.ret, fs.gives.as_slice())
+                else {
+                    return Err(bad());
+                };
+                let t = k.subst_ty(self.st, &inst, ty);
+                let snap = k.snap(self.st, &t);
+                if fs.results != 0
+                    || !super::made::constant(k, self.st, g, &t)
+                    || !k.has_type_in(self.st, &s.logic, model, &snap)
+                {
+                    return Err(bad());
+                }
+                self.reads.array.push(g.to_string());
+                // Check the equation with a fresh result in a private context.
+                // No postcondition escapes, even for a zero length array.
+                let r = self.fresh(&s)?;
+                let v = var(self.st, &r);
+                let mut l = s.logic.clone();
+                l.push((r, snap));
+                let (a, u) = k.type_of(self.st, &l, &v).ok_or_else(bad)?;
+                let eq = super::kernel::c(self.st, "Eq", &[u]);
+                let expected = LogicalTy::Ty {
+                    r#type: super::kernel::apps(self.st, eq, [a, v, *model]),
+                };
+                let actual = k.subst(self.st, &inst.bind(&fs.result, v), promise);
+                if !k.conv(self.st, &l, &actual, &expected) {
+                    return Err(bad());
+                }
+                let v = k.repeated(self.st, &t, model, n);
+                Ok((
+                    Ty::Array {
+                        elem: Box::new(t),
+                        len: n.clone(),
+                    },
+                    v,
+                    s,
+                ))
+            }
             RVal::Repeated { o, n } => {
                 let (t, v, s1) = self.operand(s, o)?;
                 need!(
@@ -6503,7 +6588,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                             && q.r#const == r.r#const
                         // the default may ask more classes than the trait:
                         // a call of it gives them (`member_bounds`)
-                        && (q.copy || !r.copy)
+                        && (q.copy || !r.copy) && (q.literal || !r.literal)
                         && (r.maybe_linear || !q.maybe_linear)
                         && (r.maybe_local || !q.maybe_local)
                         && q.phantom == r.phantom
@@ -9113,7 +9198,7 @@ fn drop_ok(
     };
     let drops = super::kernel::drop_trait(p);
     let same = |(q, p): (&super::TyParam, &super::TyParam)| {
-        let binder = |q: &super::TyParam| (q.r#const, q.maybe_linear, q.copy);
+        let binder = |q: &super::TyParam| (q.r#const, q.maybe_linear, q.copy, q.literal);
         q.name == p.name
             && binder(q) == binder(p)
             && (q.any_level == p.any_level || (derived && p.any_level))
@@ -11109,6 +11194,19 @@ impl Session {
                 }
             }
         }
+        // A helper body can add a run edge without changing its signature.
+        // Declaration changes can also change dispatch or a data shape.
+        let all = !read.is_empty() || !statics.is_empty() || !retyped.is_empty();
+        let helpers = edits
+            .iter()
+            .flat_map(|&i| [last.get(i), given.get(i)])
+            .flatten()
+            .map(|row| row.name());
+        for name in old.reads.array_users(all, helpers) {
+            if let Some(b) = body(name.as_str()) {
+                checks.entry(b).or_insert(false);
+            }
+        }
         placed.moved.retain(|(to, _)| !checks.contains_key(to));
         placed.checked.extend(checks.keys());
 
@@ -11711,7 +11809,20 @@ fn check_named(
                     || (erased_graph_reused && job.sig.erased)
                     || old.has_body(job)
                 {
-                    if delta.affects(job, &old.reads) {
+                    // The general path has no body edit list. Compare the
+                    // ordinary helpers by name, as for the job itself.
+                    let array_changed = old.reads.get(job.name).is_some_and(|r| {
+                        !r.array.is_empty()
+                            && (!declarations_reused
+                                || r.array.iter().any(|g| {
+                                    let Some(before) = old.bodies.get(g) else {
+                                        return false;
+                                    };
+                                    let now = directory.positions(g).and_then(|x| x.1);
+                                    now.is_none_or(|i| !exactly(|| p.bodies.row(i) == *before))
+                                }))
+                    });
+                    if array_changed || delta.affects(job, &old.reads) {
                         invalidated.push(job.name);
                         continue;
                     }

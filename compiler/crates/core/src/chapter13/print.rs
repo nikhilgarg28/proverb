@@ -651,6 +651,18 @@ pub fn rval(st: &Store, r: &RVal) -> String {
                 commas(elems.iter().map(|x| operand(st, x)))
             )
         }
+        RVal::ArrayMade { f, x, n } => format!(
+            "[run {} = {}; {}]",
+            target(st, f),
+            datum(st, x),
+            const_arg(n)
+        ),
+        RVal::ArrayConst { f, model, n } => format!(
+            "[const {} = {}; {}]",
+            target(st, f),
+            term(st, model),
+            const_arg(n)
+        ),
         RVal::Repeated { o, n } => format!("[{}; {}]", operand(st, o), const_arg(n)),
         RVal::Transport { o, ty: t, proofs } => format!(
             "{} by ({}) as {}",
@@ -1010,6 +1022,9 @@ fn ty_param(st: &Store, p: &TyParam) -> String {
     if p.maybe_local {
         bounds.push("?Send");
     }
+    if p.literal {
+        bounds.push("Literal");
+    }
     if p.copy {
         bounds.push("Copy");
     }
@@ -1245,9 +1260,10 @@ fn drop_attr(drop: &Option<String>) -> String {
 
 fn struct_decl(st: &Store, s: &StructDecl) -> String {
     format!(
-        "{}{}{}{}{}struct {}{} {{ {} }}\n",
+        "{}{}{}{}{}{}struct {}{} {{ {} }}\n",
         if s.plain { "#[plain]\n" } else { "" },
         if s.linear { "#[linear]\n" } else { "" },
+        if s.literal { "#[literal]\n" } else { "" },
         if s.copy { "#[copy]\n" } else { "" },
         drop_attr(&s.drop),
         if s.c_abi { "#[c_abi]\n" } else { "" },
@@ -1271,9 +1287,10 @@ fn enum_decl(st: &Store, e: &EnumDecl) -> String {
         }
     });
     format!(
-        "{}{}{}{}{}enum {}{} {{ {} }}\n",
+        "{}{}{}{}{}{}enum {}{} {{ {} }}\n",
         if e.plain { "#[plain]\n" } else { "" },
         if e.linear { "#[linear]\n" } else { "" },
+        if e.literal { "#[literal]\n" } else { "" },
         if e.copy { "#[copy]\n" } else { "" },
         e.tag
             .as_ref()

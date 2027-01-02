@@ -357,6 +357,7 @@ pub fn tuple_scope_impl(
                 maybe_linear: true,
                 maybe_local: true,
                 copy: false,
+                literal: false,
                 byte_extent: false,
                 phantom: false,
                 maybe_foreign: false,
@@ -425,6 +426,7 @@ pub fn discard_impl(p: &super::Program, name: &str, st: Option<&mut Store>) -> O
         maybe_linear: false,
         maybe_local: true,
         copy: false,
+        literal: false,
         byte_extent: false,
         phantom: false,
         maybe_foreign: false,
@@ -499,6 +501,7 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
         // body never drops a `Self` value.
         maybe_linear: true,
         maybe_local: t.maybe_local,
+        literal: false,
         copy: false,
         byte_extent: false,
         phantom: false,
@@ -520,6 +523,7 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
             maybe_linear: t.maybe_linear_params.contains(p),
             maybe_local: t.maybe_local_params.contains(p),
             copy: false,
+            literal: false,
             byte_extent: false,
             phantom: false,
             maybe_foreign: false,
@@ -3125,6 +3129,44 @@ fn class_components(t: &Ty) -> Option<&[Ty]> {
     }
 }
 
+fn literal_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
+    let Some(n) = fuel.checked_sub(1) else {
+        return false;
+    };
+    if let Some(parts) = class_components(t) {
+        return parts.iter().all(|u| literal_fuel(c, fuel, u));
+    }
+    let literal = |u: &Ty| literal_fuel(c, n, u);
+    match (c.norm)(t) {
+        Ty::Bool
+        | Ty::Int { .. }
+        | Ty::Char
+        | Ty::Float { .. }
+        | Ty::Static { .. }
+        | Ty::Str
+        | Ty::Logical { .. } => true,
+        Ty::Tuple { elems, .. } => elems.iter().all(literal),
+        Ty::Array { elem, .. } | Ty::Slice { elem } => literal(&elem),
+        Ty::Param { name } => c.scope.iter().any(|q| q.name == name && q.literal),
+        Ty::Named {
+            name,
+            args,
+            evidence,
+            ..
+        } => {
+            let marked = if let Some(d) = declared(c.structs, &name) {
+                d.literal && !d.linear && d.drop.is_none() && d.cell.is_none() && d.root.is_none()
+            } else {
+                declared(c.enums, &name).is_some_and(|d| d.literal && !d.linear && d.drop.is_none())
+            };
+            marked
+                && c.parts(&name, &args, &evidence.0)
+                    .is_some_and(|(ts, ..)| ts.iter().all(literal))
+        }
+        _ => false,
+    }
+}
+
 fn copy_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
     let Some(n) = fuel.checked_sub(1) else {
         return false;
@@ -5622,6 +5664,7 @@ impl<'p> Kernel<'p> {
             maybe_linear: false,
             maybe_local: false,
             copy: false,
+            literal: false,
             byte_extent: false,
             phantom: false,
             maybe_foreign: false,
@@ -10248,6 +10291,10 @@ impl<'p> Kernel<'p> {
     /// `Classes::copy` under the type parameters in scope.
     pub fn copy(&self, st: &mut Store, t: &Ty) -> bool {
         self.with_classes(st, |c| c.copy(t))
+    }
+
+    pub(super) fn literal(&self, st: &mut Store, t: &Ty) -> bool {
+        self.with_classes(st, |c| literal_fuel(c, 64, t))
     }
 
     /// A made result omits permissions and every zero-sized value.

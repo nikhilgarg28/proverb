@@ -327,7 +327,8 @@ impl<'p> Kernel<'p> {
     /// (`core.check.instance`).
     pub fn has_classes(&self, st: &mut Store, q: &TyParam, t: &Ty) -> bool {
         q.r#const
-            || (!q.copy || self.copy(st, t))
+            || (!q.literal || self.literal(st, t))
+                && (!q.copy || self.copy(st, t))
                 && (q.maybe_linear || self.discard(st, 64, t))
                 && (q.maybe_local || self.send(st, t))
     }

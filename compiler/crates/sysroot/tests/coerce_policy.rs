@@ -50,6 +50,7 @@ fn wrapper(name: &str, payload: Ty, private: bool) -> StructDecl {
         plain: true,
         linear: false,
         copy: false,
+        literal: false,
         drop: None,
         model: None,
         own: None,

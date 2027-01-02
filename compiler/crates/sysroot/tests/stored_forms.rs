@@ -103,6 +103,7 @@ fn fields_left_out_of_json_read_back() {
                 plain: true,
                 linear: false,
                 copy: true,
+                literal: false,
                 drop: None,
                 derived_drop: false,
                 model: None,

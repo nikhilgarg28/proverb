@@ -167,6 +167,11 @@ fn args(args: &mut [Arg], m: &mut dyn Map) {
 impl RVal {
     fn map(&mut self, m: &mut dyn Map) {
         match self {
+            RVal::ArrayMade { f, .. } => f.map(m),
+            RVal::ArrayConst { f, model, .. } => {
+                f.map(m);
+                *model = m.tm(*model);
+            }
             RVal::Term { value } => *value = m.tm(*value),
             RVal::Use { o } | RVal::Repeated { o, .. } => o.map(m),
             RVal::Call {

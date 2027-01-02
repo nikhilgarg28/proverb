@@ -1234,6 +1234,7 @@ pub fn drop_sig() -> c::FnSig {
             maybe_linear: false,
             maybe_local: true,
             copy: false,
+            literal: false,
             byte_extent: false,
             phantom: false,
             maybe_foreign: false,
@@ -4231,6 +4232,7 @@ fn elaborate_with_reads(
             };
             let cell = s.cell.map(|t| tys.ty(st, d.node, t)).transpose()?;
             let s = c::StructDecl {
+                literal: false,
                 root: d.lang.clone().filter(|lang| lang.starts_with("root.")),
                 fixed_layout: s.fixed_layout,
                 coerce_field: s.coerce_field,
@@ -4298,6 +4300,7 @@ fn elaborate_with_reads(
                 plain: !e.linear && (!e.drops || e.derived_drop),
                 linear: e.linear,
                 copy: e.copy,
+                literal: false,
                 drop: e.drop.map(|f| d.path_of(f).to_string()),
                 derived_drop: e.derived_drop,
                 union: e.union,
@@ -9875,6 +9878,7 @@ impl Types<'_> {
                     maybe_linear: p.maybe_linear,
                     maybe_local: p.maybe_local,
                     copy: p.copy,
+                    literal: false,
                     byte_extent: self.byte_view(),
                     phantom: false,
                     maybe_foreign: p.maybe_foreign,
@@ -26558,6 +26562,7 @@ impl<'a> Body<'a> {
                     maybe_linear: b.1.maybe_linear,
                     maybe_local: b.1.maybe_local,
                     copy: false,
+                    literal: false,
                     byte_extent: false,
                 });
             }

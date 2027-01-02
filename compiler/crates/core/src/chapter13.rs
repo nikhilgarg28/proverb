@@ -1230,6 +1230,18 @@ pub enum RVal {
         evidence: Vec<Ev>,
         o: Operand,
     },
+    /// Checked bytes, with no logical fact about any element.
+    ArrayMade {
+        f: Target,
+        x: Box<Datum>,
+        n: Len,
+    },
+    /// A checked Literal constant with its element model.
+    ArrayConst {
+        f: Target,
+        model: Tm,
+        n: Len,
+    },
 }
 
 /// A place a join point or loop lists (`CoreSpec.Syntax.Listed`), `x -> v`:
@@ -1748,6 +1760,8 @@ pub struct TyParam {
     /// (`core.check.generic`).
     #[serde(default)]
     pub copy: bool,
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub literal: bool,
     /// Bounded `Phantom` (`types.class.phantom`): its values have no
     /// runtime representation.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
@@ -2207,6 +2221,8 @@ pub struct EnumDecl {
     /// holds and every payload is Copy.
     #[serde(default)]
     pub copy: bool,
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub literal: bool,
     /// The `drop` method of its `Drop` implementation
     /// (`core.check.drop-def`).
     #[serde(default)]
@@ -2307,6 +2323,8 @@ pub struct StructDecl {
     /// holds and every field is Copy.
     #[serde(default)]
     pub copy: bool,
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub literal: bool,
     /// The `drop` method of its `Drop` implementation
     /// (`core.check.drop-def`).
     #[serde(default)]

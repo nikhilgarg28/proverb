@@ -2458,6 +2458,9 @@ impl<'p> Fx<'_, 'p> {
                 }
             }
             c::RVal::Array { elems, .. } => Some(Value::Array(self.operands(elems)?)),
+            c::RVal::ArrayMade { .. } | c::RVal::ArrayConst { .. } => {
+                return Err(unsupported("an array block"));
+            }
             c::RVal::Repeated { o, .. } => match self.operand(o)? {
                 // The operand was evaluated before this assignment.
                 // Runtime repetition requires a first element to copy.

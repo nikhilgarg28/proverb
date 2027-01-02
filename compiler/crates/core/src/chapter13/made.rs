@@ -1,4 +1,4 @@
-//! The static part of core.check.run and core.check.static.made.
+//! Independent runs and the data of made statics and arrays.
 //! Logical terms in this Core are closed over kernel declarations. They
 //! cannot name runtime bodies or shared storage. Only sharedStatic gives
 //! a shared place, and naming a static mut alone gives its constant key.
@@ -131,7 +131,14 @@ fn target(k: &Kernel<'_>, st: &mut Store, f: &Target, todo: &mut Vec<String>) {
 
 /// Include cleanup on leaving a scope and calls in arms that never execute.
 /// A function address by itself introduces no edge to the function body.
-fn calls(k: &Kernel<'_>, st: &mut Store, sig: &FnSig, body: &Stmt, todo: &mut Vec<String>) -> bool {
+fn calls(
+    root: Option<&str>,
+    k: &Kernel<'_>,
+    st: &mut Store,
+    sig: &FnSig,
+    body: &Stmt,
+    todo: &mut Vec<String>,
+) -> bool {
     let mut blocks = vec![body];
     while let Some(s) = blocks.pop() {
         match s {
@@ -140,7 +147,23 @@ fn calls(k: &Kernel<'_>, st: &mut Store, sig: &FnSig, body: &Stmt, todo: &mut Ve
                 ..
             } => return false,
             Stmt::Assign {
-                r: RVal::Call { f, .. },
+                r: RVal::ArrayMade { f, .. },
+                rest,
+                ..
+            } => {
+                let Callee::Fn { g } = &f.callee else {
+                    return false;
+                };
+                // Every run is checked as a root. Ordinary recursion is fine,
+                // but a run edge back to the root closes a dependency cycle.
+                if root.is_none() || root == Some(g.as_str()) {
+                    return false;
+                }
+                todo.push(g.to_string());
+                blocks.push(rest);
+            }
+            Stmt::Assign {
+                r: RVal::Call { f, .. } | RVal::ArrayConst { f, .. },
                 rest,
                 ..
             }
@@ -214,7 +237,7 @@ fn independent(k: &Kernel<'_>, st: &mut Store, f: &str, seen: &mut HashSet<Strin
             return false;
         }
         if let Some((_, body)) = row.body {
-            if !calls(k, st, sig, &body.read(), &mut todo) {
+            if !calls(Some(f), k, st, sig, &body.read(), &mut todo) {
                 return false;
             }
         } else {
@@ -241,12 +264,118 @@ pub(super) fn entry(
     f: &str,
     seen: &mut HashSet<String>,
 ) -> Option<Ty> {
+    let (sig, _) = k.functions().runtime(f)?;
+    if !sig.type_params.is_empty() || !sig.generic.is_empty() {
+        return None;
+    }
+    instance(k, st, f, &Default::default(), seen)
+}
+
+pub(super) fn constant(k: &Kernel<'_>, st: &mut Store, g: &str, t: &Ty) -> bool {
+    let Some((sig, Some(body))) = k.functions().runtime(g) else {
+        return false;
+    };
+    !sig.c_abi
+        && !sig.drop_def
+        && sig.intrinsic.is_none()
+        && !t.is_logical()
+        && k.literal(st, t)
+        && calls(None, k, st, sig, &body.read(), &mut Vec::new())
+}
+
+// Inspect the written arguments before normalizing projections or dropping
+// unused arguments. A Closed witness still belongs to the caller's scope.
+pub(super) fn closed(st: &Store, f: &Target) -> bool {
+    fn args(st: &Store, ts: &[Ty], is: &[super::Tm], es: &[Ev]) -> bool {
+        ts.iter().all(|t| ty(st, t))
+            && is
+                .iter()
+                .all(|i| !i.any_var(st, &|_| true) && i.holes(st).is_empty())
+            && es.iter().all(|e| match e {
+                Ev::Impl {
+                    types,
+                    indices,
+                    reqs,
+                    ..
+                } => args(st, types, indices, reqs),
+                Ev::Bound { .. } => false,
+            })
+    }
+    fn form(st: &Store, f: &super::Form) -> bool {
+        use super::Form::*;
+        match f {
+            Plain => true,
+            Snap { ty: t } | Model { ty: t } | Itself { ty: t } => ty(st, t),
+            Parts { forms } => forms.iter().all(|x| form(st, x)),
+        }
+    }
+    fn ty(st: &Store, t: &Ty) -> bool {
+        match t {
+            Ty::Param { .. }
+            | Ty::Const {
+                arg: Len::Param { .. },
+            }
+            | Ty::Array {
+                len: Len::Param { .. },
+                ..
+            } => false,
+            Ty::Ptr { target: t }
+            | Ty::Static { target: t }
+            | Ty::Slice { elem: t }
+            | Ty::Array { elem: t, .. } => ty(st, t),
+            Ty::Tuple { elems, .. } => elems.iter().all(|t| ty(st, t)),
+            Ty::Named {
+                args: ts,
+                indices,
+                evidence,
+                ..
+            }
+            | Ty::Assoc {
+                args: ts,
+                indices,
+                evidence,
+                ..
+            } => args(st, ts, indices, &evidence.0),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
+                params.iter().all(|t| ty(st, t)) && ty(st, ret)
+            }
+            Ty::Logical { ty: a, form: f } => !a.any_var(st, &|_| true) && form(st, f),
+            Ty::Any {
+                binders,
+                logicals,
+                body,
+            } => {
+                ty(st, body)
+                    && logicals.iter().all(|l| !l.any_var(st, &|_| true))
+                    && binders.iter().all(|(bs, _)| {
+                        bs.iter().all(|e| {
+                            e.1.iter().all(|t| ty(st, t)) && e.2.iter().all(|(_, t)| ty(st, t))
+                        })
+                    })
+            }
+            Ty::Int { .. }
+            | Ty::Float { .. }
+            | Ty::Bool
+            | Ty::Char
+            | Ty::Str
+            | Ty::Never
+            | Ty::Const { .. } => true,
+        }
+    }
+    args(st, &f.types, &f.indices, &f.evidence)
+}
+
+pub(super) fn instance(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    f: &str,
+    inst: &super::kernel::Inst,
+    seen: &mut HashSet<String>,
+) -> Option<Ty> {
     let (sig, body) = k.functions().runtime(f)?;
     body?;
     if sig.c_abi
         || sig.drop_def
-        || !sig.type_params.is_empty()
-        || !sig.generic.is_empty()
         || !sig.needs.is_empty()
         || !sig.gives.is_empty()
         || sig.results != 0
@@ -277,7 +406,8 @@ pub(super) fn entry(
     let FnResult::Owned { ty } = &sig.ret else {
         return None;
     };
-    let ty = k.norm_ty(st, ty);
+    let ty = k.subst_ty(st, inst, ty);
+    let ty = k.norm_ty(st, &ty);
     if matches!(ty, Ty::Logical { .. }) || !independent(k, st, f, seen) {
         return None;
     }
