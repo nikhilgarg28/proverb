@@ -22,19 +22,22 @@ impl Imports {
             let tree = item.child(Kind::UseTree).ok_or("unsupported import")?;
             let mut leaves = Vec::new();
             Self::tree(tree, text, module, None, &mut leaves)?;
+            let changed = leaves
+                .iter()
+                .any(|(_, path)| erased.contains(path.as_str()));
             let mut kept = Vec::new();
-            let mut changed = false;
             for (local, path) in leaves {
-                if erased.contains(path.as_str()) {
-                    changed = true;
-                    continue;
+                if changed {
+                    if erased.contains(path.as_str()) {
+                        continue;
+                    }
+                    let alias = if path.rsplit("::").next() == Some(local.as_str()) {
+                        String::new()
+                    } else {
+                        format!(" as {local}")
+                    };
+                    kept.push(format!("use crate::{path}{alias};"));
                 }
-                let alias = if path.rsplit("::").next() == Some(local.as_str()) {
-                    String::new()
-                } else {
-                    format!(" as {local}")
-                };
-                kept.push(format!("use crate::{path}{alias};"));
                 if imports.aliases.insert(local.clone(), path).is_some() {
                     return Err(format!("multiple imports named `{local}`"));
                 }
@@ -89,7 +92,7 @@ impl Imports {
                 }
                 Kind::ImportList => {
                     for child in n.children().filter(|n| n.kind() == Kind::UseTree) {
-                        self.tree(child, text, module, anchored.then_some(&parts))?;
+                        Self::tree(child, text, module, anchored.then_some(&parts), leaves)?;
                     }
                     return Ok(());
                 }
