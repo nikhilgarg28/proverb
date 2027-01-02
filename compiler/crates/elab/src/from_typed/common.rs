@@ -33,7 +33,7 @@ use super::term::{At, eq_at, field};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_store::terms::Store;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// A case proof from which cleanup needs the excluded tags. Only
 /// exclusions proved on every arriving path pass the intersection.
@@ -259,7 +259,13 @@ struct Known {
 
 /// The facts of one arrival, but for those whose source block has ended on
 /// this path: they are not known there. An end marker is no fact.
-fn edge_facts(st: &mut Store, e: &c::check::CommonEdge<'_>, reading: &Reading) -> Vec<Known> {
+fn edge_facts(
+    st: &mut Store,
+    join: &c::check::CommonJoin<'_>,
+    e: &c::check::CommonEdge<'_>,
+    reading: &Reading,
+    unchanged: &HashSet<&str>,
+) -> Vec<Known> {
     let ended = ended(e);
     let mut out = vec![];
     // A proof already in scope can acquire a new reading through a
@@ -315,6 +321,51 @@ fn edge_facts(st: &mut Store, e: &c::check::CommonEdge<'_>, reading: &Reading) -
             }
         }
     }
+    // An operand of && or || can write a place and return a bound
+    // on its new value. On the path that skips the operand, the old
+    // proof is still current. The same happens at an ordinary choice.
+    // Read only snapshots actually arriving at this edge. A fact about
+    // an earlier version of a written place cannot qualify.
+    if join.edges.len() > 1 {
+        let mut preserved = HashMap::new();
+        for &(t, ref v) in e.contents {
+            if let View::Var { x } = st.tm_view(t)
+                && (join.visible)(st.name(x))
+                && !unchanged.contains(v.as_str())
+            {
+                preserved.entry(x).or_insert_with(|| mk::var(st, v).0);
+            }
+        }
+        if !preserved.is_empty() {
+            // One simultaneous substitution over the shared term DAG.
+            // Do not search, unfold, or generate combinations of aliases.
+            let mut memo = Default::default();
+            for (x, ty) in e.logic {
+                let c::LogicalTy::Ty { r#type } = ty else {
+                    continue;
+                };
+                if !(join.visible)(x)
+                    || x.starts_with(super::search::END_FACT)
+                    || has_ended(&ended, x)
+                {
+                    continue;
+                }
+                let read = c::terms::TmId(st.rewrite(
+                    r#type.0,
+                    &|info| !info.has_var(),
+                    &mut |_, id| preserved.get(&id.var()?).copied(),
+                    &mut memo,
+                ));
+                if read != *r#type {
+                    out.push(Known {
+                        name: x.clone(),
+                        read,
+                        stated: *r#type,
+                    });
+                }
+            }
+        }
+    }
     out
 }
 
@@ -343,8 +394,9 @@ pub(super) fn common(
     };
     let defined = common_values(st, join);
     let reading = Reading::of(st, join, first);
-    let known = edge_facts(st, first, &reading);
-    let mut facts = common_facts(k, st, join, &known, &reading);
+    let unchanged = defined.iter().map(|(v, _)| v.as_str()).collect();
+    let known = edge_facts(st, join, first, &reading, &unchanged);
+    let mut facts = common_facts(k, st, join, &known, &unchanged, &reading);
     for f in value_facts(k, st, join, &defined) {
         // a fact whose statement names what is not in scope after the
         // join (a type parameter's shape, say) is not kept
@@ -530,6 +582,7 @@ fn common_facts(
     st: &mut Store,
     join: &c::check::CommonJoin<'_>,
     known: &[Known],
+    unchanged: &HashSet<&str>,
     first_reading: &Reading,
 ) -> Vec<(c::Tm, Vec<c::Tm>)> {
     let Some((first, others)) = join.edges.split_first() else {
@@ -571,7 +624,7 @@ fn common_facts(
         }
         let reading = Reading::of(st, join, e);
         let mut here: HashMap<c::Tm, c::Tm> = HashMap::new();
-        let facts = edge_facts(st, e, &reading);
+        let facts = edge_facts(st, join, e, &reading, unchanged);
         for (p, q, _) in exclusions(st, &facts, &reading) {
             here.insert(p, q);
         }
@@ -589,8 +642,10 @@ fn common_facts(
         });
     }
     let mut shared: Vec<(c::Tm, Vec<c::Tm>)> = vec![];
+    let mut seen = HashSet::new();
     for (p, proofs, stated) in candidates {
-        if !shared.iter().any(|e| e.0 == p) && is_proposition(k, st, first, stated) {
+        if !seen.contains(&p) && is_proposition(k, st, first, stated) {
+            seen.insert(p);
             shared.push((p, proofs));
         }
     }

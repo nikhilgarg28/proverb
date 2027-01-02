@@ -121,9 +121,9 @@ error[P0225]: `Plain` does not satisfy `PartialEq` required by `eq`
    |
 10 | #[derive(PartialEq)]
    |          ^^^^^^^^^ missing `Plain: PartialEq`
-  ::: foundation/cmp/mod.prvb:12:8
+  ::: foundation/cmp/mod.prvb:26:8
    |
-12 |     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other));
+26 |     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other));
    |        -- the signature requires `Plain: PartialEq`
    |
    = this is in the `PartialEq` implementation derived for `Holder`

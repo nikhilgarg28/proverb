@@ -1751,11 +1751,7 @@ logic fn lex_decidable(p: Prop, q: Prop, r: Prop, u: @(p || !p), v: @(q || !q), 
 
 // Use the pair of the prefix and the last component. This grouping
 // preserves the left-associated conjunction in PartialEquiv::equiv.
-impl<A0: TotalOrder + Copy, A1: TotalOrder + Copy, A2: TotalOrder + Copy> TotalOrder for (
-    A0,
-    A1,
-    A2,
-) {
+impl<A0: TotalOrder, A1: TotalOrder, A2: TotalOrder> TotalOrder for (A0, A1, A2) {
     logic fn le(a: Self, b: Self) -> Prop {
         <((A0, A1), A2) as TotalOrder>::le(((a.0, a.1), a.2), ((b.0, b.1), b.2))
     }
@@ -1808,12 +1804,12 @@ impl<A0: TotalOrder + Copy, A1: TotalOrder + Copy, A2: TotalOrder + Copy> TotalO
     }
 }
 
-impl<
-    A0: TotalOrder + Copy,
-    A1: TotalOrder + Copy,
-    A2: TotalOrder + Copy,
-    A3: TotalOrder + Copy,
-> TotalOrder for (A0, A1, A2, A3) {
+impl<A0: TotalOrder, A1: TotalOrder, A2: TotalOrder, A3: TotalOrder> TotalOrder for (
+    A0,
+    A1,
+    A2,
+    A3,
+) {
     logic fn le(a: Self, b: Self) -> Prop {
         <((A0, A1, A2), A3) as TotalOrder>::le(((a.0, a.1, a.2), a.3), ((b.0, b.1, b.2), b.3))
     }
@@ -1879,11 +1875,11 @@ impl<
 }
 
 impl<
-    A0: TotalOrder + Copy,
-    A1: TotalOrder + Copy,
-    A2: TotalOrder + Copy,
-    A3: TotalOrder + Copy,
-    A4: TotalOrder + Copy,
+    A0: TotalOrder,
+    A1: TotalOrder,
+    A2: TotalOrder,
+    A3: TotalOrder,
+    A4: TotalOrder,
 > TotalOrder for (A0, A1, A2, A3, A4) {
     logic fn le(a: Self, b: Self) -> Prop {
         <((A0, A1, A2, A3), A4) as TotalOrder>::le(
@@ -1956,12 +1952,12 @@ impl<
 }
 
 impl<
-    A0: TotalOrder + Copy,
-    A1: TotalOrder + Copy,
-    A2: TotalOrder + Copy,
-    A3: TotalOrder + Copy,
-    A4: TotalOrder + Copy,
-    A5: TotalOrder + Copy,
+    A0: TotalOrder,
+    A1: TotalOrder,
+    A2: TotalOrder,
+    A3: TotalOrder,
+    A4: TotalOrder,
+    A5: TotalOrder,
 > TotalOrder for (A0, A1, A2, A3, A4, A5) {
     logic fn le(a: Self, b: Self) -> Prop {
         <((A0, A1, A2, A3, A4), A5) as TotalOrder>::le(
@@ -2034,13 +2030,13 @@ impl<
 }
 
 impl<
-    A0: TotalOrder + Copy,
-    A1: TotalOrder + Copy,
-    A2: TotalOrder + Copy,
-    A3: TotalOrder + Copy,
-    A4: TotalOrder + Copy,
-    A5: TotalOrder + Copy,
-    A6: TotalOrder + Copy,
+    A0: TotalOrder,
+    A1: TotalOrder,
+    A2: TotalOrder,
+    A3: TotalOrder,
+    A4: TotalOrder,
+    A5: TotalOrder,
+    A6: TotalOrder,
 > TotalOrder for (A0, A1, A2, A3, A4, A5, A6) {
     logic fn le(a: Self, b: Self) -> Prop {
         <((A0, A1, A2, A3, A4, A5), A6) as TotalOrder>::le(
@@ -2115,14 +2111,14 @@ impl<
 }
 
 impl<
-    A0: TotalOrder + Copy,
-    A1: TotalOrder + Copy,
-    A2: TotalOrder + Copy,
-    A3: TotalOrder + Copy,
-    A4: TotalOrder + Copy,
-    A5: TotalOrder + Copy,
-    A6: TotalOrder + Copy,
-    A7: TotalOrder + Copy,
+    A0: TotalOrder,
+    A1: TotalOrder,
+    A2: TotalOrder,
+    A3: TotalOrder,
+    A4: TotalOrder,
+    A5: TotalOrder,
+    A6: TotalOrder,
+    A7: TotalOrder,
 > TotalOrder for (A0, A1, A2, A3, A4, A5, A6, A7) {
     logic fn le(a: Self, b: Self) -> Prop {
         <((A0, A1, A2, A3, A4, A5, A6), A7) as TotalOrder>::le(
@@ -2197,15 +2193,15 @@ impl<
 }
 
 impl<
-    A0: TotalOrder + Copy,
-    A1: TotalOrder + Copy,
-    A2: TotalOrder + Copy,
-    A3: TotalOrder + Copy,
-    A4: TotalOrder + Copy,
-    A5: TotalOrder + Copy,
-    A6: TotalOrder + Copy,
-    A7: TotalOrder + Copy,
-    A8: TotalOrder + Copy,
+    A0: TotalOrder,
+    A1: TotalOrder,
+    A2: TotalOrder,
+    A3: TotalOrder,
+    A4: TotalOrder,
+    A5: TotalOrder,
+    A6: TotalOrder,
+    A7: TotalOrder,
+    A8: TotalOrder,
 > TotalOrder for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {
     logic fn le(a: Self, b: Self) -> Prop {
         <((A0, A1, A2, A3, A4, A5, A6, A7), A8) as TotalOrder>::le(
@@ -2280,16 +2276,16 @@ impl<
 }
 
 impl<
-    A0: TotalOrder + Copy,
-    A1: TotalOrder + Copy,
-    A2: TotalOrder + Copy,
-    A3: TotalOrder + Copy,
-    A4: TotalOrder + Copy,
-    A5: TotalOrder + Copy,
-    A6: TotalOrder + Copy,
-    A7: TotalOrder + Copy,
-    A8: TotalOrder + Copy,
-    A9: TotalOrder + Copy,
+    A0: TotalOrder,
+    A1: TotalOrder,
+    A2: TotalOrder,
+    A3: TotalOrder,
+    A4: TotalOrder,
+    A5: TotalOrder,
+    A6: TotalOrder,
+    A7: TotalOrder,
+    A8: TotalOrder,
+    A9: TotalOrder,
 > TotalOrder for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {
     logic fn le(a: Self, b: Self) -> Prop {
         <((A0, A1, A2, A3, A4, A5, A6, A7, A8), A9) as TotalOrder>::le(
@@ -2364,17 +2360,17 @@ impl<
 }
 
 impl<
-    A0: TotalOrder + Copy,
-    A1: TotalOrder + Copy,
-    A2: TotalOrder + Copy,
-    A3: TotalOrder + Copy,
-    A4: TotalOrder + Copy,
-    A5: TotalOrder + Copy,
-    A6: TotalOrder + Copy,
-    A7: TotalOrder + Copy,
-    A8: TotalOrder + Copy,
-    A9: TotalOrder + Copy,
-    A10: TotalOrder + Copy,
+    A0: TotalOrder,
+    A1: TotalOrder,
+    A2: TotalOrder,
+    A3: TotalOrder,
+    A4: TotalOrder,
+    A5: TotalOrder,
+    A6: TotalOrder,
+    A7: TotalOrder,
+    A8: TotalOrder,
+    A9: TotalOrder,
+    A10: TotalOrder,
 > TotalOrder for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {
     logic fn le(a: Self, b: Self) -> Prop {
         <((A0, A1, A2, A3, A4, A5, A6, A7, A8, A9), A10) as TotalOrder>::le(
@@ -2449,18 +2445,18 @@ impl<
 }
 
 impl<
-    A0: TotalOrder + Copy,
-    A1: TotalOrder + Copy,
-    A2: TotalOrder + Copy,
-    A3: TotalOrder + Copy,
-    A4: TotalOrder + Copy,
-    A5: TotalOrder + Copy,
-    A6: TotalOrder + Copy,
-    A7: TotalOrder + Copy,
-    A8: TotalOrder + Copy,
-    A9: TotalOrder + Copy,
-    A10: TotalOrder + Copy,
-    A11: TotalOrder + Copy,
+    A0: TotalOrder,
+    A1: TotalOrder,
+    A2: TotalOrder,
+    A3: TotalOrder,
+    A4: TotalOrder,
+    A5: TotalOrder,
+    A6: TotalOrder,
+    A7: TotalOrder,
+    A8: TotalOrder,
+    A9: TotalOrder,
+    A10: TotalOrder,
+    A11: TotalOrder,
 > TotalOrder for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
     logic fn le(a: Self, b: Self) -> Prop {
         <((A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10), A11) as TotalOrder>::le(
@@ -2537,12 +2533,7 @@ impl<
 // Whether `r` is how `a` and `b` compare, as the contract of `Ord::cmp`
 // states it. `same` is whether they are equal: `Ord` takes that from
 // `PartialEq`, not from the order.
-logic fn compares<T: ?Send + TotalOrder + Copy>(
-    a: T,
-    b: T,
-    same: Prop,
-    r: ModelOf<Ordering>,
-) -> Prop {
+logic fn compares<T: ?Send + TotalOrder>(a: T, b: T, same: Prop, r: ModelOf<Ordering>) -> Prop {
     match r {
         Ordering::Less => T::le(a, b) && !T::le(b, a) && !same,
         Ordering::Equal => same && T::le(a, b) && T::le(b, a),
@@ -2551,7 +2542,7 @@ logic fn compares<T: ?Send + TotalOrder + Copy>(
 }
 
 // How `a` and `b` compare, once the result is known to be `c`.
-logic fn at<T: ?Send + TotalOrder + Copy>(
+logic fn at<T: ?Send + TotalOrder>(
     a: T,
     b: T,
     same: Prop,
@@ -2566,7 +2557,7 @@ logic fn at<T: ?Send + TotalOrder + Copy>(
 // A longer tuple is ordered as the pair of its prefix and its last
 // component. Each case is proved once, on such a pair, where `s` says
 // that the prefixes are equal and `t` that the last components are.
-logic fn prefix_less<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
+logic fn prefix_less<P: ?Send + TotalOrder, L: ?Send + TotalOrder>(
     p: P,
     q: P,
     x: L,
@@ -2586,7 +2577,7 @@ logic fn prefix_less<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>
     both
 }
 
-logic fn prefix_greater<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
+logic fn prefix_greater<P: ?Send + TotalOrder, L: ?Send + TotalOrder>(
     p: P,
     q: P,
     x: L,
@@ -2607,7 +2598,7 @@ logic fn prefix_greater<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Co
     both
 }
 
-logic fn last_less<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
+logic fn last_less<P: ?Send + TotalOrder, L: ?Send + TotalOrder>(
     p: P,
     q: P,
     x: L,
@@ -2629,7 +2620,7 @@ logic fn last_less<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
     both
 }
 
-logic fn last_equal<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
+logic fn last_equal<P: ?Send + TotalOrder, L: ?Send + TotalOrder>(
     p: P,
     q: P,
     x: L,
@@ -2650,7 +2641,7 @@ logic fn last_equal<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
     both
 }
 
-logic fn last_greater<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
+logic fn last_greater<P: ?Send + TotalOrder, L: ?Send + TotalOrder>(
     p: P,
     q: P,
     x: L,
@@ -2673,7 +2664,7 @@ logic fn last_greater<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy
 }
 
 // After a tie, the last component decides.
-logic fn last_decides<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy>(
+logic fn last_decides<P: ?Send + TotalOrder, L: ?Send + TotalOrder>(
     p: P,
     q: P,
     x: L,
@@ -2694,7 +2685,7 @@ logic fn last_decides<P: ?Send + TotalOrder + Copy, L: ?Send + TotalOrder + Copy
 }
 
 // The model of a tuple whose components are lent one by one.
-logic fn models_2<A0: Logical + Copy, A1: Logical + Copy>(a0: A0, a1: A1) -> (A0, A1) {
+logic fn models_2<A0: Logical, A1: Logical>(a0: A0, a1: A1) -> (A0, A1) {
     (a0, a1)
 }
 
@@ -2769,11 +2760,7 @@ fn compare_2<A0: ?Discard + ?Send + Ord, A1: ?Discard + ?Send + Ord>(
 }
 
 // The model of a tuple whose components are lent one by one.
-logic fn models_3<A0: Logical + Copy, A1: Logical + Copy, A2: Logical + Copy>(
-    a0: A0,
-    a1: A1,
-    a2: A2,
-) -> (A0, A1, A2) {
+logic fn models_3<A0: Logical, A1: Logical, A2: Logical>(a0: A0, a1: A1, a2: A2) -> (A0, A1, A2) {
     (a0, a1, a2)
 }
 
@@ -2865,7 +2852,7 @@ fn compare_3<A0: ?Discard + ?Send + Ord, A1: ?Discard + ?Send + Ord, A2: ?Discar
 }
 
 // The model of a tuple whose components are lent one by one.
-logic fn models_4<A0: Logical + Copy, A1: Logical + Copy, A2: Logical + Copy, A3: Logical + Copy>(
+logic fn models_4<A0: Logical, A1: Logical, A2: Logical, A3: Logical>(
     a0: A0,
     a1: A1,
     a2: A2,
@@ -2963,13 +2950,13 @@ fn compare_4<
 }
 
 // The model of a tuple whose components are lent one by one.
-logic fn models_5<
-    A0: Logical + Copy,
-    A1: Logical + Copy,
-    A2: Logical + Copy,
-    A3: Logical + Copy,
-    A4: Logical + Copy,
->(a0: A0, a1: A1, a2: A2, a3: A3, a4: A4) -> (A0, A1, A2, A3, A4) {
+logic fn models_5<A0: Logical, A1: Logical, A2: Logical, A3: Logical, A4: Logical>(
+    a0: A0,
+    a1: A1,
+    a2: A2,
+    a3: A3,
+    a4: A4,
+) -> (A0, A1, A2, A3, A4) {
     (a0, a1, a2, a3, a4)
 }
 
@@ -3098,14 +3085,14 @@ fn compare_5<
 }
 
 // The model of a tuple whose components are lent one by one.
-logic fn models_6<
-    A0: Logical + Copy,
-    A1: Logical + Copy,
-    A2: Logical + Copy,
-    A3: Logical + Copy,
-    A4: Logical + Copy,
-    A5: Logical + Copy,
->(a0: A0, a1: A1, a2: A2, a3: A3, a4: A4, a5: A5) -> (A0, A1, A2, A3, A4, A5) {
+logic fn models_6<A0: Logical, A1: Logical, A2: Logical, A3: Logical, A4: Logical, A5: Logical>(
+    a0: A0,
+    a1: A1,
+    a2: A2,
+    a3: A3,
+    a4: A4,
+    a5: A5,
+) -> (A0, A1, A2, A3, A4, A5) {
     (a0, a1, a2, a3, a4, a5)
 }
 
@@ -3267,13 +3254,13 @@ fn compare_6<
 
 // The model of a tuple whose components are lent one by one.
 logic fn models_7<
-    A0: Logical + Copy,
-    A1: Logical + Copy,
-    A2: Logical + Copy,
-    A3: Logical + Copy,
-    A4: Logical + Copy,
-    A5: Logical + Copy,
-    A6: Logical + Copy,
+    A0: Logical,
+    A1: Logical,
+    A2: Logical,
+    A3: Logical,
+    A4: Logical,
+    A5: Logical,
+    A6: Logical,
 >(a0: A0, a1: A1, a2: A2, a3: A3, a4: A4, a5: A5, a6: A6) -> (A0, A1, A2, A3, A4, A5, A6) {
     (a0, a1, a2, a3, a4, a5, a6)
 }
@@ -3495,14 +3482,14 @@ fn compare_7<
 
 // The model of a tuple whose components are lent one by one.
 logic fn models_8<
-    A0: Logical + Copy,
-    A1: Logical + Copy,
-    A2: Logical + Copy,
-    A3: Logical + Copy,
-    A4: Logical + Copy,
-    A5: Logical + Copy,
-    A6: Logical + Copy,
-    A7: Logical + Copy,
+    A0: Logical,
+    A1: Logical,
+    A2: Logical,
+    A3: Logical,
+    A4: Logical,
+    A5: Logical,
+    A6: Logical,
+    A7: Logical,
 >(a0: A0, a1: A1, a2: A2, a3: A3, a4: A4, a5: A5, a6: A6, a7: A7) -> (
     A0,
     A1,
@@ -3777,15 +3764,15 @@ fn compare_8<
 
 // The model of a tuple whose components are lent one by one.
 logic fn models_9<
-    A0: Logical + Copy,
-    A1: Logical + Copy,
-    A2: Logical + Copy,
-    A3: Logical + Copy,
-    A4: Logical + Copy,
-    A5: Logical + Copy,
-    A6: Logical + Copy,
-    A7: Logical + Copy,
-    A8: Logical + Copy,
+    A0: Logical,
+    A1: Logical,
+    A2: Logical,
+    A3: Logical,
+    A4: Logical,
+    A5: Logical,
+    A6: Logical,
+    A7: Logical,
+    A8: Logical,
 >(a0: A0, a1: A1, a2: A2, a3: A3, a4: A4, a5: A5, a6: A6, a7: A7, a8: A8) -> (
     A0,
     A1,
@@ -4085,16 +4072,16 @@ fn compare_9<
 
 // The model of a tuple whose components are lent one by one.
 logic fn models_10<
-    A0: Logical + Copy,
-    A1: Logical + Copy,
-    A2: Logical + Copy,
-    A3: Logical + Copy,
-    A4: Logical + Copy,
-    A5: Logical + Copy,
-    A6: Logical + Copy,
-    A7: Logical + Copy,
-    A8: Logical + Copy,
-    A9: Logical + Copy,
+    A0: Logical,
+    A1: Logical,
+    A2: Logical,
+    A3: Logical,
+    A4: Logical,
+    A5: Logical,
+    A6: Logical,
+    A7: Logical,
+    A8: Logical,
+    A9: Logical,
 >(a0: A0, a1: A1, a2: A2, a3: A3, a4: A4, a5: A5, a6: A6, a7: A7, a8: A8, a9: A9) -> (
     A0,
     A1,
@@ -4420,17 +4407,17 @@ fn compare_10<
 
 // The model of a tuple whose components are lent one by one.
 logic fn models_11<
-    A0: Logical + Copy,
-    A1: Logical + Copy,
-    A2: Logical + Copy,
-    A3: Logical + Copy,
-    A4: Logical + Copy,
-    A5: Logical + Copy,
-    A6: Logical + Copy,
-    A7: Logical + Copy,
-    A8: Logical + Copy,
-    A9: Logical + Copy,
-    A10: Logical + Copy,
+    A0: Logical,
+    A1: Logical,
+    A2: Logical,
+    A3: Logical,
+    A4: Logical,
+    A5: Logical,
+    A6: Logical,
+    A7: Logical,
+    A8: Logical,
+    A9: Logical,
+    A10: Logical,
 >(a0: A0, a1: A1, a2: A2, a3: A3, a4: A4, a5: A5, a6: A6, a7: A7, a8: A8, a9: A9, a10: A10) -> (
     A0,
     A1,
@@ -4781,18 +4768,18 @@ fn compare_11<
 
 // The model of a tuple whose components are lent one by one.
 logic fn models_12<
-    A0: Logical + Copy,
-    A1: Logical + Copy,
-    A2: Logical + Copy,
-    A3: Logical + Copy,
-    A4: Logical + Copy,
-    A5: Logical + Copy,
-    A6: Logical + Copy,
-    A7: Logical + Copy,
-    A8: Logical + Copy,
-    A9: Logical + Copy,
-    A10: Logical + Copy,
-    A11: Logical + Copy,
+    A0: Logical,
+    A1: Logical,
+    A2: Logical,
+    A3: Logical,
+    A4: Logical,
+    A5: Logical,
+    A6: Logical,
+    A7: Logical,
+    A8: Logical,
+    A9: Logical,
+    A10: Logical,
+    A11: Logical,
 >(
     a0: A0,
     a1: A1,

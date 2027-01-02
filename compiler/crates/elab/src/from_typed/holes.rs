@@ -11,7 +11,7 @@ use proverb_core::chapter13 as c;
 use proverb_core::chapter13::error::Why;
 use proverb_core::chapter13::terms::{Terms, TmId, View, map_children, mk};
 use proverb_core::chapter13::tree::Part;
-use proverb_core::proof_kernel::{Term, WRONG_ENTRY};
+use proverb_core::proof_kernel::{Term, WRONG_ENTRY, WRONG_PROOF};
 use proverb_core::shared::SharedTm;
 use proverb_store::terms::{PAYLOADS, Store};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -884,6 +884,21 @@ impl<'a, 'p> Walk<'a, 'p> {
         {
             return Ok(proof);
         }
+        // A rejected let makes every subsequent kernel query under it
+        // fail. Stop before search or its diagnostics try the same bad
+        // context for many candidates. As with the laws below, consider
+        // only binders opened since the last hole on this path. An
+        // incoming context belongs to the caller of fill_in.
+        let first = self.laws.len().max(self.l.len() - self.names.len());
+        if self.l[first..]
+            .iter()
+            .any(|(_, a)| matches!(a, c::LogicalTy::Defined { .. }))
+            && let Some((at, why)) = self.k.context_error(st, &self.l)
+            && at >= first
+            && (why.ends_with(WRONG_ENTRY) || why.ends_with(WRONG_PROOF))
+        {
+            return Err(None);
+        }
         let mut pairs: Vec<(c::Tm, c::Tm)> = vec![];
         for q in self.open.iter().flatten() {
             if !pairs.contains(q) {
@@ -973,19 +988,18 @@ impl<'a, 'p> Walk<'a, 'p> {
     }
 }
 
-/// The `let` in a hole's context `l` whose value does not have the type it
-/// states, as the definition writes it. Nothing is proved under such a one.
+/// The `let` that invalidated the context of a later hole, as written,
+/// and whether its value or an argument inside it failed to check.
 pub(super) fn misstated(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     types: c::lower::TypeDecls<'_>,
     l: &[(String, c::LogicalTy)],
-) -> Option<Term> {
-    let (x, why) = k.context_error(st, l)?;
-    if !why.ends_with(WRONG_ENTRY) {
+) -> Option<(Term, String)> {
+    let (at, why) = k.context_error(st, l)?;
+    if !why.ends_with(WRONG_ENTRY) && !why.ends_with(WRONG_PROOF) {
         return None;
     }
-    let at = l.iter().position(|(y, _)| *y == x)?;
     let c::LogicalTy::Defined { r#type, value } = &l[at].1 else {
         return None;
     };
@@ -997,11 +1011,12 @@ pub(super) fn misstated(
         let t = c::kernel::lower_under_at(st, types, &names, t);
         t.ok().map(Box::new)
     };
-    Some(Term::LetE {
+    let failed = Term::LetE {
         r#type: lower(r#type)?,
         value: lower(*value)?,
         body: Box::new(Term::Bound { index: 0 }),
-    })
+    };
+    Some((failed, why))
 }
 
 /// A term before its holes are filled, to compare with what it became
@@ -1074,6 +1089,31 @@ impl Pattern {
 mod tests {
     use super::*;
     use c::tree::{app, bound, lam, pi, var};
+
+    #[test]
+    fn a_bad_definition_stops_the_walk_before_a_later_hole() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let goal = mk::c(st, "True", &[]);
+        let hole = mk::hole(st, 0);
+        let here = mk::bound(st, 0);
+        let tail = mk::let_e(st, goal, hole, here);
+        // Even a literal match for the goal cannot justify searching
+        // under an ill-typed let. The final admission would reject it.
+        for value in ["True.intro", "Nat", "True.intro"] {
+            let value_term = mk::c(st, value, &[]);
+            let body = mk::let_e(st, goal, value_term, tail);
+            let result = fill(&k, st, body, &[]);
+            if value == "Nat" {
+                let Err(Unfilled::Unproved { id: 0, l, .. }) = result else {
+                    panic!("searched past an invalid definition")
+                };
+                assert_eq!(k.context_error(st, &l).unwrap().0, 0);
+            } else {
+                assert!(result.is_ok());
+            }
+        }
+    }
 
     #[test]
     fn a_prefix_is_instantiated_as_its_binders_are_one_by_one() {

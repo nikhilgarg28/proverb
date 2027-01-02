@@ -35,10 +35,14 @@ enum Tight {
 /// How many parts of one term are written before the rest is `..`.
 const PARTS: usize = 200;
 
+pub(super) type Names = std::collections::HashMap<String, String>;
+
 pub(super) struct Show<'s, 'a, 'p> {
     logic: &'s mut Logic<'a, 'p>,
     l: Context,
-    names: &'s [(String, String)],
+    names: &'s mut Names,
+    labels: &'s [String],
+    reserved: std::collections::HashSet<String>,
     /// How many more parts of the term are written.
     parts: usize,
     /// Whether the term has a local that the program names.
@@ -49,27 +53,36 @@ pub(super) struct Show<'s, 'a, 'p> {
 
 /// What the program calls the local `x`, if it names it. `names` are those
 /// of the locals that are named otherwise here.
-pub(super) fn local_name(names: &[(String, String)], x: &str) -> Option<String> {
-    if let Some((_, name)) = names.iter().find(|(y, _)| y == x) {
+pub(super) fn local_name(names: &Names, x: &str) -> Option<String> {
+    if let Some(name) = names.get(x) {
         return Some(name.clone());
     }
-    // a value that a step introduced
-    if let Some(n) = x.strip_prefix(super::NEW) {
-        return Some(format!("x{n}"));
-    }
     // elaboration and the checker name values of their own
-    if x.starts_with(['$', '%']) || x.contains("::") {
+    if x.contains(['$', '%']) || x.contains("::") {
         return None;
     }
     x.split(['.', '#']).next().map(str::to_string)
 }
 
 impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
-    pub fn new(logic: &'s mut Logic<'a, 'p>, l: Context, names: &'s [(String, String)]) -> Self {
+    pub fn new(
+        logic: &'s mut Logic<'a, 'p>,
+        l: Context,
+        names: &'s mut Names,
+        labels: &'s [String],
+    ) -> Self {
+        let reserved = names
+            .values()
+            .cloned()
+            .chain(l.iter().filter_map(|(x, _)| local_name(names, x)))
+            .chain(labels.iter().cloned())
+            .collect();
         Self {
             logic,
             l,
             names,
+            labels,
+            reserved,
             parts: 0,
             named: false,
             cut: false,
@@ -85,6 +98,7 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
     /// `t`, unless it would tell nothing: something in it is not written,
     /// and nothing in it is a value that the program names.
     pub fn fact(&mut self, t: Tm) -> Option<String> {
+        self.labels = &[];
         let text = self.goal(t);
         (self.named || !self.cut).then_some(text)
     }
@@ -220,18 +234,41 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
         if is_const(self.logic.st, p, "False") {
             return self.not(a);
         }
-        let x = format!("x{}", self.l.len());
+        // Use a distinct variable even when a binder shadows a local.
+        let x = format!("$display{}", self.l.len());
         let var = mk::var(self.logic.st, &x);
         let body = instantiate(self.logic.st, p, var);
         if closed(self.logic.st, a) && self.logic.is_prop(&self.l, a) {
             let text = self.infix((a, Tight::Or), "==>", (body, Tight::Implies));
             return (text, Tight::Implies);
         }
+        let labels = std::mem::take(&mut self.labels);
         let of = self.term(a);
+        let label = match labels.split_first() {
+            Some((name, rest)) => {
+                self.labels = rest;
+                name.clone()
+            }
+            // An inferred fact has no source binder. Alpha-rename it
+            // independently of the size of the checker context.
+            None => {
+                let mut fresh = "i".to_owned();
+                while self.reserved.contains(&fresh) {
+                    fresh.push('\'');
+                }
+                self.reserved.insert(fresh.clone());
+                fresh
+            }
+        };
+        self.names.insert(x.clone(), label.clone());
         self.l.push((x.clone(), prop(a)));
         let body = self.term(body);
         self.l.pop();
-        (format!("forall |{x}: {of}| {body}"), Tight::Quantifier)
+        self.names.remove(&x);
+        if labels.is_empty() {
+            self.reserved.remove(&label);
+        }
+        (format!("forall |{label}: {of}| {body}"), Tight::Quantifier)
     }
 
     /// What a condition says: that the comparison it decides holds.

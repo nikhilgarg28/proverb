@@ -65,9 +65,7 @@ logic fn vacuous(n: Nat, p: Prop, none: @(n === 0)) -> @(n > 0 ==> p) {
     _
 }
 
-logic fn no_elements<X: ?Send + Logical + Copy>(l: List<X>, none: @(l === List::Nil)) -> @(
-    len(l) === 0
-) {
+logic fn no_elements<X: ?Send + Logical>(l: List<X>, none: @(l === List::Nil)) -> @(len(l) === 0) {
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
@@ -119,7 +117,7 @@ logic fn pow2_at(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x
     prove!(_) by search
 }
 
-logic fn pushed<X: ?Send + Logical + Copy>(
+logic fn pushed<X: ?Send + Logical>(
     before: List<X>,
     ready: List<X>,
     after: List<X>,
@@ -131,7 +129,7 @@ logic fn pushed<X: ?Send + Logical + Copy>(
 }
 
 // One element more at the end of `before` is one more in the count.
-logic fn grown_len<X: ?Send + Logical + Copy>(
+logic fn grown_len<X: ?Send + Logical>(
     before: List<X>,
     after: List<X>,
     x: X,
@@ -141,7 +139,7 @@ logic fn grown_len<X: ?Send + Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn replaced_len<X: ?Send + Logical + Copy>(
+logic fn replaced_len<X: ?Send + Logical>(
     before: List<X>,
     after: List<X>,
     i: Nat,
@@ -412,7 +410,7 @@ logic fn same_loc(x: Loc, y: Loc, a: Loc, cast: @(x === y), at: @(y === a)) -> @
 
 // An empty model forces the initialized prefix to have length zero.
 // Only then may deinit give the whole range back as uninitialized.
-logic fn zero_length<X: ?Send + Logical + Copy>(
+logic fn zero_length<X: ?Send + Logical>(
     xs: List<X>,
     n: Nat,
     size: @(len(xs) === n),
@@ -421,14 +419,14 @@ logic fn zero_length<X: ?Send + Logical + Copy>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn skip_zero<X: ?Send + Logical + Copy>(xs: List<X>) -> @(skip(xs, 0) === xs) {
+logic fn skip_zero<X: ?Send + Logical>(xs: List<X>) -> @(skip(xs, 0) === xs) {
     match xs {
         List::Nil => logical::skip_nil<X>(0),
         List::Cons(x, rest) => logical::skip_cons_zero(x, rest, 0, _),
     }
 }
 
-logic fn all_empty<X: ?Send + Logical + Copy>(
+logic fn all_empty<X: ?Send + Logical>(
     xs: List<X>,
     ys: List<X>,
     v: X,
@@ -438,7 +436,7 @@ logic fn all_empty<X: ?Send + Logical + Copy>(
     prove!(_) by search
 }
 
-logic fn empty_slots<X: ?Send + Logical + Copy>(
+logic fn empty_slots<X: ?Send + Logical>(
     xs: List<X>,
     n: Nat,
     hole: X,
@@ -746,7 +744,7 @@ logic fn values_measure<T: ?Discard + ?Send>(l: List<Snap<Slot<T>>>, f: Snap<T> 
     }
 }
 
-logic fn prepend_eq<X: ?Send + Logical + Copy>(
+logic fn prepend_eq<X: ?Send + Logical>(
     x: X,
     after: List<X>,
     before: List<X>,
@@ -756,7 +754,7 @@ logic fn prepend_eq<X: ?Send + Logical + Copy>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn prepend_step<X: ?Send + Logical + Copy>(
+logic fn prepend_step<X: ?Send + Logical>(
     xs: List<X>,
     ys: List<X>,
     after: List<X>,
@@ -2069,7 +2067,7 @@ impl<T: ?Discard + ?Send + Drop<Gives = ()>, A: ?Discard + ?Send + Allocator> Ve
 }
 
 // Replacing a live element has no effect on spare capacity.
-logic fn split_set<X: ?Send + Logical + Copy>(
+logic fn split_set<X: ?Send + Logical>(
     xs: List<X>,
     l: Nat,
     i: Nat,
@@ -2457,7 +2455,7 @@ struct LiveRun<T: ?Discard + ?Send, a: Loc, n: Nat, l: Nat> {
     >,
 }
 
-logic fn updated_prefix<X: ?Send + Logical + Copy>(
+logic fn updated_prefix<X: ?Send + Logical>(
     xs: List<X>,
     l: Nat,
     i: Nat,
@@ -2469,7 +2467,7 @@ logic fn updated_prefix<X: ?Send + Logical + Copy>(
     _
 }
 
-logic fn kept_suffix<X: ?Send + Logical + Copy>(
+logic fn kept_suffix<X: ?Send + Logical>(
     xs: List<X>,
     l: Nat,
     i: Nat,
@@ -3073,7 +3071,7 @@ logic fn prefix_index(i: Nat, l: Nat, n: Nat, h: @(i < l), size: @(n === l)) -> 
     _
 }
 
-logic fn same_prefix<X: ?Send + Logical + Copy>(xs: X) -> @(xs === xs) {
+logic fn same_prefix<X: ?Send + Logical>(xs: X) -> @(xs === xs) {
     _
 }
 
@@ -3653,7 +3651,7 @@ logic fn over_step<T: ?Discard + ?Send>(
     prove!(_) by |g: Goal| g.simplify(names!(over)).check()
 }
 
-logic fn set_after<X: ?Send + Logical + Copy>(
+logic fn set_after<X: ?Send + Logical>(
     front: List<X>,
     back: List<X>,
     x: X,
@@ -4147,7 +4145,7 @@ logic fn copied_step<T: ?Discard + ?Send>(
     )
 }
 
-logic fn append_join<X: ?Send + Logical + Copy>(a: List<X>, b: List<X>, c: List<X>) -> @(
+logic fn append_join<X: ?Send + Logical>(a: List<X>, b: List<X>, c: List<X>) -> @(
     append(append(a, b), c) === append(a, append(b, c))
 ) {
     match a {
@@ -4171,7 +4169,7 @@ logic fn copied_none<T: ?Discard + ?Send>(held: List<Snap<T>>, vs: List<Snap<T>>
     )
 }
 
-logic fn append_none<X: ?Send + Logical + Copy>(a: List<X>) -> @(append(a, List::Nil) === a) {
+logic fn append_none<X: ?Send + Logical>(a: List<X>) -> @(append(a, List::Nil) === a) {
     match a {
         List::Nil => logical::append_nil<X>(List::Nil),
         List::Cons(x, rest) => {

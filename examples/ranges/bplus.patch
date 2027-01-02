@@ -1,0 +1,293 @@
+--- a/examples/bplus/src/impl.prvb
++++ b/examples/bplus/src/impl.prvb
+@@ -1,2 +1,4 @@
++use super::range_eq::{compose, join, at};
++use std::logical::Model;
+ use std::logical::{kept, written, congr, trans, sym, subst};
+ use std::proof::Goal;
+@@ -8,8 +10,10 @@
+     gives(
+         @(final!(dst).len() === dst.len()),
+-        @Run(snapshots(snap!(dst)), 0, snapshots(snap!(final!(dst))), 0, b),
+-        @Run(snapshots(snap!(src)), a, snapshots(snap!(final!(dst))), b, n),
+-    )
+-{
++        @(RangeEq(snapshots(snap!(dst)), 0, snapshots(snap!(final!(dst))), 0, b)),
++        @(RangeEq(snapshots(snap!(src)), a, snapshots(snap!(final!(dst))), b, n)),
++    )
++{
++    let input = snapshots(snap!(src));
++    let _s: @(length(input) === src.len()) = _;
+     let original = snapshots(snap!(dst));
+     let _len: @(length(original) === dst.len()) = _;
+@@ -21,10 +25,14 @@
+             j < b
+                 ==> j < dst.len()
+-                    ==> j < length(original) ==> u32::model(read_at(original, j, _)) === dst[j]
++                    ==> j < length(original)
++                        ==> read_at(original, j, _) === read_at(snapshots(snap!(dst)), j, _)
+     ) =
+         |_j, _p, _q, _r| _;
+     let mut copied: @(
+         forall |j: Nat|
+-            j < i ==> a + j < src.len() ==> b + j < dst.len() ==> src[a + j] === dst[b + j]
++            j < i
++                ==> a + j < src.len()
++                    ==> b + j < dst.len()
++                        ==> read_at(input, a + j, _) === read_at(snapshots(snap!(dst)), b + j, _)
+     ) =
+         |_j, _p, _q, _r| unreachable(_);
+@@ -40,4 +48,5 @@
+         let value = src[a + i];
+         let v = snap!(value);
++        let read: @(read_at(input, a + at, _) === v) = _;
+         dst[pos] = value;
+         size = _;
+@@ -47,7 +56,6 @@
+             let same: @(read_at(after, j, _) === read_at(old, j, _)) =
+                 kept(old, k, |_x: Snap<u32>| v, j)(_, _, _);
+-            let prior: @(u32::model(read_at(original, j, r)) === u32::model(read_at(old, j, _))) =
+-                head(j, p, _, r);
+-            trans(prior, sym(congr(same, |x: Snap<u32>| u32::model(x))))
++            let prior: @(read_at(original, j, r) === read_at(old, j, _)) = head(j, p, _, r);
++            trans(prior, sym(same))
+         };
+         i += 1;
+@@ -57,21 +65,24 @@
+                 let same: @(read_at(after, b + j, _) === read_at(old, b + j, _)) =
+                     kept(old, k, |_x: Snap<u32>| v, base + j)(_, _, _);
+-                let old_key: @(src[a + j] === u32::model(read_at(old, b + j, _))) =
++                let old_key: @(read_at(input, a + j, _) === read_at(old, b + j, _)) =
+                     prior(j, _, q, _);
+-                trans(old_key, sym(congr(same, |x: Snap<u32>| u32::model(x))))
++                trans(old_key, sym(same))
+             } else {
+                 let here: @(at === j) = _;
+                 let write: @(read_at(after, b + at, _) === v) =
+                     written(old, k, |_x: Snap<u32>| v)(_, _);
+-                let _eq: @(dst[b + at] === src[a + at]) =
+-                    congr(write, |x: Snap<u32>| u32::model(x));
++                let _eq = trans(read, sym(write));
+                 let moved: @(
+-                    a + j < src.len() ==> b + j < dst.len() ==> src[a + j] === dst[b + j]
++                    a + j < src.len()
++                        ==> b + j < dst.len()
++                            ==> read_at(input, a + j, _)
++                                === read_at(snapshots(snap!(dst)), b + j, _)
+                 ) =
+                     subst(
+                         here,
+                         |k: Nat| a + k < src.len()
+-                            ==> b + k < dst.len() ==> src[a + k] === dst[b + k],
+-                        |_u, _t| sym(_eq),
++                            ==> b + k < dst.len()
++                                ==> read_at(input, a + k, _) === read_at(after, b + k, _),
++                        |_u, _t| _eq,
+                     );
+                 moved(q, r)
+@@ -79,13 +90,8 @@
+         };
+     }
+-    let input = snapshots(snap!(src));
+     let result = snapshots(snap!(dst));
+     let _r: @(length(result) === dst.len()) = _;
+-    let _s: @(length(input) === src.len()) = _;
+     let first_keys: @(
+-        forall |j: Nat|
+-            j < b
+-                ==> u32::model(read_at(original, 0 + j, _))
+-                    === u32::model(read_at(result, 0 + j, _))
++        forall |j: Nat| j < b ==> read_at(original, 0 + j, _) === read_at(result, 0 + j, _)
+     ) =
+         |j: Nat, _h| {
+@@ -93,6 +99,10 @@
+             prefix(zero + j, _, _, _)
+         };
+-    let _first: @Run(original, 0, result, 0, b) = Run::Keys @ (_, _, first_keys);
+-    let _second: @Run(input, a, result, b, n) = Run::Keys @ (_, _, |j, _h| copied(j, _, _, _));
++    let _first: @(RangeEq(original, 0, result, 0, b)) = RangeEq::ByIndex @ (_, _, first_keys);
++    let _second: @(RangeEq(input, a, result, b, n)) = RangeEq::ByIndex @ (
++        _,
++        _,
++        |j, _h| copied(j, _, _, _),
++    );
+ }
+
+@@ -104,5 +114,13 @@
+         @(pivot === page[cut]),
+         @(pivot === final!(right)[0]),
+-        @Run(snapshots(snap!(page)), cut, snapshots(snap!(final!(right))), 0, final!(right).len()),
++        @(
++            RangeEq(
++                snapshots(snap!(page)),
++                cut,
++                snapshots(snap!(final!(right))),
++                0,
++                final!(right).len(),
++            )
++        ),
+     )
+ {
+@@ -123,6 +141,6 @@
+     let src = snapshots(snap!(page));
+     let dst = snapshots(snap!(right));
+-    let _out: @Run(src, cut, dst, 0, right.len()) =
+-        subst(prove!(n === right.len()), |m: Nat| Run(src, cut, dst, 0, m), moved);
++    let _out: @(RangeEq(src, cut, dst, 0, right.len())) =
++        subst(prove!(n === right.len()), |m: Nat| RangeEq(src, cut, dst, 0, m), moved);
+     right[0]
+ }
+@@ -136,8 +154,8 @@
+     a: @(cut < length(src)),
+     b: @(0 < length(dst)),
+-    moved: @Run(src, cut, dst, 0, n),
++    moved: @(RangeEq(src, cut, dst, 0, n)),
+ ) -> @(u32::model(read_at(src, cut, a)) === u32::model(read_at(dst, 0, b))) {
+-    let Run::Keys @ (_, _, at) = moved;
+-    at(0, positive)
++    let pair: @(read_at(src, cut + 0, _) === read_at(dst, 0 + 0, _)) = at(moved, positive);
++    congr(pair, |x: Snap<u32>| u32::model(x))
+ }
+
+@@ -146,6 +164,6 @@
+     gives(
+         @(final!(left).len() === left.len()),
+-        @Run(snapshots(snap!(left)), 0, snapshots(snap!(final!(left))), 0, used),
+-        @Run(snapshots(snap!(right)), 0, snapshots(snap!(final!(left))), used, right.len()),
++        @(RangeEq(snapshots(snap!(left)), 0, snapshots(snap!(final!(left))), 0, used)),
++        @(RangeEq(snapshots(snap!(right)), 0, snapshots(snap!(final!(left))), used, right.len())),
+     )
+ {
+@@ -159,25 +177,11 @@
+     cut: Nat,
+     size: @(cut + length(right) === length(before)),
+-    moved: @Run(before, cut, right, 0, length(right)),
+-    kept: @Run(before, 0, after, 0, cut),
+-    joined: @Run(right, 0, after, cut, length(right)),
+-) -> @Run(before, 0, after, 0, length(before)) {
+-    let Run::Keys @ (_, _, from_right) = moved;
+-    let Run::Keys @ (_, _, from_left) = kept;
+-    let Run::Keys @ (_, _, to_left) = joined;
+-    Run::Keys @ (
+-        _,
+-        _,
+-        |i, _h| {
+-            if decide!(i < cut) {
+-                from_left(i, _)
+-            } else {
+-                let j: Nat = i - cut;
+-                let _index: @(cut + j === i) = _;
+-                let _same = trans(from_right(j, _), to_left(j, _));
+-                prove!(_) by |g: Goal| g.search(names!())
+-            }
+-        },
+-    )
++    moved: @(RangeEq(before, cut, right, 0, length(right))),
++    kept: @(RangeEq(before, 0, after, 0, cut)),
++    joined: @(RangeEq(right, 0, after, cut, length(right))),
++) -> @(RangeEq(before, 0, after, 0, length(before))) {
++    let suffix: @(RangeEq(before, cut, after, cut, length(right))) = compose(moved, joined);
++    let all: @(RangeEq(before, 0, after, 0, cut + length(right))) = join(kept, suffix);
++    subst(size, |n: Nat| RangeEq(before, 0, after, 0, n), all)
+ }
+
+@@ -324,5 +328,5 @@
+     prove!(pivot === right[0]);
+     merge(&mut leaf, cut, &right);
+-    prove!(Run(before, 0, snapshots(snap!(leaf)), 0, length(before)))
++    prove!(RangeEq(before, 0, snapshots(snap!(leaf)), 0, length(before)))
+         by {
+             let after = snapshots(snap!(leaf));
+--- a/examples/bplus/src/lib.prvb
++++ b/examples/bplus/src/lib.prvb
+@@ -1,2 +1,4 @@
++pub mod range_eq;
++
+ // The root stores up to sixteen children in key order. Each child has
+ // a lower fence and an inline leaf. Its next sibling is the next slot.
+--- a/examples/bplus/src/spec.prvb
++++ b/examples/bplus/src/spec.prvb
+@@ -1,16 +1,9 @@
+ use super::{Tree, Child};
+ pub use super::index::{new, leaves, insert, remove, contains};
+-use std::logical::{List, Model, ModelOf, length, snapshots, read_at};
++use std::logical::{List, ModelOf, length, snapshots, read_at};
+
+ pub type Page = List<Snap<u32>>;
+
+-// A contiguous run of keys occurs in both pages, at possibly different offsets.
+-pub prop Run(src: Page, a: Nat, dst: Page, b: Nat, n: Nat) {
+-    Keys => {
+-        a + n <= length(src) && b + n <= length(dst)
+-            && forall |i: Nat|
+-                i < n ==> u32::model(read_at(src, a + i, _)) === u32::model(read_at(dst, b + i, _))
+-    }
+-}
++pub use super::range_eq::RangeEq;
+
+ // Keep [0, cut) in the original leaf. The parent stores the first right key.
+@@ -22,5 +15,13 @@
+         @(pivot === page[cut]),
+         @(pivot === final!(right)[0]),
+-        @Run(snapshots(snap!(page)), cut, snapshots(snap!(final!(right))), 0, final!(right).len()),
++        @(
++            RangeEq(
++                snapshots(snap!(page)),
++                cut,
++                snapshots(snap!(final!(right))),
++                0,
++                final!(right).len(),
++            )
++        ),
+     );
+
+@@ -30,6 +31,6 @@
+     gives(
+         @(final!(left).len() === left.len()),
+-        @Run(snapshots(snap!(left)), 0, snapshots(snap!(final!(left))), 0, used),
+-        @Run(snapshots(snap!(right)), 0, snapshots(snap!(final!(left))), used, right.len()),
++        @(RangeEq(snapshots(snap!(left)), 0, snapshots(snap!(final!(left))), 0, used)),
++        @(RangeEq(snapshots(snap!(right)), 0, snapshots(snap!(final!(left))), used, right.len())),
+     );
+
+@@ -40,8 +41,8 @@
+     cut: Nat,
+     size: @(cut + length(right) === length(before)),
+-    moved: @Run(before, cut, right, 0, length(right)),
+-    kept: @Run(before, 0, after, 0, cut),
+-    joined: @Run(right, 0, after, cut, length(right)),
+-) -> @Run(before, 0, after, 0, length(before));
++    moved: @(RangeEq(before, cut, right, 0, length(right))),
++    kept: @(RangeEq(before, 0, after, 0, cut)),
++    joined: @(RangeEq(right, 0, after, cut, length(right))),
++) -> @(RangeEq(before, 0, after, 0, length(before)));
+
+ // This constructor supplies both facts for an arbitrary key.
+@@ -64,5 +65,5 @@
+     prove!(pivot === right[0]);
+     merge(&mut leaf, cut, &right);
+-    prove!(Run(before, 0, snapshots(snap!(leaf)), 0, length(before)))
++    prove!(RangeEq(before, 0, snapshots(snap!(leaf)), 0, length(before)))
+         by {
+             todo
+--- a/examples/bplus/tests/index.prvb
++++ b/examples/bplus/tests/index.prvb
+@@ -1,3 +1,3 @@
+-use bplus::api::{split, merge, reassembled, Run, Page, Member, Ordered, Prefix, Covered};
++use bplus::api::{split, merge, reassembled, RangeEq, Page, Member, Ordered, Prefix, Covered};
+ use std::logical::{length, snapshots, Model, read_at};
+
+@@ -9,10 +9,10 @@
+     a: @(j < length(xs)),
+     b: @(j < length(ys)),
+-    keys: @Run(xs, 0, ys, 0, length(xs)),
++    keys: @(RangeEq(xs, 0, ys, 0, length(xs))),
+ ) -> @(u32::model(read_at(xs, j, a)) === u32::model(read_at(ys, j, b))) {
+-    let Run::Keys @ (_, _, index) = keys;
++    let pair: @(read_at(xs, 0 + j, _) === read_at(ys, 0 + j, _)) = bplus::range_eq::at(keys, a);
++    let _fact = std::logical::congr(pair, |x: Snap<u32>| u32::model(x));
+     let _zero: Nat = 0;
+     let _eq: @(_zero + j === j) = _;
+-    let _fact = index(j, a);
+     prove!(_) by |g: std::proof::Goal| g.search(names!())
+ }

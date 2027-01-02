@@ -29,6 +29,7 @@
 //! lowered concurrently as discovered and linked in the order they were
 //! first asked for, so the output does not depend on the thread count.
 
+pub mod assertions;
 mod body;
 mod data;
 mod functions;
@@ -953,6 +954,8 @@ pub enum Entries {
 pub struct Policy {
     pub specialization: Specialization,
     pub entries: Entries,
+    /// Attach source site identifiers to checked assertions in a test runner.
+    pub test_assertions: bool,
 }
 
 /// The program as the Lean model erases it.
@@ -960,6 +963,7 @@ impl From<Specialization> for Policy {
     fn from(specialization: Specialization) -> Self {
         Self {
             specialization,
+            test_assertions: false,
             entries: Entries::All,
         }
     }

@@ -246,8 +246,14 @@ pub(super) trait Visit<'a> {
                 self.expr(f);
                 self.exprs(args);
             }
-            K::PropApp { prop, types, args } => {
+            K::PropApp {
+                prop,
+                types,
+                impls,
+                args,
+            } => {
                 self.proposition(*prop, types);
+                self.impls(impls);
                 self.exprs(args);
             }
             K::PropBuild {

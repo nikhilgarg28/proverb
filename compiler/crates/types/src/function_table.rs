@@ -136,6 +136,13 @@ impl Functions {
         self.image.as_ref().map_or(0, |p| p.entries.len())
     }
 
+    /// Inspect names and declaration nodes without decoding mapped signatures.
+    pub fn headers(&self) -> impl Iterator<Item = (crate::FnId, &str, FileId, u32)> {
+        record(Dep::Whole);
+        self.locations()
+            .map(|(id, (file, node))| (id, self.name(id.0 as usize), file, node))
+    }
+
     /// The same unshifted location as `original`, without decoding a
     /// library signature. Revision keys use only the declaration's identity.
     pub(crate) fn original_location(&self, i: usize) -> Option<(FileId, u32)> {

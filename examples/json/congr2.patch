@@ -1,0 +1,19 @@
+--- a/examples/json/src/document.prvb
++++ b/examples/json/src/document.prvb
+@@ -1,4 +1,4 @@
+-use std::logical::{List, length, snapshots};
++use std::logical::{List, length, snapshots, congr2};
+ use super::{Byte, eat};
+ use super::strings::{Quoted, string};
+ use super::tokens::{Number, Word, Spaces, keyword, number, space};
+@@ -467,8 +467,8 @@
+     second: @(b === hi),
+     h: @Last(xs, key, end, close, ready, a, b),
+ ) -> @Last(xs, key, end, close, ready, lo, hi) {
+-    let step = std::logical::subst(first, |i: Nat| Last(xs, key, end, close, ready, i, b), h);
+-    std::logical::subst(second, |j: Nat| Last(xs, key, end, close, ready, lo, j), step)
++    let same = congr2(first, second, |i: Nat, j: Nat| Last(xs, key, end, close, ready, i, j));
++    std::logical::subst(same, |p: Prop| p, h)
+ }
+
+ #[decreases(end)]

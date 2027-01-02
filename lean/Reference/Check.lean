@@ -193,6 +193,9 @@ structure BSt where
   /-- the types of the parameters written without one of each proof closure
   being checked (`logic.prop.forall`) -/
   hypotheses : List Ty := []
+  /-- by proof closure, the types its parameters take from the written
+  `forall` that it proves (`logic.prop.forall`) -/
+  proofDomains : Std.HashMap Nat (Array Ty) := {}
   /-- the types that closures' `needs` list, each where it is written, and
   the entry's name: they must be `Fungible` (`fn.closure.needs`) -/
   closureNeeds : Array (Nat × Ty × Option Nat) := #[]
@@ -1592,12 +1595,14 @@ def reachable (p : Nat) (pat : Usefulness.Pat) (rows : List Usefulness.Pat) (t :
 /-! ## Declared propositions (`logic.prop.decl`) -/
 
 /-- A way to prove a proposition, `Via(middle: State) => { .. }`: its name,
-its witnesses and how many parts its condition has. -/
+its witnesses, how many parts its condition has, and the types that each
+part's leading `forall` writes. -/
 structure PropArm where
   node : Nat
   name : String
   witnesses : Array (Nat × Ty)
   parts : Nat
+  domains : Array (Array Ty)
   deriving Inhabited
 
 structure PropDecl where
@@ -1621,6 +1626,22 @@ def conditionParts (f : SFile) (arm : Nat) : Array Nat := Id.run do
   let some e := (if f.kind last == "ExprStmt" then (f.nodes last)[0]? else some last) | return #[]
   return conjuncts f e
 
+/-- The leading parameters of a written `forall`, each with its type, up to
+the first that is written without one. No proposition is unfolded for more. -/
+partial def forallParameters (f : SFile) (n : Nat) : Array (Nat × Nat) := Id.run do
+  if f.kind n == "ParenExpr" then
+    let some inner := (f.nodes n)[0]? | return #[]
+    return forallParameters f inner
+  if f.kind n != "QuantExpr" || f.has n "Exists" then return #[]
+  let some ps := f.child n "Params" | return #[]
+  let mut out := #[]
+  for p in f.nodes ps do
+    if f.kind p != "ClosureParam" then continue
+    let some name := (f.child p "IdentPat").bind (f.child · "Ident") | return out
+    let some ty := (f.nodes p).find? (fun c => isType (f.kind c)) | return out
+    out := out.push (name, ty)
+  return out
+
 /-- The declared proposition `key`. -/
 def propDecl (w : World) (key : String) : Option PropDecl := do
   let (fi, n) ← w.locate key
@@ -1634,10 +1655,26 @@ def propDecl (w : World) (key : String) : Option PropDecl := do
       return (← f.child p "Ident", readTy w sc (← (f.nodes p).find? (fun c => isType (f.kind c))))
   let arms := ((f.nodes n).filter (f.kind · == "PropCtor")).filterMap fun arm =>
     (f.child arm "Ident").map fun name =>
+      let parts := conditionParts f arm
       { node := arm, name := f.text name, witnesses := params arm,
-        parts := (conditionParts f arm).size : PropArm }
+        parts := parts.size,
+        domains := parts.map fun p => (forallParameters f p).map (readTy w sc ·.2) : PropArm }
   return { file := fi, node := n, generics, params := params n,
            arms := if f.has n "LBrace" then some arms else none }
+
+/-- The proof closure `e` proves the proposition written in `decl`, a
+`let`'s annotation or a function's result. Its parameters take the types of
+that proposition's binders, which were read where they are written: a name in
+them may mean something else in the closure's scope. -/
+def takesDomains (e decl : Nat) : B Unit := do
+  let f ← file
+  if f.kind e != "ClosureExpr" then return
+  let some written := (proofAnnotation f decl).bind (f.child · "ParenExpr") | return
+  let mut types := #[]
+  for (name, _) in forallParameters f written do
+    let some l := (← get).locals[name]? | break
+    types := types.push l.ty
+  modify fun st => { st with proofDomains := st.proofDomains.insert e types }
 
 /-- The declared proposition a path names. -/
 def propNamed (path : Nat) : B (Option (String × PropDecl)) := do
@@ -3279,14 +3316,15 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     if isProof then
       if let some needs := f.child n "Needs" then report "P0200" needs
       let outer := (← get).hypotheses
+      let domains := ((← get).proofDomains[n]?).getD #[]
       logical do
         if let some ps := f.child n "Params" then
-          for p in f.nodes ps do
-            if f.kind p != "ClosureParam" then continue
+          for (p, i) in ((f.nodes ps).filter (f.kind · == "ClosureParam")).zipIdx do
             let cx ← read
-            let ty ← match (f.nodes p).find? (fun c => isType (f.kind c)) with
-              | some t => pure (readTy cx.w (← scope) t)
-              | none =>
+            let ty ← match (f.nodes p).find? (fun c => isType (f.kind c)), domains[i]? with
+              | some t, _ => pure (readTy cx.w (← scope) t)
+              | none, some domain => pure domain
+              | none, none =>
                 let ty ← fresh
                 modify fun st => { st with hypotheses := ty :: st.hypotheses }
                 pure ty
@@ -3418,7 +3456,7 @@ partial def propTypes (path : Nat) (key : String) (of : PropDecl) : B (Array Ty)
   return types
 
 /-- The witnesses `values` of the arm `arm` of `decl`, built at `built`. -/
-partial def armWitnesses (built : Nat) (decl : PropDecl) (arm : PropArm) (values : Array Nat) : B Unit := do
+partial def armWitnesses (built : Nat) (decl : PropDecl) (arm : PropArm) (values : Array Nat) : B (Array Ty) := do
   let f ← file
   let types ← instantiate decl.generics
   logical do
@@ -3428,6 +3466,7 @@ partial def armWitnesses (built : Nat) (decl : PropDecl) (arm : PropArm) (values
     for a in values.extract arm.witnesses.size values.size do
       let t ← expr a none
       let _ ← unify t .unknown
+  return types
 
 /-- `P::Arm` or `P::Arm(e, ..)` at `built` with no `@` after it: the proof
 of the condition is always written (`logic.prop.build`). None where `d` is no
@@ -3435,7 +3474,7 @@ arm of a proposition. -/
 partial def armWithoutProof (built : Nat) (d : RDef) (values : Array Nat) : B (Option Ty) := do
   let some (_, of, i) ← armNamed d | return none
   let some arm := (of.arms.getD #[])[i]? | return none
-  armWitnesses built of arm values
+  let _ ← armWitnesses built of arm values
   report "P0293" built
   return some .proof
 
@@ -3461,9 +3500,13 @@ partial def buildProof (n : Nat) : B Ty := do
     if let .loc d _ ← nameOf h then
       if let some l := (← get).locals[d]? then expect h l.ty (some .proof)
   let proofs := ((f.child n "Args").map f.nodes).getD #[]
-  armWitnesses built of arm given
+  let types ← armWitnesses built of arm given
   logical do
-    for h in proofs do let _ ← expr h (some .proof)
+    for (h, i) in proofs.zipIdx do
+      if f.kind h == "ClosureExpr" && proofs.size == arm.parts then
+        if let some domains := arm.domains[i]? then
+          modify fun st => { st with proofDomains := st.proofDomains.insert h (domains.map (·.subst types)) }
+      let _ ← expr h (some .proof)
   if proofs.size > 1 && proofs.size != arm.parts then report "P0293" ((f.child n "Args").getD n)
   return .proof
 
@@ -4136,6 +4179,7 @@ partial def letStmt (n : Nat) : B Bool := do
       if (← placeRoot (f.nodes e)[0]!).isNone then report "P0220" e
       else if mode == .mut then changeable (f.nodes e)[0]! e
     else
+      if ann.isSome then takesDomains e n
       -- the expected `Snap` gives the literal's fields their views, so the
       -- literal is checked in logic, with its proof fields
       let snapshot ← match annTy with
@@ -8803,6 +8847,9 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
     if let some b := runtime then
       if logicBody then
         modify fun st => { st with logic := true }
+        if let (some last, some ret) := ((f.nodes b).back?, f.child s.node "Ret") then
+          if f.kind last == "ExprStmt" && !f.has last "Semi" then
+            if let some e := (f.nodes last)[0]? then takesDomains e ret
         let _ ← exprR b (some ret) true
         modify fun st => { st with logic := false }
       else

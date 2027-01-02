@@ -995,6 +995,19 @@ mod tests {
     }
 
     #[test]
+    fn byte_string_escapes_produce_exactly_one_byte() {
+        assert_eq!(byte_string_value(r#"b"""#), Some(vec![]));
+        assert_eq!(
+            byte_string_value(r#"b"a\0\x00\x80\xff\n\\\"""#),
+            Some(vec![b'a', 0, 0, 128, 255, b'\n', b'\\', b'"'])
+        );
+        assert_eq!(byte_string_value(r#"b"\xzz""#), None);
+        assert_eq!(byte_string_value(r#"b"\u{e9}""#), None);
+        assert_eq!(string_value(r#""\xff""#), None);
+        assert_eq!(string_value(r#""\u{e9}""#).as_deref(), Some("é"));
+    }
+
+    #[test]
     fn strings_and_comments() {
         use Kind::*;
         assert_eq!(

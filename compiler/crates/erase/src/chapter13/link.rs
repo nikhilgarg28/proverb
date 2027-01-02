@@ -21,11 +21,14 @@ use super::{
 use crate::Result;
 use crate::ir::*;
 
-pub(super) fn lower_one(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
+pub(super) fn lower_one(cx: &Cx<'_>, policy: Policy, inst: &Instance) -> Result<Lowered> {
     let mut item = lower(cx, inst).map_err(|mut e| {
         e.function = Some(inst.name.to_string());
         e
     })?;
+    if policy.test_assertions {
+        super::assertions::instrument(cx, inst, &mut item);
+    }
     let slots = &mut item.slots;
     slots.receivers = (slots.tables.iter())
         .map(|(_, t, evidence)| cx.closed_type(t, evidence))
@@ -57,7 +60,7 @@ pub(super) fn link_roots(
         (roots, policy.entries),
         threads,
         |_| None,
-        |inst| lower_one(cx, &inst).map(Lowered::into_parts),
+        |inst| lower_one(cx, policy, &inst).map(Lowered::into_parts),
         |slots| slots,
         |_, _| {},
     )

@@ -204,6 +204,50 @@ fn proposition_accepts_a_record() {
     );
 }
 #[test]
+fn propositions_mix_records_and_ordinary_types() {
+    accepted(
+        "use foundation::typed::Rec;
+    prop Both<A, B>(a: A, b: B) { Is => { a === a && b === b } }
+    logic fn f(r: Rec, n: u32) -> Prop {
+        Both<Rec, u32>(r, n) && Both<u32, Rec>(n, r) && Both<Rec, Rec>(r, r)
+    }
+    prop Chain<A>(a: A, b: A) {
+        End => { a === b }
+        Step(c: A) => { Chain<A>(a, c) && c === b }
+    }
+    logic fn g(r: Rec) -> @Chain<Rec>(r, r) { Chain::End @ _ }",
+    );
+}
+/// The model of a run-time aggregate is a `match` on its snapshot, whose
+/// result is an ordinary type, also where the aggregate is behind another.
+#[test]
+fn a_proposition_about_a_model_takes_ordinary_types() {
+    let program = "use foundation::typed::Rec;
+    use std::logical::{ModelOf, Model};
+    struct Wrap<V: Copy> { value: Option<V> }
+    prop Reads<V: Copy>(x: Snap<Option<V>>, y: ModelOf<Option<V>>) {
+        Is => { Option<V>::model(x) === y }
+    }
+    prop Through<V: Copy>(x: Snap<Option<V>>, y: ModelOf<Option<V>>, w: Snap<Wrap<V>>) {
+        Is => { Reads<V>(x, y) && w === w }
+    }
+    prop Chosen<V: Copy>(x: Snap<Option<V>>, d: Snap<V>) {
+        Is => { (match x { Some(v) => v, None => d }) === d }
+    }
+    logic fn f(x: Snap<Option<u32>>, d: Snap<u32>) -> Prop { Chosen<u32>(x, d) }";
+    accepted(program);
+    let at_record = program
+        .replace(
+            "x: Snap<Option<u32>>, d: Snap<u32>)",
+            "x: Snap<Option<Rec>>, d: Rec)",
+        )
+        .replace("Chosen<u32>", "Chosen<Rec>");
+    let report = litmus::report(&at_record);
+    let err = report.all().next().expect("a record in a match's result");
+    assert_eq!(err.code, "P0336", "{}", err.rendered);
+}
+
+#[test]
 fn concrete_charter_contract_uses_argument_evidence() {
     let source = include_str!("../../../../litmus/perm-charter/charter-relay.accept.prvb");
     let (trait_decl, rest) = source

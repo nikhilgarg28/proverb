@@ -82,6 +82,13 @@ fn is_about(d: &t::TypedDecl, e: &t::Expr, is: &dyn Fn(&str) -> bool) -> bool {
     walk.found
 }
 
+/// Whether a logical struct has a proof about a value in its own group.
+pub(super) fn proof_about(d: &t::TypedDecl, member: &dyn Fn(&str) -> bool) -> bool {
+    fields(d)
+        .into_iter()
+        .any(|(_, ty)| matches!(d.ty(ty), t::Ty::Proof(p) if is_about(d, d.term(*p), member)))
+}
+
 /// The variables that the proposition `e` names.
 fn locals(d: &t::TypedDecl, e: &t::Expr) -> BTreeSet<u32> {
     struct Locals<'a>(&'a t::TypedDecl, BTreeSet<u32>);

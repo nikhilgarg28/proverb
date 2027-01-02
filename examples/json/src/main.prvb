@@ -1,0 +1,101 @@
+// {"id": 7, "row": [ 9, {"name": "a b", "ok": true}, -12.5 ], "tail": null}
+// Vary the first item in row. Read through tail before returning the projection.
+pub extern fn bench(seed: u32) -> u32 {
+    let digit = b'0' + ((seed % 10) as u8);
+    let document = [
+        b'{',
+        b'"',
+        b'i',
+        b'd',
+        b'"',
+        b':',
+        b' ',
+        b'7',
+        b',',
+        b' ',
+        b'"',
+        b'r',
+        b'o',
+        b'w',
+        b'"',
+        b':',
+        b' ',
+        b'[',
+        b' ',
+        digit,
+        b',',
+        b' ',
+        b'{',
+        b'"',
+        b'n',
+        b'a',
+        b'm',
+        b'e',
+        b'"',
+        b':',
+        b' ',
+        b'"',
+        b'a',
+        b' ',
+        b'b',
+        b'"',
+        b',',
+        b' ',
+        b'"',
+        b'o',
+        b'k',
+        b'"',
+        b':',
+        b' ',
+        b't',
+        b'r',
+        b'u',
+        b'e',
+        b'}',
+        b',',
+        b' ',
+        b'-',
+        b'1',
+        b'2',
+        b'.',
+        b'5',
+        b' ',
+        b']',
+        b',',
+        b' ',
+        b'"',
+        b't',
+        b'a',
+        b'i',
+        b'l',
+        b'"',
+        b':',
+        b' ',
+        b'n',
+        b'u',
+        b'l',
+        b'l',
+        b'}',
+    ];
+    let key = [b'r', b'o', b'w'];
+    let mut out = [0u8; 64];
+    let n = match json::project(&document[..], &key[..], &mut out[..]) {
+        Some(n) => n,
+        None => return 0,
+    };
+    let mut sum = 0u32;
+    let mut i = 0usize;
+    while i < n {
+        sum = sum.wrapping_mul(31).wrapping_add(out[i] as u32);
+        i += 1;
+    }
+    sum
+}
+
+fn main() -> u32 {
+    if bench(42) == 4190048593 {
+        0
+    } else {
+        1
+    }
+}

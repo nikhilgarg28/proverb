@@ -1,0 +1,37 @@
+--- a/examples/lz4/src/lib.prvb
++++ b/examples/lz4/src/lib.prvb
+@@ -93,5 +93,4 @@
+     let capacity = output.len();
+     let mut i = 0usize;
+-    let mut same: @(capacity === output.len()) = _;
+     let orig = snapshots<u8>(snap!(output));
+     let _whole: @(std::logical::length(orig) === capacity) = _;
+@@ -126,5 +125,4 @@
+         let history = prefix;
+         output[at] = byte;
+-        same = _;
+         prefix = |j, h, a, b| {
+             let before: @(j < std::logical::length(old)) = _;
+@@ -226,5 +224,4 @@
+     let mut min_tail = 0usize;
+     let capacity = output.len();
+-    let mut same: @(capacity === output.len()) = _;
+     let mut fits: @(written <= capacity) = _;
+     // A Plain block must finish on the first iteration. After a match,
+@@ -335,9 +332,9 @@
+             let a: @(j < length(bytes)) = _;
+             output[dest] = input[at];
+-            same = _;
+             i += 1;
+             progress = _;
+             copied = Copied::Byte(before, j, k, h, a) @ (prior, _, _, _, _, _);
+         }
++        let _same: @(capacity === output.len()) = _;
+         let all: @Copied(bytes, src, old, w, n, snapshots<u8>(snap!(output))) =
+             std::logical::subst(
+@@ -448,5 +445,4 @@
+         let () # (_, history, repeated) = expand(&mut output, written, distance, count);
+         written += count;
+-        same = _;
+         fits = _;
+         // At least five final literals, and the last match must start

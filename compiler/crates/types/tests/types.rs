@@ -72,6 +72,39 @@ fn recorded(path: &Path, produced: &str, wrong: &mut Vec<String>) {
     }
 }
 
+/// Record the source spelling of a library binding, including the origin
+/// of a generated one. A layout change in std can move thousands of locals
+/// without changing a single binding. Case-specific dumps below still test
+/// the exact line and column, as does the comparison across UI packages.
+fn library_bindings(
+    checked: &proverb_types::Checked,
+    resolved: &proverb_resolve::Resolved,
+) -> String {
+    use std::fmt::Write;
+
+    let mut out = String::new();
+    for (types, file) in checked.files.iter().zip(&resolved.world.files) {
+        if types.locals.is_empty() {
+            continue;
+        }
+        if !file.path.starts_with("foundation/") && !file.path.starts_with("std/") {
+            break;
+        }
+        let source = file.source();
+        writeln!(out, "{}:", file.path).unwrap();
+        for (span, name, ty) in &types.locals {
+            let shown = source.shown(*span);
+            let binding = &source.text[shown.start as usize..shown.end as usize];
+            if binding == name {
+                writeln!(out, "  {name}: {ty}").unwrap();
+            } else {
+                writeln!(out, "  {name} at {binding:?}: {ty}").unwrap();
+            }
+        }
+    }
+    out
+}
+
 /// Run every case, several at a time, and then fail with the names of those
 /// that failed. Each failure has already printed its own message.
 fn every<T: Send>(names: &[String], run: impl Fn(usize) -> T + Sync) -> Vec<T> {
@@ -100,6 +133,10 @@ fn packages_check_as_recorded() {
     let cases = sorted(&here().join("tests/ui"));
     let names: Vec<String> = cases.iter().map(|c| c.display().to_string()).collect();
     // Check several packages at a time, and compare them in order.
+    let first_dump = cases
+        .iter()
+        .position(|case| case.join("types.txt").exists())
+        .expect("at least one UI package records local types");
     let checks = every(&names, |i| {
         let case = &cases[i];
         let sources: Vec<PackageSource> = sorted(case)
@@ -124,9 +161,10 @@ fn packages_check_as_recorded() {
             .join("types.txt")
             .exists()
             .then(|| checked.dump(&resolved));
-        (codes, errors, dump)
+        let bindings = (i == first_dump).then(|| library_bindings(&checked, &resolved));
+        (codes, errors, dump, bindings)
     });
-    for (case, (codes, errors, dump)) in cases.iter().zip(checks) {
+    for (case, (codes, errors, dump, bindings)) in cases.iter().zip(checks) {
         seen.extend(codes);
         recorded(&case.join("errors.txt"), &errors, &mut wrong);
         let types = case.join("types.txt");
@@ -146,7 +184,12 @@ fn packages_check_as_recorded() {
             if let Some(first) = &library {
                 assert_eq!(first, shared, "different library in {}", case.display());
             } else {
-                recorded(&here().join("tests/library-types.txt"), shared, &mut wrong);
+                let bindings = bindings.expect("first package with a type dump");
+                recorded(
+                    &here().join("tests/library-types.txt"),
+                    &bindings,
+                    &mut wrong,
+                );
                 library = Some(shared.to_owned());
             }
             recorded(&types, local, &mut wrong);

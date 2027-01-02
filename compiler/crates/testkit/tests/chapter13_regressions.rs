@@ -766,34 +766,45 @@ fn a_constructed_receiver_can_break_default_dispatch_recursion() {
 }
 
 #[test]
-fn a_bare_logical_carrier_cannot_be_assumed_copyable() {
-    for body in ["A { x }", "(A, A) { (x, x) }", "Nat { 0 }"] {
-        let source = format!("logic fn use_value<A: Logical>(x: A) -> {body}");
-        let report = litmus::report(&source);
-        assert_eq!(report.elaboration.len(), 1, "{source}");
-        let error = &report.elaboration[0];
-        assert_eq!(error.code, "P0300", "{}", error.rendered);
-        assert!(error.message.contains("Copy evidence"));
-        let valid = source.replace("A: Logical", "A: Logical + Copy");
-        if let Some(error) = litmus::report(&valid).all().next() {
-            panic!("{valid}: {}", error.rendered);
+fn pure_logic_can_return_reuse_or_ignore_a_logical_parameter() {
+    for bound in ["Logical", "Logical + Copy"] {
+        for body in ["A { x }", "(A, A) { (x, x) }", "Nat { 0 }"] {
+            let source = format!("logic fn use_value<A: {bound}>(x: A) -> {body}");
+            if let Some(error) = litmus::report(&source).all().next() {
+                panic!("{source}: {}", error.rendered);
+            }
         }
     }
 }
 
 #[test]
-fn charter_evidence_belongs_to_the_stake_parameter() {
-    let valid = "use std::perm::Charter as Stake;
-        logic fn unit<R: ?Discard + Stake>() -> R { R::empty() }";
-    if let Some(error) = litmus::report(valid).all().next() {
+fn logical_parameters_are_independent_of_charter_evidence() {
+    let source = "use std::perm::Charter as Stake;
+        logic fn unit<R: ?Discard + Stake>() -> R { R::empty() }
+        logic fn dup<R: Stake, A: Logical>(a: A) -> (A, A) { (a, a) }";
+    if let Some(error) = litmus::report(source).all().next() {
         panic!("{}", error.rendered);
     }
-    let bad = "use std::perm::Charter as Stake;
-        logic fn dup<R: Stake, A: Logical>(a: A) -> (A, A) { (a, a) }";
-    let report = litmus::report(bad);
-    let first = report.all().next().expect("missing carrier diagnostic");
-    assert_eq!(first.code, "P0300", "{}", first.rendered);
-    assert!(first.message.contains("Copy evidence"));
+    expect_source_error(&source.replace("A: Logical", "A: Copy"), "P0225");
+}
+
+#[test]
+fn duplicating_a_snapshot_cannot_duplicate_a_permission() {
+    let defs = "#[derive(Phantom, !Discard)] struct Token {}
+        logic fn twice<T: Logical>(x: T) -> (T, T) { (x, x) }";
+    let valid =
+        format!("{defs} fn observe(t: Token) -> Token {{ let _views = twice(snap!(t)); t }}");
+    if let Some(error) = litmus::report(&valid).all().next() {
+        panic!("{}", error.rendered);
+    }
+    expect_source_error(
+        &valid.replace("twice(snap!(t))", "twice<Token>(t)"),
+        "P0225",
+    );
+    expect_source_error(
+        &format!("{defs} fn bad(t: Token) -> (Token, Token) {{ twice(t) }}"),
+        "P0300",
+    );
 }
 
 #[test]

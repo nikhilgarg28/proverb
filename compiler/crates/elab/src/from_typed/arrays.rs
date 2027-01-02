@@ -127,6 +127,40 @@ pub(super) fn array_length(
 /// knows the length of.
 const WRITTEN: &str = "List.replicate";
 
+/// A repeated list, as written or captured once by a local. Look at
+/// its outer constructor only. Reducing the length would count every
+/// element before the existing length lemma gets a chance to apply.
+pub(super) fn repeated_length(
+    k: &k::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: Tm,
+) -> Option<Along> {
+    let (head, levels, args) = spine(st, t)?;
+    let ("List.length", &[u], &[m, xs]) = (head, &levels[..], &args[..]) else {
+        return None;
+    };
+    let list = if let Some(x) = mk::as_var(st, xs) {
+        let (_, c::LogicalTy::Defined { value, .. }) = l.iter().rev().find(|(y, _)| y == x)? else {
+            return None;
+        };
+        let repeat = konst(st, WRITTEN);
+        if Sought::new(st, repeat).is_not_in(st, value.0) {
+            return None;
+        }
+        k.reduce_head(st, l, &xs)?
+    } else {
+        args_of(st, xs, "PSigma.fst")
+            .and_then(|[_, _, pair]| args_of(st, pair, "PSigma.mk"))
+            .map_or(xs, |[_, _, list, _]| list)
+    };
+    if head_const(st, list) != Some(WRITTEN) {
+        return None;
+    }
+    let (n, proof) = written_length(st, At { ty: m, level: u }, list)?;
+    Some(Along::new(konst(st, "Nat"), t, n, proof))
+}
+
 /// `len(M, list) = n` with its proof, where `list` is `[x; n]` written out,
 /// after any writes to its elements and any ranges taken of it: `n` is a
 /// numeral. The kernel would count the elements to find it.

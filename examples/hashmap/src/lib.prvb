@@ -1,0 +1,743 @@
+use std::proof::Goal;
+use std::logical::{
+    ModelOf,
+    Model,
+    Equiv,
+    length,
+    read_at,
+    snapshots,
+    List,
+    written,
+    kept,
+    modified_length,
+    trans,
+    congr,
+    subst,
+    sym,
+};
+
+mod probe_order;
+
+use self::probe_order::{
+    build_prefix,
+    earlier_cells,
+    start,
+    advance,
+    stop,
+    exhausted,
+    all_occupied,
+    show_visible,
+};
+
+// The contract fixes the hash for a given key model. Implementors must
+// also give equivalent keys equal hashes if their models can differ.
+pub trait Key: Eq {
+    logic fn hash_code(key: ModelOf<Self>) -> Nat;
+
+    fn hash(&self) -> (r: usize) gives(@(r === Self::hash_code(self)));
+}
+
+impl Key for u32 {
+    logic fn hash_code(key: Nat) -> Nat {
+        key
+    }
+
+    fn hash(&self) -> (r: usize) gives(@(r === Self::hash_code(self))) {
+        let _h = prove!(Self::hash_code(self) === unfold!(Self::hash_code(self)));
+        self as usize
+    }
+}
+
+#[derive(Copy, Model)]
+pub enum Slot<K: Copy, V: Copy> {
+    Empty,
+    Deleted,
+    Live(K, V),
+}
+
+// Membership ignores probe order. A witness is a physical slot holding the pair.
+pub logic fn contains<K: Copy + Key, V: Copy>(
+    slots: List<Snap<Slot<K, V>>>,
+    key: ModelOf<K>,
+    value: ModelOf<V>,
+) -> Prop {
+    exists |i: Nat|
+        i < length(slots)
+            && forall |b: @(i < length(slots))|
+                match Slot<K, V>::model(read_at(slots, i, b)) {
+                    Slot::Live(k, v) => k == key && v === value,
+                    _ => false,
+                }
+}
+
+// Unroll one circuit of the table, starting at the key's home bucket.
+logic fn rank<K: Copy + Key>(key: ModelOf<K>, n: Nat, i: Nat) -> Nat {
+    if decide!(i < K::hash_code(key) % n) {
+        n + i
+    } else {
+        i
+    }
+}
+
+// Both loop invariants use this predicate. Lookup passes tombstones,
+// while proving the table is full requires every slot to be live.
+logic fn passes<K: Copy + Key, V: Copy>(
+    allow_deleted: bool,
+    cell: ModelOf<Slot<K, V>>,
+    key: ModelOf<K>,
+) -> Prop {
+    match cell {
+        Slot::Empty => false,
+        Slot::Deleted => allow_deleted === true,
+        Slot::Live(k, _) => !(k == key),
+    }
+}
+
+// Every bucket earlier than end can be passed. The endpoint is excluded.
+logic fn prefix<K: Copy + Key, V: Copy>(
+    xs: List<Snap<Slot<K, V>>>,
+    key: ModelOf<K>,
+    allow_deleted: bool,
+    end: Nat,
+) -> Prop {
+    forall |j: Nat|
+        forall |b: @(j < length(xs))|
+            rank<K>(key, length(xs), j) < end
+                ==> passes<K, V>(allow_deleted, Slot<K, V>::model(read_at(xs, j, b)), key)
+}
+
+// There is an exact copy of the pair, with no empty slot or equivalent
+// key before it. Later duplicates cannot change what a lookup will see.
+pub logic fn visible<K: Copy + Key, V: Copy>(
+    xs: List<Snap<Slot<K, V>>>,
+    key: ModelOf<K>,
+    value: ModelOf<V>,
+) -> Prop {
+    exists |i: Nat|
+        i < length(xs)
+            && forall |b: @(i < length(xs))|
+                prefix<K, V>(xs, key, true, rank<K>(key, length(xs), i))
+                    && Slot<K, V>::model(read_at(xs, i, b)) === Slot::Live(key, value)
+}
+
+// The only legitimate failure case, including a zero-length slice.
+pub logic fn full_for<K: Copy + Key, V: Copy>(xs: List<Snap<Slot<K, V>>>, key: ModelOf<K>) -> Prop {
+    forall |j: Nat|
+        forall |b: @(j < length(xs))|
+            match Slot<K, V>::model(read_at(xs, j, b)) {
+                Slot::Live(k, _) => !(k == key),
+                _ => false,
+            }
+}
+
+pub logic fn occupied_slots<K: Copy + Key, V: Copy>(
+    xs: List<Snap<Slot<K, V>>>,
+    key: ModelOf<K>,
+    full: @(full_for<K, V>(xs, key)),
+) -> @(
+    forall |j: Nat|
+        forall |a: @(j < length(xs))|
+            match Slot<K, V>::model(read_at(xs, j, a)) {
+                Slot::Live(k, _) => !(k == key),
+                _ => false,
+            }
+) {
+    subst(prove!(full_for<K, V>(xs, key) === unfold!(full_for<K, V>(xs, key))), |p: Prop| p, full)
+}
+
+// A caller can rule out failure using just one slot.
+pub logic fn tombstone_has_room<K: Copy + Key, V: Copy>(
+    xs: List<Snap<Slot<K, V>>>,
+    key: ModelOf<K>,
+    i: Nat,
+    b: @(i < length(xs)),
+    free: @(Slot<K, V>::model(read_at(xs, i, b)) === Slot::Deleted),
+) -> @(!full_for<K, V>(xs, key)) {
+    |h| {
+        let all = occupied_slots<K, V>(xs, key, h);
+        let _bad: @(false) =
+            subst(
+                free,
+                |s: ModelOf<Slot<K, V>>| match s {
+                    Slot::Live(k, _) => !(k == key),
+                    _ => false,
+                },
+                all(i, b),
+            );
+        unreachable(_)
+    }
+}
+
+logic fn witness<K: Copy + Key, V: Copy>(
+    slots: List<Snap<Slot<K, V>>>,
+    key: ModelOf<K>,
+    value: ModelOf<V>,
+    actual: ModelOf<K>,
+    i: Nat,
+    b: @(i < length(slots)),
+    h: @(Slot<K, V>::model(read_at(slots, i, b)) === Slot::Live(actual, value)),
+    eq: @(actual == key),
+) -> @(contains<K, V>(slots, key, value)) {
+    let hit: @(
+        forall |a: @(i < length(slots))|
+            match Slot<K, V>::model(read_at(slots, i, a)) {
+                Slot::Live(k, v) => k == key && v === value,
+                _ => false,
+            }
+    ) =
+        |_other| subst(
+            sym(h),
+            |s: ModelOf<Slot<K, V>>| match s {
+                Slot::Live(k, v) => k == key && v === value,
+                _ => false,
+            },
+            _,
+        );
+    let found: @(
+        exists |i: Nat|
+            i < length(slots)
+                && forall |b: @(i < length(slots))|
+                    match Slot<K, V>::model(read_at(slots, i, b)) {
+                        Slot::Live(k, v) => k == key && v === value,
+                        _ => false,
+                    }
+    ) = Exists::Witness(i) @ _;
+    subst(
+        sym(prove!(contains<K, V>(slots, key, value) === unfold!(contains<K, V>(slots, key, value)))),
+        |p: Prop| p,
+        found,
+    )
+}
+
+pub fn new<K: Copy, V: Copy, const N: usize>() -> [Slot<K, V>; N] needs(@(0 < N)) {
+    [Slot::Empty; N]
+}
+
+// Return the key's slot, otherwise the first reusable slot. A tombstone
+// is a candidate for insertion but never ends the search for a live key.
+fn probe<K: Copy + Key, V: Copy>(slots: &[Slot<K, V>], key: K) -> (
+    slot: Option<usize>,
+    old: Option<V>,
+)
+    gives(
+        @(
+            match slot {
+                Some(i) => i < slots.len(),
+                None => true,
+            }
+        ),
+        @(
+            match slot {
+                Some(i) => prefix<K, V>(
+                    snapshots<Slot<K, V>>(snap!(slots)),
+                    key,
+                    true,
+                    rank<K>(key, slots.len(), i),
+                ),
+                None => full_for<K, V>(snapshots<Slot<K, V>>(snap!(slots)), key) && old === None,
+            }
+        ),
+        @(
+            forall |v: ModelOf<V>|
+                visible<K, V>(snapshots<Slot<K, V>>(snap!(slots)), key, v) ==> old === Some(v)
+        ),
+        @(
+            match old {
+                Some(v) => contains<K, V>(snapshots<Slot<K, V>>(snap!(slots)), key, v),
+                None => true,
+            }
+        ),
+        @(
+            match slot {
+                Some(i) => forall |b: @(i < length(snapshots<Slot<K, V>>(snap!(slots))))|
+                    forall |q: ModelOf<K>|
+                        forall |w: ModelOf<V>|
+                            Slot<K, V>::model(read_at(snapshots<Slot<K, V>>(snap!(slots)), i, b))
+                                === Slot::Live(q, w)
+                                ==> q == key,
+                None => true,
+            }
+        ),
+    )
+{
+    let xs = snapshots<Slot<K, V>>(snap!(slots));
+    let query = model!(key);
+    let n = length(xs);
+    let size: @(n === slots.len()) = _;
+    if slots.len() == 0 {
+        let _miss =
+            exhausted<K, V>(
+                xs,
+                query,
+                0,
+                0,
+                _,
+                build_prefix<K, V>(xs, query, true, 0, |_j, _b, _lt| unreachable(_)),
+            );
+        let _full =
+            all_occupied<K, V>(
+                xs,
+                query,
+                0,
+                0,
+                _,
+                build_prefix<K, V>(xs, query, false, 0, |_j, _b, _lt| unreachable(_)),
+            );
+        return (None, None);
+    }
+    let hash = key.hash();
+    let hash_eq: @(hash === K::hash_code(query)) = _;
+    let mut i = hash % slots.len();
+    let home = model!(i);
+    let home_eq: @(K::hash_code(query) % n === home) =
+        trans(
+            congr(size, |m: Nat| K::hash_code(query) % m),
+            congr(sym(hash_eq), |z: Nat| z % slots.len()),
+        );
+    let mut deleted = slots.len();
+    let mut valid: @(deleted <= n) = _;
+    let mut steps = 0usize;
+    let mut inside: @(i < n && (i === home + steps || n + i === home + steps)) = _;
+    // The cursor moves from home to home + n in unwrapped coordinates.
+    // clear permits tombstones. full excludes them while none is saved.
+    // saved freezes the shorter prefix in case we reuse a tombstone.
+    let mut clear: @(prefix<K, V>(xs, query, true, home + steps)) =
+        subst(home_eq, |e: Nat| prefix<K, V>(xs, query, true, e), start<K, V>(xs, query, true, _));
+    let mut full: @(n <= deleted ==> prefix<K, V>(xs, query, false, home + steps)) =
+        |_none| subst(
+            home_eq,
+            |e: Nat| prefix<K, V>(xs, query, false, e),
+            start<K, V>(xs, query, false, _),
+        );
+    let mut saved: @(deleted < n ==> prefix<K, V>(xs, query, true, rank<K>(query, n, deleted))) =
+        |_b| unreachable(_);
+    let mut writable: @(
+        forall |b: @(deleted < length(xs))|
+            forall |q: ModelOf<K>|
+                forall |w: ModelOf<V>|
+                    Slot<K, V>::model(read_at(xs, deleted, b)) === Slot::Live(q, w) ==> q == query
+    ) =
+        |_b| unreachable(_);
+    while steps < slots.len() {
+        let j = model!(i);
+        let end = rank<K>(query, n, j);
+        let here: @(end === home + steps) = prove!(_) by |g: Goal| g.search(names!(rank));
+        let prior: @(prefix<K, V>(xs, query, true, end)) =
+            subst(sym(here), |e: Nat| prefix<K, V>(xs, query, true, e), clear);
+        let previous: @(n <= deleted ==> prefix<K, V>(xs, query, false, end)) =
+            subst(sym(here), |e: Nat| n <= deleted ==> prefix<K, V>(xs, query, false, e), full);
+        steps += 1;
+        let step: @(end + 1 === home + steps) = _;
+        match slots[i] {
+            Slot::Empty => {
+                let empty: @(slots[i] === Slot::Empty) = _;
+                let blocked =
+                    subst(
+                        sym(empty),
+                        |s: ModelOf<Slot<K, V>>| !passes<K, V>(true, s, query),
+                        prove!(_) by |g: Goal| g.open(names!(passes)).check(),
+                    );
+                let answer: Option<V> = None;
+                let exact =
+                    subst(
+                        sym(empty),
+                        |s: ModelOf<Slot<K, V>>| forall |v: ModelOf<V>|
+                            s === Slot::Live(query, v) ==> answer === Some(v),
+                        |_v, _h| unreachable(_),
+                    );
+                let _answer = stop<K, V>(xs, query, j, _, model!(answer), prior, blocked, exact);
+                if deleted < slots.len() {
+                    let _path = saved(_);
+                    return (Some(deleted), answer);
+                }
+                let _allowed: @(
+                    forall |b: @(j < length(xs))|
+                        forall |q: ModelOf<K>|
+                            forall |w: ModelOf<V>|
+                                Slot<K, V>::model(read_at(xs, j, b)) === Slot::Live(q, w)
+                                    ==> q == query
+                ) =
+                    |_b| subst(
+                        sym(empty),
+                        |s: ModelOf<Slot<K, V>>| forall |q: ModelOf<K>|
+                            forall |w: ModelOf<V>| s === Slot::Live(q, w) ==> q == query,
+                        |_q, _w, _eq| unreachable(_),
+                    );
+                return (Some(i), answer);
+            },
+            Slot::Deleted => {
+                let tombstone: @(slots[i] === Slot::Deleted) = _;
+                if deleted == slots.len() {
+                    deleted = i;
+                    writable = |_b| subst(
+                        sym(tombstone),
+                        |s: ModelOf<Slot<K, V>>| forall |q: ModelOf<K>|
+                            forall |w: ModelOf<V>| s === Slot::Live(q, w) ==> q == query,
+                        |_q, _w, _eq| unreachable(_),
+                    );
+                    valid = _;
+                    saved = |_b| prior;
+                    full = |_none| unreachable(_);
+                } else {
+                    full = |_none| unreachable(_);
+                }
+                let deleted_cell: @(slots[i] === Slot::Deleted) = _;
+                let skip =
+                    subst(
+                        sym(deleted_cell),
+                        |s: ModelOf<Slot<K, V>>| passes<K, V>(true, s, query),
+                        prove!(_) by |g: Goal| g.open(names!(passes)).check(),
+                    );
+                let next = advance<K, V>(xs, query, true, j, _, prior, skip);
+                clear = subst(step, |e: Nat| prefix<K, V>(xs, query, true, e), next);
+            },
+            Slot::Live(k, v) => {
+                if k == key {
+                    let observed: @(slots[i] === Slot::Live(k, v)) = _;
+                    let _found = witness<K, V>(xs, query, model!(v), model!(k), j, _, observed, _);
+                    let blocked =
+                        subst(
+                            sym(observed),
+                            |s: ModelOf<Slot<K, V>>| !passes<K, V>(true, s, query),
+                            prove!(_) by |g: Goal| g.open(names!(passes)).check(),
+                        );
+                    let answer = Some(v);
+                    let exact =
+                        subst(
+                            sym(observed),
+                            |s: ModelOf<Slot<K, V>>| forall |w: ModelOf<V>|
+                                s === Slot::Live(query, w) ==> answer === Some(w),
+                            |_v, _h| _,
+                        );
+                    let _answer =
+                        stop<K, V>(xs, query, j, _, model!(answer), prior, blocked, exact);
+                    let _allowed: @(
+                        forall |b: @(j < length(xs))|
+                            forall |q: ModelOf<K>|
+                                forall |w: ModelOf<V>|
+                                    Slot<K, V>::model(read_at(xs, j, b)) === Slot::Live(q, w)
+                                        ==> q == query
+                    ) =
+                        |_b| subst(
+                            sym(observed),
+                            |s: ModelOf<Slot<K, V>>| forall |q: ModelOf<K>|
+                                forall |w: ModelOf<V>| s === Slot::Live(q, w) ==> q == query,
+                            |q, _w, _eq| {
+                                let same: @(k === q) = _;
+                                subst(same, |x: ModelOf<K>| x == query, _)
+                            },
+                        );
+                    return (Some(i), answer);
+                }
+                let live: @(slots[i] === Slot::Live(k, v)) = _;
+                let different =
+                    subst(
+                        sym(live),
+                        |s: ModelOf<Slot<K, V>>| passes<K, V>(false, s, query),
+                        prove!(_) by |g: Goal| g.open(names!(passes)).check(),
+                    );
+                let at: @(j < length(xs)) = _;
+                full = |none| {
+                    let occupied = previous(none);
+                    let next = advance<K, V>(xs, query, false, j, at, occupied, different);
+                    subst(step, |e: Nat| prefix<K, V>(xs, query, false, e), next)
+                };
+                let skip =
+                    subst(
+                        sym(live),
+                        |s: ModelOf<Slot<K, V>>| passes<K, V>(true, s, query),
+                        prove!(_) by |g: Goal| g.open(names!(passes)).check(),
+                    );
+                let next = advance<K, V>(xs, query, true, j, _, prior, skip);
+                clear = subst(step, |e: Nat| prefix<K, V>(xs, query, true, e), next);
+            },
+        }
+        if i + 1 < slots.len() {
+            i += 1;
+            inside = prove!(_) by |g: Goal| g.search(names!());
+        } else {
+            i = 0;
+            inside = prove!(_) by |g: Goal| g.search(names!());
+        }
+    }
+    let _miss = exhausted<K, V>(xs, query, home, model!(steps), _, clear);
+    if deleted < slots.len() {
+        let _path = saved(_);
+        return (Some(deleted), None);
+    }
+    let _full = all_occupied<K, V>(xs, query, home, model!(steps), _, full(_));
+    (None, None)
+}
+
+pub fn get<K: Copy + Key, V: Copy>(slots: &[Slot<K, V>], key: K) -> (value: Option<V>)
+    gives(
+        @(
+            forall |v: ModelOf<V>|
+                visible<K, V>(snapshots<Slot<K, V>>(snap!(slots)), key, v) ==> value === Some(v)
+        ),
+        @(
+            match value {
+                Some(v) => contains<K, V>(snapshots<Slot<K, V>>(snap!(slots)), key, v),
+                None => true,
+            }
+        ),
+    )
+{
+    let (_, old) = probe(&slots, key);
+    old
+}
+
+// Ok returns the previous value. Err returns the pair on a full table.
+pub fn insert<K: Copy + Key, V: Copy>(slots: &mut [Slot<K, V>], key: K, value: V) -> (
+    result: Result<Option<V>, (K, V)>,
+)
+    gives(
+        @(
+            match result {
+                Ok(_) => visible<K, V>(snapshots<Slot<K, V>>(snap!(final!(slots))), key, value),
+                Err(_) => full_for<K, V>(snapshots<Slot<K, V>>(snap!(slots)), key),
+            }
+        ),
+        @(final!(slots).len() === slots.len()),
+        @(
+            match result {
+                Ok(_) => contains<K, V>(snapshots<Slot<K, V>>(snap!(final!(slots))), key, value),
+                Err(_) => final!(slots) === slots,
+            }
+        ),
+        @(
+            match result {
+                Ok(old) => match old {
+                    Some(v) => contains<K, V>(snapshots<Slot<K, V>>(snap!(slots)), key, v),
+                    None => true,
+                },
+                Err((k, v)) => k === key && v === value,
+            }
+        ),
+        @(
+            forall |q: ModelOf<K>|
+                !(q == key)
+                    ==> forall |w: ModelOf<V>|
+                        visible<K, V>(snapshots<Slot<K, V>>(snap!(slots)), q, w)
+                            ==> visible<K, V>(snapshots<Slot<K, V>>(snap!(final!(slots))), q, w)
+        ),
+    )
+{
+    let cells = snapshots<Slot<K, V>>(snap!(slots));
+    let query = model!(key);
+    let _same: @(
+        forall |q: ModelOf<K>|
+            !(q == query)
+                ==> forall |w: ModelOf<V>| visible<K, V>(cells, q, w) ==> visible<K, V>(cells, q, w)
+    ) =
+        |_q, _apart, _w, hit| hit;
+    let (position, old) = probe(&slots, key);
+    let i = match position {
+        Some(i) => i,
+        None => return Err((key, value)),
+    };
+    // Lift the physical write through the slot model to get a membership witness.
+    let _size: @(length(cells) === slots.len()) = _;
+    let entry: Slot<K, V> = Slot::Live(key, value);
+    let k = model!(i);
+    let x: Snap<Slot<K, V>> = snap!(entry);
+    let b: @(k < length(cells)) = _;
+    let earlier: @(prefix<K, V>(cells, query, true, rank<K>(query, length(cells), k))) = _;
+    let allowed: @(
+        forall |b: @(k < length(cells))|
+            forall |q: ModelOf<K>|
+                forall |w: ModelOf<V>|
+                    Slot<K, V>::model(read_at(cells, k, b)) === Slot::Live(q, w) ==> q == query
+    ) = _;
+    slots[i] = entry;
+    let a: @(k < slots.len()) = _;
+    let at: @(read_at(snapshots<Slot<K, V>>(snap!(slots)), k, a) === x) =
+        written(cells, k, |_old: Snap<Slot<K, V>>| x)(b, a);
+    let reflexive = <ModelOf<K> as Equiv>::refl(query);
+    let placed: @(slots[i] === Slot::Live(key, value)) =
+        congr(at, |v: Snap<Slot<K, V>>| Slot<K, V>::model(v));
+    let after = snapshots<Slot<K, V>>(snap!(slots));
+    let _has = witness<K, V>(after, query, model!(value), query, k, a, placed, reflexive);
+
+    // The write cannot change a strictly earlier cell in the probe order.
+    let same: @(length(after) === length(cells)) =
+        modified_length(cells, k, |_v: Snap<Slot<K, V>>| x);
+    let end = rank<K>(query, length(after), k);
+    let prev = earlier_cells<K, V>(cells, query, true, rank<K>(query, length(cells), k), earlier);
+    let path =
+        build_prefix<K, V>(
+            after,
+            query,
+            true,
+            end,
+            |j, d, lt| {
+                let before: @(j < length(cells)) = _;
+                let apart: @(!(j === k)) = prove!(_) by |g: Goal| g.search(names!());
+                let unchanged: @(read_at(after, j, d) === read_at(cells, j, before)) =
+                    kept(cells, k, |_v: Snap<Slot<K, V>>| x, j)(apart, before, d);
+                let old_lt = subst(same, |n: Nat| rank<K>(query, n, j) < rank<K>(query, n, k), lt);
+                subst(
+                    sym(unchanged),
+                    |s: Snap<Slot<K, V>>| passes<K, V>(true, Slot<K, V>::model(s), query),
+                    prev(j, before, old_lt),
+                )
+            },
+        );
+    let _visible = show_visible<K, V>(after, query, model!(value), k, a, path, placed);
+    let _rest =
+        probe_order::preserve<K, V>(
+            cells,
+            after,
+            query,
+            k,
+            b,
+            a,
+            same,
+            allowed(b),
+            |q, apart| {
+                let _diff: @(!(query == q)) =
+                    |eq| apart(<ModelOf<K> as std::logical::PartialEquiv>::symm(query, q, eq));
+                subst(
+                    sym(placed),
+                    |s: ModelOf<Slot<K, V>>| passes<K, V>(true, s, q),
+                    prove!(_) by |g: Goal| g.open(names!(passes)).check(),
+                )
+            },
+            |n| kept(cells, k, |_v: Snap<Slot<K, V>>| x, n),
+        );
+    Ok(old)
+}
+
+pub fn remove<K: Copy + Key, V: Copy>(slots: &mut [Slot<K, V>], key: K) -> (value: Option<V>)
+    gives(
+        @(final!(slots).len() === slots.len()),
+        @(
+            match value {
+                Some(v) => contains<K, V>(snapshots<Slot<K, V>>(snap!(slots)), key, v),
+                None => final!(slots) === slots,
+            }
+        ),
+        @(
+            forall |q: ModelOf<K>|
+                !(q == key)
+                    ==> forall |w: ModelOf<V>|
+                        visible<K, V>(snapshots<Slot<K, V>>(snap!(slots)), q, w)
+                            ==> visible<K, V>(snapshots<Slot<K, V>>(snap!(final!(slots))), q, w)
+        ),
+        @(
+            forall |w: ModelOf<V>|
+                visible<K, V>(snapshots<Slot<K, V>>(snap!(slots)), key, w) ==> value === Some(w)
+        ),
+    )
+{
+    let before = snapshots<Slot<K, V>>(snap!(slots));
+    let query = model!(key);
+    let _same: @(
+        forall |q: ModelOf<K>|
+            !(q == query)
+                ==> forall |w: ModelOf<V>|
+                    visible<K, V>(before, q, w) ==> visible<K, V>(before, q, w)
+    ) =
+        |_q, _apart, _w, hit| hit;
+    let (position, old) # (_, _, reads, _, _) = probe(&slots, key);
+    let i = match position {
+        Some(i) => i,
+        None => {
+            let _none: @(old === None) = _;
+            let _miss: @(
+                forall |w: ModelOf<V>| visible<K, V>(before, query, w) ==> None === Some(w)
+            ) =
+                subst(
+                    _none,
+                    |r: ModelOf<Option<V>>| forall |w: ModelOf<V>|
+                        visible<K, V>(before, query, w) ==> r === Some(w),
+                    reads,
+                );
+            return None;
+        },
+    };
+    match old {
+        Some(v) => {
+            let j = model!(i);
+            let marker: Slot<K, V> = Slot::Deleted;
+            let x: Snap<Slot<K, V>> = snap!(marker);
+            let b: @(j < length(before)) = _;
+            let allowed: @(
+                forall |b: @(j < length(before))|
+                    forall |q: ModelOf<K>|
+                        forall |w: ModelOf<V>|
+                            Slot<K, V>::model(read_at(before, j, b)) === Slot::Live(q, w)
+                                ==> q == query
+            ) = _;
+            slots[i] = marker;
+            let after = snapshots<Slot<K, V>>(snap!(slots));
+            let size: @(length(after) === length(before)) =
+                modified_length(before, j, |_v: Snap<Slot<K, V>>| x);
+            let d: @(j < length(after)) = _;
+            let changed: @(read_at(after, j, d) === x) =
+                written(before, j, |_old: Snap<Slot<K, V>>| x)(b, d);
+            let tombstone: @(Slot<K, V>::model(read_at(after, j, d)) === Slot::Deleted) =
+                congr(changed, |s: Snap<Slot<K, V>>| Slot<K, V>::model(s));
+            let _rest =
+                probe_order::preserve<K, V>(
+                    before,
+                    after,
+                    query,
+                    j,
+                    b,
+                    d,
+                    size,
+                    allowed(b),
+                    |q, _apart| subst(
+                        sym(tombstone),
+                        |s: ModelOf<Slot<K, V>>| passes<K, V>(true, s, q),
+                        prove!(_) by |g: Goal| g.open(names!(passes)).check(),
+                    ),
+                    |n| kept(before, j, |_v: Snap<Slot<K, V>>| x, n),
+                );
+            Some(v)
+        },
+        None => None,
+    }
+}
+
+// Counting on demand avoids a second mutable representation of occupancy.
+pub fn len<K: Copy, V: Copy>(slots: &[Slot<K, V>]) -> (n: usize) gives(@(n <= slots.len())) {
+    let mut i = 0usize;
+    let mut count = 0usize;
+    let mut bounds: @(count <= i && i <= slots.len()) = _;
+    while i < slots.len() {
+        if let Slot::Live(_, _) = slots[i] {
+            count += 1;
+            i += 1;
+            bounds = _;
+        } else {
+            i += 1;
+            bounds = _;
+        }
+    }
+    count
+}
+
+// Rehash into a strictly larger table. The old storage remains usable.
+pub fn grow<K: Copy + Key, V: Copy, const M: usize>(slots: &[Slot<K, V>]) -> Option<[Slot<K, V>; M]>
+    needs(@(slots.len() < M))
+{
+    let mut next = new<K, V, M>();
+    let mut i = 0usize;
+    while i < slots.len() {
+        if let Slot::Live(k, v) = slots[i] {
+            if insert(&mut next[..], k, v).is_err() {
+                return None;
+            }
+        }
+        i += 1;
+    }
+    Some(next)
+}
+
+#[path = "spec.prvb"]
+pub spec mod api;
+
+#[path = "impl.prvb"]
+impl mod api;

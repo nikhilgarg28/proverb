@@ -205,7 +205,7 @@ impl<'e, 'p> Request<'e, 'p> {
     }
 
     pub fn lower(&self) -> Result<LocalBody<'e, 'p>> {
-        let body = link::lower_one(&self.plan.cx, &self.instance)?;
+        let body = link::lower_one(&self.plan.cx, self.plan.policy, &self.instance)?;
         Ok(LocalBody {
             plan: self.plan,
             body,

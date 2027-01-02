@@ -1,0 +1,235 @@
+use lz4::decode;
+use lz4::api::{encode_short, unpack, roundtrip};
+use std::logical::{length, snapshots};
+
+fn check(block: &[u8], expected: &[u8]) needs(&Abort) {
+    let mut bytes = [0xa5u8; 64];
+    let mut out = &mut bytes[..];
+    let result = decode(&block, &mut out);
+    let size = match result {
+        Some(n) => n,
+        None => return assert(false),
+    };
+    let input = snapshots(snap!(block));
+    let output = snapshots(snap!(out));
+    let _input: @(length(input) === block.len()) = _;
+    let _output: @(length(output) === out.len()) = _;
+    let decoded: @lz4::Decoded(input, output, size) = _;
+    if size > 0 && block.len() > 0 {
+        let same = lz4::last_literal(input, output, model!(size), decoded, _);
+        let i = block.len() - 1;
+        let j = size - 1;
+        let _last: @(out[j] === block[i]) = same(model!(i), model!(j), _, _, _, _);
+    }
+    assert(size == expected.len());
+    let mut i = 0usize;
+    while i < expected.len() {
+        assert(i < 64);
+        assert(out[i] == expected[i]);
+        i += 1;
+    }
+    if size < 64 {
+        assert(out[size] == 0xa5);
+    }
+}
+
+fn reject(block: &[u8]) needs(&Abort) {
+    let mut bytes = [0u8; 64];
+    if let Some(_) = decode(&block, &mut bytes[..]) {
+        assert(false);
+    }
+}
+
+#[test]
+fn empty_block() needs(Abort) {
+    let block = [0u8];
+    let mut empty: [u8; 0] = [];
+    assert(decode(&block[..], &mut empty[..]).is_some());
+    reject(&empty[..]);
+}
+
+#[test]
+fn literal_extension_zero() needs(Abort) {
+    let block = [0xf0u8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+    let expected = [1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+    check(&block[..], &expected[..]);
+    let mut short = [0u8; 14];
+    assert(decode(&block[..], &mut short[..]).is_none());
+}
+
+#[test]
+fn overlapping_match_and_exact_fit() needs(Abort) {
+    let block = [0x23u8, 97, 98, 2, 0, 0x50, 1, 2, 3, 4, 5];
+    let expected = [97u8, 98, 97, 98, 97, 98, 97, 98, 97, 1, 2, 3, 4, 5];
+    check(&block[..], &expected[..]);
+    let mut exact = [0u8; 14];
+    assert(decode(&block[..], &mut exact[..]).is_some());
+    let mut short = [0u8; 8];
+    assert(decode(&block[..], &mut short[..]).is_none());
+}
+
+#[test]
+fn extended_match() needs(Abort) {
+    let block = [0x1fu8, 42, 1, 0, 255, 1, 0x50, 1, 2, 3, 4, 5];
+    let mut bytes = [0u8; 281];
+    let result = decode(&block[..], &mut bytes[..]);
+    assert(
+        match result {
+            Some(n) => n == 281,
+            None => false,
+        },
+    );
+    let mut i = 0usize;
+    while i < 276 {
+        assert(bytes[i] == 42);
+        i += 1;
+    }
+    assert(bytes[276] == 1 && bytes[280] == 5);
+}
+
+#[test]
+fn truncated_input() needs(Abort) {
+    let literals = [0x30u8, 1, 2];
+    let extension = [0xf0u8, 255];
+    let offset = [0x10u8, 1, 1];
+    let count = [0x1fu8, 1, 1, 0, 255];
+    reject(&literals[..]);
+    reject(&extension[..]);
+    reject(&offset[..]);
+    reject(&count[..]);
+}
+
+#[test]
+fn invalid_distances() needs(Abort) {
+    let zero = [0x13u8, 7, 0, 0, 0x50, 1, 2, 3, 4, 5];
+    let far = [0x13u8, 7, 2, 0, 0x50, 1, 2, 3, 4, 5];
+    reject(&zero[..]);
+    reject(&far[..]);
+}
+
+#[test]
+fn terminal_restrictions() needs(Abort) {
+    let missing = [0x13u8, 7, 1, 0];
+    let short = [0x18u8, 7, 1, 0, 0x40, 1, 2, 3, 4];
+    let late = [0x10u8, 7, 1, 0, 0x50, 1, 2, 3, 4, 5];
+    reject(&missing[..]);
+    reject(&short[..]);
+    reject(&late[..]);
+}
+
+#[test]
+fn literal_client() needs(Abort) {
+    let block = [0x30u8, 4, 5, 6];
+    let mut out = [0u8; 3];
+    assert(unpack(&block[..], &mut out[..]) == 3);
+    assert(out[0] == 4 && out[1] == 5 && out[2] == 6);
+}
+
+// One final run of at most fourteen literals needs no length extension.
+// A separate caller can use the law without opening the decoder proof.
+fn check_short(input: &[u8], block: &mut [u8], out: &mut [u8])
+    needs(
+        &Abort,
+        @(input.len() < 15),
+        @(block.len() === 1 + input.len()),
+        @(input.len() <= out.len()),
+    )
+{
+    encode_short(&input, &mut block);
+    let n = unpack(&block, &mut out);
+    prove!(n === input.len());
+    prove!(forall |i: Nat| i < input.len() ==> out[i] === input[i])
+        by roundtrip(
+            snapshots(snap!(input)),
+            snapshots(snap!(block)),
+            snapshots(snap!(out)),
+            model!(n),
+            _,
+            _,
+            _,
+            _,
+        );
+    assert(n == input.len());
+    let mut i = 0usize;
+    while i < n {
+        assert(out[i] == input[i]);
+        i += 1;
+    }
+}
+
+#[test]
+fn literal_limits() needs(Abort) {
+    let input = [0u8, 255, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    let mut block = [0xffu8; 15];
+    let mut out = [0xa5u8; 15];
+    check_short(&input[..0], &mut block[..1], &mut out[..0]);
+    assert(block[0] == 0);
+    check_short(&input[..], &mut block[..], &mut out[..]);
+    assert(block[0] == 0xe0 && out[14] == 0xa5);
+}
+
+// Same payload, once with a back-reference and once entirely literal.
+#[test]
+fn two_encodings() needs(Abort) {
+    let short = [0x23u8, 97, 98, 2, 0, 0x50, 1, 2, 3, 4, 5];
+    let long = [0xe0u8, 97, 98, 97, 98, 97, 98, 97, 98, 97, 1, 2, 3, 4, 5];
+    let mut a = [0u8; 14];
+    let mut b = [0u8; 14];
+    assert(decode(&short[..], &mut a[..]) == Some(14));
+    assert(decode(&long[..], &mut b[..]) == Some(14));
+    let mut i = 0usize;
+    while i < 14 {
+        assert(a[i] == b[i]);
+        i += 1;
+    }
+    assert(decode(&short[..], &mut a[..13]).is_none());
+}
+
+// The client does not look inside LongEncoding or know the decoder's loop
+// invariants. Its only size restriction is the space needed by the wire format.
+fn check_long(input: &[u8], block: &mut [u8], out: &mut [u8])
+    needs(
+        &Abort,
+        @(input.len() <= out.len()),
+        @(input.len() + 2 <= block.len()),
+        @(15 + 255 * (block.len() - input.len() - 2) <= input.len()),
+        @(input.len() < 15 + 255 * (block.len() - input.len() - 2) + 255),
+    )
+{
+    use lz4::api::{encode_long, unpack_long};
+    encode_long(&input, &mut block);
+    let data = snapshots(snap!(input));
+    let n = unpack_long<data>(&block, &mut out);
+    prove!(n === input.len());
+    prove!(forall |i: Nat| i < input.len() ==> out[i] === input[i]);
+    assert(n == input.len());
+    let mut i = 0usize;
+    while i < n {
+        assert(out[i] == input[i]);
+        i += 1;
+    }
+}
+
+#[test]
+fn extension_boundaries() needs(Abort) {
+    let mut input = [42u8; 525];
+    input[0] = 0;
+    input[14] = 255;
+    input[269] = 7;
+    input[524] = 91;
+    let mut block = [0x55u8; 529];
+    let mut out = [0xa5u8; 526];
+    check_long(&input[..15], &mut block[..17], &mut out[..15]);
+    assert(block[0] == 0xf0 && block[1] == 0);
+    check_long(&input[..269], &mut block[..271], &mut out[..269]);
+    assert(block[0] == 0xf0 && block[1] == 254);
+    check_long(&input[..270], &mut block[..273], &mut out[..270]);
+    assert(block[1] == 255 && block[2] == 0);
+    check_long(&input[..524], &mut block[..527], &mut out[..524]);
+    assert(block[1] == 255 && block[2] == 254);
+    check_long(&input[..], &mut block[..], &mut out[..]);
+    assert(block[1] == 255 && block[2] == 255 && block[3] == 0);
+    assert(out[524] == 91 && out[525] == 0xa5);
+    assert(decode(&block[..], &mut out[..524]).is_none());
+    assert(decode(&block[..3], &mut out[..]).is_none());
+}

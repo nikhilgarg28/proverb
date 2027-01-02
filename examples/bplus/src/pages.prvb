@@ -1,0 +1,92 @@
+use super::{Child, Tree};
+use std::logical::{
+    length,
+    snapshots,
+    read_at,
+    project,
+    project_length,
+    project_read,
+    List,
+    Model,
+    ModelOf,
+    subst,
+};
+
+// The array and its full slice have the same model. Transport the
+// length and the read at one position along that equality.
+pub(crate) logic fn same_length<T: Logical + Copy, a: List<T>, b: List<T>>(
+    eq: @(a === b),
+    n: Nat,
+    size: @(length(a) === n),
+) -> @(length(b) === n) {
+    subst(eq, |xs: List<T>| length(xs) === n, size)
+}
+
+pub(crate) logic fn cell<T: Logical + Copy, a: List<T>, b: List<T>>(
+    eq: @(a === b),
+    i: Nat,
+    x: T,
+    before: @(i < length(a)),
+    after: @(i < length(b)),
+    read: @(x === read_at(a, i, before)),
+) -> @(x === read_at(b, i, after)) {
+    let same: @(forall |h: @(i < length(b))| x === read_at(b, i, h)) =
+        subst(eq, |s: List<T>| forall |p: @(i < length(s))| x === read_at(s, i, p), |_p| read);
+    same(after)
+}
+
+pub(crate) logic fn page_keys(page: ModelOf<Child>) -> List<Nat> {
+    page.keys
+}
+
+pub(crate) prop Found(t: ModelOf<Tree>, i: Nat, page: ModelOf<Child>) {
+    Here => {
+        i < length(t.root) && page === read_at<ModelOf<Child>>(t.root, i, _)
+    }
+}
+
+pub(crate) fn child(t: &Tree, i: usize) -> (row: Child)
+    needs(@(i < 16))
+    gives(@Found(model!(t), i, model!(row)))
+{
+    let tree = Tree::model(snap!(t));
+    let s = &t.root.as_slice();
+    let source = project(snapshots(snap!(s)), |v: Snap<Child>| Child::model(v));
+    let _proj = project_length(snapshots(snap!(s)), |v: Snap<Child>| Child::model(v));
+    let _size: @(length(source) === 16) = _;
+    let _eq: @(source === tree.root) = _;
+    let _len: @(length(tree.root) === 16) = same_length<ModelOf<Child>>(_eq, 16, _size);
+    let page = s[i];
+    let _read =
+        project_read(snapshots(snap!(s)), |v: Snap<Child>| Child::model(v), model!(i))(_, _);
+    let from_slice: @(model!(page) === read_at<ModelOf<Child>>(source, i, _)) = _;
+    let _page: @(model!(page) === read_at<ModelOf<Child>>(tree.root, i, _)) =
+        cell<ModelOf<Child>>(_eq, model!(i), Child::model(snap!(page)), _, _, from_slice);
+    let _present: @Found(model!(t), i, model!(page)) = Found::Here @ (_, _page);
+    page
+}
+
+pub(crate) fn read_key(page: &Child, j: usize) -> (x: u32)
+    needs(@(j < 8))
+    gives(
+        @(length(page_keys(model!(page))) === 8),
+        @(x === read_at<Nat>(page_keys(model!(page)), j, _)),
+    )
+{
+    let keys = &page.keys.as_slice();
+    let values = project(snapshots(snap!(keys)), |v: Snap<u32>| u32::model(v));
+    let _bound = project_length(snapshots(snap!(keys)), |v: Snap<u32>| u32::model(v));
+    let _eight: @(length(values) === 8) = _;
+    let contents: @(values === page_keys(model!(page))) = prove!(_)
+        by |g: std::proof::Goal| g.open(names!(page_keys)).check();
+    let _key_len = same_length<Nat>(contents, 8, _eight);
+    let x = keys[j];
+    let _at = project_read(snapshots(snap!(keys)), |v: Snap<u32>| u32::model(v), model!(j))(_, _);
+    let from_slice: @(x === read_at<Nat>(values, j, _)) = _;
+    let _kx = cell<Nat>(contents, model!(j), model!(x), _, _, from_slice);
+    x
+}
+
+pub(crate) logic fn actual_keys(row: ModelOf<Child>) -> @(row.keys === page_keys(row)) {
+    prove!(_) by |g: std::proof::Goal| g.open(names!(page_keys)).check()
+}

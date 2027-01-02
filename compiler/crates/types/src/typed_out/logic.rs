@@ -1557,7 +1557,10 @@ impl<'a> Emit<'a> {
             self.ty(init, local.ty)?
         };
         let node = t::NodeId(name.index());
-        if self.view.kind(local.ty).logical() {
+        if self.sigs.logical_value(self.view.kind(local.ty))
+            || matches!(self.view.kind(local.ty), Kind::Param(i)
+                if self.generics.get(i as usize).is_some_and(|g| g.logical))
+        {
             let role = self.role(ty);
             return Ok(t::Expr {
                 node,

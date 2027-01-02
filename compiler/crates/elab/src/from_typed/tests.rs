@@ -4661,6 +4661,7 @@ fn a_holding_has_one_model_with_a_level_for_its_stake_but_none_for_its_issuer() 
         params: ["S", "K"].map(c::kernel::model_name).to_vec(),
         numbers: Default::default(),
         snapshots: Default::default(),
+        proofs: vec![],
         nested: false,
         ctors: vec![("mk".into(), vec![("_seal".into(), c::tree::unit_ty())])],
     };

@@ -23,7 +23,7 @@
 
 use super::holes::{instantiate, map_free, shift};
 use super::logic::Scope;
-use super::trees::{abstract_var, beta_head};
+use super::trees::beta_head;
 use super::{R, Types, binding, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::lower::TypeDecls;
@@ -42,8 +42,8 @@ pub(super) const OR: &str = "Or";
 pub struct PropInfo {
     /// The kernel's name for it: its path, or `Or`.
     pub name: String,
-    /// Its type parameters' variables.
-    pub generics: Vec<String>,
+    /// Type parameters and their interfaces, in binder order.
+    pub generics: Vec<(String, c::TmTree)>,
     /// Generic positions with a level binder in the emitted family.
     level_slots: Vec<usize>,
     /// Its parameters' types, each over the type parameters' variables and
@@ -334,18 +334,27 @@ fn lams(under: &[c::TmTree], body: c::TmTree) -> c::TmTree {
 
 // ---- the declaration -----------------------------------------------------
 
+/// Close the free variables of a term under the parameters to its left.
+/// The last parameter is nearest. Existing bound variables keep their depth.
+fn close_parameters(
+    term: c::TmTree,
+    names: &std::collections::HashMap<&str, u32>,
+) -> Option<c::TmTree> {
+    if names.is_empty() {
+        return Some(term);
+    }
+    super::binding::bind(term, &|t| match t {
+        c::TmTree::Var { x } => names.get(x.as_str()).map(|i| names.len() as u32 - 1 - i),
+        _ => None,
+    })
+}
+
 impl Types<'_> {
     /// A declared proposition's name and parameters.
     pub(super) fn prop_head(&self, p: &t::PropDecl) -> R<PropInfo> {
         let node = self.d.node;
         let path = self.d.path_of(self.d.path);
         let binders = self.generic_binders(node, &p.type_params)?;
-        if binders.len() != p.type_params.len() {
-            return unsupported(
-                node,
-                "a proposition whose type parameter is bound by a trait with logical members",
-            );
-        }
         let names = super::names_for(&p.type_params, &p.locals);
         let mut params = vec![];
         for (i, q) in p.params.iter().enumerate() {
@@ -359,19 +368,10 @@ impl Types<'_> {
             };
             params.push(ty);
         }
-        let sig = self.env.type_levels.get(path);
-        let level_slots = binders
-            .iter()
-            .enumerate()
-            .filter_map(|(i, (x, _))| {
-                let marked = sig.is_some_and(|s| s.params.iter().any(|(n, m)| n == x && *m));
-                marked.then_some(i)
-            })
-            .collect();
         Ok(PropInfo {
-            level_slots,
+            level_slots: self.env.function_slots(path).to_vec(),
             name: self.env.bound.get(path).map_or(path, |b| b).to_string(),
-            generics: binders.into_iter().map(|(x, _)| x).collect(),
+            generics: binders,
             fixed: params.len(),
             params,
             arms: None,
@@ -455,28 +455,28 @@ impl Types<'_> {
         holes: Vec<super::holes::Hole>,
     ) -> R<PendingProp> {
         let node = self.d.node;
-        let levels: Vec<_> = (0..info.level_slots.len() as u32)
-            .map(Level::param)
-            .collect();
-        let mut sorts = vec![1.into(); info.generics.len()];
-        for (&i, u) in info.level_slots.iter().zip(&levels) {
-            sorts[i] = u.clone();
-        }
-        let vars = info
-            .generics
-            .iter()
-            .cloned()
-            .zip(sorts.iter().cloned())
-            .collect::<Vec<_>>();
-        let over_generics = |mut t: c::TmTree| {
-            self.env.field_levels(&mut t, &vars);
-            for (x, u) in info.generics.iter().zip(&sorts).rev() {
-                let Some(body) = abstract_var(&t, x, 0) else {
-                    return unsupported(node, "a generic proposition with this condition");
-                };
-                t = t_::pi(c::TmTree::Sort { u: u.clone() }, body);
+        let vars = self.level_binders();
+        let levels: Vec<_> = vars.iter().map(|(_, u)| u.clone()).collect();
+        // Each domain may refer to earlier types and interfaces. Close
+        // the domains once and reuse them for all constructors. Repeatedly
+        // abstracting one parameter over a growing term is quadratic.
+        let mut names = std::collections::HashMap::new();
+        let mut domains = Vec::with_capacity(info.generics.len());
+        for (i, (name, domain)) in info.generics.iter().enumerate() {
+            let Some(domain) = close_parameters(domain.clone(), &names) else {
+                return unsupported(node, "a generic proposition with this condition");
+            };
+            if names.insert(name.as_str(), i as u32).is_some() {
+                return unsupported(node, "a generic proposition with duplicate parameters");
             }
-            Ok(t)
+            domains.push(domain);
+        }
+        let over_generics = |mut term| {
+            self.env.field_levels(&mut term, &vars);
+            let Some(body) = close_parameters(term, &names) else {
+                return unsupported(node, "a generic proposition with this condition");
+            };
+            Ok(pis(&domains, body))
         };
         let n = info.params.len();
         let ctors = info
@@ -490,7 +490,7 @@ impl Types<'_> {
                     t_::at_levels(&info.name, levels.clone()),
                     info.generics
                         .iter()
-                        .map(|x| c::TmTree::Var { x: x.clone() })
+                        .map(|(x, _)| c::TmTree::Var { x: x.clone() })
                         .chain((0..n as u32).map(|i| c::TmTree::Bound {
                             i: inner + n as u32 - 1 - i,
                         })),
@@ -568,7 +568,7 @@ impl Applied<'_> {
             .info
             .generics
             .iter()
-            .cloned()
+            .map(|(x, _)| x.clone())
             .zip(self.generics.iter().cloned())
             .collect();
         super::holes::subst_under(&t, &s)
@@ -662,15 +662,16 @@ impl<'a> Types<'a> {
         node: t::NodeId,
         prop: t::PathId,
         types: &[t::TyId],
+        impls: &[t::ImplRef],
         args: &[t::Expr],
         s: &mut Scope,
     ) -> R<c::TmTree> {
         let path = self.d.path_of(prop);
         let name = self.env.bound.get(path).map_or(path, |b| b);
-        let images = types
-            .iter()
-            .map(|ty| self.image(node, *ty))
-            .collect::<R<Vec<_>>>()?;
+        let generics = match types {
+            [] => vec![],
+            _ => self.generic_values(node, path, types, impls, None)?,
+        };
         // its own declaration reads its parameters where it stands
         let own;
         let info = match (self.env.prop_named(name), &self.d.kind) {
@@ -683,25 +684,13 @@ impl<'a> Types<'a> {
                 return unsupported(node, "a proposition whose parameters do not lower");
             }
         };
-        let vars: Vec<_> = info
-            .level_slots
-            .iter()
-            .enumerate()
-            .map(|(i, &slot)| (info.generics[slot].clone(), Level::param(i as u32)))
-            .collect();
         let levels = info
             .level_slots
             .iter()
-            .filter_map(|&i| images.get(i))
-            .map(|ty| {
-                if path == self.d.path_of(self.d.path) {
-                    self.env.level_under(ty, &vars)
-                } else {
-                    self.scoped_level(ty)
-                }
-            })
+            .filter_map(|&i| generics.get(i))
+            .map(|ty| self.scoped_level(ty))
             .collect::<Vec<_>>();
-        let mut f = t_::apps(t_::at_levels(name, levels), images);
+        let mut f = t_::apps(t_::at_levels(name, levels), generics);
         let params = &info.params;
         for (a, domain) in args.iter().zip(params) {
             let mut v = self.term(a, s)?;

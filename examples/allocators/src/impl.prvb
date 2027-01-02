@@ -1,0 +1,655 @@
+use std::logical::{kept, written, trans, congr, sym};
+use std::proof::Goal;
+
+fn pool_size(request: usize) -> (n: u8)
+    gives(@(n === 8 <==> (0 < request && request <= 8)), @(n === 0 || n === 8))
+{
+    if request == 0 || request > 8 {
+        return 0;
+    }
+    8
+}
+
+fn buddy_size(request: usize) -> (n: u8)
+    gives(
+        @(n === 0 <==> (request === 0 || 64 < request)),
+        @(0 < n ==> request <= n && n < request + request),
+        @(n === 0 || n === 1 || n === 2 || n === 4 || n === 8 || n === 16 || n === 32 || n === 64),
+    )
+{
+    if request == 0 || request > 64 {
+        return 0;
+    }
+    if request <= 1 {
+        return 1;
+    }
+    if request <= 2 {
+        return 2;
+    }
+    if request <= 4 {
+        return 4;
+    }
+    if request <= 8 {
+        return 8;
+    }
+    if request <= 16 {
+        return 16;
+    }
+    if request <= 32 {
+        return 32;
+    }
+    64
+}
+
+logic fn occupied(
+    m: Map,
+    start: Nat,
+    w: Nat,
+    i: Nat,
+    lo: @(start <= i),
+    hi: @(i < start + w),
+    b: @(i < length(m)),
+    busy: @(!(u8::model(read_at(m, i, b)) === 0)),
+) -> @(!Free(m, start, w)) {
+    |h| {
+        let Free::Clear @ (_, zero) = h;
+        busy(zero(i, lo, hi))
+    }
+}
+
+fn vacant(tags: &[u8], start: usize, w: usize) -> (ok: bool)
+    needs(@(start + w <= tags.len()))
+    gives(@(ok <==> Free(snapshots(snap!(tags)), start, w)))
+{
+    let mut i = start;
+    let end = start + w;
+    let m = snapshots(snap!(tags));
+    let _size: @(length(m) === tags.len()) = _;
+    let mut bounds: @(start <= i && i <= end) = _;
+    let mut seen: @(forall |j: Nat| start <= j ==> j < i ==> j < tags.len() ==> tags[j] === 0) =
+        |_j, _p, _q, _r| unreachable(_);
+    while i < end {
+        if tags[i] != 0 {
+            let _no = occupied(m, model!(start), model!(w), model!(i), _, _, _, _);
+            return false;
+        }
+        let before = seen;
+        let at = model!(i);
+        let _zero: @(tags[at] === 0) = _;
+        i += 1;
+        bounds = _;
+        seen = |j: Nat, p, _q, r| {
+            if decide!(j < at) {
+                before(j, p, _, r)
+            } else {
+                let _here: @(j === at) = _;
+                prove!(_) by |g: Goal| g.search(names!())
+            }
+        };
+    }
+    let _free: @Free(m, start, w) = Free::Clear @ (_, |j, p, _q| seen(j, p, _, _));
+    true
+}
+
+logic fn short(m: Map, start: Nat, w: Nat, small: @(length(m) < start + w)) -> @(
+    !Fit(m, start, w)
+) {
+    |fit| match fit {
+        Fit::Here @ free => {
+            let Free::Clear @ (_fits, _) = free;
+            unreachable(_)
+        },
+        Fit::Next @ (_fits, _) => unreachable(_),
+    }
+}
+
+logic fn neither(
+    m: Map,
+    start: Nat,
+    w: Nat,
+    busy: @(!Free(m, start, w)),
+    later: @(!Fit(m, start + w, w)),
+) -> @(!Fit(m, start, w)) {
+    |fit| match fit {
+        Fit::Here @ free => busy(free),
+        Fit::Next @ (_, rest) => later(rest),
+    }
+}
+
+// The recursive call only examined the tail of the grid. A candidate
+// at its head contradicts the failed check of that block.
+logic fn advance(
+    m: Map,
+    start: Nat,
+    w: Nat,
+    p: Nat,
+    busy: @(!Free(m, start, w)),
+    later: @(forall |q: Nat| Grid(start + w, w, q) ==> Free(m, q, w) ==> p <= q),
+) -> @(forall |q: Nat| Grid(start, w, q) ==> Free(m, q, w) ==> p <= q) {
+    |q, pos, empty| match pos {
+        Grid::Here @ eq => {
+            let here = std::logical::subst(sym(eq), |i: Nat| Free(m, i, w), empty);
+            unreachable(busy(here))
+        },
+        Grid::Next @ tail => later(q, tail, empty),
+    }
+}
+
+// Each recursive call advances by one block. At most 64 bytes are tracked.
+fn find(tags: &[u8], start: usize, w: usize) -> (r: Option<usize>)
+    needs(@(0 < w), @(start <= tags.len()), @(tags.len() <= 64))
+    gives(
+        @(
+            match r {
+                Some(p) => Grid(start, w, p) && Free(snapshots(snap!(tags)), p, w)
+                    && forall |q: Nat|
+                        Grid(start, w, q) ==> Free(snapshots(snap!(tags)), q, w) ==> p <= q,
+                None => !Fit(snapshots(snap!(tags)), start, w),
+            }
+        ),
+    )
+{
+    let m = snapshots(snap!(tags));
+    let _size: @(length(m) === tags.len()) = _;
+    if w > tags.len() - start {
+        let _short = short(m, model!(start), model!(w), _);
+        return None;
+    }
+    if vacant(&tags, start, w) {
+        let _step: @Grid(start, w, start) = Grid::Here @ _;
+        let _first: @(forall |q: Nat| Grid(start, w, q) ==> Free(m, q, w) ==> start <= q) =
+            |q, pos, _empty| monotone(model!(start), model!(w), q, pos);
+        return Some(start);
+    }
+    match find(&tags, start + w, w) {
+        Some(p) => {
+            let _step: @Grid(start, w, p) = Grid::Next @ _;
+            let _first = advance(m, model!(start), model!(w), model!(p), _, _);
+            Some(p)
+        },
+        None => {
+            let _blocked = neither(m, model!(start), model!(w), _, _);
+            None
+        },
+    }
+}
+
+logic fn free_end(m: Map, at: Nat, w: Nat, h: @Free(m, at, w)) -> @(at + w <= length(m)) {
+    let Free::Clear @ (b, _) = h;
+    b
+}
+
+logic fn live_end(m: Map, at: Nat, w: Nat, h: @Live(m, at, w)) -> @(0 < w && at + w <= length(m)) {
+    let Live::Block @ (_a, _b, _, _) = h;
+    _
+}
+
+// Change one block, preserving every byte on both sides.
+fn paint(tags: &mut [u8], at: usize, n: usize, head: u8, tail: u8)
+    needs(@(0 < n), @(at + n <= tags.len()))
+    gives(
+        @(final!(tags).len() === tags.len()),
+        @(final!(tags)[at] === head),
+        @(forall |j: Nat| at < j ==> j < at + n ==> final!(tags)[j] === tail),
+        @Outside(snapshots(snap!(tags)), snapshots(snap!(final!(tags))), at, n),
+    )
+{
+    let initial = snapshots(snap!(tags));
+    let _len: @(length(initial) === tags.len()) = _;
+    let base = model!(at);
+    let first = snap!(head);
+    tags[at] = head;
+    let mut size: @(tags.len() === length(initial)) = _;
+    let mut marked: @(tags[at] === head) =
+        congr(written(initial, base, |_x: Snap<u8>| first)(_, _), |x: Snap<u8>| u8::model(x));
+    let mut outside: @(
+        forall |j: Nat|
+            j < length(initial)
+                ==> j < tags.len()
+                    ==> (j < at || at + n <= j) ==> u8::model(read_at(initial, j, _)) === tags[j]
+    ) =
+        |j, p, q, _r| sym(
+            congr(
+                kept(initial, base, |_x: Snap<u8>| first, j)(_, p, q),
+                |x: Snap<u8>| u8::model(x),
+            ),
+        );
+    let mut i = at + 1;
+    let mut bounds: @(at < i && i <= at + n) = _;
+    let mut filled: @(forall |j: Nat| at < j ==> j < i ==> j < tags.len() ==> tags[j] === tail) =
+        |_j, _p, _q, _r| unreachable(_);
+    let v = snap!(tail);
+    while i < at + n {
+        let old = snapshots(snap!(tags));
+        let _length: @(length(old) === tags.len()) = _;
+        let prior = filled;
+        let saved = marked;
+        let frame = outside;
+        let k = model!(i);
+        tags[i] = tail;
+        size = _;
+        let after = snapshots(snap!(tags));
+        let _size: @(length(after) === tags.len()) = _;
+        let same: @(read_at(after, base, _) === read_at(old, base, _)) =
+            kept(old, k, |_x: Snap<u8>| v, base)(_, _, _);
+        marked = trans(congr(same, |x: Snap<u8>| u8::model(x)), saved);
+        outside = |j, p, q, r| {
+            let eq: @(read_at(after, j, q) === read_at(old, j, _)) =
+                kept(old, k, |_x: Snap<u8>| v, j)(_, _, q);
+            let prev: @(u8::model(read_at(initial, j, p)) === u8::model(read_at(old, j, _))) =
+                frame(j, p, _, r);
+            trans(prev, sym(congr(eq, |x: Snap<u8>| u8::model(x))))
+        };
+        i += 1;
+        bounds = _;
+        filled = |j: Nat, p, _q, r| {
+            if decide!(j < k) {
+                let eq: @(read_at(after, j, r) === read_at(old, j, _)) =
+                    kept(old, k, |_x: Snap<u8>| v, j)(_, _, r);
+                trans(congr(eq, |x: Snap<u8>| u8::model(x)), prior(j, p, _, _))
+            } else {
+                let _here: @(j === k) = _;
+                let put: @(read_at(after, k, _) === v) = written(old, k, |_x: Snap<u8>| v)(_, _);
+                let _at: @(tags[k] === tail) = congr(put, |x: Snap<u8>| u8::model(x));
+                prove!(_) by |g: Goal| g.search(names!())
+            }
+        };
+    }
+    let result = snapshots(snap!(tags));
+    let _all: @(forall |j: Nat| at < j ==> j < at + n ==> tags[j] === tail) =
+        |j, p, _q| filled(j, p, _, _);
+    let _frame: @Outside(initial, result, at, n) = Outside::Same @ (
+        _,
+        |j, p, r| outside(j, p, _, r),
+    );
+}
+
+fn reset(tags: &mut [u8])
+    needs(@(0 < tags.len()), @(tags.len() <= 64))
+    gives(
+        @(final!(tags).len() === tags.len()),
+        @(forall |w: Nat| 0 < w ==> w <= tags.len() ==> Fit(snapshots(snap!(final!(tags))), 0, w)),
+        @Free(snapshots(snap!(final!(tags))), 0, tags.len()),
+    )
+{
+    let n = tags.len();
+    paint(&mut tags, 0, n, 0, 0);
+    let m = snapshots(snap!(tags));
+    let _bridge: @(length(m) === tags.len()) = _;
+    let tail: @(forall |j: Nat| 0 < j ==> j < 0 + n ==> tags[j] === 0) = _;
+    let _cleared: @Free(m, 0, n) = Free::Clear @ (
+        _,
+        |j: Nat, _p, _q| {
+            if decide!(0 < j) {
+                tail(j, _, _)
+            } else {
+                let _zero: @(j === 0) = _;
+                prove!(_) by |g: Goal| g.search(names!())
+            }
+        },
+    );
+    let _available = prefix_fits(m, model!(n), _cleared);
+}
+
+logic fn prefix_fits(m: Map, n: Nat, empty: @Free(m, 0, n)) -> @(
+    forall |w: Nat| 0 < w ==> w <= n ==> Fit(m, 0, w)
+) {
+    let Free::Clear @ (_bound, zero) = empty;
+    |w: Nat, _pos, _fits| {
+        let first: @Free(m, 0, w) = Free::Clear @ (_, |j, p, _q| zero(j, p, _));
+        Fit::Here @ first
+    }
+
+}
+
+fn take(tags: &mut [u8], width: u8) -> (result: Option<usize>)
+    needs(@(0 < width), @(width <= 64), @(tags.len() <= 64))
+    gives(
+        @(final!(tags).len() === tags.len()),
+        @(
+            match result {
+                Some(p) => p + width <= tags.len() && Grid(0, width, p)
+                    && Free(snapshots(snap!(tags)), p, width)
+                    && Live(snapshots(snap!(final!(tags))), p, width)
+                    && Outside(snapshots(snap!(tags)), snapshots(snap!(final!(tags))), p, width)
+                    && forall |q: Nat|
+                        Grid(0, width, q) ==> Free(snapshots(snap!(tags)), q, width) ==> p <= q,
+                None => final!(tags) === tags && !Fit(snapshots(snap!(tags)), 0, width),
+            }
+        ),
+    )
+{
+    let old = snapshots(snap!(tags));
+    let _len: @(length(old) === tags.len()) = _;
+    let n = width as usize;
+    let at = find(&tags, 0, n)?;
+    let _fits = free_end(old, model!(at), model!(width), _);
+    paint(&mut tags, at, n, width, 255);
+    let m = snapshots(snap!(tags));
+    let _bridge: @(length(m) === tags.len()) = _;
+    let _fits2: @(at + width <= length(m)) = _;
+    let _head: @(u8::model(read_at(m, at, _)) === width) = _;
+    let _tail: @(
+        forall |j: Nat| at < j ==> j < at + width ==> u8::model(read_at(m, j, _)) === 255
+    ) = _;
+    let _marked: @Live(m, at, width) = Live::Block @ (_, _fits2, _head, _tail);
+    Some(at)
+}
+
+fn release(tags: &mut [u8], at: usize, width: u8)
+    needs(@Live(snapshots(snap!(tags)), at, width))
+    gives(
+        @(final!(tags).len() === tags.len()),
+        @Free(snapshots(snap!(final!(tags))), at, width),
+        @Outside(snapshots(snap!(tags)), snapshots(snap!(final!(tags))), at, width),
+    )
+{
+    let old = snapshots(snap!(tags));
+    let _len: @(length(old) === tags.len()) = _;
+    let _bounds = live_end(old, model!(at), model!(width), _);
+    let n = width as usize;
+    paint(&mut tags, at, n, 0, 0);
+    let all: @(forall |j: Nat| at < j ==> j < at + n ==> tags[j] === 0) = _;
+    let m = snapshots(snap!(tags));
+    let _bridge: @(length(m) === tags.len()) = _;
+    let _free: @Free(m, at, width) = Free::Clear @ (
+        _,
+        |j: Nat, _p, _q| {
+            if decide!(at < j) {
+                all(j, _, _)
+            } else {
+                let _eq: @(j === at) = _;
+                prove!(_) by |g: Goal| g.search(names!())
+            }
+        },
+    );
+}
+
+// Any valid interpretation at this offset must agree with the stored
+// head. The last rejection case also has a witness inside the span.
+logic fn head_width(m: Map, at: Nat, w: Nat, bound: @(at < length(m)), h: @Live(m, at, w)) -> @(
+    u8::model(read_at(m, at, bound)) === w
+) {
+    let Live::Block @ (_, _, eq, _) = h;
+    eq
+}
+
+logic fn tail_marker(
+    m: Map,
+    at: Nat,
+    w: Nat,
+    i: Nat,
+    live: @Live(m, at, w),
+    lo: @(at < i),
+    hi: @(i < at + w),
+    b: @(i < length(m)),
+) -> @(u8::model(read_at(m, i, b)) === 255) {
+    let Live::Block @ (_, _, _, tail) = live;
+    tail(i, lo, hi)
+}
+
+fn try_release(tags: &mut [u8], at: usize) -> (width: u8)
+    gives(
+        @(final!(tags).len() === tags.len()),
+        @(width === 0 ==> final!(tags) === tags),
+        @(forall |w: Nat| w <= 64 ==> Live(snapshots(snap!(tags)), at, w) ==> width === w),
+        @(
+            0 < width
+                ==> Live(snapshots(snap!(tags)), at, width)
+                    && Free(snapshots(snap!(final!(tags))), at, width)
+                    && Outside(snapshots(snap!(tags)), snapshots(snap!(final!(tags))), at, width)
+        ),
+    )
+{
+    let m = snapshots(snap!(tags));
+    let _bridge: @(length(m) === tags.len()) = _;
+    let pos = model!(at);
+    if at >= tags.len() {
+        let _missing: @(forall |x: Nat| x <= 64 ==> Live(m, at, x) ==> 0 === x) =
+            |x, _b, h| {
+                let _fits = live_end(m, pos, x, h);
+                unreachable(_)
+            };
+        return 0;
+    }
+    let w = tags[at];
+    let same: @(forall |x: Nat| x <= 64 ==> Live(m, at, x) ==> w === x) =
+        |x, _b, h| head_width(m, pos, x, _, h);
+    let n = w as usize;
+    if w == 0 {
+        let _bad: @(forall |x: Nat| x <= 64 ==> Live(m, at, x) ==> 0 === x) =
+            |x, b, h| {
+                let _eq = same(x, b, h);
+                prove!(_) by |g: Goal| g.search(names!())
+            };
+        return 0;
+    }
+    if w > 64 {
+        let _bad: @(forall |x: Nat| x <= 64 ==> Live(m, at, x) ==> 0 === x) =
+            |x, b, h| {
+                let _eq = same(x, b, h);
+                let _fits = live_end(m, pos, x, h);
+                unreachable(_)
+            };
+        return 0;
+    }
+    if n > tags.len() - at {
+        let _bad: @(forall |x: Nat| x <= 64 ==> Live(m, at, x) ==> 0 === x) =
+            |x, b, h| {
+                let _eq = same(x, b, h);
+                let _fits = live_end(m, pos, x, h);
+                unreachable(_)
+            };
+        return 0;
+    }
+    let mut i = at + 1;
+    let mut fits: @(at < i && i <= at + n) = _;
+    let mut seen: @(forall |j: Nat| at < j ==> j < i ==> j < tags.len() ==> tags[j] === 255) =
+        |_j, _p, _q, _r| unreachable(_);
+    while i < at + n {
+        if tags[i] != 255 {
+            let k = model!(i);
+            let _bad: @(forall |x: Nat| x <= 64 ==> Live(m, at, x) ==> 0 === x) =
+                |x, b, h| {
+                    let _eq = same(x, b, h);
+                    let _must = tail_marker(m, pos, x, k, h, _, _, _);
+                    unreachable(_)
+                };
+            return 0;
+        }
+        let before = seen;
+        let k = model!(i);
+        let _mark: @(tags[k] === 255) = _;
+        i += 1;
+        fits = _;
+        seen = |j: Nat, p, _q, r| {
+            if decide!(j < k) {
+                before(j, p, _, r)
+            } else {
+                let _here: @(j === k) = _;
+                prove!(_) by |g: Goal| g.search(names!())
+            }
+        };
+    }
+    let _live: @Live(m, at, w) = Live::Block @ (_, _, _, |j, p, _q| seen(j, p, _, _));
+    release(&mut tags, at, w);
+    w
+}
+
+logic fn monotone(start: Nat, width: Nat, at: Nat, h: @Grid(start, width, at)) -> @(start <= at) {
+    match h {
+        Grid::Here @ _eq => _,
+        Grid::Next @ tail => {
+            let _bound = monotone(start + width, width, at, tail);
+            _
+        },
+    }
+}
+
+logic fn reusable(
+    m: Map,
+    start: Nat,
+    width: Nat,
+    at: Nat,
+    position: @Grid(start, width, at),
+    empty: @Free(m, at, width),
+) -> @Fit(m, start, width) {
+    match position {
+        Grid::Here @ eq => {
+            let hit: @Free(m, start, width) =
+                std::logical::subst(sym(eq), |p: Nat| Free(m, p, width), empty);
+            Fit::Here @ hit
+        },
+        Grid::Next @ tail => {
+            let _before = monotone(start + width, width, at, tail);
+            let _end = free_end(m, at, width, empty);
+            Fit::Next @ (_, reusable(m, start + width, width, at, tail, empty))
+        },
+    }
+}
+
+logic fn disjoint(
+    m: Map,
+    a: Nat,
+    x: Nat,
+    b: Nat,
+    y: Nat,
+    live: @Live(m, a, x),
+    free: @Free(m, b, y),
+    nonempty: @(0 < y),
+) -> @(a + x <= b || b + y <= a) {
+    let Live::Block @ (_size, _fits, _head, tail) = live;
+    let Free::Clear @ (_room, empty) = free;
+    if decide!(a + x <= b || b + y <= a) {
+        _
+    } else {
+        if decide!(b <= a) {
+            let _zero = empty(a, _, _);
+            let _impossible: @(x === 0) = trans(sym(_head), _zero);
+            unreachable(_)
+        } else {
+            let _zero = empty(b, _, _);
+            let _busy = tail(b, _, _);
+            let _impossible: @(255 === 0) = trans(sym(_busy), _zero);
+            unreachable(_)
+        }
+    }
+}
+
+fn two_sizes(tags: &mut [u8], x: u8, y: u8)
+    needs(
+        @(0 < x),
+        @(x <= 64),
+        @(0 < y),
+        @(y <= 64),
+        @(tags.len() <= 64),
+        @Fit(snapshots(snap!(tags)), 0, x),
+    )
+{
+    let Some(a) =
+        take(&mut tags, x) else {
+            std::ops::unreachable(_)
+        };
+    let middle = snapshots(snap!(tags));
+    if let Some(b) = take(&mut tags, y) {
+        prove!(a + x <= b || b + y <= a)
+            by {
+                disjoint(middle, model!(a), model!(x), model!(b), model!(y), _, _, _)
+            };
+    }
+}
+
+// Compose the two frame guarantees outside the freed span. Inside,
+// release itself establishes the zeroes.
+logic fn restored(
+    old: Map,
+    mid: Map,
+    last: Map,
+    at: Nat,
+    w: Nat,
+    n: Nat,
+    empty: @Free(old, 0, n),
+    reserved: @Outside(old, mid, at, w),
+    released: @Outside(mid, last, at, w),
+    clear: @Free(last, at, w),
+) -> @Fit(last, 0, n) {
+    let Free::Clear @ (_fits, zero) = empty;
+    let Free::Clear @ (_inside, freed) = clear;
+    let Outside::Same @ (_size, before) = reserved;
+    let Outside::Same @ (_same, after) = released;
+    let all: @Free(last, 0, n) = Free::Clear @ (
+        _,
+        |j: Nat, lo, hi| {
+            if decide!(j < at || at + w <= j) {
+                let eq = trans(before(j, _, _), after(j, _, _));
+                trans(sym(eq), zero(j, lo, hi))
+            } else {
+                freed(j, _, _)
+            }
+        },
+    );
+    Fit::Here @ all
+}
+
+fn reclaim(width: u8) needs(@(0 < width), @(width <= 64)) {
+    let mut bytes = [0u8; 64];
+    let mut tags = &mut bytes[..];
+    reset(&mut tags);
+    let initial = snapshots(snap!(tags));
+    prove!(Fit(initial, 0, width))
+        by {
+            let fits: @(forall |w: Nat| 0 < w ==> w <= 64 ==> Fit(initial, 0, w)) = _;
+            fits(model!(width), _, _)
+        };
+    let Some(p) =
+        take(&mut tags, width) else {
+            std::ops::unreachable(_)
+        };
+    let middle = snapshots(snap!(tags));
+    release(&mut tags, p, width);
+    prove!(Fit(snapshots(snap!(tags)), 0, 64))
+        by {
+            restored(
+                initial,
+                middle,
+                snapshots(snap!(tags)),
+                model!(p),
+                model!(width),
+                64,
+                _,
+                _,
+                _,
+                _,
+            )
+        };
+    let Some(base) =
+        take(&mut tags, 64) else {
+            std::ops::unreachable(_)
+        };
+    prove!(base === 0);
+}
+
+// A caller can supply any aligned free offset as an upper bound.
+fn first_fit(tags: &mut [u8], width: u8, limit: usize)
+    needs(
+        @(0 < width),
+        @(width <= 64),
+        @(tags.len() <= 64),
+        @Grid(0, width, limit),
+        @Free(snapshots(snap!(tags)), limit, width),
+    )
+{
+    let m = snapshots(snap!(tags));
+    let _fit = reusable(m, 0, model!(width), model!(limit), _, _);
+    let Some(chosen) =
+        take(&mut tags, width) else {
+            std::ops::unreachable(_)
+        };
+    prove!(chosen <= limit)
+        by {
+            let first: @(
+                forall |q: Nat| Grid(0, width, q) ==> Free(m, q, width) ==> chosen <= q
+            ) = _;
+            first(model!(limit), _, _)
+        };
+}

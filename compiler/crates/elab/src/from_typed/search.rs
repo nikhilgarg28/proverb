@@ -291,8 +291,18 @@ impl FactSearch {
                 "the checker cannot prove that both the live prefix and the full capacity fit. Check both count bounds and both byte totals, or supply their proofs with `partition_by_counts`".into(),
             ));
         }
-        let why = stopped(k, st, l, a)?;
-        why.by_its_size_or_form().then(|| note(&why))
+        if let Some(why) = stopped(k, st, l, a)
+            && why.by_its_size_or_form()
+        {
+            return Some(note(&why));
+        }
+        quantified_advice(st, l, prop_of(a)?, |x| {
+            names
+                .iter()
+                .find(|(y, _)| x == y)
+                .map(|(_, label)| label.clone())
+        })
+        .map(|msg| Why::Note(msg.into()))
     }
 
     /// The proof of `a` for `hole`, which is a hole with its request.
@@ -306,7 +316,7 @@ impl FactSearch {
     ) -> Result<Tm, Option<Why>> {
         at_hole(k, l, || {
             if let View::App { .. } = st.tm_view(hole) {
-                return super::strategy::prove(self, k, st, l, hole, a);
+                return super::strategy::prove(self, k, st, l, hole, a, None);
             }
             self.check(k, st, l, a).ok_or(None)
         })
@@ -478,6 +488,39 @@ pub(super) fn check(
     check_aside(k, st, l, a, failure)
 }
 
+/// A repetition's length, or an index bound stated at that length.
+/// Require the exact bound in scope. Do not restart search on a new goal.
+fn repeated_bound(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
+    let proof = if let Some([lo, len]) = args_of(st, goal, "Nat.le") {
+        let e = super::arrays::repeated_length(k, st, l, len)?;
+        let at = tm!(st, ["Nat.le" lo (e.v)]);
+        let p = by_a_fact(k, st, l, at)?;
+        let body = tm!(st, ["Nat.le" lo {1}]);
+        e.transport(st, body, p)
+    } else {
+        let [ty, a, b] = args_of(st, goal, "Eq")?;
+        if !is_const(st, ty, "Nat") {
+            return None;
+        }
+        let (len, n, reverse) = match (st.tm_view(a), st.tm_view(b)) {
+            (View::App { .. }, View::Nat { .. }) => (a, b, false),
+            (View::Nat { .. }, View::App { .. }) => (b, a, true),
+            _ => return None,
+        };
+        let e = super::arrays::repeated_length(k, st, l, len)?;
+        if e.v != n {
+            return None;
+        }
+        if reverse { e.back(st).h } else { e.h }
+    };
+    has_type(k, st, l, proof, &prop(goal)).then_some(proof)
+}
+
 /// Whether `goal` compares two numbers.
 pub(super) fn compares(st: &Store, goal: Tm) -> bool {
     match head_const(st, goal) {
@@ -502,7 +545,7 @@ pub(super) fn comparison(
     if !compares(st, goal) {
         return None;
     }
-    if let Some(p) = reflexivity(k, st, l, goal) {
+    if let Some(p) = repeated_bound(k, st, l, goal).or_else(|| reflexivity(k, st, l, goal)) {
         return Some(p);
     }
     match super::linear::prove(k, st, l, goal) {
@@ -1873,7 +1916,7 @@ impl FactSearch {
         let prove = |st: &mut Store, scope: &[(String, c::LogicalTy)], goal: &c::LogicalTy| {
             at_hole(kernel, scope, || {
                 if let Some(request) = context.request {
-                    super::strategy::prove(self, kernel, st, scope, request, goal)
+                    super::strategy::prove(self, kernel, st, scope, request, goal, Some(context))
                 } else {
                     self.unasked(kernel, st, scope, goal)
                 }
@@ -2039,7 +2082,7 @@ impl c::check::Search for FactSearch {
         {
             let goal = prop(ty);
             let proof = at_hole(context.kernel, &l, || {
-                super::strategy::prove(self, context.kernel, st, &l, hole, &goal)
+                super::strategy::prove(self, context.kernel, st, &l, hole, &goal, Some(&context))
             })?;
             return match context.kernel.has_type(st, &l, &proof, &goal) {
                 true => Ok(vec![(id, proof.subst(st, &projections))]),
@@ -6082,6 +6125,103 @@ fn split_needed(
 /// (`logic.unreachable.logic`).
 const IMPOSSIBLE: &str = "the facts here contradict each other, so this case can't happen; write `unreachable(_)` for it";
 
+/// A suggestion after a failed proof. Match the conclusion of a
+/// quantified fact against the goal, syntactically, at one named value.
+/// Never use the suggestion as evidence or call search to find premises.
+/// The matching budget is shared by all candidates. Identical subterms
+/// compare by ID. Nothing here unfolds a definition or looks for a proof.
+pub(super) fn quantified_advice(
+    st: &Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+    name: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let mut left = 256usize;
+    let mut todo = vec![];
+    for (x, ty) in l.iter().rev() {
+        let Some(mut conclusion) = prop_of(ty) else {
+            continue;
+        };
+        let mut args = 0;
+        while let View::Pi { body, .. } = st.tm_view(conclusion) {
+            left = left.checked_sub(1)?;
+            args += 1;
+            conclusion = body;
+        }
+        // The first argument must occur in the conclusion. Remaining
+        // arguments are requested, never assumed to be available.
+        if args == 0 || st.info(conclusion.0).loose() != args {
+            continue;
+        }
+        let mut value = None;
+        todo.clear();
+        todo.push((conclusion, goal));
+        let mut ok = true;
+        while let Some((a, b)) = todo.pop() {
+            left = left.checked_sub(1)?;
+            if a == b {
+                continue;
+            }
+            match (st.tm_view(a), st.tm_view(b)) {
+                (View::Bound { i }, View::Var { x: y })
+                    if i + 1 == args && value.is_none_or(|v| v == y) =>
+                {
+                    value = Some(y);
+                }
+                (View::App { f, args: u }, View::App { f: g, args: v })
+                    if f == g && u.len() == v.len() =>
+                {
+                    if u.len() > left.saturating_sub(todo.len()) {
+                        return None;
+                    }
+                    todo.extend(st.args_items(u).into_iter().zip(st.args_items(v)));
+                }
+                (
+                    View::Variant { s, v, values: us },
+                    View::Variant {
+                        s: t,
+                        v: w,
+                        values: vs,
+                    },
+                ) if s == t && v == w => {
+                    let n = st.items(us.list).len() - us.skip as usize;
+                    if n > left.saturating_sub(todo.len()) {
+                        return None;
+                    }
+                    if n != st.items(vs.list).len() - vs.skip as usize {
+                        ok = false;
+                        break;
+                    }
+                    todo.extend(st.tms_items(us).into_iter().zip(st.tms_items(vs)));
+                }
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok
+            && let Some(y) = value
+            && let Some(value) = name(st.name(y))
+        {
+            let fact = match name(x) {
+                Some(x) => format!("the quantified fact `{x}`"),
+                None if x.starts_with("$b") => "a quantified fact in scope".to_owned(),
+                None => continue,
+            };
+            let rest = match args - 1 {
+                0 => String::new(),
+                1 => " and supply one more argument".into(),
+                n => format!(" and supply {n} more arguments"),
+            };
+            return Some(format!(
+                "the conclusion of {fact} matches here at `{value}`. Apply the fact to `{value}`{rest}"
+            ));
+        }
+    }
+    None
+}
+
 /// What the program can write where [`split_needed`] finds `fact`.
 /// `names` has the program's name of each local that goes by another here.
 fn split_advice(st: &Store, fact: Tm, names: &[(String, String)]) -> String {
@@ -8487,6 +8627,45 @@ mod comparison_tests {
         l.push((format!("{END_FACT}h"), prop(st, &konst("True"))));
         let visible = visible(&k, st, &l);
         assert!(order_le(&k, st, &visible, x, z).is_none());
+    }
+
+    #[test]
+    fn a_captured_repeat_uses_the_length_lemma_before_computation() {
+        let st = &mut c::new_store();
+        let k = c::kernel::Kernel::new(st, c::prelude());
+        let nat = super::konst(st, "Nat");
+        let [x, xs, j] = ["x", "xs", "j"].map(|name| mk::var(st, name));
+        let n = mk::nat(st, 24);
+        let list = tm!(st, ["List" @[1] nat]);
+        let value = tm!(st, ["List.replicate" @[1] nat n x]);
+        let len = tm!(st, ["List.length" @[1] nat xs]);
+        let known = tm!(st, ["List.length_replicate" @[1] nat n x]);
+        let captured = c::LogicalTy::Defined {
+            r#type: super::prop(list).into(),
+            value,
+        };
+        let mut scope = vec![
+            ("x".into(), super::prop(nat)),
+            ("xs".into(), captured),
+            ("j".into(), super::prop(nat)),
+        ];
+        let bound = tm!(st, ["Nat.le" j n]);
+        scope.push(("b".into(), super::prop(bound)));
+        let length = tm!(st, ["Eq" @[1] nat len n]);
+        let reverse = tm!(st, ["Eq" @[1] nat n len]);
+        let read = tm!(st, ["Nat.le" j len]);
+        for goal in [length, reverse, read] {
+            let target = super::prop(goal);
+            let proof = solve_hole(&k, st, &scope, &target).unwrap();
+            k.check(st, &scope, &proof, &target).unwrap();
+            // Reflexivity could prove the same fact by counting the entire list.
+            assert!(occurs(st, known, proof));
+        }
+        scope.pop();
+        assert_eq!(repeated_bound(&k, st, &scope, read), None);
+        let wrong = mk::nat(st, 25);
+        let goal = tm!(st, ["Eq" @[1] nat len wrong]);
+        assert_eq!(repeated_bound(&k, st, &scope, goal), None);
     }
 
     #[test]

@@ -453,9 +453,33 @@ pub struct SearchContext<'a, 'p> {
     pub request: Option<Tm>,
     pub kernel: &'a Kernel<'p>,
     reads: &'a mut BodyReads,
+    // Borrowed, never materialized on the successful path.
+    at: Option<&'a State>,
 }
 
 impl<'p> SearchContext<'_, 'p> {
+    /// For error reporting only. These are already checked values. Do
+    /// not read a moved or partially open place or name a stale snapshot
+    /// of a root that is currently on loan for writing.
+    pub fn current_values(&self) -> impl Iterator<Item = (&str, Tm)> {
+        let held: std::collections::HashSet<_> = self
+            .at
+            .into_iter()
+            .flat_map(State::held)
+            .filter_map(|(place, mode)| match &place.root {
+                Root::Loc(x) if mode != Mode::Shr => Some(x.as_str()),
+                _ => None,
+            })
+            .collect();
+        self.at
+            .into_iter()
+            .flat_map(|s| s.locals.iter())
+            .filter_map(move |(x, local)| match local.content {
+                Content::Whole(t) if !held.contains(x.as_str()) => Some((x.as_str(), t)),
+                _ => None,
+            })
+    }
+
     pub fn static_decl(&mut self, name: &str) -> Option<&'p super::StaticDecl> {
         self.reads.lookup(self.kernel, name)
     }
@@ -587,6 +611,13 @@ pub fn condition_name(hole: u32) -> String {
 /// checks a written one, so a search can make a program fail, never pass
 /// wrongly.
 pub trait Search: Sync {
+    /// Optional observation of one scheduled body. A profiler wraps
+    /// the same search for this job, including an early error. Ordinary
+    /// jobs share the search and allocate nothing for measurement.
+    fn for_body(&self, _name: &str) -> Option<Box<dyn Search + '_>> {
+        None
+    }
+
     /// Whether [`Search::public_fact`] has source information for `name`.
     fn has_public(&self, _st: &Store, _l: &[(String, LogicalTy)], _name: &str) -> bool {
         false
@@ -869,6 +900,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             hole: None,
             request: None,
             kernel: self.k,
+            at: Some(s),
             reads: &mut self.reads,
         };
         let Some(id) = super::terms::hole(self.st, t) else {
@@ -954,6 +986,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     hole: Some(id),
                     request: None,
                     kernel: self.k,
+                    at: None,
                     reads: &mut self.reads,
                 };
                 let found = self
@@ -3462,6 +3495,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 hole: None,
                 request: None,
                 kernel: self.k,
+                at: None,
                 reads: &mut self.reads,
             };
             search.common(context, self.st, &join)
@@ -6279,7 +6313,8 @@ fn check_pass<'k>(
     if let Err(mut e) = c.check_stmt(sig, Joins::Nil, entry, body) {
         // every kernel check under an entry context the kernel cannot
         // take fails; name the entry, so the error points at its cause
-        if let Some((x, why)) = k.context_error(c.st, &logic) {
+        if let Some((at, why)) = k.context_error(c.st, &logic) {
+            let x = &logic[at].0;
             e.detail = format!("{} (the context entry {x} does not check: {why})", e.detail);
         }
         return Err(e.here());
@@ -12053,6 +12088,11 @@ fn check_job(
     }
     super::foreign::Foreign::of(k.program).body(k.functions(), name, &sig.type_params, body)?;
     k.checking(name);
+    let worker = filling.and_then(|f| f.search.for_body(name));
+    let filling = filling.map(|f| Filling {
+        search: worker.as_deref().unwrap_or(f.search),
+        ..f
+    });
     let result = check_recorded(k, st, sig, body, filling);
     let (signatures, ran) = k.take_reads();
     let mut result = result?;

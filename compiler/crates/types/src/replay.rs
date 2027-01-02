@@ -1591,7 +1591,7 @@ pub(crate) struct CheckedBody {
     models: Vec<u32>,
     to_int: Vec<u32>,
     handles: Vec<u32>,
-    prop_types: Vec<(u32, Vec<Ty>)>,
+    prop_types: Vec<(u32, crate::check::PropArguments)>,
     unwritten: Vec<u32>,
     opened: Vec<crate::check::BodyOpened>,
     /// the hidden types of a `Some` result
@@ -1768,8 +1768,16 @@ pub(crate) fn encode_body(
         .collect();
     let prop_types = sorted(&body.prop_types)
         .into_iter()
-        .map(|(&index, types)| Some((node(index)?, types.iter().copied().map(&mut ty).collect())))
-        .collect::<Option<_>>()?;
+        .map(|(&index, args)| {
+            let types = args.types.iter().copied().map(&mut ty).collect();
+            let impls = args
+                .impls
+                .iter()
+                .map(|c| c.map_types(&mut |t| Some(ty(t))))
+                .collect::<Option<_>>()?;
+            Some((node(index)?, crate::check::PropArguments { types, impls }))
+        })
+        .collect::<Option<Vec<_>>>()?;
     let locals = sorted(&body.locals)
         .into_iter()
         .map(|(&index, value)| {
@@ -1890,6 +1898,15 @@ pub(crate) fn encode_body(
     for c in &mut constructions {
         c.relocate_names(item, impl_name)?;
     }
+    let prop_types = prop_types
+        .into_iter()
+        .map(|(node, mut args)| {
+            for c in &mut args.impls {
+                *c = c.map_names(&mut |id| item(id), &mut |id| impl_name(id))?;
+            }
+            Some((node, args))
+        })
+        .collect::<Option<_>>()?;
     let calls: Vec<EncodedCall> = calls
         .into_iter()
         .map(
@@ -2093,11 +2110,17 @@ pub(crate) fn decode_body(
         .collect::<Option<Vec<_>>>()?;
     let prop_types = prop_types
         .into_iter()
-        .map(|(index, types)| {
-            Some((
-                node(index)?,
-                types.into_iter().map(&mut ty).collect::<Option<_>>()?,
-            ))
+        .map(|(index, args)| {
+            let types = args.types.into_iter().map(&mut ty).collect::<Option<_>>()?;
+            let impls = args
+                .impls
+                .into_iter()
+                .map(|c| {
+                    c.map_names(&mut |id| item(id), &mut |id| impl_of(id))?
+                        .map_types(&mut ty)
+                })
+                .collect::<Option<_>>()?;
+            Some((node(index)?, crate::check::PropArguments { types, impls }))
         })
         .collect::<Option<_>>()?;
     let let_hidden = let_hidden

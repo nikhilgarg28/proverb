@@ -328,6 +328,32 @@ pub(super) fn same_site(a: &c::TmTree, b: &c::TmTree) -> bool {
     a == b || normalized(a) == normalized(b)
 }
 
+// Two occurrences of the same logical call allocate separate holes for
+// the same needs. Compare their propositions at the call boundary. An
+// explicit proof, a strategy request or a hole in data is not a plain
+// proof slot. Keep the opening's evidence, which still owes every need.
+fn same_call(a: &c::TmTree, b: &c::TmTree) -> bool {
+    use super::holes::{as_written, is_continued};
+    use c::TmTree::{App, Hole};
+
+    let (mut a, mut b) = (a, b);
+    while let (App { f, a: x }, App { f: g, a: y }) = (a, b) {
+        let same = match (as_written(x), as_written(y)) {
+            (Some((i, p, Hole { .. })), Some((j, q, Hole { .. })))
+                if !is_continued(i) && !is_continued(j) =>
+            {
+                same_site(p, q)
+            }
+            _ => same_site(x, y),
+        };
+        if !same {
+            return false;
+        }
+        (a, b) = (f, g);
+    }
+    same_site(a, b)
+}
+
 impl Opening {
     /// This opening read under `n` more binders.
     pub fn shift(&self, n: u32) -> Opening {
@@ -361,7 +387,7 @@ impl Opening {
         let [_, a, b] = args.as_slice() else {
             return None;
         };
-        (*level == self.level && same_site(a, &self.call) && same_site(b, &self.body))
+        (*level == self.level && same_call(a, &self.call) && same_site(b, &self.body))
             .then(|| self.proof.clone())
     }
 

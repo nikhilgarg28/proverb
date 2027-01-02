@@ -1,0 +1,180 @@
+use super::{visible, occupied_slots, rank, prefix};
+use std::logical::{subst, length, read_at, Equiv, Model};
+
+logic fn placed<K: Copy + Key, V: Copy>(xs: Table<K, V>, k: ModelOf<K>, v: ModelOf<V>) -> Prop {
+    visible<K, V>(xs, k, v)
+}
+
+logic fn observed<K: Copy + Key, V: Copy>(
+    xs: Table<K, V>,
+    k: ModelOf<K>,
+    r: ModelOf<Option<V>>,
+) -> Prop {
+    forall |w: ModelOf<V>| visible<K, V>(xs, k, w) ==> r === Some(w)
+}
+
+// Change only the name of the predicate the caller sees.
+logic fn keep_placed<K: Copy + Key, V: Copy>(
+    before: Table<K, V>,
+    after: Table<K, V>,
+    k: ModelOf<K>,
+    keep: @(
+        forall |q: ModelOf<K>|
+            !(q == k)
+                ==> forall |w: ModelOf<V>|
+                    visible<K, V>(before, q, w) ==> visible<K, V>(after, q, w)
+    ),
+) -> @(
+    forall |q: ModelOf<K>|
+        !(q == k) ==> forall |w: ModelOf<V>| placed(before, q, w) ==> placed(after, q, w)
+) {
+    |q, apart, w, hit| {
+        let prior =
+            subst(prove!(placed(before, q, w) === unfold!(placed(before, q, w))), |p: Prop| p, hit);
+        subst(
+            std::logical::sym(prove!(placed(after, q, w) === unfold!(placed(after, q, w)))),
+            |p: Prop| p,
+            keep(q, apart, w, prior),
+        )
+    }
+}
+
+fn put<K: Copy + Key, V: Copy>(m: &mut [Slot<K, V>], k: K, v: V)
+    needs(@(!full_for(snapshots(snap!(m)), k)))
+    gives(
+        @(placed(snapshots(snap!(final!(m))), k, v)),
+        @(
+            forall |q: ModelOf<K>|
+                !(q == k)
+                    ==> forall |w: ModelOf<V>|
+                        placed(snapshots(snap!(m)), q, w)
+                            ==> placed(snapshots(snap!(final!(m))), q, w)
+        ),
+    )
+{
+    let before = snapshots(snap!(m));
+    let result # (_, _, _, _, keep) = super::insert(&mut m, k, v);
+    let Ok(_) = result else {
+        std::ops::unreachable(_)
+    };
+    let xs = snapshots(snap!(m));
+    let _others = keep_placed<K, V>(before, xs, model!(k), keep);
+    let _placed: @(placed(xs, k, v)) = prove!(_)
+        by |g: std::proof::Goal| g.open(names!(placed)).check();
+}
+
+fn remove<K: Copy + Key, V: Copy>(m: &mut [Slot<K, V>], k: K) -> (r: Option<V>)
+    gives(
+        @(observed(snapshots(snap!(m)), k, r)),
+        @(
+            forall |q: ModelOf<K>|
+                !(q == k)
+                    ==> forall |w: ModelOf<V>|
+                        placed(snapshots(snap!(m)), q, w)
+                            ==> placed(snapshots(snap!(final!(m))), q, w)
+        ),
+    )
+{
+    let before = snapshots(snap!(m));
+    let r # (_, _, keep, reads) = super::remove(&mut m, k);
+    let _others = keep_placed<K, V>(before, snapshots(snap!(m)), model!(k), keep);
+    let _observed: @(observed(before, k, r)) = prove!(_)
+        by |g: std::proof::Goal| g.open(names!(observed)).check();
+    r
+}
+
+fn get<K: Copy + Key, V: Copy>(m: &[Slot<K, V>], k: K) -> (r: Option<V>)
+    gives(@(observed(snapshots(snap!(m)), k, r)))
+{
+    let r # (reads, _) = super::get(&m, k);
+    let xs = snapshots(snap!(m));
+    let _observed: @(observed(xs, k, r)) = prove!(_)
+        by |g: std::proof::Goal| g.open(names!(observed)).check();
+    r
+}
+
+logic fn read_after_write<K: Copy + Key, V: Copy>(
+    xs: Table<K, V>,
+    k: ModelOf<K>,
+    v: ModelOf<V>,
+    r: ModelOf<Option<V>>,
+    wrote: @(placed(xs, k, v)),
+    read: @(observed(xs, k, r)),
+) -> @(r === Some(v)) {
+    let hit: @(visible<K, V>(xs, k, v)) =
+        subst(prove!(placed(xs, k, v) === unfold!(placed(xs, k, v))), |p: Prop| p, wrote);
+    let reads: @(forall |w: ModelOf<V>| visible<K, V>(xs, k, w) ==> r === Some(w)) =
+        subst(prove!(observed(xs, k, r) === unfold!(observed(xs, k, r))), |p: Prop| p, read);
+    reads(v, hit)
+}
+
+logic fn can_update<K: Copy + Key, V: Copy>(
+    xs: Table<K, V>,
+    key: ModelOf<K>,
+    v: ModelOf<V>,
+    wrote: @(placed(xs, key, v)),
+) -> @(!full_for(xs, key)) {
+    let hit: @(visible<K, V>(xs, key, v)) =
+        subst(prove!(placed(xs, key, v) === unfold!(placed(xs, key, v))), |p: Prop| p, wrote);
+    // A full table for this key would have a different live key at every
+    // index, including the one that witnesses visibility.
+    let Exists::Witness(i) @ _there =
+        subst(
+            prove!(visible<K, V>(xs, key, v) === unfold!(visible<K, V>(xs, key, v))),
+            |p: Prop| p,
+            hit,
+        );
+    let b: @(i < length(xs)) = _;
+    let live: @(
+        forall |a: @(i < length(xs))|
+            prefix<K, V>(xs, key, true, rank<K>(key, length(xs), i))
+                && Slot<K, V>::model(read_at(xs, i, a)) === Slot::Live(key, v)
+    ) = _;
+    let _both = live(b);
+    let cell: @(Slot<K, V>::model(read_at(xs, i, b)) === Slot::Live(key, v)) = _;
+    |h| {
+        let all = occupied_slots<K, V>(xs, key, h);
+        let _bad: @(!(key == key)) =
+            subst(
+                cell,
+                |s: ModelOf<Slot<K, V>>| match s {
+                    Slot::Live(k, _) => !(k == key),
+                    _ => false,
+                },
+                all(i, b),
+            );
+        let _eq = <ModelOf<K> as Equiv>::refl(key);
+        unreachable(_)
+    }
+}
+
+fn overwrite<K: Copy + Key, V: Copy>(m: &mut [Slot<K, V>], k: K, first: V, second: V)
+    needs(@(!full_for(snapshots(snap!(m)), k)))
+{
+    put(&mut m, k, first);
+    prove!(!full_for(snapshots(snap!(m)), k))
+        by {
+            let xs = snapshots(snap!(m));
+            can_update<K, V>(xs, model!(k), model!(first), _)
+        };
+    put(&mut m, k, second);
+    let r = get(&m, k);
+    prove!(r === Some(second))
+        by {
+            let xs = snapshots(snap!(m));
+            read_after_write<K, V>(xs, model!(k), model!(second), model!(r), _, _)
+        };
+}
+
+fn erase_other<K: Copy + Key, V: Copy>(m: &mut [Slot<K, V>], k: K, v: V, other: K)
+    needs(@(!full_for(snapshots(snap!(m)), k)), @(!(k == other)))
+{
+    let () # (wrote, _) = put(&mut m, k, v);
+    let _old # (_, keep) = remove(&mut m, other);
+    let r # (read) = get(&m, k);
+    prove!(r === Some(v))
+        by {
+            let still = keep(model!(k), _, model!(v), wrote);
+            read_after_write(snapshots(snap!(m)), model!(k), model!(v), model!(r), still, read)
+        };
+}

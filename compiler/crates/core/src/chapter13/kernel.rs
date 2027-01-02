@@ -8728,8 +8728,21 @@ impl<'p> Kernel<'p> {
         l: &[(String, LogicalTy)],
         f: impl FnOnce(&Scope, &mut Ids, &mut CheckedLogicEnv) -> Result<T, String>,
     ) -> Result<T, String> {
+        self.under_located(st, l, &mut None, f)
+    }
+
+    /// As in [`Self::under`], retaining the index in `l` if the kernel
+    /// rejects an entry. Capture it before discarding the partial context.
+    fn under_located<T>(
+        &self,
+        st: &mut Store,
+        l: &[(String, LogicalTy)],
+        failed: &mut Option<usize>,
+        f: impl FnOnce(&Scope, &mut Ids, &mut CheckedLogicEnv) -> Result<T, String>,
+    ) -> Result<T, String> {
         let program = self.program;
         let (scope, levels) = self.scope_with_levels(st);
+        let scope_len = scope.len();
         let arity = self.definition_levels + levels;
         let marks = self.marks(l);
         let mut tele = self.tele.borrow_mut();
@@ -8792,6 +8805,7 @@ impl<'p> Kernel<'p> {
                         }
                         Err(why) => {
                             bad = true;
+                            *failed = at.checked_sub(scope_len);
                             return Err(why);
                         }
                     }
@@ -8813,18 +8827,16 @@ impl<'p> Kernel<'p> {
 
     /// The first entry of `l` the kernel cannot take into its context
     /// after the ones before it, with why; `None` when `l` is well formed.
-    /// The prefixes are tried only once the whole context fails.
     pub fn context_error(
         &self,
         st: &mut Store,
         l: &[(String, LogicalTy)],
-    ) -> Option<(String, String)> {
-        self.under(st, l, |_, _, _| Ok(())).err()?;
-        (0..l.len()).find_map(|i| {
-            self.under(st, &l[..=i], |_, _, _| Ok(()))
-                .err()
-                .map(|why| (l[i].0.clone(), why))
-        })
+    ) -> Option<(usize, String)> {
+        let mut failed = None;
+        let why = self
+            .under_located(st, l, &mut failed, |_, _, _| Ok(()))
+            .err()?;
+        Some((failed?, why))
     }
 
     /// `L |- t : A`, by the kernel.
@@ -11589,6 +11601,30 @@ mod graph_tests {
         ] {
             compare(&mut env, st, &[], bad);
         }
+    }
+
+    #[test]
+    fn a_bad_context_reports_its_entry_even_after_a_shared_prefix() {
+        let st = &mut crate::chapter13::new_store();
+        let k = Kernel::new(st, crate::chapter13::prelude());
+        let nat = LogicalTy::Ty {
+            r#type: mk::c(st, "Nat", &[]),
+        };
+        let mut l = vec![("x".into(), nat.clone()); 64];
+        assert!(k.context_error(st, &l).is_none());
+        let bad = LogicalTy::Defined {
+            r#type: std::sync::Arc::new(nat.clone()),
+            value: mk::c(st, "Nat", &[]),
+        };
+        l.push(("x".into(), bad.clone()));
+        l.push(("y".into(), bad));
+        for i in [64, 65] {
+            let (at, why) = k.context_error(st, &l).unwrap();
+            assert_eq!(at, i);
+            assert!(why.ends_with(crate::proof_kernel::WRONG_ENTRY), "{why}");
+            l[i].1 = nat.clone();
+        }
+        assert!(k.context_error(st, &l).is_none());
     }
 
     /// A body's context whose terms are all the library's is still lowered to

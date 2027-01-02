@@ -48,6 +48,16 @@ storage slots; `End` ends their logical lifetime, with no destructor invented
 by this stage. Reusing a slot after `End` is valid because checked core has
 already accounted for every access and drop.
 
+Test runners can request assertion locations. For this policy alone,
+lowering a direct call to the built-in `std::ops::assert` appends a
+diagnostic site ID to the checked call. It also appends a parameter to
+the assertion body. Its contract precludes taking its address. The
+body still decides whether to abort. The ID depends on the declaring
+function and the result local, so a cached image can report the current
+line after a whitespace edit. Source lookup stays in the driver. Normal
+builds and programs using a replacement standard library keep their
+original calling convention.
+
 Development dictionary bodies also reuse such slots when their core types are
 exactly equal. Different type parameters or logical indices do not become the
 same type because an instance has equal layouts. Repeated local names with

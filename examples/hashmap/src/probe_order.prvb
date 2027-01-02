@@ -1,0 +1,381 @@
+// Proofs for one circuit of a linear probe. No runtime code.
+use super::{Key, Slot, rank, passes, prefix, visible, full_for};
+use std::logical::{ModelOf, Model, Equiv, List, length, read_at, subst, sym, congr, trans};
+use std::proof::Goal;
+
+logic fn same_rank<K: Copy + Key>(
+    key: ModelOf<K>,
+    n: Nat,
+    i: Nat,
+    j: Nat,
+    a: @(i < n),
+    b: @(j < n),
+    eq: @(rank<K>(key, n, i) === rank<K>(key, n, j)),
+) -> @(i === j) {
+    prove!(_) by |g: Goal| g.search(names!(rank))
+}
+
+pub(crate) logic fn start<K: Copy + Key, V: Copy>(
+    xs: List<Snap<Slot<K, V>>>,
+    key: ModelOf<K>,
+    allow_deleted: bool,
+    bound: @(K::hash_code(key) % length(xs) < length(xs)),
+) -> @(prefix<K, V>(xs, key, allow_deleted, K::hash_code(key) % length(xs))) {
+    let home = K::hash_code(key) % length(xs);
+    build_prefix<K, V>(
+        xs,
+        key,
+        allow_deleted,
+        home,
+        |j, _b, _h| {
+            let _lo: @(home <= rank<K>(key, length(xs), j)) = prove!(_)
+                by |g: Goal| g.search(names!(rank));
+            unreachable(_)
+        },
+    )
+}
+
+pub(crate) logic fn advance<K: Copy + Key, V: Copy>(
+    xs: List<Snap<Slot<K, V>>>,
+    key: ModelOf<K>,
+    allow_deleted: bool,
+    i: Nat,
+    a: @(i < length(xs)),
+    earlier: @(prefix<K, V>(xs, key, allow_deleted, rank<K>(key, length(xs), i))),
+    current: @(passes<K, V>(allow_deleted, Slot<K, V>::model(read_at(xs, i, a)), key)),
+) -> @(prefix<K, V>(xs, key, allow_deleted, rank<K>(key, length(xs), i) + 1)) {
+    let end = rank<K>(key, length(xs), i);
+    let prev = earlier_cells<K, V>(xs, key, allow_deleted, end, earlier);
+    build_prefix<K, V>(
+        xs,
+        key,
+        allow_deleted,
+        end + 1,
+        |j, b, _h| {
+            if decide!(rank<K>(key, length(xs), j) < end) {
+                prev(j, b, _)
+            } else {
+                let _same: @(i === j) = same_rank<K>(key, length(xs), i, j, a, b, _);
+                let eq: @(read_at(xs, i, a) === read_at(xs, j, b)) = prove!(_)
+                    by |g: Goal| g.search(names!());
+                subst(
+                    eq,
+                    |s: Snap<Slot<K, V>>| passes<K, V>(allow_deleted, Slot<K, V>::model(s), key),
+                    current,
+                )
+            }
+        },
+    )
+}
+
+// A visible entry is never in the part of the probe we already passed.
+// It remains to explain the answer for entries at or beyond the cursor.
+logic fn resolve<K: Copy + Key, V: Copy>(
+    xs: List<Snap<Slot<K, V>>>,
+    key: ModelOf<K>,
+    end: Nat,
+    result: ModelOf<Option<V>>,
+    earlier: @(prefix<K, V>(xs, key, true, end)),
+    rest: @(
+        forall |j: Nat|
+            forall |b: @(j < length(xs))|
+                forall |v: ModelOf<V>|
+                    end <= rank<K>(key, length(xs), j)
+                        ==> prefix<K, V>(xs, key, true, rank<K>(key, length(xs), j))
+                            ==> Slot<K, V>::model(read_at(xs, j, b)) === Slot::Live(key, v)
+                                ==> result === Some(v)
+    ),
+) -> @(forall |v: ModelOf<V>| visible<K, V>(xs, key, v) ==> result === Some(v)) {
+    |v, h| {
+        let Exists::Witness(j) @ _both =
+            subst(
+                prove!(visible<K, V>(xs, key, v) === unfold!(visible<K, V>(xs, key, v))),
+                |p: Prop| p,
+                h,
+            );
+        let b: @(j < length(xs)) = _;
+        let live: @(
+            forall |c: @(j < length(xs))|
+                prefix<K, V>(xs, key, true, rank<K>(key, length(xs), j))
+                    && Slot<K, V>::model(read_at(xs, j, c)) === Slot::Live(key, v)
+        ) = _;
+        let _hit = live(b);
+        let prev: @(prefix<K, V>(xs, key, true, rank<K>(key, length(xs), j))) = _;
+        let placed: @(Slot<K, V>::model(read_at(xs, j, b)) === Slot::Live(key, v)) = _;
+        if decide!(rank<K>(key, length(xs), j) < end) {
+            let before = earlier_cells<K, V>(xs, key, true, end, earlier);
+            let there = before(j, b, _);
+            let _eq = <ModelOf<K> as Equiv>::refl(key);
+            let _pass: @(passes<K, V>(true, Slot::Live(key, v), key)) =
+                subst(placed, |s: ModelOf<Slot<K, V>>| passes<K, V>(true, s, key), there);
+            let _no: @(!passes<K, V>(true, Slot::Live(key, v), key)) = prove!(_)
+                by |g: Goal| g.open(names!(passes)).check();
+            unreachable(_)
+        } else {
+            rest(j, b, v, _, prev, placed)
+        }
+    }
+}
+
+// A later witness would have to pass this very slot. At equal ranks the
+// witness and the observed slot are the same cell.
+pub(crate) logic fn stop<K: Copy + Key, V: Copy>(
+    xs: List<Snap<Slot<K, V>>>,
+    key: ModelOf<K>,
+    i: Nat,
+    a: @(i < length(xs)),
+    result: ModelOf<Option<V>>,
+    earlier: @(prefix<K, V>(xs, key, true, rank<K>(key, length(xs), i))),
+    blocked: @(!passes<K, V>(true, Slot<K, V>::model(read_at(xs, i, a)), key)),
+    exact: @(
+        forall |v: ModelOf<V>|
+            Slot<K, V>::model(read_at(xs, i, a)) === Slot::Live(key, v) ==> result === Some(v)
+    ),
+) -> @(forall |v: ModelOf<V>| visible<K, V>(xs, key, v) ==> result === Some(v)) {
+    let ri = rank<K>(key, length(xs), i);
+    resolve<K, V>(
+        xs,
+        key,
+        ri,
+        result,
+        earlier,
+        |j, b, v, _lo, prev, placed| {
+            let rj = rank<K>(key, length(xs), j);
+            if decide!(ri < rj) {
+                let before = earlier_cells<K, V>(xs, key, true, rj, prev);
+                let _here = before(i, a, _);
+                unreachable(_)
+            } else {
+                let _same: @(i === j) = same_rank<K>(key, length(xs), i, j, a, b, _);
+                let eq: @(read_at(xs, i, a) === read_at(xs, j, b)) = prove!(_)
+                    by |g: Goal| g.search(names!());
+                exact(v, trans(congr(eq, |s: Snap<Slot<K, V>>| Slot<K, V>::model(s)), placed))
+            }
+        },
+    )
+}
+
+pub(crate) logic fn exhausted<K: Copy + Key, V: Copy>(
+    xs: List<Snap<Slot<K, V>>>,
+    key: ModelOf<K>,
+    home: Nat,
+    steps: Nat,
+    done: @(length(xs) === 0 || (home === K::hash_code(key) % length(xs) && length(xs) <= steps)),
+    clear: @(prefix<K, V>(xs, key, true, home + steps)),
+) -> @(forall |v: ModelOf<V>| visible<K, V>(xs, key, v) ==> Option<ModelOf<V>>::None === Some(v)) {
+    resolve<K, V>(
+        xs,
+        key,
+        home + steps,
+        None,
+        clear,
+        |j, _b, _v, _lo, _prev, _placed| {
+            let _end: @(rank<K>(key, length(xs), j) < home + steps) = prove!(_)
+                by |g: Goal| g.search(names!(rank));
+            unreachable(_)
+        },
+    )
+}
+
+pub(crate) logic fn show_visible<K: Copy + Key, V: Copy>(
+    xs: List<Snap<Slot<K, V>>>,
+    key: ModelOf<K>,
+    value: ModelOf<V>,
+    i: Nat,
+    b: @(i < length(xs)),
+    earlier: @(prefix<K, V>(xs, key, true, rank<K>(key, length(xs), i))),
+    placed: @(Slot<K, V>::model(read_at(xs, i, b)) === Slot::Live(key, value)),
+) -> @(visible<K, V>(xs, key, value)) {
+    let _hit: @(
+        forall |c: @(i < length(xs))|
+            prefix<K, V>(xs, key, true, rank<K>(key, length(xs), i))
+                && Slot<K, V>::model(read_at(xs, i, c)) === Slot::Live(key, value)
+    ) =
+        |_c| _;
+    let found: @(
+        exists |i: Nat|
+            i < length(xs)
+                && forall |b: @(i < length(xs))|
+                    prefix<K, V>(xs, key, true, rank<K>(key, length(xs), i))
+                        && Slot<K, V>::model(read_at(xs, i, b)) === Slot::Live(key, value)
+    ) = Exists::Witness(i) @ _;
+    subst(
+        sym(prove!(visible<K, V>(xs, key, value) === unfold!(visible<K, V>(xs, key, value)))),
+        |p: Prop| p,
+        found,
+    )
+}
+
+pub(crate) logic fn all_occupied<K: Copy + Key, V: Copy>(
+    xs: List<Snap<Slot<K, V>>>,
+    key: ModelOf<K>,
+    home: Nat,
+    steps: Nat,
+    done: @(length(xs) === 0 || (home === K::hash_code(key) % length(xs) && length(xs) <= steps)),
+    prior: @(prefix<K, V>(xs, key, false, home + steps)),
+) -> @(full_for<K, V>(xs, key)) {
+    let cells = earlier_cells<K, V>(xs, key, false, home + steps, prior);
+    let occupied: @(
+        forall |j: Nat|
+            forall |b: @(j < length(xs))|
+                match Slot<K, V>::model(read_at(xs, j, b)) {
+                    Slot::Live(k, _) => !(k == key),
+                    _ => false,
+                }
+    ) = |j, b| {
+        let lt: @(rank<K>(key, length(xs), j) < home + steps) = prove!(_)
+            by |g: Goal| g.search(names!(rank));
+        let _occupied = cells(j, b, lt);
+        prove!(_) by |g: Goal| g.search(names!(passes))
+    };
+    subst(
+        sym(prove!(full_for<K, V>(xs, key) === unfold!(full_for<K, V>(xs, key)))),
+        |p: Prop| p,
+        occupied,
+    )
+}
+
+// Open and close the quantified prefix once here. Letting the checker infer
+// the type of the unfolded predicate at each call lost its argument list.
+pub(crate) logic fn earlier_cells<K: Copy + Key, V: Copy>(
+    xs: List<Snap<Slot<K, V>>>,
+    key: ModelOf<K>,
+    allow_deleted: bool,
+    end: Nat,
+    h: @(prefix<K, V>(xs, key, allow_deleted, end)),
+) -> @(
+    forall |j: Nat|
+        forall |b: @(j < length(xs))|
+            rank<K>(key, length(xs), j) < end
+                ==> passes<K, V>(allow_deleted, Slot<K, V>::model(read_at(xs, j, b)), key)
+) {
+    subst(
+        prove!(
+            prefix<K, V>(xs, key, allow_deleted, end)
+                === unfold!(prefix<K, V>(xs, key, allow_deleted, end))
+        ),
+        |p: Prop| p,
+        h,
+    )
+}
+
+pub(crate) logic fn build_prefix<K: Copy + Key, V: Copy>(
+    xs: List<Snap<Slot<K, V>>>,
+    key: ModelOf<K>,
+    allow_deleted: bool,
+    end: Nat,
+    h: @(
+        forall |j: Nat|
+            forall |b: @(j < length(xs))|
+                rank<K>(key, length(xs), j) < end
+                    ==> passes<K, V>(allow_deleted, Slot<K, V>::model(read_at(xs, j, b)), key)
+    ),
+) -> @(prefix<K, V>(xs, key, allow_deleted, end)) {
+    subst(
+        sym(
+            prove!(
+                prefix<K, V>(xs, key, allow_deleted, end)
+                    === unfold!(prefix<K, V>(xs, key, allow_deleted, end))
+            ),
+        ),
+        |p: Prop| p,
+        h,
+    )
+}
+
+// One edit preserves every visible binding for a different key. The old
+// slot cannot contain it and the replacement allows its probe to pass.
+pub(crate) logic fn preserve<K: Copy + Key, V: Copy>(
+    before: List<Snap<Slot<K, V>>>,
+    after: List<Snap<Slot<K, V>>>,
+    changed: ModelOf<K>,
+    pos: Nat,
+    prev: @(pos < length(before)),
+    now: @(pos < length(after)),
+    size: @(length(after) === length(before)),
+    allowed: @(
+        forall |k: ModelOf<K>|
+            forall |v: ModelOf<V>|
+                Slot<K, V>::model(read_at(before, pos, prev)) === Slot::Live(k, v) ==> k == changed
+    ),
+    pass: @(
+        forall |k: ModelOf<K>|
+            !(k == changed) ==> passes<K, V>(true, Slot<K, V>::model(read_at(after, pos, now)), k)
+    ),
+    unchanged: @(
+        forall |j: Nat|
+            !(j === pos)
+                ==> forall |b: @(j < length(before))|
+                    forall |a: @(j < length(after))| read_at(after, j, a) === read_at(before, j, b)
+    ),
+) -> @(
+    forall |key: ModelOf<K>|
+        !(key == changed)
+            ==> forall |v: ModelOf<V>|
+                visible<K, V>(before, key, v) ==> visible<K, V>(after, key, v)
+) {
+    |key, different, v, hit| {
+        let Exists::Witness(i) @ _both =
+            subst(
+                prove!(visible<K, V>(before, key, v) === unfold!(visible<K, V>(before, key, v))),
+                |p: Prop| p,
+                hit,
+            );
+        let b: @(i < length(before)) = _;
+        let a: @(i < length(after)) = _;
+        let live: @(
+            forall |h: @(i < length(before))|
+                prefix<K, V>(before, key, true, rank<K>(key, length(before), i))
+                    && Slot<K, V>::model(read_at(before, i, h)) === Slot::Live(key, v)
+        ) = _;
+        let _hit = live(b);
+        let cell: @(Slot<K, V>::model(read_at(before, i, b)) === Slot::Live(key, v)) = _;
+        let apart: @(!(i === pos)) =
+            |_eq| {
+                let same: @(read_at(before, i, b) === read_at(before, pos, prev)) = prove!(_)
+                    by |g: Goal| g.search(names!());
+                let there =
+                    subst(
+                        same,
+                        |s: Snap<Slot<K, V>>| Slot<K, V>::model(s) === Slot::Live(key, v),
+                        cell,
+                    );
+                different(allowed(key, v, there))
+            };
+        let still =
+            subst(
+                sym(unchanged(i, apart, b, a)),
+                |s: Snap<Slot<K, V>>| Slot<K, V>::model(s) === Slot::Live(key, v),
+                cell,
+            );
+        let path = earlier_cells<K, V>(before, key, true, rank<K>(key, length(before), i), _);
+        let earlier =
+            build_prefix<K, V>(
+                after,
+                key,
+                true,
+                rank<K>(key, length(after), i),
+                |j, d, lt| {
+                    if decide!(j === pos) {
+                        let eq: @(read_at(after, pos, now) === read_at(after, j, d)) = prove!(_)
+                            by |g: Goal| g.search(names!());
+                        subst(
+                            eq,
+                            |s: Snap<Slot<K, V>>| passes<K, V>(true, Slot<K, V>::model(s), key),
+                            pass(key, different),
+                        )
+                    } else {
+                        let old: @(j < length(before)) = _;
+                        let prior =
+                            subst(size, |n: Nat| rank<K>(key, n, j) < rank<K>(key, n, i), lt);
+                        subst(
+                            sym(unchanged(j, _, old, d)),
+                            |s: Snap<Slot<K, V>>| passes<K, V>(true, Slot<K, V>::model(s), key),
+                            path(j, old, prior),
+                        )
+                    }
+                },
+            );
+        show_visible<K, V>(after, key, v, i, a, earlier, still)
+    }
+}

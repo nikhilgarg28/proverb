@@ -69,6 +69,71 @@ fn run_one(path: &Path, scratch: &Path) -> Option<Vec<String>> {
 }
 
 #[test]
+fn byte_string_places_keep_length_zeroes_and_non_utf8_bytes() {
+    let scratch = &Workspace::new().0;
+    let source = r#"fn count(b: &[u8]) -> usize { b.len() }
+fn same(b: &[u8]) -> bool {
+    b.len() == 6 && b[0] == b'a' && b[1] == 0 && b[2] == 255 &&
+        b[3] == 128 && b[4] == b'\n' && b[5] == b'"'
+}
+fn main() -> u32 {
+    if count(b"") != 0 || count(b"abc") != 3 { return 1; }
+    if !same(b"a\0\xFF\x80\n\"") { return 2; }
+    if count(b"a") != 1 || "a".len() != 1 { return 3; }
+    if "é".len() != 2 { return 4; }
+    42
+}
+"#;
+    let failures = run_source("byte-string", source, 42, scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
+fn checked_add_returns_exact_sums_and_rejects_overflow() {
+    let scratch = &Workspace::new().0;
+    let source = r#"fn main() -> u32 {
+    if 3usize.checked_add(4) != Some(7usize) { return 1; }
+    if 254u8.checked_add(1) != Some(255u8) { return 2; }
+    if 255u8.checked_add(1) != None { return 3; }
+    if 127i8.checked_add(1) != None { return 4; }
+    if (-128i8).checked_add(-1) != None { return 5; }
+    if (-128i8).checked_add(1) != Some(-127i8) { return 6; }
+    let max = usize::MAX;
+    if max.checked_add(1) != None { return 7; }
+    if max.checked_add(0) != Some(max) { return 8; }
+    42
+}
+"#;
+    let failures = run_source("checked-add", source, 42, scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
+fn repeated_array_specialized_to_zero_still_evaluates_its_initializer_once() {
+    let scratch = &Workspace::new().0;
+    let source = r#"fn init(calls: &mut u32) -> u8 {
+    calls = calls.wrapping_add(1);
+    21
+}
+
+fn fill<const N: usize>(calls: &mut u32) -> [u8; N] {
+    [init(&mut calls); N]
+}
+
+fn main() -> u32 {
+    let mut calls = 0u32;
+    let empty = fill<0>(&mut calls);
+    if empty.len() != 0 || calls != 1 { return 1; }
+    let pair = fill<2>(&mut calls);
+    if calls != 2 { return 2; }
+    (pair[0] as u32).wrapping_add(pair[1] as u32)
+}
+"#;
+    let failures = run_source("empty-repeat", source, 42, scratch);
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
 fn diverging_initializers_preserve_the_runtime_returns() {
     let scratch = &Workspace::new().0;
     let source = include_str!("../../elab/tests/generic-diverging-initializers.prvb");

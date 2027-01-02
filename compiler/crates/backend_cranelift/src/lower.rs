@@ -1730,6 +1730,18 @@ impl Lower<'_, '_> {
                 return Ok(false);
             }
             Stmt::Abort => {
+                if let Some(site) = proverb_erase::chapter13::assertions::parameter(self.f) {
+                    let payload = self
+                        .load(self.locals[site.0], self.f.locals[site.0].ty)
+                        .value;
+                    if let Some(assertion) = &self.shared.assertion {
+                        self.raw_call(assertion, &[payload]);
+                    } else {
+                        self.raw_call(&self.shared.abort, &[payload]);
+                        self.b.ins().trap(ir::TrapCode::user(1).unwrap());
+                        return Ok(false);
+                    }
+                }
                 self.abort(4);
                 return Ok(false);
             }

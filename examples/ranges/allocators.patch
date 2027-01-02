@@ -1,0 +1,85 @@
+--- a/examples/allocators/src/impl.prvb
++++ b/examples/allocators/src/impl.prvb
+@@ -1,2 +1,3 @@
++use super::range_eq::{compose, at as cell};
+ use std::logical::{kept, written, trans, congr, sym};
+ use std::proof::Goal;
+@@ -183,12 +184,8 @@
+             j < length(initial)
+                 ==> j < tags.len()
+-                    ==> (j < at || at + n <= j) ==> u8::model(read_at(initial, j, _)) === tags[j]
++                    ==> (j < at || at + n <= j)
++                        ==> read_at(initial, j, _) === read_at(snapshots(snap!(tags)), j, _)
+     ) =
+-        |j, p, q, _r| sym(
+-            congr(
+-                kept(initial, base, |_x: Snap<u8>| first, j)(_, p, q),
+-                |x: Snap<u8>| u8::model(x),
+-            ),
+-        );
++        |j, p, q, _r| sym(kept(initial, base, |_x: Snap<u8>| first, j)(_, p, q));
+     let mut i = at + 1;
+     let mut bounds: @(at < i && i <= at + n) = _;
+@@ -213,7 +210,6 @@
+             let eq: @(read_at(after, j, q) === read_at(old, j, _)) =
+                 kept(old, k, |_x: Snap<u8>| v, j)(_, _, q);
+-            let prev: @(u8::model(read_at(initial, j, p)) === u8::model(read_at(old, j, _))) =
+-                frame(j, p, _, r);
+-            trans(prev, sym(congr(eq, |x: Snap<u8>| u8::model(x))))
++            let prev: @(read_at(initial, j, p) === read_at(old, j, _)) = frame(j, p, _, r);
++            trans(prev, sym(eq))
+         };
+         i += 1;
+@@ -235,7 +231,16 @@
+     let _all: @(forall |j: Nat| at < j ==> j < at + n ==> tags[j] === tail) =
+         |j, p, _q| filled(j, p, _, _);
++    let _result: @(length(result) === length(initial)) = _;
+     let _frame: @Outside(initial, result, at, n) = Outside::Same @ (
+         _,
+-        |j, p, r| outside(j, p, _, r),
++        |i: Nat, w: Nat, _fits, _disjoint| RangeEq::ByIndex @ (
++            _,
++            _,
++            |j: Nat, _h| if decide!(i + w <= at) {
++                outside(i + j, _, _, _)
++            } else {
++                outside(i + j, _, _, _)
++            },
++        ),
+     );
+ }
+@@ -556,5 +561,9 @@
+         |j: Nat, lo, hi| {
+             if decide!(j < at || at + w <= j) {
+-                let eq = trans(before(j, _, _), after(j, _, _));
++                let first: @(RangeEq(old, j, mid, j, 1)) = before(j, 1, _, _);
++                let second: @(RangeEq(mid, j, last, j, 1)) = after(j, 1, _, _);
++                let both: @(RangeEq(old, j, last, j, 1)) = compose(first, second);
++                let inside: @(0 < 1) = _;
++                let eq = congr(cell(both, inside), |x: Snap<u8>| u8::model(x));
+                 trans(sym(eq), zero(j, lo, hi))
+             } else {
+--- a/examples/allocators/src/lib.prvb
++++ b/examples/allocators/src/lib.prvb
+@@ -1,2 +1,4 @@
++pub mod range_eq;
++
+ #[path = "spec.prvb"]
+ pub spec mod api;
+--- a/examples/allocators/src/spec.prvb
++++ b/examples/allocators/src/spec.prvb
+@@ -1,2 +1,3 @@
++use super::range_eq::RangeEq;
+ use std::logical::{List, length, snapshots, Model, read_at};
+
+@@ -42,7 +43,7 @@
+         length(old) === length(new)
+             && forall |i: Nat|
+-                i < length(old)
+-                    ==> (i < at || at + width <= i)
+-                        ==> u8::model(read_at(old, i, _)) === u8::model(read_at(new, i, _))
++                forall |n: Nat|
++                    i + n <= length(old)
++                        ==> (i + n <= at || at + width <= i) ==> RangeEq(old, i, new, i, n)
+     }
+ }

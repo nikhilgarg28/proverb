@@ -272,7 +272,7 @@ impl LibraryInstances {
                 Some(Ok((old.body.function.clone(), Source::Hit(old))))
             },
             |input| {
-                let body = link::lower_one(cx, &input)?;
+                let body = link::lower_one(cx, policy, &input)?;
                 if Self::exportable(cx, base, &input, &body) {
                     Ok((
                         body.function.clone(),
@@ -691,7 +691,7 @@ impl Snapshot {
             jobs.into_iter(),
             threads,
             |(slot, input)| {
-                let body = link::lower_one(cx, &input);
+                let body = link::lower_one(cx, policy, &input);
                 if let (Some(drawings), Ok(body)) = (&drawings, &body) {
                     drawings.make(cx, &body.slots);
                 }
@@ -1431,7 +1431,7 @@ impl Snapshot {
                 Some(Ok((old.body.function.clone(), Source::Library(old, true))))
             },
             |input| {
-                let body = link::lower_one(cx, &input)?;
+                let body = link::lower_one(cx, policy, &input)?;
                 if exporting
                     .is_some_and(|ext| LibraryInstances::exportable(cx, ext.base, &input, &body))
                 {

@@ -1,19 +1,19 @@
 error[P0200]: expected `T`, found `<[T] as Index<usize>>::Output`
-    --> std/vec_impl.prvb:4606:9
+    --> std/vec_impl.prvb:4604:9
      |
-4573 |     fn index<S: ?Send + Assurance>(&self, i: usize) -> (r: &Self::Output)
+4571 |     fn index<S: ?Send + Assurance>(&self, i: usize) -> (r: &Self::Output)
      |                                                        ------------------ the function returns `T`
 ...
-4606 |         r # (valid, read(valid))
+4604 |         r # (valid, read(valid))
      |         ^ this is `<[T] as Index<usize>>::Output`
 
 error[P0200]: expected `<Vec<T, A> as Index<usize>>::Output`, found `<[T] as Index<usize>>::Output`
-    --> std/vec_impl.prvb:4715:9
+    --> std/vec_impl.prvb:4713:9
      |
-4611 |     fn index_mut<S: ?Send + Assurance>(&mut self, i: usize) -> (
+4609 |     fn index_mut<S: ?Send + Assurance>(&mut self, i: usize) -> (
      |                                                                - the function returns `<Vec<T, A> as Index<usize>>::Output`
 ...
-4715 |         r
+4713 |         r
      |         ^ this is `<[T] as Index<usize>>::Output`
 
 error[P0259]: this `Drop` implementation adds the bound `Show`

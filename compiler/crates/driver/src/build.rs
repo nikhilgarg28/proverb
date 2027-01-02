@@ -28,11 +28,8 @@ pub(crate) fn preparation_error(
     options: &Options,
 ) -> Failure {
     if let proverb_codegen::PreparationError::MissingBinding(instance) = &error {
-        // Erasure appends displayed type arguments to a generic path.
-        let path = instance
-            .split_once('<')
-            .map_or(instance.as_str(), |(path, _)| path);
-        if let Some((file, span)) = loaded.pending_location(path) {
+        let path = declaration_path(instance);
+        if let Some((file, span)) = loaded.pending_locations([path].into()).get(path).copied() {
             let name = &loaded.files[file].text[span.start as usize..span.end as usize];
             let diagnostic = proverb_syntax::Diagnostic::new(
                 proverb_elab::codes::NOT_YET,
@@ -46,6 +43,109 @@ pub(crate) fn preparation_error(
         }
     }
     backend_error(error.to_string())
+}
+
+// Erasure appends displayed type arguments to a generic path.
+fn declaration_path(instance: &str) -> &str {
+    instance.split_once('<').map_or(instance, |(path, _)| path)
+}
+
+/// A signature is enough for checking. Warn only when the executable
+/// would actually require a missing standard library body (mod.std.pending).
+fn pending_calls(
+    interface: proverb_codegen::Interface<'_>,
+    root: Option<usize>,
+    main: &str,
+    program: &core13::Program,
+    loaded: &Metadata,
+    options: &Options,
+) -> Result<()> {
+    use proverb_syntax::{Code, Diagnostic};
+    let functions = &interface.program().functions;
+    if !functions.iter().any(|f| f.body.is_none()) {
+        return Ok(());
+    }
+    let Some(root) = root.or_else(|| functions.iter().position(|f| f.name == main)) else {
+        return Ok(());
+    };
+    let live = interface
+        .reachable_from(root)
+        .map_err(|error| backend_error(error.to_string()))?;
+    // Report one use per declaration, even for multiple instances.
+    let missing = live
+        .iter()
+        .map(|&id| &functions[id])
+        .filter(|f| f.body.is_none())
+        .map(|f| declaration_path(&f.name))
+        .collect();
+    let pending = loaded.pending_locations(missing);
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let callers: BTreeSet<_> = live
+        .iter()
+        .map(|&id| declaration_path(&functions[id].name))
+        .collect();
+    let mut sites = BTreeMap::new();
+    // Check names before materializing any serialized library bodies.
+    for (id, owner) in program.bodies.names().enumerate() {
+        if !callers.contains(owner) {
+            continue;
+        }
+        let Some(origin) = declared(&loaded.origins, owner) else {
+            continue;
+        };
+        let body = program.bodies.read(id);
+        core13::erase::statements(&body, |s, at| {
+            if let Some(target) = core13::erase::target(s)
+                && let core13::Callee::Fn { g } = &target.callee
+                && let Some((&path, _)) = pending.get_key_value(g.as_str())
+                && let Some(node) = origin.origins.value_at(at)
+            {
+                let file = origin.file as usize;
+                sites
+                    .entry(path)
+                    .or_insert((file, loaded.files[file].span_of(node.0)));
+            }
+        });
+    }
+    let mut reports = Vec::new();
+    for (path, (file, span)) in pending {
+        let declaration: &proverb_resolve::File = &loaded.files[file];
+        let name = &declaration.text[span.start as usize..span.end as usize];
+        let (at, primary) = sites.get(path).copied().unwrap_or((file, span));
+        let mut d = Diagnostic::new(
+            Code::warning(7),
+            format!("the standard library function `{name}` has no implementation yet"),
+            primary,
+            "building this program requires the function body",
+        );
+        if sites.contains_key(path) {
+            d = d.related(
+                &declaration.source(),
+                span,
+                "declared here with a pending body `{ .. }`",
+            );
+        }
+        reports.push((
+            at,
+            d.help("use an implemented operation or supply the missing function body"),
+        ));
+    }
+    reports.sort_by_key(|(file, d)| (*file, d.primary.span.start));
+    let count = pipeline::report(
+        &loaded.files,
+        reports.iter().map(|(file, d)| (*file, d)),
+        options.json,
+    );
+    if count > 0 && !options.json {
+        eprintln!("{}", crate::warning_count(count));
+    }
+    if options.deny_warnings && count > 0 {
+        eprintln!("{}", crate::denied_warnings(count));
+        return Err(Failure::reported());
+    }
+    Ok(())
 }
 
 pub(crate) fn backend_error(message: String) -> Failure {
@@ -236,6 +336,13 @@ pub(crate) fn check_chapter13<'p>(
     // (`elab.hole`); the library's are checked already
     // (`core.syntax.decls`).
     let reference = proof_reference(source, options, timings, st, joined, None);
+    let profile = options
+        .proof_timings
+        .then(crate::proof_timings::Profile::default);
+    let search: &dyn proverb_core::chapter13::check::Search = match &profile {
+        Some(profile) => profile,
+        None => &proverb_elab::from_typed::FactSearch,
+    };
     let checked = timings.measure("chapter13-check", || {
         if options.core {
             return Checked13::verifying_parallel(
@@ -248,12 +355,15 @@ pub(crate) fn check_chapter13<'p>(
         Checked13::filling_parallel(
             st,
             joined,
-            &proverb_elab::from_typed::FactSearch,
+            search,
             options.passes(),
             source.library_kernel.as_deref(),
             options.threads,
         )
     });
+    if let Some(profile) = profile {
+        timings.stages.last_mut().unwrap()["bodies"] = profile.report(source, loaded);
+    }
     compare_proofs(checked.as_ref().map(|ok| ok.program()), reference)?;
     let checked = checked.map_err(|e| chapter13_rejection(source, loaded, options, &e))?;
     if options.core {
@@ -483,6 +593,22 @@ fn build(
         verified.expect("nothing else links it")
     };
     let source = &input.source;
+    if options.mode == Mode::Check
+        && let Some(main) = source.main.as_deref()
+    {
+        let at = (live.as_deref())
+            .and_then(|target| target.position(verified.interface().program(), main));
+        timings.measure("pending-calls", || {
+            pending_calls(
+                verified.interface(),
+                at,
+                main,
+                &input.program,
+                loaded,
+                options,
+            )
+        })?;
+    }
     let entry = main.as_ref().map(|main| {
         let name = source.main.as_deref().expect("checked");
         let program = verified.interface().program();

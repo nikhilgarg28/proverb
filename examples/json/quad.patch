@@ -1,0 +1,28 @@
+--- a/examples/json/src/strings.prvb
++++ b/examples/json/src/strings.prvb
+@@ -253,4 +253,10 @@
+         bounds = _;
+         let d = digit(c)?;
++        let byte: @(Byte(xs, j, c)) = _;
++        let advanced: @(pos === j + 1) = _;
++        let value: @(
++            (48 <= c && c <= 57 && d + 48 === c) || (97 <= c && c <= 102 && d + 87 === c)
++                || (65 <= c && c <= 70 && d + 55 === c)
++        ) = _;
+         let shifted = code.wrapping_mul(16);
+         let eq: @(shifted === (p * 16) % pow(2, 32)) = _;
+@@ -260,5 +266,13 @@
+         i += 1;
+         small = _;
+-        hex = Hex::Digit(j, p, k, model!(c), model!(d)) @ (prev, _, _, _, _, sum);
++        let counted: @(i === k + 1) = _;
++        hex = Hex::Digit(j, p, k, model!(c), model!(d)) @ (
++            prev,
++            byte,
++            advanced,
++            counted,
++            value,
++            sum,
++        );
+     }
+     let _all: @Hex(xs, start, pos, 4, code) =

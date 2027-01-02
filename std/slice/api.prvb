@@ -745,7 +745,7 @@ impl<T: ?Discard + ?Send, const N: usize> CheckIndex for [T; N] {
 
 // Mirror the list recursion of splice. Opening this definition lets Core
 // compare the proof to the actual release term by computation.
-logic fn overwrite_from<X: ?Send + Logical + Copy>(xs: List<X>, s: List<X>, i: Nat) -> List<X> {
+logic fn overwrite_from<X: ?Send + Logical>(xs: List<X>, s: List<X>, i: Nat) -> List<X> {
     match xs {
         List::Nil => s,
         List::Cons(x, rest) => overwrite_from(rest, modify(s, i, |_y: X| x), i + 1),
@@ -757,7 +757,7 @@ logic fn overwrite_from<X: ?Send + Logical + Copy>(xs: List<X>, s: List<X>, i: N
 
 // Sorting preserves every predicate closed under exchanging two valid
 // positions. The predicates range over snapshots, including duplicates.
-pub logic fn permutation<X: ?Send + Logical + Copy>(orig: List<X>, xs: List<X>) -> Prop {
+pub logic fn permutation<X: ?Send + Logical>(orig: List<X>, xs: List<X>) -> Prop {
     forall |p: List<X> -> Prop|
         p(orig)
             ==> (
@@ -776,7 +776,7 @@ pub logic fn permutation<X: ?Send + Logical + Copy>(orig: List<X>, xs: List<X>) 
 }
 
 // Expose the elimination rule without opening the body at a call site.
-pub logic fn preserve_permutation<X: ?Send + Logical + Copy>(
+pub logic fn preserve_permutation<X: ?Send + Logical>(
     orig: List<X>,
     xs: List<X>,
     prior: @(permutation(orig, xs)),
@@ -978,7 +978,7 @@ pub trait SliceOrder<T: ?Discard + ?Send>: ?Send {
 // The only allowed step exchanges adjacent elements in strictly
 // descending order. Predicates can observe both original snapshots,
 // even when the two models compare equal.
-pub logic fn stable_reordering<X: ?Send + Logical + Copy>(
+pub logic fn stable_reordering<X: ?Send + Logical>(
     le: (X, X) -> Prop,
     orig: List<X>,
     xs: List<X>,
@@ -1003,7 +1003,7 @@ pub logic fn stable_reordering<X: ?Send + Logical + Copy>(
 }
 
 // Expose the elimination rule without opening the body at a call site.
-pub logic fn preserve_stable_reordering<X: ?Send + Logical + Copy>(
+pub logic fn preserve_stable_reordering<X: ?Send + Logical>(
     le: (X, X) -> Prop,
     orig: List<X>,
     xs: List<X>,
@@ -1028,7 +1028,7 @@ pub logic fn preserve_stable_reordering<X: ?Send + Logical + Copy>(
                 ==> p(xs)
 );
 
-pub logic fn selection_write<X: ?Send + Logical + Copy>(
+pub logic fn selection_write<X: ?Send + Logical>(
     xs: List<X>,
     i: Nat,
     count: Nat,

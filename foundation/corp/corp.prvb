@@ -1684,7 +1684,7 @@ pub logic fn reads_frame<K: ?Send + Corp, T: ?Discard + ?Send>(
 // that never changes while the permission is borrowed, such as a location
 // and a length. `holds` is the invariant between the two, and `stake` what
 // the state stands for in a Corp's books.
-pub trait State<S: ?Send + Charter, I: ?Send + Logical + Copy>: ?Send {
+pub trait State<S: ?Send + Charter, I: ?Send + Logical>: ?Send {
     logic fn holds(self: Snap<Self>, i: I) -> Prop;
 
     logic fn stake(self: Snap<Self>, i: I) -> S;
@@ -1701,7 +1701,7 @@ struct Seal<G: ?Discard + ?Send, x: Snap<G>> {
 // state: assigning the state alone would forge a stake, and the seal's type
 // names the state.
 #[derive(Phantom, !Discard)]
-pub struct Claim<K: ?Discard + ?Send, I: ?Send + Logical + Copy, G: ?Discard + ?Send, i: I> {
+pub struct Claim<K: ?Discard + ?Send, I: ?Send + Logical, G: ?Discard + ?Send, i: I> {
     pub state: Snap<G>,
     seal: Seal<
         G,
@@ -1727,7 +1727,7 @@ pub trusted "A claim to a state is the claim to its stake"
 fn claim<
     S: ?Send + Charter,
     K: ?Send + Corp<Stake = S>,
-    I: ?Send + Logical + Copy,
+    I: ?Send + Logical,
     G: ?Discard + ?Send + State<S, I>,
     x: S,
     i: I,
@@ -1740,7 +1740,7 @@ pub trusted "A claim to a state is the claim to its stake"
 fn holding<
     S: ?Send + Charter,
     K: ?Send + Corp<Stake = S>,
-    I: ?Send + Logical + Copy,
+    I: ?Send + Logical,
     G: ?Discard + ?Send + State<S, I>,
     x: S,
     i: I,
@@ -1766,7 +1766,7 @@ pub trusted "A claim's state keeps its invariant"
 fn valid<
     S: ?Send + Charter,
     K: ?Send + Corp<Stake = S>,
-    I: ?Send + Logical + Copy,
+    I: ?Send + Logical,
     G: ?Discard + ?Send + State<S, I>,
     i: I,
 >(c: &Claim<K, I, G, i>) -> @(G::holds(c.state, i));
@@ -1777,7 +1777,7 @@ pub logic fn may_write<
     T: ?Discard + ?Send,
     S: ?Send + Charter,
     K: ?Send + Corp<Stake = S>,
-    I: ?Send + Logical + Copy,
+    I: ?Send + Logical,
     G: ?Discard + ?Send + State<S, I>,
 >(x: Snap<G>, i: I, a: Loc, old: Snap<T>, next: Snap<T> -> Snap<G>) -> Prop {
     forall |v: Snap<T>|
@@ -1789,7 +1789,7 @@ pub logic fn may_read<
     T: ?Discard + ?Send,
     S: ?Send + Charter,
     K: ?Send + Corp<Stake = S>,
-    I: ?Send + Logical + Copy,
+    I: ?Send + Logical,
     G: ?Discard + ?Send + State<S, I>,
 >(x: Snap<G>, i: I, a: Loc, v: Snap<T>) -> Prop {
     reads<K, T>(G::stake(x, i), a, v, copyable<T>())
@@ -1800,7 +1800,7 @@ pub fn borrow<
     T: ?Discard + ?Send,
     S: ?Send + Charter,
     K: ?Send + Corp<Stake = S>,
-    I: ?Send + Logical + Copy,
+    I: ?Send + Logical,
     G: ?Discard + ?Send + State<S, I>,
     i: I,
 >(p: Ptr<T>, c: &Claim<K, I, G, i>, v: Snap<T>) -> (e: &T)
@@ -1815,7 +1815,7 @@ pub fn borrow_mut<
     T: ?Discard + ?Send,
     S: ?Send + Charter,
     K: ?Send + Corp<Stake = S>,
-    I: ?Send + Logical + Copy,
+    I: ?Send + Logical,
     G: ?Discard + ?Send + State<S, I>,
     i: I,
 >(
@@ -1855,7 +1855,7 @@ fn range_slice<
     T: ?Discard + ?Send,
     S: ?Send + Charter,
     K: ?Send + Corp<Stake = S>,
-    I: ?Send + Logical + Copy,
+    I: ?Send + Logical,
     G: ?Discard + ?Send + State<S, I>,
     i: I,
 >(p: Ptr<T>, c: &Claim<K, I, G, i>, n: usize, vs: List<Snap<T>>) -> (s: &[T])
@@ -1877,7 +1877,7 @@ pub logic fn may_write_row<
     T: ?Discard + ?Send,
     S: ?Send + Charter,
     K: ?Send + Corp<Stake = S>,
-    I: ?Send + Logical + Copy,
+    I: ?Send + Logical,
     G: ?Discard + ?Send + State<S, I>,
 >(x: Snap<G>, i: I, a: Loc, old: List<Snap<T>>, next: List<Snap<T>> -> Nat -> Snap<G>) -> Prop {
     forall |ws: List<Snap<T>>|
@@ -1905,7 +1905,7 @@ fn range_slice_mut<
     T: ?Discard + ?Send,
     S: ?Send + Charter,
     K: ?Send + Corp<Stake = S>,
-    I: ?Send + Logical + Copy,
+    I: ?Send + Logical,
     G: ?Discard + ?Send + State<S, I>,
     i: I,
 >(
@@ -1932,7 +1932,7 @@ pub logic fn may_write_row_of<
     T: ?Discard + ?Send,
     S: ?Send + Charter,
     K: ?Send + Corp<Stake = S>,
-    I: ?Send + Logical + Copy,
+    I: ?Send + Logical,
     G: ?Discard + ?Send + State<S, I>,
 >(
     x: Snap<G>,
@@ -1995,7 +1995,7 @@ pub fn offset<
     T: ?Discard + ?Send,
     S: ?Send + Charter,
     K: ?Send + Corp<Stake = S>,
-    I: ?Send + Logical + Copy,
+    I: ?Send + Logical,
     G: ?Discard + ?Send + State<S, I>,
     i: I,
 >(p: Ptr<T>, c: &Claim<K, I, G, i>, n: usize) -> (q: Ptr<T>)
@@ -2007,7 +2007,7 @@ pub logic fn may_read_of<
     T: ?Discard + ?Send,
     S: ?Send + Charter,
     K: ?Send + Corp<Stake = S>,
-    I: ?Send + Logical + Copy,
+    I: ?Send + Logical,
     G: ?Discard + ?Send + State<S, I>,
 >(
     x: Snap<G>,
@@ -2024,7 +2024,7 @@ pub logic fn may_write_of<
     T: ?Discard + ?Send,
     S: ?Send + Charter,
     K: ?Send + Corp<Stake = S>,
-    I: ?Send + Logical + Copy,
+    I: ?Send + Logical,
     G: ?Discard + ?Send + State<S, I>,
 >(
     x: Snap<G>,

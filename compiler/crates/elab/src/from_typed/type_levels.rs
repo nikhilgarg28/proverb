@@ -416,6 +416,25 @@ impl<'a> Walk<'a, '_> {
         }
     }
 
+    /// A run-time parameter of a logic function or an implementation
+    /// stands for a type that memory can store, which is ordinary. Only
+    /// a proposition has run-time parameters for other types, so only
+    /// there can such an argument name one.
+    fn stored_arguments(&mut self, path: t::PathId, types: &[t::TyId]) {
+        let path = self.d.path_of(path);
+        if let D::Prop(_) = self.d.kind
+            && let Some(env) = self.env
+            && let Some(runtime) = env.runtime_params.get(path)
+            && let Some(generics) = env.logic_generics.get(path)
+        {
+            for (param, &ty) in generics.iter().zip(types) {
+                if runtime.contains(&param.name) {
+                    self.require_ordinary(ty);
+                }
+            }
+        }
+    }
+
     fn require_ordinary(&mut self, t: t::TyId) {
         if !self.checking {
             parts(self.d, self.table, t, &mut self.ordinary);
@@ -619,6 +638,7 @@ impl<'a> Visit<'a> for Walk<'a, '_> {
         self.node = node;
     }
     fn implementation(&mut self, path: t::PathId, args: &[t::TyId]) {
+        self.stored_arguments(path, args);
         self.args(path, 0, args);
     }
     fn proposition(&mut self, path: t::PathId, types: &[t::TyId]) {
@@ -786,6 +806,19 @@ impl<'a> Visit<'a> for Walk<'a, '_> {
                 indices,
                 ..
             } => {
+                // The model of a run-time aggregate can go through a
+                // `match` on its snapshot, whose result is ordinary.
+                // Logic functions have only logical parameters, or those
+                // of an implementation, which are ordinary already.
+                if !self.checking
+                    && let D::Prop(_) = self.d.kind
+                    && let Some(env) = self.env
+                    && env.models.contains_key(self.d.path_of(*path))
+                {
+                    for &arg in args {
+                        self.require_ordinary(arg);
+                    }
+                }
                 self.args(*path, 0, args);
                 self.terms(indices);
             }
@@ -831,6 +864,7 @@ impl<'a> Visit<'a> for Walk<'a, '_> {
                 }
             }
         }
+        self.stored_arguments(c.item, &c.types);
         self.args(c.item, 0, &c.types);
         self.exprs(&c.logical);
         self.exprs(c.agree.iter().map(|a| &a.term));
@@ -906,14 +940,16 @@ pub(super) fn bound_functions(env: &mut super::Env, decls: &[impl Borrow<t::Type
         let mut changed = false;
         for d in decls {
             let d = d.borrow();
-            let D::LogicFn(f) = &d.kind else { continue };
+            let (type_params, has_body) = match &d.kind {
+                D::LogicFn(f) => (&f.type_params, f.body.is_some()),
+                D::Prop(p) => (&p.type_params, true),
+                _ => continue,
+            };
             let path = d.path_of(d.path);
             // A default implementation abstracts over the same type
             // arguments, in the same order, as its interface.
             if let Some(member) = env.members.get(path) {
-                if f.body.is_some()
-                    && let Some(iface) = env.interfaces.get(&member.r#trait)
-                {
+                if has_body && let Some(iface) = env.interfaces.get(&member.r#trait) {
                     let slots = super::logic::default_slots(env, iface, &member.name);
                     if let Some(sig) = env.type_levels.get_mut(path) {
                         (sig.function_slots, sig.level_binders) = slots.into_iter().unzip();
@@ -921,7 +957,7 @@ pub(super) fn bound_functions(env: &mut super::Env, decls: &[impl Borrow<t::Type
                 }
                 continue;
             }
-            if (d.lang.is_some() && f.body.is_none()) || f.type_params.is_empty() {
+            if (d.lang.is_some() && !has_body) || type_params.is_empty() {
                 continue;
             }
             let Some(sig) = env.type_levels.get(path) else {
@@ -945,7 +981,7 @@ pub(super) fn bound_functions(env: &mut super::Env, decls: &[impl Borrow<t::Type
             };
             uses.header();
             marked.retain(|x| !uses.ordinary.contains(x));
-            for q in &f.type_params {
+            for q in type_params {
                 for (j, b) in q.bounds.iter().enumerate() {
                     let tr = d.path_of(b.r#trait);
                     // A dictionary's receiver must have the same sort as
@@ -980,6 +1016,16 @@ pub(super) fn bound_functions(env: &mut super::Env, decls: &[impl Borrow<t::Type
                     }
                 }
             }
+            // A proposition may be stated at a type that nothing stores,
+            // such as `Rec`. Its model has the snapshot type's level.
+            if matches!(d.kind, D::Prop(_))
+                && let Some(runtime) = env.runtime_params.get(path)
+            {
+                let models: Vec<_> = (runtime.iter().filter(|x| marked.contains(*x)))
+                    .map(|x| c::kernel::model_name(x))
+                    .collect();
+                marked.extend(models);
+            }
             let has_slots = !sig.function_slots.is_empty();
             if sig.params.iter().any(|(n, m)| *m && !marked.contains(n)) {
                 for (n, m) in &mut env.type_levels.get_mut(path).unwrap().params {
@@ -990,7 +1036,7 @@ pub(super) fn bound_functions(env: &mut super::Env, decls: &[impl Borrow<t::Type
             if marked.is_empty() && !has_slots {
                 continue;
             }
-            let Ok(vars) = Types::new(env, d).generic_binders(d.node, &f.type_params) else {
+            let Ok(vars) = Types::new(env, d).generic_binders(d.node, type_params) else {
                 continue;
             };
             let Some(sig) = env.type_levels.get_mut(path) else {
