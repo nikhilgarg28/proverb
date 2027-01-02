@@ -1,0 +1,90 @@
+use foundation::mem::{layout_size, layout_align, layout_fits};
+
+use foundation::mem::{map_slice, map_slice_at, USIZE_MAX};
+use foundation::logical::{length, snapshots};
+open logic fn wrap<T: ?Discard + ?Send>(v: Snap<[T]>) -> Snap<[Slot<T>]> {
+    map_slice<T, Slot<T>>(v, |x: Snap<T>| Slot::Init(x), _)
+}
+logic fn law<T: ?Discard + ?Send>(v: Snap<[T]>) ->
+    @(length(snapshots(wrap<T>(v))) === length(snapshots(v)) &&
+        (forall |i: Nat| i < length(snapshots(v)) ==> i < length(snapshots(wrap<T>(v))) ==> wrap<T>(v)[i] === Slot::Init(v[i]))) {
+    let bound: @(length(snapshots(v)) <= USIZE_MAX) = _;
+    let at = map_slice_at<T, Slot<T>>(v, |x: Snap<T>| Slot::Init(x), bound, wrap<T>(v), _);
+    _
+}
+use foundation::mem::{same_slice_at};
+
+
+logic fn inject<T: ?Discard + ?Send>(x: Snap<[T]>, y: Snap<[T]>,
+    eq: @(wrap<T>(x) === wrap<T>(y))) -> @(x === y) {
+    let left = law<T>(x);
+    let right = law<T>(y);
+    let point: @(forall |i: Nat| i < length(snapshots(x)) ==> i < length(snapshots(y)) ==> x[i] === y[i]) =
+        |i: Nat, a, b| {
+            let ax: @(i < length(snapshots(wrap<T>(x)))) = _;
+            let ay: @(i < length(snapshots(wrap<T>(y)))) = _;
+            let px: @(forall |i: Nat| i < length(snapshots(x)) ==> i < length(snapshots(wrap<T>(x))) ==> wrap<T>(x)[i] === Slot::Init(x[i])) = _;
+            let py: @(forall |i: Nat| i < length(snapshots(y)) ==> i < length(snapshots(wrap<T>(y))) ==> wrap<T>(y)[i] === Slot::Init(y[i])) = _;
+            let ex: @(wrap<T>(x)[i] === Slot::Init(x[i])) = px(i,a,ax);
+            let ey: @(wrap<T>(y)[i] === Slot::Init(y[i])) = py(i,b,ay);
+            let both: @(wrap<T>(x)[i] === wrap<T>(y)[i]) = _;
+            
+            _
+        };
+    same_slice_at<T>(x, y, _, point)
+}
+fn lend<T: ?Discard + ?Send>(s: &mut [Slot<T>], start: Snap<[T]>) -> (r: &mut [T])
+    needs(first: @(wrap<T>(start) === snap!(s)))
+    gives(@(snap!(s) === wrap<T>(snap!(r))), @(snap!(final!(s)) === wrap<T>(snap!(final!(r)))))
+{
+    let write: Snap<[T]> -> Snap<[Slot<T>]> = |v: Snap<[T]>| wrap<T>(v);
+    let one: @(forall |y: Snap<[T]>| forall |z: Snap<[T]>| write(y) === write(z) ==> y === z) =
+        |y: Snap<[T]>, z: Snap<[T]>, eq| inject<T>(y, z, eq);
+    let _images = slot_image<T>();
+    let filled: @(forall |v: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(v), v)) = _;
+    let back: @(forall |v: Snap<T>| reinterprets<T, Slot<T>>(v, Slot::Init(v))) = _;
+    let points: @(forall |y: Snap<[T]>| length(snapshots(write(y))) === length(snapshots(y)) &&
+        (forall |i: Nat| i < length(snapshots(y)) ==> i < length(snapshots(write(y))) ==> write(y)[i] === Slot::Init(y[i]))) =
+        |y: Snap<[T]>| law<T>(y);
+    let front_at: @(forall |y: Snap<[T]>| forall |i: Nat| i < length(snapshots(write(y))) ==> i < length(snapshots(y)) ==>
+        reinterprets<Slot<T>, T>(write(y)[i], y[i])) =
+        |y: Snap<[T]>, i: Nat, a, b| {
+            let pt = points(y);
+            let each: @(forall |j: Nat| j < length(snapshots(y)) ==> j < length(snapshots(write(y))) ==> write(y)[j] === Slot::Init(y[j])) = _;
+            let hit: @(write(y)[i] === Slot::Init(y[i])) = each(i, _, _);
+            subst(sym(hit), |q: Snap<Slot<T>>| reinterprets<Slot<T>, T>(q, y[i]), filled(y[i]))
+        };
+    let back_at: @(forall |y: Snap<[T]>| forall |i: Nat| i < length(snapshots(y)) ==> i < length(snapshots(write(y))) ==>
+        reinterprets<T, Slot<T>>(y[i], write(y)[i])) =
+        |y: Snap<[T]>, i: Nat, a, b| {
+            let pt = points(y);
+            let each: @(forall |j: Nat| j < length(snapshots(y)) ==> j < length(snapshots(write(y))) ==> write(y)[j] === Slot::Init(y[j])) = _;
+            let hit: @(write(y)[i] === Slot::Init(y[i])) = each(i, _, _);
+            subst(sym(hit), |q: Snap<Slot<T>>| reinterprets<T, Slot<T>>(y[i], q), back(y[i]))
+        };
+    let forward: @(forall |y: Snap<[T]>|
+        layout_size<Slot<T>>() === layout_size<T>() &&
+        layout_align<Slot<T>>() === layout_align<T>() &&
+        (layout_fits<Slot<T>>() ==> layout_fits<T>()) &&
+        length(snapshots(y)) === length(snapshots(write(y))) &&
+        (forall |i: Nat| i < length(snapshots(write(y))) ==> i < length(snapshots(y)) ==> reinterprets<Slot<T>, T>(write(y)[i], y[i]))) =
+        |y: Snap<[T]>| {
+            let _at = front_at(y);
+            let _len = points(y);
+            _
+        };
+    let reverse: @(forall |y: Snap<[T]>|
+        layout_size<T>() === layout_size<Slot<T>>() &&
+        layout_align<T>() === layout_align<Slot<T>>() &&
+        (layout_fits<T>() ==> layout_fits<Slot<T>>()) &&
+        length(snapshots(write(y))) === length(snapshots(y)) &&
+        (forall |i: Nat| i < length(snapshots(y)) ==> i < length(snapshots(write(y))) ==> reinterprets<T, Slot<T>>(y[i], write(y)[i]))) =
+        |y: Snap<[T]>| {
+            let _at = back_at(y);
+            let _len = points(y);
+            _
+        };
+    let accept: @(forall |y: Snap<[T]>| reinterprets<[Slot<T>], [T]>(write(y), y)) = _;
+    let return_image: @(forall |y: Snap<[T]>| reinterprets<[T], [Slot<T>]>(y, write(y))) = _;
+    view_mut_from<[Slot<T>], [T]>(&mut s, start, write) # (_, first, one, return_image, accept)
+}

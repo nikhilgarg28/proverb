@@ -1,0 +1,31 @@
+use std::partial::{Partible, Slot, internal_opened, internal_array_opens, internal_array_returns, internal_array_closes, internal_array_image, internal_array_value};
+pub struct Row { pub data: [u32; 2] }
+pub struct RowPartial { pub data: [Slot<u32>; 2] }
+impl Row {
+    fn uninit() -> (p: RowPartial) gives(@(forall |i: Nat| i < 2 ==> snap!(p).data[i] === Slot::Uninit), @(snap!(p) === Self::nothing())) {
+        RowPartial { data: [Slot::Uninit; 2] }
+    }
+}
+impl Partible for Row {
+    type Partial = RowPartial;
+    fn uninit() -> (p: RowPartial) gives(@(snap!(p) === Self::nothing())) {
+        RowPartial { data: [Slot::Uninit; 2] }
+    }
+    open logic fn nothing() -> Snap<RowPartial> { RowPartial { data: snap!([Slot::Uninit; 2]) } }
+    open logic fn full(p: Snap<RowPartial>) -> Prop { (forall |i: Nat| i < 2 ==> matches!(p.data[i], Slot::Init(_))) }
+    open logic fn opened(v: Snap<Self>) -> Snap<RowPartial> { RowPartial { data: internal_opened<u32, 2>(v.data) } }
+    open logic fn value(p: Snap<RowPartial>, h: @(Self::full(p))) -> Snap<Self> { Row { data: internal_array_value<u32, 2>(p.data, h) } }
+    logic fn opens(v: Snap<Self>) -> @(Self::full(Self::opened(v))) {
+        internal_array_opens<u32, 2>(v.data)
+    }
+    logic fn closes(p: Snap<RowPartial>, h: @(Self::full(p))) -> @(Self::opened(Self::value(p,h)) === p) {
+        let eq = internal_array_closes<u32, 2>(p.data, h);
+        let build: Snap<[Slot<u32>; 2]> -> Snap<RowPartial> = |xs: Snap<[Slot<u32>; 2]>| RowPartial { data: xs };
+        std::logical::congr(eq, build)
+    }
+    logic fn returns(v: Snap<Self>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) {
+        let h = internal_array_returns<u32, 2>(v.data);
+        let build: Snap<[u32; 2]> -> Snap<Row> = |xs: Snap<[u32; 2]>| Row { data: xs };
+        std::logical::congr(h, build)
+    }
+}

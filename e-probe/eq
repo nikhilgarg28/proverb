@@ -1,0 +1,35 @@
+
+impl<T: ?Discard + ?Send, const N: usize> [Slot<T>; N] {
+    pub fn finish_mut(&mut self) -> (r: &mut [T; N])
+        needs(full: @(forall |i: Nat| i < N ==> matches!(snap!(self)[i], Slot::Init(_))))
+        gives(
+            @(snap!(self) === internal_opened<T, N>(snap!(r))),
+            @(snap!(final!(self)) === internal_opened<T, N>(snap!(final!(r)))),
+            @(forall |v: Snap<[T; N]>| forall |i: Nat| i < N ==> internal_opened<T, N>(v)[i] === Slot::Init(v[i])),
+            @(forall |v: Snap<[T; N]>| forall |i: Nat| i < N ==> matches!(internal_opened<T, N>(v)[i], Slot::Init(_))),
+        )
+    {
+        let x = snap!(self);
+        let start = slot_values<T, N>(x, full);
+        let write: Snap<[T; N]> -> Snap<[Slot<T>; N]> = |v: Snap<[T; N]>| internal_opened<T, N>(v);
+        let first = wrapped_same<T, N>(x, start, |i, h| values_at<T, N>(x, full, i, h));
+        let one: @(forall |v: Snap<[T; N]>| forall |w: Snap<[T; N]>| write(v) === write(w) ==> v === w) =
+            |v: Snap<[T; N]>, w: Snap<[T; N]>, eq| injective<T, N>(v, w, eq);
+        let _images = slot_image<T>();
+        let filled: @(forall |v: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(v), v)) = _;
+        let back: @(forall |v: Snap<T>| reinterprets<T, Slot<T>>(v, Slot::Init(v))) = _;
+        let at: @(forall |v: Snap<[T; N]>| forall |i: Nat| i < N ==> write(v)[i] === Slot::Init(v[i])) =
+            |v: Snap<[T; N]>| wrapped<T, N>(write(v), v, _);
+        let front_at: @(forall |v: Snap<[T; N]>| forall |i: Nat| i < N ==> i < N ==>
+            reinterprets<Slot<T>, T>(write(v)[i], v[i])) =
+            |v: Snap<[T; N]>, i: Nat, a, _b| filled_image<T>(write(v)[i], v[i], at(v, i, a), filled);
+        let back_at: @(forall |v: Snap<[T; N]>| forall |i: Nat| i < N ==> i < N ==>
+            reinterprets<T, Slot<T>>(v[i], write(v)[i])) =
+            |v: Snap<[T; N]>, i: Nat, a, _b| subst(
+                sym(at(v, i, a)), |s: Snap<Slot<T>>| reinterprets<T, Slot<T>>(v[i], s), back(v[i]),
+            );
+        let full_after: @(forall |v: Snap<[T; N]>| forall |i: Nat| i < N ==> matches!(write(v)[i], Slot::Init(_))) =
+            |v: Snap<[T; N]>| wrapped_full<T, N>(write(v), v, _);
+        view_mut_from<[Slot<T>; N], [T; N]>(&mut self, start, write) # (_, first, one, _, _)
+    }
+}

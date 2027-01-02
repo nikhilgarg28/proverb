@@ -1,0 +1,14 @@
+use std::partial::Slot;
+fn build() -> [u32; 3] {
+    let mut a: [Slot<u32>; 3] = [Slot::Uninit; 3];
+    a[2].write(7);
+    a[0].write(5);
+    a[1].write(6);
+    let x = snap!(a);
+    let two: @(matches!(x[2], Slot::Init(_))) = _;
+    let zero: @(matches!(x[0], Slot::Init(_))) = _;
+    let one: @(matches!(x[1], Slot::Init(_))) = _;
+    let all: @(forall |i: Nat| i < 3 ==> matches!(x[i], Slot::Init(_))) =
+        |i, h| if decide!(i === 0) { _ } else if decide!(i === 1) { _ } else { _ };
+    a.finish()
+}

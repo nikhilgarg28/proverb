@@ -1,0 +1,133 @@
+use std::partial::{Slot, slot_image, internal_slot_value, internal_recover};
+use foundation::mem::{
+    reinterprets, reinterpret, map_array, map_array_at,
+    array_images, empty_array,
+};
+use foundation::logical::{subst, sym};
+use foundation::proof::Goal;
+
+// A nonempty full array supplies a seed for the unused branch of the map.
+open logic fn payload<T: ?Discard + ?Send>(s: Snap<Slot<T>>, seed: Snap<T>) -> Snap<T> {
+    match s {
+        Slot::Init(v) => v,
+        Slot::Uninit => seed,
+    }
+}
+
+logic fn payload_of<T: ?Discard + ?Send>(
+    s: Snap<Slot<T>>, x: Snap<T>, seed: Snap<T>, h: @(s === Slot::Init(x)),
+) -> @(payload<T>(s, seed) === x) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn recovered<T: ?Discard + ?Send>(
+    s: Snap<Slot<T>>, seed: Snap<T>, h: @(matches!(s, Slot::Init(_))),
+) -> @(s === Slot::Init(payload<T>(s, seed))) {
+    let v = internal_slot_value<T>(s, h);
+    let eq: @(s === Slot::Init(v)) = internal_recover<T>(s, h);
+    let hit: @(payload<T>(s, seed) === v) = payload_of<T>(s, v, seed, eq);
+    subst(sym(hit), |x: Snap<T>| s === Slot::Init(x), eq)
+}
+
+open logic fn values<T: ?Discard + ?Send, const N: usize>(
+    x: Snap<[Slot<T>; N]>,
+    full: @(forall |i: Nat| i < N ==> matches!(x[i], Slot::Init(_))),
+) -> Snap<[T; N]> {
+    if decide!(N === 0) {
+        empty_array<T, N>(_)
+    } else {
+        let seed = internal_slot_value<T>(x[0], full(0, _));
+        map_array<Slot<T>, T, N>(x, |s: Snap<Slot<T>>| payload<T>(s, seed))
+    }
+}
+
+logic fn values_at<T: ?Discard + ?Send, const N: usize>(
+    x: Snap<[Slot<T>; N]>,
+    full: @(forall |i: Nat| i < N ==> matches!(x[i], Slot::Init(_))),
+    i: Nat, h: @(i < N),
+) -> @(x[i] === Slot::Init(values<T, N>(x, full)[i])) {
+    let seed = internal_slot_value<T>(x[0], full(0, _));
+    let f: Snap<Slot<T>> -> Snap<T> = |s: Snap<Slot<T>>| payload<T>(s, seed);
+    let at = map_array_at<Slot<T>, T, N>(x, f, i, h);
+    let hit = recovered<T>(x[i], seed, full(i, h));
+    let nz: @(!(N === 0)) = _;
+    let branch: @(decide!(N === 0) === false) = _;
+    let chosen: @(values<T, N>(x, full) === map_array<Slot<T>, T, N>(x, f)) =
+        prove!(_) by |g: Goal| g.substitute().check();
+    let point: @(map_array<Slot<T>, T, N>(x, f)[i] === f(x[i])) = at;
+    let good: @(x[i] === Slot::Init(map_array<Slot<T>, T, N>(x, f)[i])) =
+        subst(sym(point), |v: Snap<T>| x[i] === Slot::Init(v), hit);
+    subst(sym(chosen), |y: Snap<[T; N]>| x[i] === Slot::Init(y[i]), good)
+}
+
+logic fn filled_image<T: ?Discard + ?Send>(
+    s: Snap<Slot<T>>, v: Snap<T>, eq: @(s === Slot::Init(v)),
+    filled: @(forall |x: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(x), x)),
+) -> @(reinterprets<Slot<T>, T>(s, v)) {
+    subst(sym(eq), |q: Snap<Slot<T>>| reinterprets<Slot<T>, T>(q, v), filled(v))
+}
+
+use foundation::logical::{trans, congr};
+use foundation::mem::{same_array, view_mut_from, view_as};
+use foundation::logical::{length, read_at, snapshots, List};
+use foundation::mem::{map_slice, map_slice_at, slice_of, slice_of_list, USIZE_MAX};
+
+open logic fn slice_values<T: ?Discard + ?Send>(
+    x: Snap<[Slot<T>]>,
+    full: @(forall |i: Nat| i < length(snapshots(x)) ==> matches!(x[i], Slot::Init(_))),
+) -> Snap<[T]> {
+    if decide!(length(snapshots(x)) === 0) {
+        slice_of<T>(List::Nil, _)
+    } else {
+        let seed = internal_slot_value<T>(x[0], full(0, _));
+        map_slice<Slot<T>, T>(x, |s: Snap<Slot<T>>| payload<T>(s, seed), _)
+    }
+}
+
+logic fn slice_values_at<T: ?Discard + ?Send>(
+    x: Snap<[Slot<T>]>,
+    full: @(forall |i: Nat| i < length(snapshots(x)) ==> matches!(x[i], Slot::Init(_))),
+    y: Snap<[T]>, selected: @(y === slice_values<T>(x, full)),
+) -> @(length(snapshots(y)) === length(snapshots(x)) &&
+    (forall |i: Nat| i < length(snapshots(x)) ==> i < length(snapshots(y)) ==> x[i] === Slot::Init(y[i]))) {
+    if decide!(length(snapshots(x)) === 0) {
+        let branch: @(decide!(length(snapshots(x)) === 0) === true) = _;
+        let empty = slice_of_list<T>(List::Nil, _);
+        let nil: @(snapshots(y) === List::Nil) = prove!(_) by |g: Goal| g.substitute().check();
+        let zero: @(length(snapshots(y)) === 0) = _;
+        _
+    } else {
+        let seed = internal_slot_value<T>(x[0], full(0, _));
+        let f: Snap<Slot<T>> -> Snap<T> = |s: Snap<Slot<T>>| payload<T>(s, seed);
+        let branch: @(decide!(length(snapshots(x)) === 0) === false) = _;
+        let bound: @(length(snapshots(x)) <= USIZE_MAX) = _;
+        let eq: @(y === map_slice<Slot<T>, T>(x, f, bound)) = prove!(_) by |g: Goal| g.substitute().check();
+        let mapped = map_slice_at<Slot<T>, T>(x, f, bound, y, eq);
+        let point: @(forall |i: Nat| i < length(snapshots(x)) ==> i < length(snapshots(y)) ==> x[i] === Slot::Init(y[i])) =
+            |i, a, _b| {
+                let hit = recovered<T>(x[i], seed, full(i, a));
+                let at: @(y[i] === f(x[i])) = _;
+                subst(sym(at), |v: Snap<T>| x[i] === Slot::Init(v), hit)
+            };
+        _
+    }
+}
+
+fn lend<T: ?Discard + ?Send>(s: &[Slot<T>]) -> (r: &[T])
+        needs(full: @(forall |i: Nat| i < s.len() ==> matches!(s[i], Slot::Init(_))))
+        gives(
+            @(r.len() === s.len()),
+            @(forall |i: Nat| i < s.len() ==> i < r.len() ==> snap!(s)[i] === Slot::Init(snap!(r)[i])),
+        )
+    {
+        let x = snap!(s);
+        let y = slice_values<T>(x, full);
+        let law = slice_values_at<T>(x, full, y, _);
+        let _images = slot_image<T>();
+        let filled: @(forall |v: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(v), v)) = _;
+        let at: @(forall |i: Nat| i < length(snapshots(x)) ==> i < length(snapshots(y)) ==> x[i] === Slot::Init(y[i])) = _;
+        let each: @(forall |i: Nat| forall |a: @(i < length(snapshots(x)))| forall |b: @(i < length(snapshots(y)))|
+            reinterprets<Slot<T>, T>(read_at(snapshots(x), i, a), read_at(snapshots(y), i, b))) =
+            |i, a, b| filled_image<T>(x[i], y[i], at(i, a, b), filled);
+        view_as<[Slot<T>], [T]>(&s, y)
+    }
