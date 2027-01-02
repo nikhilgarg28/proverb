@@ -147,6 +147,53 @@ pub fn find(root: &Path, target: &str, offline: bool) -> Result<(PathBuf, String
     Ok((folder, platform))
 }
 
+/// Only source output needs rustfmt. An explicit installation is read-only.
+/// The hashes are the rustfmt-preview tar.gz entries of the same manifest.
+pub fn for_output(root: &Path, target: &str, offline: bool) -> Result<PathBuf> {
+    let (folder, host) = find(root, target, offline)?;
+    let formatter = folder.join("bin/rustfmt");
+    if formatter.is_file() {
+        return Ok(folder);
+    }
+    let failure = |why: &str| {
+        crate::pipeline::Failure::new(
+            903,
+            format!(
+                "Rust {VERSION} in {} has no rustfmt: {why}",
+                folder.display()
+            ),
+            "Set PROVERB_RUST to the matching toolchain with rustfmt. Use `rustc --print sysroot` to find its folder.",
+        )
+    };
+    if std::env::var_os("PROVERB_RUST").is_some() {
+        return Err(failure("Proverb leaves PROVERB_RUST unchanged"));
+    }
+    if offline {
+        return Err(failure("--offline forbids its download"));
+    }
+    let hash = match host.as_str() {
+        "aarch64-apple-darwin" => {
+            "3a0967deb1adb34069cd307fbc5245bf7fbe1db02f46600b40677190ff1ed557"
+        }
+        "x86_64-apple-darwin" => "c64d061650360b68f9f73da80880abc637af5a08ab2b239af0f9caf43dc69500",
+        "aarch64-unknown-linux-gnu" => {
+            "2380c97a2469c7425f60dc1b8152387a2e7ffa7da122c601475b6eeed2b3c5ae"
+        }
+        "x86_64-unknown-linux-gnu" => {
+            "9f5b985781dcd828f56d578375a1fd236c29d2b409b1aea447ca553dd5f5b2cd"
+        }
+        _ => return Err(failure("no download for this host")),
+    };
+    install(
+        &folder,
+        &[("rustfmt", &host, hash)],
+        |made| fs::rename(made.join("bin/rustfmt"), &formatter),
+        download,
+    )
+    .map_err(|why| failure(&why))?;
+    Ok(folder)
+}
+
 /// The platform of the Rust in this folder, if it has the right version.
 fn check(folder: &Path) -> std::result::Result<String, String> {
     let rustc = folder.join("bin/rustc");

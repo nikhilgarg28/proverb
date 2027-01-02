@@ -1,0 +1,29 @@
+#[cfg(test)]
+mod testing {
+    extern crate std;
+    use core::cell::Cell;
+    use std::{panic, process, sync::Once};
+
+    std::thread_local! { static ASSERTION: Cell<bool> = const { Cell::new(false) }; }
+
+    pub(crate) fn strict() {
+        static START: Once = Once::new();
+        START.call_once(|| {
+            let report = panic::take_hook();
+            panic::set_hook(std::boxed::Box::new(move |info| {
+                if !ASSERTION.try_with(|flag| flag.replace(false)).unwrap_or(false) {
+                    process::abort();
+                }
+                report(info);
+            }));
+        });
+    }
+
+    #[track_caller]
+    pub(crate) fn check(ok: bool) {
+        if !ok {
+            ASSERTION.with(|flag| flag.set(true));
+            panic!("assertion failed");
+        }
+    }
+}

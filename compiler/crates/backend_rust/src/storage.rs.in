@@ -1,0 +1,40 @@
+// Rust owns each allocation from creation to destruction. The abort
+// path cannot unwind, even when this library is linked into tests.
+pub(crate) fn or_abort<T, E>(result: Result<T, E>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(_) => std::process::abort(),
+    }
+}
+
+pub(crate) fn try_push<T>(v: &mut Vec<T>, x: T) -> Result<(), T> {
+    if v.try_reserve(1).is_err() {
+        return Err(x);
+    }
+    v.push(x);
+    Ok(())
+}
+
+pub(crate) fn try_extend_from_slice<T: Copy>(v: &mut Vec<T>, xs: &[T]) -> Result<(), ()> {
+    v.try_reserve(xs.len()).map_err(|_| ())?;
+    v.extend_from_slice(xs);
+    Ok(())
+}
+
+pub(crate) fn try_box<T>(x: T) -> Result<Box<T>, T> {
+    let layout = std::alloc::Layout::new::<T>();
+    if layout.size() == 0 {
+        return Ok(Box::new(x));
+    }
+    // SAFETY: this layout has nonzero size and the alignment of T.
+    let ptr = unsafe { std::alloc::alloc(layout) }.cast::<T>();
+    if ptr.is_null() {
+        return Err(x);
+    }
+    // SAFETY: the fresh Rust global allocation fits exactly one T.
+    // Initialize it once, then transfer sole ownership to Box.
+    unsafe {
+        ptr.write(x);
+        Ok(Box::from_raw(ptr))
+    }
+}

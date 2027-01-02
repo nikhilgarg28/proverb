@@ -3,7 +3,7 @@
 use crate::util::coding::fixed32;
 
 /// `end` is where the piece ends. Its bytes are after a header of 7.
-#[derive(Copy, Discard)]
+#[derive(Copy)]
 pub extern struct LogPiece {
     /// Is the whole piece there?
     pub whole: bool,
