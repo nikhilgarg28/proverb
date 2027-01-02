@@ -513,7 +513,16 @@ def arrayPrograms (P : Program) : List (String × Program) :=
       (.arrayConst { callee := .fn "make" } m (.param "N")) zero32
     let pair := test name body sig maker { number with typeParams := ConstParamLitmus.onN }
     (pair.1, { pair.2 with structs := Q.structs })
-  [simple "three numbers" (block "make"),
+  let execute := fun (name : String) (init : RVal KTm KTy) (sig : Sg) (maker : S) =>
+    ("array execution, " ++ name, { P with
+      fns := ("main", number) :: ("make", sig) :: P.fns
+      bodies := ("main", withArray 3 init (.ret (.copy (.elem (loc "a") (ixc 2) (embed (numeralLe 3 3)))) [])) :: ("make", maker) :: P.bodies })
+  let x := intConst 42 32 false
+  [execute "run" (.arrayMade { callee := .fn "make" } (.const (.int 42 32 false false)) (.lit 3))
+     number (.ret (int 42 32 false) []),
+   execute "literal" (.arrayConst { callee := .fn "make" } x (.lit 3))
+     (u32Main 42) (.ret (int 42 32 false) [.term (refl (intTy 32 false) x)]),
+   simple "three numbers" (block "make"),
    simple "zero elements" empty,
    test "variable count" (run "make" (.param "N") data zero32) number zero32
      { number with typeParams := ConstParamLitmus.onN },

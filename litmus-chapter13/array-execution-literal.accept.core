@@ -1,0 +1,12 @@
+fn main() -> (result: val u32) {
+    var a: [u32; 3];
+    a := [const make = @5205d972; 3];
+    return (copy a[2u64; Nat.ble.sound 3 3 (Eq.refl.{1} Bool Bool.true)])
+}
+
+fn make() -> (result: val u32; pf: Eq.{1} (PSigma.{1, 0} Nat u32.fits) result @5205d972) {
+    return (42u32; @d8283a21)
+}
+
+@5205d972 := PSigma.mk.{1, 0} Nat u32.fits 42 (Nat.ble.sound 42 4294967295 (Eq.refl.{1} Bool Bool.true))
+@d8283a21 := Eq.refl.{1} (PSigma.{1, 0} Nat u32.fits) @5205d972
