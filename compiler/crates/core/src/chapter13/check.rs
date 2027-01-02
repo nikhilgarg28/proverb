@@ -1139,6 +1139,40 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         s.open_names().all(|x| !self.k.occurs_tm(self.st, x, t))
     }
 
+    /// `MarkedClosed`.
+    fn marked_closed(&mut self, s: &State, marked: &super::send::Marked) -> bool {
+        marked.types.iter().all(|t| Self::ty_closed(self.st, s, t))
+            && marked.terms.iter().all(|t| self.tm_closed(s, t))
+    }
+
+    /// The parameters that the implementations this evidence names bound
+    /// `Closed` are given what is closed (`core.any.witness`).
+    fn evidence_closed(&mut self, s: &State, evs: &[super::Ev]) -> Chk<()> {
+        let mut marked = super::send::Marked::default();
+        for e in evs {
+            self.k.marked_evidence(self.st, e, &mut marked);
+        }
+        need!(
+            self.marked_closed(s, &marked),
+            Rule::AnyWitness,
+            "an implementation bounds a parameter Closed, and its argument is not closed"
+        );
+        Ok(())
+    }
+
+    /// A value is built of a type whose declaration bounds a parameter
+    /// `Closed` only with closed arguments (`Decls.markedArgs`).
+    fn closed_built(&mut self, s: &State, t: &Ty) -> Chk<()> {
+        let mut marked = super::send::Marked::default();
+        self.k.marked_args(self.st, t, &mut marked);
+        need!(
+            self.marked_closed(s, &marked),
+            Rule::AnyWitness,
+            "a type bounds a parameter Closed, and its argument is not closed"
+        );
+        Ok(())
+    }
+
     /// `ClosedArgs`: `Closed` is a bound, checked where a bound is.
     fn closed_args(&mut self, s: &State, fs: &FnSig, f: &Target) -> Chk<()> {
         need!(
@@ -1158,7 +1192,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Rule::AnyWitness,
             "the index for a Closed parameter is not closed"
         );
-        Ok(())
+        self.evidence_closed(s, &f.evidence)
     }
 
     /// `ClosedGives`: at a `return`, the term given for a result declared
@@ -4073,6 +4107,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckMerged,
                     "a type that is only lent has no values"
                 );
+                self.closed_built(&s, ty)?;
                 need!(
                     fs.iter()
                         .filter(|e| !e.1.is_logical())
@@ -4180,6 +4215,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(us) = self.payload_of(ty, v) else {
                     fail!(Rule::SyntaxStatements, "no variant {v}")
                 };
+                self.closed_built(&s, ty)?;
                 let (types, terms, s1) = self.operands(s.clone(), fields)?;
                 let runtime: Vec<&Ty> = us.iter().filter(|u| !u.is_logical()).collect();
                 let logic: Vec<&Ty> = us.iter().filter(|u| u.is_logical()).collect();
@@ -4421,6 +4457,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the value is not of the body's type at the witnesses"
                 );
                 self.evidence_ok(binders, cs, ts, evs)?;
+                self.evidence_closed(&s, evs)?;
                 self.witnesses_ok(&s, t, binders, ls, cs, ts)?;
                 let x = self.fresh(&s1)?;
                 let snap = k.snap(self.st, t);
@@ -5226,6 +5263,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let Some(fs) = k.fields_of(self.st, &t) else {
                     fail!(Rule::CheckPack, "not a struct")
                 };
+                self.closed_built(&s, &t)?;
                 need!(
                     cs.iter().map(|e| &e.0).eq(fs.iter().map(|e| &e.0)),
                     Rule::CheckPack,
@@ -6545,6 +6583,18 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 fail!(Rule::CheckTrait, "no function {f}")
             };
             let lead = super::kernel::lead(st, t);
+            // a call checks the member's marks of `Self`, the trait's
+            // parameters and its indices, not those of its default
+            let of_trait = (lead.iter().map(|q| q.name.as_str()))
+                .chain(t.indices.iter().map(|q| q.0.as_str()));
+            for x in of_trait {
+                need!(
+                    !fs.closed.iter().any(|c| c == x) || msig.closed.iter().any(|c| c == x),
+                    Rule::AnyWitness,
+                    "{f} bounds a parameter Closed, which {}::{m} does not",
+                    t.name
+                );
+            }
             let params = |st: &mut Store, s: &FnSig| -> Vec<(Mode, Ty)> {
                 s.params
                     .iter()
@@ -6584,6 +6634,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 })
                 && fs.generic.len() == n + msig.generic.len()
                 && fs.generic[..n] == t.indices[..]
+                && closed_marks(&fs, lead.len(), n) == closed_marks(msig, 0, 0)
                 && params(st, &fs) == params(st, msig)
                 && ret(st, &fs) == ret(st, msig)
                 && fs.erased == msig.erased;
@@ -6891,6 +6942,27 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                     "the associated type {}::{n} requires {}, which its evidence does not prove", i.r#trait, b.r#trait);
             }
         }
+        // `core.any.witness`: the parameters that the implementations above
+        // bound `Closed` are given only what this one bounds `Closed`
+        {
+            let mut marked = super::send::Marked::default();
+            let assoc = i.assoc_evidence.iter().flat_map(|(_, es)| es);
+            for e in i.supers.iter().chain(&i.argument_evidence).chain(assoc) {
+                under.marked_evidence(st, e, &mut marked);
+            }
+            let unmarked = (i.type_params.iter().map(|q| q.name.as_str()))
+                .chain(i.indices.iter().map(|q| q.0.as_str()))
+                .filter(|x| !i.closed.iter().any(|c| c == x));
+            for x in unmarked {
+                need!(
+                    !marked.types.iter().any(|t| t.mentions(st, x))
+                        && !marked.terms.iter().any(|t| under.occurs_tm(st, x, t)),
+                    Rule::AnyWitness,
+                    "an implementation that {} uses bounds a parameter Closed, which it does not",
+                    i.name
+                );
+            }
+        }
         // The witness has the trait's interface type at the implementation's
         // receiver, arguments and associated types, under its parameters
         // and indices.
@@ -6984,6 +7056,17 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                     "{f} does not take the parameters of its implementation first"
                 )
             }
+            // a call through the trait checks the implementation's marks, not
+            // those of the function that it runs
+            let lead = (i.type_params.iter().map(|q| q.name.as_str()))
+                .chain(i.indices.iter().map(|q| q.0.as_str()));
+            for x in lead {
+                need!(
+                    !fs.closed.iter().any(|c| c == x) || i.closed.iter().any(|c| c == x),
+                    Rule::AnyWitness,
+                    "{f} bounds a parameter Closed, which its implementation does not"
+                );
+            }
             fs.type_params.drain(..i.type_params.len());
             fs.generic.drain(..i.indices.len());
             let mut types = vec![(Name::new("Self"), i.ty.clone())];
@@ -7023,7 +7106,14 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             }
             let mut lead = super::kernel::lead(st, t);
             lead.extend(msig.type_params.iter().cloned());
-            let exp = under.subst_sig(
+            // The member as it declares itself: under the function's bounds a
+            // binding of the member would take the value the function gives it.
+            let mut asked = i.type_params.clone();
+            for (u, v) in msig.type_params.iter().zip(&fs.type_params) {
+                let bounds = (u.bounds.iter()).map(|b| b.subst_all(st, &types, &[])).collect();
+                asked.push(TyParam { name: v.name, bounds, ..u.clone() });
+            }
+            let exp = k.scoped(asked).subst_sig(
                 st,
                 &types,
                 &lead,
@@ -7065,9 +7155,50 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
         .map_err(|e| e.or_decl(impl_owner(i)))
 }
 
+/// Which of a signature's type parameters, generic parameters and `gives`
+/// entries are `Closed`, in order, after the first `types` type parameters
+/// and `generic` generic parameters. A call through a trait checks the marks
+/// of the member, not those of the function it runs (`closedMarks`).
+fn closed_marks(s: &FnSig, types: usize, generic: usize) -> Vec<bool> {
+    let names = (s.type_params.iter().skip(types).map(|q| q.name.as_str()))
+        .chain((s.generic.iter().skip(generic).chain(&s.gives)).map(|(x, _)| x.as_str()));
+    (names.map(|x| s.closed.iter().any(|y| y == x))).collect()
+}
+
+/// Every type that has the classes of `r` has those of `q`
+/// (`Kernel.asksNoMore`).
+fn asks_no_more(q: &TyParam, r: &TyParam) -> bool {
+    (!q.copy || r.copy)
+        && (!q.phantom || r.phantom)
+        && (q.maybe_linear || !r.maybe_linear)
+        && (q.maybe_local || !r.maybe_local)
+        && (q.maybe_foreign || !r.maybe_foreign)
+        && (q.any_level || !r.any_level)
+}
+
+/// Two bounds are the same up to conversion (`Kernel.sameBound`).
+fn same_bound(
+    k: &Kernel,
+    st: &mut Store,
+    l: &[(String, LogicalTy)],
+    b: &super::Bound,
+    c: &super::Bound,
+) -> bool {
+    b.r#trait == c.r#trait
+        && b.args.len() == c.args.len()
+        && b.indices.len() == c.indices.len()
+        && b.bindings.len() == c.bindings.len()
+        && (b.args.iter().zip(&c.args)).all(|(t, u)| k.conv_ty(st, l, t, u))
+        && (b.indices.iter().zip(&c.indices)).all(|(t, u)| k.same(st, l, t, u))
+        && b.bindings
+            .iter()
+            .all(|(n, t)| (c.bindings.iter()).any(|(m, u)| n == m && k.conv_ty(st, l, t, u)))
+}
+
 /// A signature's logical entries match another's (`core.check.trait`,
-/// `Kernel.entriesConvert`): the generic parameters, the `needs` entries and
-/// the `gives` entries pairwise, each convertible to the other's under what
+/// `Kernel.entriesConvert`): the type parameters by what they ask of
+/// their arguments, and the generic parameters, the `needs` entries and the
+/// `gives` entries pairwise, each convertible to the other's under what
 /// comes before it in `sig`, so an implementation may write its contract
 /// with logic fns unfolded (`gen.trait.contract.restate`).
 fn entries_convert(
@@ -7081,6 +7212,9 @@ fn entries_convert(
         || sig.needs.len() != other.needs.len()
         || sig.gives.len() != other.gives.len()
     {
+        return Err(Cause::TraitSignature);
+    }
+    if closed_marks(sig, 0, 0) != closed_marks(other, 0, 0) {
         return Err(Cause::TraitSignature);
     }
     // the implementation's indices are in scope
@@ -7100,6 +7234,44 @@ fn entries_convert(
         }
         l.push(g.clone());
         bind(st, &mut rename, &h.0, &g.0);
+    }
+    // What meets the bounds of a call is passed by position, so the bounds
+    // are the same in the same order. The member fixes the type of a hidden
+    // parameter, which comes last: a function that needs nothing of it leaves
+    // out what the member asks, there and in each later one.
+    let mut left_out = false;
+    // Equal under what the member asks: under the function's own bounds, a
+    // binding would prove itself.
+    let own = k.scope.len() - sig.type_params.len();
+    let mut asked = k.scope[..own].to_vec();
+    for (q, r) in sig.type_params.iter().zip(&other.type_params) {
+        let bounds = (r.bounds.iter())
+            .map(|b| b.subst_all(st, &[], &rename))
+            .collect();
+        asked.push(TyParam {
+            name: q.name,
+            bounds,
+            ..r.clone()
+        });
+    }
+    let asked = k.scoped(asked);
+    for (q, r) in sig.type_params.iter().zip(&other.type_params) {
+        let fixed = r.name.starts_with("$where");
+        left_out |= fixed && q.bounds.is_empty() && !r.bounds.is_empty();
+        let bounds = match left_out {
+            true => q.bounds.is_empty(),
+            false => {
+                q.bounds.len() == r.bounds.len()
+                    && q.bounds.iter().zip(&r.bounds).all(|(b, c)| {
+                        // a bound may name the logical parameters
+                        let c = c.subst_all(st, &[], &rename);
+                        same_bound(&asked, st, &l, b, &c)
+                    })
+            }
+        };
+        if !bounds || !asks_no_more(q, r) || !fixed && !asks_no_more(r, q) {
+            return Err(Cause::TraitSignature);
+        }
     }
     // a parameter's type and the result's are compared up to conversion of
     // their logical parts, under the entries before them (`Logic.convTy`)
@@ -9211,6 +9383,7 @@ type Dropped<'p> = (
     &'p Option<String>,
     bool,
     bool,
+    &'p [String],
 );
 
 fn dropped_struct(d: &super::StructDecl) -> Dropped<'_> {
@@ -9221,6 +9394,7 @@ fn dropped_struct(d: &super::StructDecl) -> Dropped<'_> {
         &d.drop,
         d.plain,
         d.derived_drop,
+        &d.closed,
     )
 }
 
@@ -9232,6 +9406,7 @@ fn dropped_enum(d: &super::EnumDecl) -> Dropped<'_> {
         &d.drop,
         d.plain,
         d.derived_drop,
+        &d.closed,
     )
 }
 
@@ -9244,7 +9419,7 @@ fn drop_ok(
     st: &mut Store,
     p: &Program,
     functions: &Functions,
-    (name, ps, indices, drop, plain, derived): Dropped<'_>,
+    (name, ps, indices, drop, plain, derived, closed): Dropped<'_>,
 ) -> Chk<()> {
     let Some(f) = drop else { return Ok(()) };
     let bad = |detail: &str| Err(CoreError::new(Rule::CheckDropDef, detail).in_decl(name));
@@ -9279,6 +9454,10 @@ fn drop_ok(
     }
     if sig.generic != indices {
         return bad("its drop does not take the type's own logical parameters");
+    }
+    // a drop is run without a call that would check what it marks
+    if !sig.closed.iter().all(|x| closed.contains(x)) {
+        return bad("its drop bounds a parameter Closed, which the type does not");
     }
     if !(sig.drop_def
         && sig.intrinsic.is_none()
