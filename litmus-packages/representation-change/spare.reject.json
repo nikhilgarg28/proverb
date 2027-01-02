@@ -1,0 +1,17 @@
+{
+  "question": "Does the spare capacity partition into whole target elements?",
+  "spec": [
+    "reprchange.owner"
+  ],
+  "rfc": "0187",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use foundation::mem::partition_fits;\n\nlogic fn check() -> @(partition_fits<u8, [u8; 2]>(2, 3, 1, 2)) { _ }\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "cannot prove",
+    "code": "P0312"
+  }
+}

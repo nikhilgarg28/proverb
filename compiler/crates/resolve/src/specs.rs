@@ -52,10 +52,25 @@ pub(crate) fn in_spec_signature(world: &World, file: FileId, at: Span) -> bool {
     if !world.is_spec_block(file) {
         return false;
     }
-    let f = world.file(file);
-    let mut exempt = bodies(&f.parsed.tree, true);
-    exempt.extend(body_attributes(&f.parsed.tree));
-    !within(&exempt, at)
+    in_signature(&world.file(file).parsed.tree, at)
+}
+
+// Member and field lookup ask about one name at a time. Descend only
+// through items containing the name, instead of collecting all bodies
+// and attributes in the file for each lookup.
+fn in_signature(tree: &proverb_syntax::Tree, at: Span) -> bool {
+    let contains = |n: Node<'_>| n.span().start <= at.start && at.end <= n.span().end;
+    let mut node = tree.root();
+    while let Some(child) = node.children().find(|&n| contains(n)) {
+        if child.kind() == Kind::FnItem
+            && let Some(body) = child.child(Kind::Block)
+            && (contains(body) || body_attrs(child).any(contains))
+        {
+            return false;
+        }
+        node = child;
+    }
+    true
 }
 
 /// Whether a trait is declared inside an implementation, or, in a
@@ -98,10 +113,14 @@ fn within(spans: &[Span], at: Span) -> bool {
 fn body_attributes(tree: &proverb_syntax::Tree) -> Vec<Span> {
     tree.all()
         .filter(|n| n.kind() == Kind::FnItem && n.child(Kind::Block).is_some())
-        .flat_map(|n| n.children().filter(|c| c.kind() == Kind::Attr))
-        .filter(|a| proverb_syntax::decreases_measure(*a).is_some())
+        .flat_map(body_attrs)
         .map(|a| a.span())
         .collect()
+}
+
+fn body_attrs(n: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    n.children()
+        .filter(|a| a.kind() == Kind::Attr && proverb_syntax::decreases_measure(*a).is_some())
 }
 
 /// The module name a `spec mod` or `impl mod` declaration writes, and where.
@@ -459,7 +478,7 @@ fn no_visibility(world: &World, file: FileId, out: &mut Report) {
     }
 }
 
-/// `mod.spec.restate`: `trusted "reason"` and `extern` are part of a
+/// `mod.spec.restate`: `trusted "reason"`, `const` and `extern` are part of a
 /// function's signature, written in the spec and repeated by the
 /// implementation's copy. The rest of the signature is compared by type
 /// checking.
@@ -471,7 +490,7 @@ fn marks(world: &World, out: &mut Report) {
     }
 }
 
-/// `trusted "reason"` and `extern` on an open function's copy, as the spec
+/// `trusted "reason"`, `const` and `extern` on an open function's copy, as the spec
 /// writes them (`mod.spec.restate`).
 fn same_marks(
     world: &World,
@@ -497,11 +516,18 @@ fn same_marks(
         };
         let ((own_trust, own_extern), (spec_trust, spec_extern)) =
             (mark(own, &f.text), mark(spec, &s.text));
+        let differs = own.child(Kind::Const).is_some() != spec.child(Kind::Const).is_some();
         let why = if own_trust != spec_trust {
             match (&spec_trust, &own_trust) {
                 (Some(_), None) => "the spec marks it `trusted`, and the implementation does not",
                 (None, Some(_)) => "the implementation marks it `trusted`, and the spec does not",
                 _ => "the spec and the implementation give different reasons for `trusted`",
+            }
+        } else if differs {
+            if spec.child(Kind::Const).is_some() {
+                "the spec marks it `const`, and the implementation does not"
+            } else {
+                "the implementation marks it `const`, and the spec does not"
             }
         } else if own_extern != spec_extern {
             if spec_extern {
@@ -524,8 +550,12 @@ fn same_marks(
             name.span(),
             "restated here",
         )
-        .note(why)
-        .note("`trusted \"reason\"` and `extern` are part of the signature: the spec writes them and the implementation repeats them");
+        .note(why);
+        let d = if differs && own_trust == spec_trust {
+            d.help("write `const` on both declarations or on neither")
+        } else {
+            d.note("`trusted \"reason\"` and `extern` are part of the signature: the spec writes them and the implementation repeats them")
+        };
         let at = spec.child(Kind::Ident).map_or(spec.span(), |n| n.span());
         let d = if spec_file == file {
             d.also(at, "the spec's declaration")
@@ -1171,4 +1201,30 @@ fn nested_open(world: &World, module: ModuleId) -> bool {
                     .any(|n| has_open(n, world.in_std(child)))
         }) || nested_open(world, child)
     })
+}
+
+#[test]
+fn signature_lookup_agrees_with_the_whole_file_check() {
+    let file = proverb_syntax::parse(
+        "trait Counts {
+            logic fn size(n: Nat) -> Nat;
+            #[decreases(n)]
+            logic fn value(n: Nat) -> Nat { if false { Self::size(n) } else { n } }
+        }
+        fn read(x: u32) -> u32 needs(@(x < 4)) { x }",
+    );
+    assert!(file.diags.is_empty(), "{:?}", file.diags);
+    let tree = &file.tree;
+    let mut exempt = bodies(tree, true);
+    assert_eq!(exempt.len(), 2);
+    exempt.extend(body_attributes(tree));
+    assert_eq!(exempt.len(), 3);
+    for name in tree.all().filter(|n| n.kind() == Kind::Ident) {
+        assert_eq!(
+            in_signature(tree, name.span()),
+            !within(&exempt, name.span()),
+            "name at {:?}",
+            name.span()
+        );
+    }
 }

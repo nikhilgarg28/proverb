@@ -1,8 +1,9 @@
 //! The place that a value leads to (`ops.deref`, RFC 0148): `x.*`, and the
-//! one step that a dot or an index leaves out (`ops.deref.dot`,
-//! `ops.deref.index`).
+//! steps that a dot or an index leaves out (`ops.deref.auto`, RFC 0229).
 //!
 //! A step is a call of `Deref::deref`, recorded where [`step_site`] says.
+//! The steps of one dot are recorded there in order. The site stands for
+//! the place that the last one yields.
 //! What changes the place, once it is known to, makes it a call of
 //! `DerefMut::deref_mut` ([`Fcx::change_steps`]).
 
@@ -40,11 +41,46 @@ struct Leading {
     target: Option<Ty>,
 }
 
-/// A step made in the body: the types it goes from and to.
-#[derive(Clone, Copy, Debug)]
+/// The steps made at one place of the body.
+#[derive(Clone, Debug)]
 pub(super) struct Step {
-    from: Ty,
+    /// the type that each step goes from, in order: one at least
+    from: Vec<Ty>,
+    /// the type of the place that the last one yields
     pub(super) to: Ty,
+}
+
+impl Step {
+    /// The types of the places between the first value and the last place.
+    pub(super) fn between(&self) -> &[Ty] {
+        &self.from[1..]
+    }
+}
+
+/// How many steps a dot or an index leaves out at most (`ops.deref.limit`).
+const STEPS: usize = 128;
+
+/// The types that a value leads to, one after the other, found as far as
+/// they were asked for.
+struct Way {
+    /// the type of the value, then the one each step leads to
+    types: Vec<Ty>,
+    /// the steps between them
+    steps: Vec<Leading>,
+    end: Option<End>,
+}
+
+/// Why a way goes no further than its last type.
+#[derive(Clone, Copy, PartialEq)]
+enum End {
+    /// the type leads nowhere, or is not known to this stage
+    Last,
+    /// which implementation the type has is not known yet
+    Undetermined,
+    /// its next type is one that was there before
+    Itself,
+    /// it has as many steps as are allowed
+    Limit,
 }
 
 pub(super) type Steps = FastMap<u32, Step>;
@@ -54,8 +90,9 @@ pub(super) enum Dot {
     /// a method of this type: that of the receiver, or of what it leads to
     Of(Ty),
     /// a method of what the receiver leads to, whose receiver is written
-    /// with the type of this one (`fn.method.receiver`)
-    Written(Written),
+    /// with this type, of the receiver or on the way from it
+    /// (`fn.method.receiver`)
+    Written(Written, Ty),
     /// an error is reported
     Error,
 }
@@ -158,27 +195,120 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// Makes the step that `n` writes or leaves out, from `base` of the
-    /// type `from`: the type of the place it yields.
-    fn step(&mut self, n: Node<'r>, base: Node<'r>, from: Ty, leading: &Leading) -> Ty {
+    /// Makes the steps that `n` writes or leaves out, from `base` of the
+    /// type `from`: the type of the place that the last one yields.
+    fn step(&mut self, n: Node<'r>, base: Node<'r>, from: Ty, steps: &[Leading]) -> Ty {
         let site = step_site(n);
-        self.call_signature(
-            site,
-            leading.member,
-            site,
-            &[],
-            Some((from, base)),
-            Some(&leading.application),
-        );
-        let to = self.target(leading);
-        self.steps.insert(n.index(), Step { from, to });
+        let mut made = Vec::with_capacity(steps.len());
+        let mut to = from;
+        for leading in steps {
+            self.call_signature(
+                site,
+                leading.member,
+                site,
+                &[],
+                Some((to, base)),
+                Some(&leading.application),
+            );
+            made.push(to);
+            to = self.target(leading);
+        }
+        self.steps.insert(n.index(), Step { from: made, to });
         if self.cx.locals && site.index() != n.index() {
             self.exprs.push((site.index(), to));
         }
         to
     }
 
-    /// `x.*`
+    /// Goes one type further on a way. False at its end.
+    fn further(&mut self, way: &mut Way) -> bool {
+        if way.end.is_some() {
+            return false;
+        }
+        let from = *way.types.last().expect("a way starts somewhere");
+        let end = match self.lead(from, DEREF) {
+            Lead::None | Lead::Unknown => End::Last,
+            Lead::Undetermined => End::Undetermined,
+            Lead::To(leading) => {
+                let to = self.target(&leading);
+                let to = self.zonk(to);
+                if way.types.contains(&to) {
+                    End::Itself
+                } else if way.steps.len() == STEPS {
+                    End::Limit
+                } else {
+                    way.types.push(to);
+                    way.steps.push(leading);
+                    return true;
+                }
+            }
+        };
+        way.end = Some(end);
+        false
+    }
+
+    /// The way from `ty`, up to the first type that `fits`, and whether
+    /// there is one.
+    fn way(&mut self, ty: Ty, mut fits: impl FnMut(&mut Self, Ty) -> bool) -> (Way, bool) {
+        let ty = self.zonk(ty);
+        let mut way = Way {
+            types: vec![ty],
+            steps: vec![],
+            end: None,
+        };
+        loop {
+            let last = *way.types.last().expect("a way starts somewhere");
+            if fits(self, last) {
+                return (way, true);
+            }
+            if !self.further(&mut way) {
+                return (way, false);
+            }
+        }
+    }
+
+    /// Makes the steps of a way up to its type `at`, which is returned.
+    fn go(&mut self, n: Node<'r>, base: Node<'r>, ty: Ty, way: &Way, at: usize) -> Ty {
+        if at == 0 {
+            return ty;
+        }
+        self.step(n, base, ty, &way.steps[..at])
+    }
+
+    /// Reports a way with no end, on which nothing was found. True if that
+    /// is so, or if the type of `base` itself has to be known first.
+    fn no_end(&mut self, n: Node<'r>, base: Node<'r>, way: &Way) -> bool {
+        let first = self.show(way.types[0]);
+        let (message, label) = match way.end {
+            Some(End::Undetermined) if way.steps.is_empty() => {
+                self.type_not_known(base);
+                return true;
+            }
+            Some(End::Itself) => {
+                let last = self.show(*way.types.last().expect("a way starts somewhere"));
+                (
+                    format!("`{last}` leads to itself"),
+                    format!("looked for from `{first}` on"),
+                )
+            }
+            Some(End::Limit) => (
+                format!("nothing was found in {STEPS} steps from `{first}`"),
+                "each type on the way leads to another".to_string(),
+            ),
+            _ => return false,
+        };
+        let at = n.child(K::Ident).unwrap_or(n);
+        self.report(
+            Diagnostic::new(codes::GENERIC_REQUIREMENT, message, at.span(), label)
+                .note("a dot and an index look at the type of the value, then at the one that its `Deref` leads to, and so on"),
+        );
+        true
+    }
+
+    /// `*x` and `x.*`. The prefix on a name that a borrow made, or on a
+    /// call that returns a borrow, is the value there (`refs.value`). Until
+    /// such a name is a reference, it stands for that value itself, so the
+    /// prefix changes nothing.
     pub(super) fn deref(&mut self, n: Node<'r>) -> Ty {
         let Some(base) = first_expr(n) else {
             return self.unknown();
@@ -188,8 +318,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.step_in_logic(n, base, from);
             return self.error_ty();
         }
+        if self.same_place(n) {
+            return from;
+        }
         match self.lead(from, DEREF) {
-            Lead::To(leading) => self.step(n, base, from, &leading),
+            Lead::To(leading) => self.step(n, base, from, &[leading]),
             Lead::Undetermined => self.type_not_known(base),
             Lead::Unknown => {
                 if self.kind(from) == Kind::Error {
@@ -200,14 +333,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             Lead::None => {
                 let shown = self.show(from);
-                let mark = n.child(K::DotStar).unwrap_or(n);
+                let star = n.child(K::Star);
+                let mark = star.or(n.child(K::DotStar)).unwrap_or(n);
+                let (sign, form) = if star.is_some() {
+                    ("*", "*x")
+                } else {
+                    (".*", "x.*")
+                };
                 let mut d = Diagnostic::new(
                     codes::GENERIC_REQUIREMENT,
                     format!("`{shown}` does not implement `Deref`"),
                     mark.span(),
-                    format!("`.*` on `{shown}`"),
+                    format!("`{sign}` on `{shown}`"),
                 )
-                .note("`x.*` is the value that `x` leads to, as a `Box` or a `Ref` does");
+                .note(format!(
+                    "`{form}` is the value that `x` leads to, as a `Box` or a `Ref` does"
+                ));
                 if self.root(base).is_some_and(|(_, l)| l.mode != Mode::Val) {
                     let name = self.source(base);
                     d = d.help(format!(
@@ -218,6 +359,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.error_ty()
             }
         }
+    }
+
+    /// Whether `n` is `*x` for an `x` that is a borrow (`borrowed`). It is
+    /// the place of `x`.
+    pub(super) fn same_place(&self, n: Node<'r>) -> bool {
+        n.kind() == K::DerefExpr
+            && n.child(K::Star).is_some()
+            && first_expr(n).is_some_and(|base| self.borrowed(base).is_some())
+    }
+
+    /// The mode of the borrow that `e` is, if it is one: a name bound by `&`
+    /// or `&mut`, or a call that returns by one. A permission is none. What
+    /// a call returns by is known once the call is checked.
+    pub(super) fn borrowed(&self, mut e: Node<'r>) -> Option<Mode> {
+        while matches!(e.kind(), K::ParenExpr | K::WithPerms)
+            && let Some(inner) = first_expr(e)
+        {
+            e = inner;
+        }
+        let mode = match e.kind() {
+            K::PathExpr => {
+                let (_, local) = self.root(e)?;
+                if local.origin == super::Origin::ContractPermission {
+                    return None;
+                }
+                local.mode
+            }
+            K::CallExpr | K::MethodCall if !self.is_element(e) => self.selected_mode(e)?,
+            _ => return None,
+        };
+        (mode != Mode::Val).then_some(mode)
     }
 
     /// `fn.method.receiver`: the type `written` for `self` is that of the
@@ -256,9 +428,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `ops.deref.logic`: a step is runtime code. The type may have a logic
     /// fn for the value it leads to.
     fn step_in_logic(&mut self, n: Node<'r>, base: Node<'r>, from: Ty) {
+        if self.same_place(n) {
+            let name = self.source(base);
+            self.report(
+                Diagnostic::new(
+                    codes::RUNTIME_CALL_IN_LOGIC,
+                    "logical code names a borrowed value without `*`",
+                    n.span(),
+                    "here the name stands for the value",
+                )
+                .help(format!("write `{name}`")),
+            );
+            return;
+        }
+        let sign = if n.child(K::Star).is_some() {
+            "*"
+        } else {
+            ".*"
+        };
         let mut d = Diagnostic::new(
             codes::RUNTIME_CALL_IN_LOGIC,
-            "logical code cannot follow a value with `.*`",
+            format!("logical code cannot follow a value with `{sign}`"),
             n.span(),
             "this step runs `Deref::deref`",
         );
@@ -340,10 +530,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     // ---- the dot and the index -------------------------------------------
 
-    /// `x.f` (`ops.deref.dot`): the type that has the field, `ty` of `x`
-    /// or the one it leads to. Where that has no such field either, one of
-    /// `ty` that is not visible here is the one meant, and its use says so.
-    /// None if an error is reported.
+    /// `x.f` (`ops.deref.auto`): the first type that has the field, from `ty`
+    /// of `x` on. Where none has one that is visible here, the first with
+    /// one that is not is the one meant, and its use says so. None if an
+    /// error is reported.
     pub(super) fn field_of_step(
         &mut self,
         n: Node<'r>,
@@ -354,20 +544,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.logic || self.has_field(ty, name) {
             return Some(ty);
         }
-        match self.lead(ty, DEREF) {
-            Lead::To(leading) => {
-                let target = self.target(&leading);
-                if self.names_field(ty, name) && !self.names_field(target, name) {
-                    return Some(ty);
-                }
-                Some(self.step(n, base, ty, &leading))
-            }
-            Lead::Undetermined => {
-                self.type_not_known(base);
-                None
-            }
-            Lead::None | Lead::Unknown => Some(ty),
-        }
+        let (way, found) = self.way(ty, |s, t| s.has_field(t, name));
+        let last = way.types.len() - 1;
+        // `found` may be a type that no step leaves, without such a field
+        let named = (way.types.iter()).position(|&t| self.names_field(t, name));
+        let at = if found && self.names_field(way.types[last], name) {
+            last
+        } else if let Some(hidden) = named {
+            hidden
+        } else if !found && self.no_end(n, base, &way) {
+            return None;
+        } else {
+            last
+        };
+        Some(self.go(n, base, ty, &way, at))
     }
 
     /// Whether a type has a field of this name, visible here or not. A type
@@ -395,10 +585,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// `x.m(..)` (`ops.deref.dot`): the method of the type of `x`, else one
-    /// whose receiver is written with that type, else the method of what
-    /// `x` leads to. Where that has none either, a method of the type of `x`
-    /// whose bounds do not hold is the one meant, and its call says which.
+    /// `x.m(..)` (`ops.deref.auto`): the first type that has the method, from
+    /// that of `x` on. A type has those whose receiver is written with it
+    /// too, of a type further on. Where none has one, the first with a
+    /// method whose bounds do not hold is the one meant, and its call says
+    /// which.
     pub(super) fn method_of_step(
         &mut self,
         n: Node<'r>,
@@ -409,45 +600,48 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.logic {
             return Dot::Of(ty);
         }
-        let lead = self.lead(ty, DEREF);
-        if matches!(lead, Lead::None | Lead::Unknown) || self.has_method(ty, name, true) {
-            return Dot::Of(ty);
-        }
-        let Lead::To(leading) = lead else {
-            self.type_not_known(recv);
-            return Dot::Error;
+        let start = self.zonk(ty);
+        let mut way = Way {
+            types: vec![start],
+            steps: vec![],
+            end: None,
         };
-        let target = self.target(&leading);
-        if let Some(written) = self.written_method(ty, target, name) {
-            return Dot::Written(written);
-        }
-        if matches!(
-            self.kind(target),
-            Kind::Adt(..) | Kind::Param(_) | Kind::Associated(..)
-        ) && !self.has_method(target, name, true)
-            && self.has_method(ty, name, false)
-        {
+        if !self.further(&mut way) && way.end == Some(End::Last) {
             return Dot::Of(ty);
         }
-        let to = self.step(n, recv, ty, &leading);
-        if matches!(self.kind(to), Kind::Adt(..))
-            && !self.has_method(to, name, true)
-            && let Some(help) = self.second_step(n, name)
-        {
-            let shown = self.show(to);
-            let at = n.child(K::Ident).unwrap_or(n);
-            self.report(
-                Diagnostic::new(
-                    codes::NO_MEMBER,
-                    format!("`{shown}` has no method `{name}`"),
-                    at.span(),
-                    "not found",
-                )
-                .help(help),
+        let mut at = 0;
+        loop {
+            let here = way.types[at];
+            // any other type has what it has: no step leaves it
+            let leaves = matches!(
+                self.kind(here),
+                Kind::Adt(..)
+                    | Kind::Param(_)
+                    | Kind::Associated(..)
+                    | Kind::Std(Std::Static, _)
+                    | Kind::Var(_)
             );
+            if !leaves || self.has_method(here, name, true) {
+                return Dot::Of(self.go(n, recv, ty, &way, at));
+            }
+            let mut of = at + 1;
+            while of < way.types.len() || self.further(&mut way) {
+                if let Some(written) = self.written_method(here, way.types[of], name) {
+                    let receiver = self.go(n, recv, ty, &way, at);
+                    return Dot::Written(written, receiver);
+                }
+                of += 1;
+            }
+            at += 1;
+            if at == way.types.len() {
+                break;
+            }
+        }
+        let unmet = (0..at).find(|&i| self.has_method(way.types[i], name, false));
+        if unmet.is_none() && self.no_end(n, recv, &way) {
             return Dot::Error;
         }
-        Dot::Of(to)
+        Dot::Of(self.go(n, recv, ty, &way, unmet.unwrap_or(at - 1)))
     }
 
     /// Whether a type has a method that a value of it can call here:
@@ -455,7 +649,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// of a trait to import counts, and its call says so.
     fn has_method(&mut self, ty: Ty, name: &str, holds: bool) -> bool {
         let sigs = self.cx.sigs;
-        if sigs.derived_methods.contains_key(name) {
+        if sigs.derived_methods.contains_key(name)
+            || sigs
+                .blanket_methods(name)
+                .is_some_and(|ms| ms.iter().any(|&m| !holds || self.method_holds(ty, m)))
+        {
             return true;
         }
         let ty = self.zonk(ty);
@@ -511,7 +709,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// Whether the bounds of a method, or of the implementation that gives
     /// it, hold for a receiver of the type `ty`. What this stage cannot
     /// tell counts as held: the call then reports it.
-    fn method_holds(&mut self, ty: Ty, (fid, owner): (FnId, Option<ImplId>)) -> bool {
+    pub(super) fn method_holds(&mut self, ty: Ty, (fid, owner): (FnId, Option<ImplId>)) -> bool {
         let sigs = self.cx.sigs;
         let f = &sigs.fns[fid.0 as usize];
         let free = |g: &Generic| {
@@ -641,37 +839,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
         })
     }
 
-    /// `x[i]` (`ops.deref.index`): the type that is indexed, `ty` of `x` or
-    /// the one it leads to. A range is a part of an array or a slice only.
-    /// None if an error is reported.
+    /// `x[i]` (`ops.deref.auto`): the first type that is indexed, from `ty` of
+    /// `x` on. A range is a part of an array or a slice only. None if an
+    /// error is reported.
     pub(super) fn index_of_step(
         &mut self,
         n: Node<'r>,
-        (base, index): (Node<'r>, Node<'r>),
+        base: Node<'r>,
         ty: Ty,
+        range: bool,
     ) -> Option<Ty> {
-        let range = index.kind() == K::RangeExpr;
         if self.logic || self.has_index(ty, range) {
             return Some(ty);
         }
-        match self.lead(ty, DEREF) {
-            Lead::To(leading) => {
-                let to = self.step(n, base, ty, &leading);
-                if !self.has_index(to, range)
-                    && let Some(next) = self.led(to)
-                    && self.has_index(next, range)
-                {
-                    self.second_index_step(n, (base, index), to);
-                    return None;
-                }
-                Some(to)
-            }
-            Lead::Undetermined => {
-                self.type_not_known(base);
-                None
-            }
-            Lead::None | Lead::Unknown => Some(ty),
+        let (way, found) = self.way(ty, |s, t| s.has_index(t, range));
+        if !found && self.no_end(n, base, &way) {
+            return None;
         }
+        Some(self.go(n, base, ty, &way, way.types.len() - 1))
     }
 
     /// Whether brackets index a type itself, by some type of index. One that
@@ -692,36 +877,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Std(Std::Static, _) | Kind::Var(_) => false,
             _ => true,
         }
-    }
-
-    fn second_index_step(&mut self, n: Node<'r>, (base, index): (Node<'r>, Node<'r>), to: Ty) {
-        let shown = self.show(to);
-        let written = format!("{}.*[{}]", self.stepped(base), self.source(index));
-        self.report(
-            Diagnostic::new(
-                codes::GENERIC_REQUIREMENT,
-                format!("`{shown}` has no elements"),
-                n.span(),
-                "an index follows one value, not two",
-            )
-            .help(format!("write `{written}`")),
-        );
-        self.check(index, None);
-    }
-
-    /// The help for a member that a type reached by a left-out step does not
-    /// have, where one more step has it: `r.*.x`.
-    pub(super) fn second_step(&mut self, n: Node<'r>, name: &str) -> Option<String> {
-        let step = *self.steps.get(&n.index())?;
-        let next = self.led(step.to)?;
-        let (has, call) = if n.kind() == K::MethodCall {
-            let known = matches!(self.kind(next), Kind::Adt(..) | Kind::Param(_));
-            (!known || self.has_method(next, name, true), "(..)")
-        } else {
-            (self.has_field(next, name), "")
-        };
-        let base = self.stepped(first_expr(n)?);
-        has.then(|| format!("write `{base}.*.{name}{call}`: a dot follows one value, not two"))
     }
 
     // ---- places ----------------------------------------------------------
@@ -753,8 +908,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// The place reached by these steps from `base` is changed: each of them
     /// is one by `DerefMut`. False if that is reported as an error.
     pub(super) fn change_steps(&mut self, steps: &[Node<'r>], base: Node<'r>, doing: &str) -> bool {
-        for &n in steps {
-            let from = self.steps[&n.index()].from;
+        // the last step first
+        let each: Vec<(Node<'r>, Ty, usize)> = (steps.iter())
+            .flat_map(|&n| {
+                let from = self.steps[&n.index()].from.iter().rev().enumerate();
+                from.map(move |(back, &from)| (n, from, back))
+            })
+            .collect();
+        for (n, from, back) in each {
             let site = step_site(n);
             match self.lead(from, DEREF_MUT) {
                 Lead::To(leading) => {
@@ -762,14 +923,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .calls
                         .iter_mut()
                         .rev()
-                        .find(|(at, ..)| *at == site.index());
+                        .filter(|(at, ..)| *at == site.index())
+                        .nth(back);
                     if let Some(call) = call {
                         (call.1, call.2) = (leading.member, leading.application);
                     }
                 }
                 Lead::None => {
                     let shown = self.show(from);
-                    let at = n.child(K::DotStar).unwrap_or(site);
+                    let at = n.child(K::DotStar).or(n.child(K::Star)).unwrap_or(site);
                     if let Kind::Std(Std::Static, _) = self.kind(from) {
                         self.report(
                             Diagnostic::new(

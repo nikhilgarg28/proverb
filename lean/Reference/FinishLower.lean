@@ -1,7 +1,7 @@
 import Reference.FinishSource
 namespace Reference.Shared
 open Proverb.CoreSpec
-variable {T L : Type} [DecidableEq T]
+variable {T L : Type} [DecidableEq T] [Connectives L]
 
 -- Each offered term must still typecheck under the supplied Logic.
 -- None from linear is an unavailable solver, never evidence against a goal.
@@ -9,7 +9,10 @@ structure Search (T L : Type) where
   fact : List (String × L) → L → Option T
   compute : L → Option T
   linear : List (String × L) → L → Option T
+  pendingConversion : L → L → Bool := fun _ _ => false
+  pendingRule : List (String × L) → L → Option String := fun _ _ => none
   world : World := {}
+  checks : World → List (String × L) → T → L → Bool
   counter : World → List (String × L) → L → Bool := fun _ _ _ => false
 
 inductive Goal (T : Type) where
@@ -154,7 +157,7 @@ def bindSlot (site : String) (live : List String) (x : String) : Build Unit :=
   if x ∈ live then .invalidCandidate (lowerAt site "") "local name already in scope" else pure ()
 
 def headerNames (h : Header) : List String :=
-  h.params.map Prod.fst ++ h.needs.zipIdx.map (fun (_,i) => "$h" ++ toString i)
+  h.params.map Prod.fst ++ h.needs.zipIdx.map (fun (_,i) => h.needName i)
 
 def indexedNames (p : String) (c : Call T L) : List String :=
   let (left,right) := indexedVersions c.before p
@@ -203,6 +206,12 @@ def closeAt (K : Logic T L) (p : String) (k : Body T L) (live : List String) :
     Build.stage (dropFieldPlace K p x (f::fs) chosen.before) fun (name,field) =>
     Build.stage (operand p (.move (projected name field))) fun op =>
     call p chosen.target [.val op] [] [] body (freshSlot (live ++ chosen.before.names) "$tmp")
+  | .unpack q :: cs =>
+    Build.stage (closeAt K p k live cs) fun body =>
+    Build.act (coreAt p "core.check.unpack") (.unpack q body)
+  | .clear q :: cs =>
+    Build.stage (closeAt K p k live cs) fun body =>
+    Build.act (coreAt p "core.check.clear") (.clear q body)
   | .endLocal x :: cs =>
     Build.stage (closeAt K p k (live.filter (· != x)) cs) fun body =>
     Build.act (coreAt p "core.check.end") (.endE x body)
@@ -234,7 +243,7 @@ def elementArgs (p x i j : String) (first second : T) : Build (List (Arg T L)) :
   return [left,right]
 
 def cycle (p : String) (head exit : JoinSummary T L) (b k : Body T L) : Body T L :=
-  .loop ("$loop" ++ p) head.listed [] [] exit.listed exit.params b k
+  .loop ("$loop" ++ p) head.listed head.params (head.argsFor "entry") exit.listed exit.params b k
 
 -- A breakless loop's exit requires False (core.check.absurd). Neither
 -- a synthetic result value nor an abort authority is needed.
@@ -244,15 +253,15 @@ def falseExit (K : Logic T L) (site : String) : List (String × L) :=
   [(falseExitName site,K.falseProp)]
 
 def cycleNoExit (K : Logic T L) (p : String) (head : JoinSummary T L) (b : Body T L) : Body T L :=
-  .loop ("$loop" ++ p) head.listed [] [] [] (falseExit K p) b (.absurd (K.var (falseExitName p)))
+  .loop ("$loop" ++ p) head.listed head.params (head.argsFor "entry") [] (falseExit K p) b (.absurd (K.var (falseExitName p)))
 
 def transferAt (K : Logic T L) (p : String) (head exit : JoinSummary T L) (q : String) (d : Direction) :
     Build (Body T L) := do
   let n := coreAt q "core.check.loop"
   let label := "$loop" ++ p
   let (j,out) := match d with
-    | .again => (head,Stmt.continue label [])
-    | .leave => (exit,Stmt.break label exit.args)
+    | .again => (head,Stmt.continue label (head.argsFor q))
+    | .leave => (exit,Stmt.break label (exit.argsFor q))
   let some edge := j.incoming.lookup q | return ← .blocked n "loop edge"
   closeAt K q (← Build.act n out) edge.before.names edge.cleanup
 
@@ -270,17 +279,45 @@ private def replaceAt (p tmp : String) (place : Place T L) (ty : CTy T L) (op : 
     | none => pure endOld
   Build.act (coreAt p "core.check.assign") (.var tmp ty (.assign (.loc tmp) rhs after))
 
--- The equality fragment has two proof sources, a visible fact or
--- reflexivity. The selected term must still check in the entry context.
+-- Search only proposes. An invalid proposal is a model error, while
+-- an invalid term supplied by the program is a rejection.
 def equalityProof (K : Logic T L) (s : Search T L) (p rule : String) (flow : Flow T L)
     (goal : L) : Build T := do
   let fact := s.fact flow.logic goal
-  let some value := fact <|> s.compute goal
-    | if !s.counter s.world flow.logic goal then
+  let some value := fact <|> s.compute goal <|> s.linear flow.logic goal
+    | if let some pending := s.pendingRule flow.logic goal then
+        return ← .blocked (lowerAt p rule) pending
+      else if let some contradiction := s.fact flow.logic K.falseProp then
+        if s.checks s.world flow.logic contradiction K.falseProp then
+          return ← .reject (lowerAt p rule)
+        else return ← RuleSite.modelError .lower p "invalid contradiction candidate"
+      else if !s.counter s.world flow.logic goal then
         return ← .blocked (lowerAt p rule) "equality search"
       else return ← .reject (lowerAt p rule)
   let .term t ← RuleSite.one .lower p "hole term" ⟨.candidate value fact.isSome,flow⟩ (lowerRules K)
     | return ← RuleSite.modelError .lower p "hole term"
+  unless s.checks s.world flow.logic t goal do
+    return ← RuleSite.modelError .lower p "invalid proof candidate"
+  Build.evidence (lowerAt p rule) (K.hasType flow.logic t goal) (.done t)
+
+def proofAt (K : Logic T L) (s : Search T L) (p rule : String) (flow : Flow T L)
+    (goal : L) (name : Option String) : Build T := do
+  let some x := name | return ← equalityProof K s p rule flow goal
+  -- spec: logic.prove
+  -- Explicit procedures may only use the selected procedure. A locally
+  -- bound proof of the same name still goes through ordinary checking.
+  if rule == "logic.prove" && !flow.names.contains x && (x == "compute" || x == "linear") then
+    let some t := if x == "compute" then s.compute goal else s.linear flow.logic goal
+      | if x == "linear" then return ← .blocked (lowerAt p rule) "linear"
+        else return ← .reject (lowerAt p rule)
+    unless s.checks s.world flow.logic t goal do
+      return ← RuleSite.modelError .lower p "invalid proof candidate"
+    return ← Build.evidence (lowerAt p rule) (K.hasType flow.logic t goal) (.done t)
+  let t := K.var x
+  unless s.checks s.world flow.logic t goal do
+    if (flow.logic.lookup x).any (fun written => s.pendingConversion written goal) then
+      return ← .blocked (lowerAt p rule) "bound conversion"
+    return ← .reject (lowerAt p rule)
   Build.evidence (lowerAt p rule) (K.hasType flow.logic t goal) (.done t)
 
 -- Exec.fresh is global within a function. A call binds its mutable
@@ -302,14 +339,14 @@ private def arrivalSlots (j : JoinSummary T L) (tag : String) :=
 mutual
 private def callSlots (edge : String → Direction → List String) (p : String) :
     Plan T L → List String
-  | .done => []
+  | .done | .absurd .. => []
   | .transfer d => edge p d
   | .prepare steps k => stepSlots steps ++ callSlots edge p k
   | .store steps k => stepSlots steps ++ callSlots edge (p ++ ".next") k
-  | .ret _ cs _ => cleanupSlots cs
+  | .ret _ cs _ _ _ => cleanupSlots cs
   | .result _ _ _ cs => "" :: cleanupSlots cs
   | .unpack _ k => callSlots edge p k
-  | .bind _ _ _ k | .declare _ _ k | .prove _ _ k => callSlots edge (p ++ ".next") k
+  | .bind _ _ _ k | .declare _ _ k | .prove _ _ k _ _ => callSlots edge (p ++ ".next") k
   | .call _ _ k => "" :: callSlots edge (p ++ ".next") k
   | .bindCall x _ c _ k => callResultName p x c.after :: callSlots edge (p ++ ".next") k
   | .elements c _ _ _ _ k =>
@@ -351,17 +388,27 @@ def Emission.join (e : Emission T L) (j : JoinSummary T L) : JoinSummary T L :=
   {j with
     listed := j.listed.map fun v => {v with value := v.value.map e.term}
     params := j.params.map fun (x,a) => (x,e.sort a)
+    edgeArgs := j.edgeArgs.map fun (tag,args) =>
+      (tag,args.map fun | .term t => .term (e.term t))
     args := j.args.map fun | .term t => .term (e.term t)}
 
 def returnProofs (emit : Emission T L) (K : Logic T L) (s : Search T L) (p : String) (h : Header)
-    (flow : Flow T L) : Build (List (LArg T L)) := do
+    (flow : Flow T L) (v : T) (slots : Contract.Slots (Option String) := .omitted) :
+    Build (List (LArg T L)) := do
+  let supplied ← contractSlots (lowerAt p) ((h.sig K).gives.map Prod.fst) slots
+  unless supplied.length == h.finalEquals.length + h.gives.length do
+    return ← .blocked (lowerAt p "fn.contract.final") "unavailable postcondition type"
   let mut proofs := []
-  for (x,y) in h.finalEquals do
+  for ((x,y),name) in h.finalEquals.zip supplied do
     let some ⟨_,_,.whole v⟩ := flow.lookup x
       | return ← .blocked (lowerAt p "fn.contract.final") "unavailable output"
     let some goal := K.eqAt flow.logic v (K.var y)
       | return ← .blocked (lowerAt p "fn.contract.final") "final equality"
-    proofs := LArg.term (emit.term (← equalityProof K s p "fn.contract.final" flow goal)) :: proofs
+    proofs := LArg.term (emit.term (← proofAt K s p "fn.contract.final" flow goal name.join)) :: proofs
+  for ((_,q),name) in h.gives.zip (supplied.drop h.finalEquals.length) do
+    let inst := ({} : Inst T L).bind h.resultName v
+    let goal := K.subst inst (q.prop K ((h.resultName,.val,h.result)::h.params))
+    proofs := LArg.term (emit.term (← proofAt K s p "fn.contract.return" flow goal name.join)) :: proofs
   return proofs.reverse
 
 -- spec: elab.element core.check.element values.exclusive.elements
@@ -417,8 +464,8 @@ def constructAt (emit : Emission T L) (K : Logic T L) (s : Search T L) (h : Head
     | .borrowCall x ty f pending entry needs posts _ =>
       let (args,apart) ← lowerArguments emit K s h entry p pending
       let mut proofs := []
-      for q in needs do
-        proofs := LArg.term (emit.term (← equalityProof K s p "fn.contract.discharge" entry q)) :: proofs
+      for (q,name) in needs do
+        proofs := LArg.term (emit.term (← proofAt K s p "fn.contract.discharge" entry q name)) :: proofs
       put x ty (← Build.act (coreAt p "core.check.call") (.call {callee := .fn f} args proofs.reverse posts apart))
     | .invoke x ty f arg _ =>
       let op ← operand p arg
@@ -447,6 +494,9 @@ mutual
 def lowerWith (emit : Emission T L) (K : Logic T L) (s : Search T L) (h : Header)
     (edge : String → Direction → Build (Body T L)) (p : String) (k : Body T L)
     (live : List String) : Plan T L → Build (Body T L)
+  | .absurd flow name => do
+    let t ← proofAt K s p "logic.unreachable" flow K.falseProp name
+    Build.act (coreAt p "core.check.absurd") (.absurd (emit.term t))
   | .done => .done k
   | .prepare steps next =>
     Build.stage (lowerWith emit K s h edge p k (constructionNames steps ++ live) next) fun rest =>
@@ -464,8 +514,8 @@ def lowerWith (emit : Emission T L) (K : Logic T L) (s : Search T L) (h : Header
       return ← Build.act (coreAt p "core.check.loop") dead
     let rest ← lowerWith emit K s h edge (p ++ ".next") k live next
     Build.act (coreAt p "core.check.loop") (cycle p head exit b rest)
-  | .ret o cs flow =>
-    Build.stage (returnProofs emit K s p h flow) fun proofs =>
+  | .ret o cs flow value slots =>
+    Build.stage (returnProofs emit K s p h flow value slots) fun proofs =>
     Build.stage (operand p o) fun op =>
     if cs.isEmpty then
       Build.act (coreAt p "core.check.return") (.ret op proofs)
@@ -503,9 +553,12 @@ def lowerWith (emit : Emission T L) (K : Logic T L) (s : Search T L) (h : Header
   | .unpack x body =>
     Build.stage (lowerWith emit K s h edge p k live body) fun rest =>
     Build.act (coreAt p "core.check.unpack") (.unpack (.loc x) rest)
-  | .prove flow goal next => do
-    discard (equalityProof K s p "logic.prove" flow goal)
-    lowerWith emit K s h edge (p ++ ".next") k live next
+  | .prove flow goal next byName binder => do
+    let proof ← proofAt K s p "logic.prove" flow goal byName
+    let rest ← lowerWith emit K s h edge (p ++ ".next") k live next
+    match binder with
+    | none => return rest
+    | some x => return .letE x (emit.sort goal) (emit.term proof) rest
   | .call c o next =>
     Build.stage (operand p o) fun op =>
     Build.stage (lowerWith emit K s h edge (p ++ ".next") k live next) fun rest =>
@@ -553,9 +606,9 @@ def lowerWith (emit : Emission T L) (K : Logic T L) (s : Search T L) (h : Header
   | .branch c j a b next => do
     let j := emit.join j
     let cleanup := fun tag => ((j.incoming.lookup tag).map Arrival.cleanup).getD []
-    let jump := Stmt.jump ("$join" ++ p) j.args
-    let l ← lowerWith emit K s h edge (p ++ ".yes") (← closeAt K p jump live (cleanup "true")) live a
-    let r ← lowerWith emit K s h edge (p ++ ".no") (← closeAt K p jump live (cleanup "false")) live b
+    let jump := fun tag => Stmt.jump ("$join" ++ p) (j.argsFor tag)
+    let l ← lowerWith emit K s h edge (p ++ ".yes") (← closeAt K p (jump "true") live (cleanup "true")) live a
+    let r ← lowerWith emit K s h edge (p ++ ".no") (← closeAt K p (jump "false") live (cleanup "false")) live b
     let body ← lowerWith emit K s h edge (p ++ ".next") k live next
     let arms ← forkBody p c l r
     Build.act (coreAt p "core.check.join") (split p j arms body)
@@ -570,7 +623,7 @@ def lowerMatchArms (emit : Emission T L) (K : Logic T L) (s : Search T L) (h : H
   | (variant,binds,body)::rest => do
     let names := binds.getD [] ++ live
     let arm := p ++ "." ++ variant
-    let jump := Stmt.jump ("$join" ++ p) ((summary.map JoinSummary.args).getD [])
+    let jump := Stmt.jump ("$join" ++ p) ((summary.map (fun j => j.argsFor variant)).getD [])
     let cleanup := (summary.bind (fun j => j.incoming.lookup variant)).map Arrival.cleanup
     let ending ← match cleanup with
       | some cs => closeAt K arm jump names cs

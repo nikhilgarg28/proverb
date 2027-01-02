@@ -1,0 +1,18 @@
+{
+  "question": "Does this qualifier request the C representation?",
+  "spec": [
+    "rustout.layout",
+    "syntax.data",
+    "foreign.value.struct",
+    "trust.abi.values"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(Copy)]\npub extern \"C\" struct X { pub n: u32 }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0248 proposes an explicit language after extern. Its grammar is pending."
+  }
+}

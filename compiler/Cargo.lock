@@ -1042,6 +1042,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "proverb-eval"
+version = "0.0.0"
+dependencies = [
+ "proverb-codegen",
+ "proverb-erase",
+ "proverb-target",
+]
+
+[[package]]
 name = "proverb-fmt"
 version = "0.0.0"
 dependencies = [
@@ -1147,6 +1156,8 @@ dependencies = [
 name = "proverb-target"
 version = "0.0.0"
 dependencies = [
+ "num-bigint",
+ "num-traits",
  "postcard",
  "serde",
  "serde_json",
@@ -1164,6 +1175,7 @@ dependencies = [
  "proverb-core",
  "proverb-elab",
  "proverb-erase",
+ "proverb-eval",
  "proverb-resolve",
  "proverb-store",
  "proverb-syntax",
@@ -1189,6 +1201,7 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "bytes",
+ "num-bigint",
  "postcard",
  "proverb-intern",
  "proverb-layered",
@@ -1704,6 +1717,7 @@ dependencies = [
  "proverb-core",
  "proverb-elab",
  "proverb-erase",
+ "proverb-eval",
  "proverb-fmt",
  "proverb-resolve",
  "proverb-std",

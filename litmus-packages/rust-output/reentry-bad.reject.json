@@ -1,0 +1,18 @@
+{
+  "question": "Can a panic hook read incomplete state?",
+  "spec": [
+    "rustout.reentry"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn id(x: u32) -> u32 { x }\n",
+    "app/request.txt": "A callback can panic during update. The hook can call the public getter. Any escaping panic already aborts.\n",
+    "app/candidate.txt": "Invoke the callback before restoring the shared value.\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "re-entry"
+  }
+}

@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "fn bump(n: &mut u32) -> u32 { n += 1; n }\nfn f() -> bool {\n    let mut x = 1u32;\n    0 < x < bump(&mut x)\n}\n"
+    "app/src/lib.prvb": "fn bump(n: &mut u32) -> u32 { *n += 1; *n }\nfn f() -> bool {\n    let mut x = 1u32;\n    0 < x < bump(&mut x)\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

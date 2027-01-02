@@ -1,0 +1,16 @@
+{
+  "question": "May a function of a trait be `const`?",
+  "spec": [
+    "const.fn"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "trait Start { const fn start() -> u32; }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`const`"
+  }
+}

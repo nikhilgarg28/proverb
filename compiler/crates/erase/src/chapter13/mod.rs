@@ -201,8 +201,8 @@ impl<'p> Checked13<'p> {
         &self.functions
     }
 
-    /// The target the program was checked for, little-endian and with the
-    /// pointer-sized C model, which Core does not state.
+    /// The target the program was checked for, with the pointer-sized C
+    /// model, which Core does not state.
     pub fn target(&self) -> proverb_target::Target {
         use proverb_target::{Endian, PointerWidth, Target};
         let width = match self.program.pointer_width {
@@ -211,7 +211,14 @@ impl<'p> Checked13<'p> {
         };
         Target {
             scalar_align: self.program.scalar_align,
-            ..Target::new(width, Endian::Little)
+            ..Target::new(
+                width,
+                if self.program.big_endian {
+                    Endian::Big
+                } else {
+                    Endian::Little
+                },
+            )
         }
     }
 
@@ -241,9 +248,11 @@ pub(crate) struct Cx<'p> {
     constraints: std::sync::Mutex<body::Constraints>,
     specialization: Specialization,
     entries: Entries,
+    /// The generic Rust code that the program can use.
+    pub(crate) rust: Option<&'p crate::Rust>,
     /// How many functions the program begins with that were translated when
     /// its library was made. A program has them only where it reaches them.
-    prebuilt: usize,
+    prebuilt: link::Prebuilt,
     /// Found when a body first calls a member with a default at a receiver
     /// that only its caller knows.
     overridden: std::sync::OnceLock<Arc<Overridden>>,
@@ -411,7 +420,8 @@ impl<'p> Cx<'p> {
             constraints: Default::default(),
             specialization: Specialization::AlwaysSpecialize,
             entries: Entries::All,
-            prebuilt: 0,
+            rust: None,
+            prebuilt: Default::default(),
             overridden: Default::default(),
             may_misalign: Default::default(),
             inline: Default::default(),
@@ -625,8 +635,12 @@ impl Instance {
             | InstanceKey::Shared(_)
             | InstanceKey::Glue(_)
             | InstanceKey::RecordDrop(_)
+            | InstanceKey::EnumLayout
             | InstanceKey::CResult { .. }
             | InstanceKey::ForeignCall(_)
+            | InstanceKey::Rust { .. }
+            | InstanceKey::RustDrop(_)
+            | InstanceKey::RustUses { .. }
             | InstanceKey::SharedTupleGlue(_)
             | InstanceKey::SharedArrayGlue(_) => {}
         }
@@ -670,6 +684,8 @@ pub enum InstanceKey {
     Glue(ClosedType),
     /// None is the common entry of records with no cleanup.
     RecordDrop(Option<ClosedType>),
+    /// What computes the layout of an enum of a type that only a run knows.
+    EnumLayout,
     /// A struct or enum and its const arguments.
     SharedNamedGlue(Name, Vec<u64>),
     SharedTupleGlue(usize),
@@ -684,6 +700,23 @@ pub enum InstanceKey {
     },
     /// The call through a pointer of this `extern fn` type.
     ForeignCall(ClosedType),
+    /// The function of Rust that a generic import is at these arguments.
+    Rust {
+        name: Name,
+        arguments: Vec<RuntimeType>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        chosen: Vec<Chosen>,
+    },
+    /// What Rust calls to drop a value of this type.
+    RustDrop(ClosedType),
+    /// What Rust calls to use an implementation that the program has of one of
+    /// Rust's traits: the function of the bridge that does it, by addresses.
+    RustUses {
+        name: Name,
+        arguments: Vec<RuntimeType>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        chosen: Vec<Chosen>,
+    },
 }
 
 /// The one copy of a key, by which instances are compared.
@@ -733,17 +766,27 @@ impl InstanceKey {
             }
             | Self::CResult {
                 arguments, chosen, ..
+            }
+            | Self::Rust {
+                arguments, chosen, ..
+            }
+            | Self::RustUses {
+                arguments, chosen, ..
             } => (arguments, chosen),
             // Trait arguments already appear in the display label.
             Self::Thunk { receiver: t, .. } => t.parts(),
-            Self::Glue(t) | Self::RecordDrop(Some(t)) | Self::ForeignCall(t) => t.parts(),
+            Self::Glue(t)
+            | Self::RecordDrop(Some(t))
+            | Self::ForeignCall(t)
+            | Self::RustDrop(t) => t.parts(),
             _ => (&[], &[]),
         }
     }
 }
 
 /// A static the lowered function refers to by the key the linker makes it
-/// from: a trait's member table, or a type record, at a concrete type.
+/// from: a trait's member table, a type record, or what a shared body is told of
+/// an enum, at a concrete type.
 ///
 /// A member table is of a trait at its arguments (`Join<u32>` at `u32`): the
 /// implementation its entries run is the one at the receiver and those
@@ -752,6 +795,7 @@ impl InstanceKey {
 pub(crate) enum Table {
     Members(Arc<c::Bound>),
     Record,
+    Enum,
 }
 
 /// What the name of the function that foreign code calls has behind the name
@@ -761,6 +805,19 @@ pub(crate) const C_RESULT: &str = "<result>";
 /// The name of every call through a pointer to foreign code
 /// ([`InstanceKey::ForeignCall`]).
 pub(crate) const FOREIGN_CALL: &str = "$call";
+
+/// What the name of a function of Rust has behind the name of the import
+/// ([`InstanceKey::Rust`]).
+pub(crate) const RUST: &str = "<rust>";
+
+/// The name of every function by which Rust drops a value
+/// ([`InstanceKey::RustDrop`]).
+pub(crate) const RUST_DROP: &str = "$drop.rust";
+
+/// What the name of a function by which Rust uses an implementation has behind
+/// that of the function of the bridge ([`InstanceKey::RustUses`]).
+pub(crate) const RUST_USES: &str = "<rust uses>";
+
 impl Table {
     /// The names of the declarations that the one for `receiver` is made
     /// from, by this evidence for the trait.
@@ -776,6 +833,9 @@ impl Table {
 
 /// The name of the drop entry of the records of types with no cleanup.
 pub(crate) const RECORD_DROP_NONE: &str = "$drop.none";
+
+/// The name of the function that computes the layout of an enum.
+pub(crate) const ENUM_LAYOUT: &str = "$layout.enum";
 
 /// The prefix of the name of a constructor's shared glue.
 pub(crate) const SHARED_GLUE: &str = "$drop.shared";

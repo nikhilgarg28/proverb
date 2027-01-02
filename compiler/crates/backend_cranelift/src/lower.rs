@@ -10,6 +10,11 @@ use std::collections::{HashMap, HashSet};
 
 const MAX_INLINE_BYTES: u32 = 16;
 
+/// The type of a number of `bytes` bytes that says which variant an enum is.
+fn number(bytes: u32) -> ir::Type {
+    types::Type::int_with_byte_size(bytes as u16).expect("the number of an enum")
+}
+
 /// The alignment of a frame, and so of any stack slot in it.
 const FRAME_ALIGN: u32 = 16;
 
@@ -155,28 +160,6 @@ impl Lower<'_, '_> {
         } else {
             self.copy(ptr, value.value, self.shared.layouts[value.ty.0].size);
         }
-    }
-    /// The type of the tag that the enum of type `ty` stores.
-    fn tag(&self, ty: TypeId) -> types::Type {
-        let Type::Enum(e) = self.shared.p.types[ty.0] else {
-            unreachable!("verified enum")
-        };
-        types::Type::int(self.shared.p.tag_bits(e) as u16).expect("verified tag")
-    }
-    /// The variant of the enum of type `ty` at `ptr`, as wide as its tag, or
-    /// an `i32` if it has none.
-    fn variant(&mut self, ptr: ir::Value, ty: TypeId) -> ir::Value {
-        let flags = MemFlagsData::new();
-        let Some(null) = self.shared.layouts[ty.0].null else {
-            let tag = self.tag(ty);
-            return self.b.ins().load(tag, flags, ptr, 0);
-        };
-        let pointer = self.b.ins().load(types::I64, flags, ptr, 0);
-        let is_null = self.b.ins().icmp_imm_u(IntCC::Equal, pointer, 0);
-        let (null, full) = (null as i64, 1 - null as i64);
-        let null = self.b.ins().iconst(types::I32, null);
-        let full = self.b.ins().iconst(types::I32, full);
-        self.b.ins().select(is_null, null, full)
     }
     /// The address of a place and its type.
     fn place(&mut self, place: &Place) -> (ir::Value, TypeId) {
@@ -695,23 +678,37 @@ impl Lower<'_, '_> {
                 ty: self.type_id(Type::Bool),
                 value: self.b.ins().iconst(types::I8, i64::from(b)),
             },
-            Operand::IsPointer(t) => Value {
-                ty: self.type_id(Type::Bool),
-                value: self
-                    .b
-                    .ins()
-                    .iconst(types::I8, i64::from(self.shared.p.is_pointer(t))),
+            Operand::SpareOf(t, part) => Value {
+                ty: self.type_id(Type::Integer {
+                    bits: 64,
+                    signed: false,
+                }),
+                value: {
+                    let n = self.shared.layouts[t.0].spare(part);
+                    self.b.ins().iconst(types::I64, n.cast_signed())
+                },
             },
+            Operand::EnumOf(t, i) => {
+                let order = self.shared.p.target.unwrap_or_default().endian;
+                let n = self.shared.layouts[t.0].enum_word(i, order);
+                Value {
+                    ty: self.type_id(Type::Integer {
+                        bits: 64,
+                        signed: false,
+                    }),
+                    value: self.b.ins().iconst(types::I64, n.cast_signed()),
+                }
+            }
             Operand::Unit => Value {
                 ty: self.type_id(Type::Unit),
                 value: self.b.ins().iconst(types::I64, 0),
             },
-            Operand::SizeOf(t) | Operand::AlignOf(t) => {
+            Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::OffsetOf(t, _) => {
                 let l = &self.shared.layouts[t.0];
-                let n = if matches!(o, Operand::SizeOf(_)) {
-                    l.size
-                } else {
-                    l.align
+                let n = match *o {
+                    Operand::SizeOf(_) => l.size,
+                    Operand::OffsetOf(_, i) => l.fields[i],
+                    _ => l.align,
                 };
                 let ty = self.shared.p.usize_type();
                 let word = if self.shared.p.pointer_bits() == 32 {
@@ -1047,6 +1044,13 @@ impl Lower<'_, '_> {
                     value: ptr,
                 }
             }
+            proverb_erase::Value::SliceData(p) => {
+                let (ptr, _) = self.place(p);
+                Value {
+                    ty: expected,
+                    value: self.b.ins().load(types::I64, MemFlagsData::new(), ptr, 0),
+                }
+            }
             proverb_erase::Value::Len(p, _) => {
                 let (ptr, ty) = self.place(p);
                 let value = match self.shared.p.types[ty.0] {
@@ -1281,12 +1285,13 @@ impl Lower<'_, '_> {
                 let ty = self.type_id(Type::Enum(*e));
                 let ptr = self.stack(ty)?;
                 self.zero(ptr, self.shared.layouts[ty.0].size);
-                // a union stores no tag (`types.union`), and the zeroed
-                // pointer of a nullable enum is already null
-                if !self.shared.p.enums[*e].untagged && self.shared.layouts[ty.0].null.is_none() {
-                    let bits = self.tag(ty);
-                    let tag = self.b.ins().iconst(bits, *variant as i64);
-                    self.b.ins().store(MemFlagsData::new(), tag, ptr, 0);
+                // a union stores no tag (`types.union`)
+                if let Some(tag) = &self.shared.layouts[ty.0].tag {
+                    for (at, bytes, n) in tag.writes(*variant) {
+                        let n = self.b.ins().iconst(number(bytes), n.cast_signed());
+                        let at = at.cast_signed();
+                        self.b.ins().store(MemFlagsData::new(), n, ptr, at);
+                    }
                 }
                 for (i, field) in fields.iter().enumerate() {
                     let value = self.operand(field);
@@ -1309,6 +1314,10 @@ impl Lower<'_, '_> {
                 };
                 self.load(ptr.value, t)
             }
+            proverb_erase::Value::PointerAddress(o) => Value {
+                ty: expected,
+                value: self.operand(o).value,
+            },
             proverb_erase::Value::PointerCast(o, ty) => Value {
                 ty: *ty,
                 value: self.operand(o).value,
@@ -1409,7 +1418,17 @@ impl Lower<'_, '_> {
                     value: (self.b.ins()).load(types::I64, MemFlagsData::new(), state, 8),
                 }
             }
-            proverb_erase::Value::Offset(base, bytes) => {
+            proverb_erase::Value::PointerClear(p, mask) => {
+                let p = self.operand(p).value;
+                let mask = self.operand(mask).value;
+                let keep = self.b.ins().bnot(mask);
+                Value {
+                    ty: expected,
+                    value: self.b.ins().band(p, keep),
+                }
+            }
+            proverb_erase::Value::PointerTag(base, bytes)
+            | proverb_erase::Value::Offset(base, bytes) => {
                 let base = self.operand(base).value;
                 let bytes = self.operand(bytes).value;
                 Value {
@@ -1616,7 +1635,7 @@ impl Lower<'_, '_> {
                     }
                     _ => unreachable!(),
                 };
-                let tag = self.variant(saved, ty);
+                let tag = (self.shared.layouts[ty.0].tag.as_ref()).expect("verified case");
                 let join = self.b.create_block();
                 let invalid = self.b.create_block();
                 let blocks = arms
@@ -1624,10 +1643,22 @@ impl Lower<'_, '_> {
                     .map(|_| self.b.create_block())
                     .collect::<Vec<_>>();
                 let mut switch = Switch::new();
+                let mut other = invalid;
                 for (arm, block) in arms.iter().zip(&blocks) {
-                    switch.set_entry(arm.variant as u128, *block);
+                    if let Some(n) = tag.value(arm.variant) {
+                        switch.set_entry(n.into(), *block);
+                    } else if tag.held == Some(arm.variant) {
+                        other = *block;
+                    }
                 }
-                switch.emit(&mut self.b, tag, invalid);
+                if tag.bytes == 0 {
+                    self.b.ins().jump(other, &[]);
+                } else {
+                    let at = tag.at.cast_signed();
+                    let flags = MemFlagsData::new();
+                    let n = self.b.ins().load(number(tag.read()), flags, saved, at);
+                    switch.emit(&mut self.b, n, other);
+                }
                 self.b.switch_to_block(invalid);
                 self.abort(6);
                 let mut falls = false;

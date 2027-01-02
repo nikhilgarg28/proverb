@@ -9,13 +9,15 @@ use proverb_syntax::{
     quote,
 };
 use proverb_types::{
-    Body, BodyCall, FnId, FnSig, Generic, GenericKind, Kind, Mode, Selected, Sigs, Std, View,
-    closure_inputs, items::contract_entries, takes_closure,
+    Body, BodyCall, Ending, FnId, FnSig, Generic, GenericKind, Kind, Mode, Selected, Sigs, Std,
+    View, closure_inputs, closure_interface, items::contract_entries, takes_closure,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+mod constants;
 pub(super) mod diagnostics;
+mod logic;
 mod parameters;
 
 type Edit = (u32, Tokens, Tokens);
@@ -159,7 +161,14 @@ fn input_type(
     scope: &[Generic],
     site: Site<'_>,
 ) -> Option<Tokens> {
-    indexed_type(view, ty, scope, site, &mut |_, _| None)
+    indexed_type(view, ty, &named(scope), site, &mut |_, _| None)
+}
+
+/// How a type says its type parameters.
+type Spelled<'a> = dyn Fn(usize) -> Option<Tokens> + 'a;
+
+fn named(scope: &[Generic]) -> impl Fn(usize) -> Option<Tokens> {
+    |i| Some(Tokens::ident(&scope.get(i)?.name))
 }
 
 // A scoped index has no source spelling outside its introducing block.
@@ -168,14 +177,14 @@ fn input_type(
 fn indexed_type(
     view: &View<'_>,
     ty: proverb_types::Ty,
-    scope: &[Generic],
+    scope: &Spelled<'_>,
     site: Site<'_>,
     index: &mut impl FnMut(u32, proverb_resolve::ItemId) -> Option<Tokens>,
 ) -> Option<Tokens> {
     let kind = view.kind(ty);
     let (mut out, list, end) = match kind {
         Kind::ScopedIndex(key, id) => return index(key, id),
-        Kind::Param(i) => return Some(Tokens::ident(&scope.get(i as usize)?.name)),
+        Kind::Param(i) => return scope(i as usize),
         // an array's length or a const argument
         Kind::Numeral(n) => return Some(Tokens::index(n.try_into().ok()?)),
         Kind::Adt(id, l) => {
@@ -269,7 +278,37 @@ struct Indices<'a> {
     /// stays when something before the function changes
     owner: &'a FnSig,
     src: &'a Input<'a>,
+    own: &'a Own,
     named: std::collections::BTreeMap<u32, Index>,
+}
+
+/// The parameters of the method itself that a closure implements
+/// (`fn.closure.generics`). Each call says what they stand for, so they are
+/// no part of the closure's type.
+struct Own {
+    /// what the checker knows each by
+    keys: Vec<u32>,
+    names: Vec<Tokens>,
+}
+impl Own {
+    fn of(closure: Node<'_>, method: &FnSig, prefix: &str, src: &Input<'_>) -> Option<Self> {
+        let parameters = &method.generics[method.inherited_generics..];
+        if parameters.iter().any(|g| g.opaque_index.is_none()) {
+            return None;
+        }
+        let keys = needs::keys(closure, parameters.len());
+        let Some(list) = closure.child(K::Generics) else {
+            let named = |i| Tokens::invented(format!("_{prefix}Own{i}"), closure, src);
+            let names = (0..parameters.len()).map(named).collect();
+            return Some(Self { keys, names });
+        };
+        let names = list.children().filter(|p| p.kind() == K::GenericParam);
+        let names = names.filter_map(|p| p.child(K::Ident)).collect::<Vec<_>>();
+        (names.len() == parameters.len()).then(|| Self {
+            keys,
+            names: names.iter().map(|n| Tokens::capture(*n, src)).collect(),
+        })
+    }
 }
 struct Index {
     /// the opaque type the index belongs to
@@ -299,7 +338,10 @@ impl Indices<'_> {
         at: Node<'_>,
         place: Place,
     ) -> Option<Tokens> {
-        indexed_type(view, ty, scope, site, &mut |key, id| {
+        indexed_type(view, ty, &named(scope), site, &mut |key, id| {
+            if let Some(i) = self.own.keys.iter().position(|k| *k == key) {
+                return (place == Place::Input).then(|| quote!([&self.own.names[i]]));
+            }
             let index = self.named.entry(key).or_insert_with(|| {
                 let name = format!("{}Index{}", self.prefix, key.wrapping_sub(self.owner.node));
                 Index {
@@ -537,10 +579,9 @@ fn callback(
         .callback_inputs
         .iter()
         .find(|(pos, i, _)| *pos == position && *i == closure.index())?;
-    let [method] = sigs.traits.get(&bound.interface)?.methods.as_slice() else {
-        return None;
-    };
-    let method = signature(sigs, *method);
+    let members = closure_interface(sigs, bound.interface)?;
+    let method = signature(sigs, members.method);
+    let answer = members.answer.map(|id| signature(sigs, id));
     if method.logic
         || method.erase
         || method.written_receiver.is_some()
@@ -565,6 +606,7 @@ fn callback(
     let interface = path(bound.interface)?;
     let mut children = closure.children().peekable();
     children.next_if(|n| n.kind() == K::CaptureList);
+    children.next_if(|n| n.kind() == K::Generics);
     let params = children.next()?;
     let annotation = if children.next_if(|n| n.kind() == K::Arrow).is_some() {
         Some(children.next()?)
@@ -573,10 +615,12 @@ fn callback(
     };
     children.next_if(|n| n.kind() == K::Needs);
     let expr = children.next()?;
+    let own = Own::of(closure, method, &prefix, src)?;
     let mut indices = Indices {
         prefix: &prefix,
         owner,
         src,
+        own: &own,
         named: Default::default(),
     };
     let borrows = takes_closure(sigs, callee, position);
@@ -612,14 +656,71 @@ fn callback(
         }
         generics.splice(&Tokens::literal(">"));
     }
+    let def = world.file(method.file);
+    let def_src = &def.input(method.file);
+    let declaration = def.parsed.tree.node(method.node);
+    let refs = &resolved.files[method.file.0 as usize].uses;
+    // The result has a name of its own: the closure's input may have the one
+    // in the trait.
+    let answered = answer.and_then(|_| logic::result_name(declaration));
+    let outcome = Tokens::invented(format!("_{prefix}Result"), closure, src);
+    // `Self` in `Self::answer`, where `answer` says what the closure answers.
+    let asks = |at: u32| {
+        let tree = &def.parsed.tree;
+        let after = |n: u32| (at + n < declaration.end_index()).then(|| tree.node(at + n));
+        tree.node(at).kind() == K::SelfUpper
+            && after(1).is_some_and(|n| n.kind() == K::ColonColon)
+            && after(3).is_some_and(|n| {
+                answer.is_some_and(|a| n.kind() == K::Ident && n.text(def_src) == a.name)
+            })
+    };
+    // An entry or a clause of the method's contract, as the implementation
+    // states it.
+    let restate = |part: Node<'_>, inputs: &[(u32, Tokens)]| {
+        let imports = parameters::paths(resolved, file_id, method.file, part)?;
+        Some(Tokens::capture_with(part, def_src, |at| {
+            if let Some(path) = imports.get(&at) {
+                return Some(quote!([path]));
+            }
+            // The caller's file need not import the trait.
+            if asks(at) {
+                return Some(quote!("<Self as" [interface] [generics] ">"));
+            }
+            let Def::Local(l) = refs.within(at..at + 1).first()?.def else {
+                return None;
+            };
+            if let Some((_, arg)) = inputs.iter().find(|(d, _)| *d == l.decl) {
+                return Some(quote!([arg]));
+            }
+            if answered.is_some_and(|n| n.index() == l.decl) {
+                return Some(quote!([outcome]));
+            }
+            let i = method.generics.iter().position(|g| g.decl == l.decl)?;
+            let arg = match i.checked_sub(method.inherited_generics) {
+                Some(i) => own.names.get(i),
+                None => types.get(i.checked_sub(1)?),
+            };
+            arg.map(|arg| quote!([arg]))
+        }))
+    };
+    // The method's parameters with the closure's names for them.
+    let mut own_formals = Tokens::default();
+    if !own.names.is_empty() {
+        let list = declaration.child(K::Generics)?;
+        let written = list.children().filter(|p| p.kind() == K::GenericParam);
+        for (name, parameter) in own.names.iter().zip(written) {
+            let bounds = restate(parameter.child(K::Bounds)?, &[])?;
+            own_formals.splice(&quote!([name] ":" [bounds] ","));
+        }
+    }
     let mut associated = Tokens::default();
     // Substitute every trait parameter, including independent state and
     // input types. The associated output can occur inside a return type.
-    let signature_type = |t| match view.kind(t) {
-        Kind::Param(i) if i > 0 => types.get(i as usize - 1).map(|t| quote!([t])),
-        _ => input_type(&view, t, scope.params, site),
-    };
+    // `Self` is the first
+    let given = |i: usize| types.get(i.checked_sub(1)?).map(|t| quote!([t]));
+    let signature_type = |t| indexed_type(&view, t, &given, site, &mut |_, _| None);
     let inferred = enclosing.exprs.get(&expr.index()).copied();
+    let mut set = std::collections::HashSet::new();
     let mut result_type = |t, actual: Option<proverb_types::Ty>| {
         if let Kind::Associated(owner, member, _, _) = view.kind(t)
             && owner == bound.interface
@@ -635,7 +736,10 @@ fn callback(
                     })
                     .or_else(|| types.first().map(|t| quote!([t])))?,
             };
-            associated = quote!("type" [name] "=" [output] ";");
+            // one that the result names twice is still one type
+            if set.insert(member.index()) {
+                associated.splice(&quote!("type" [name] "=" [output] ";"));
+            }
             Some(output)
         } else {
             signature_type(t)
@@ -676,7 +780,13 @@ fn callback(
         let ty = if p.child(K::Colon).is_some() {
             Tokens::capture(p.children().last()?, src)
         } else if p.span() == name.span() {
-            signature_type(input.ty)?
+            if own.names.is_empty() {
+                signature_type(input.ty)?
+            } else {
+                let declared = def.parsed.tree.node(input.decl).parent()?;
+                let written = declared.children().find(|n| n.kind().is_type_node())?;
+                restate(needs::mode_of(written)?.1, &[])?
+            }
         } else {
             return None;
         };
@@ -707,6 +817,9 @@ fn callback(
     {
         return None;
     }
+    if constants::holds(round, owner, closure) {
+        return None;
+    }
     let uses = &resolved.files[file_id.0 as usize].uses;
     let outer = (uses.within(inside.clone()).iter())
         .filter_map(|u| match u.def {
@@ -735,9 +848,20 @@ fn callback(
     .ok()?;
     let mut init = Tokens::default();
     let mut fields = Tokens::default();
+    // What a captured value and a parameter are in the function of the logic
+    // that says what the closure answers. An open body names only what every
+    // caller sees (`logic.fn.open`).
+    let itself = Tokens::invented(format!("_{prefix}Closure"), closure, src);
+    let mut named = HashMap::new();
+    let shown = Tokens::literal(if answer.is_some() { "pub" } else { "" });
     let mut bindings = Tokens::default();
     let mut state = std::collections::HashSet::new();
     let mut copy = true;
+    // A closure that is called once takes itself apart.
+    let once = method.receiver?.0 == Mode::Val;
+    let mut parts = Tokens::default();
+    let mut held_types = Vec::new();
+    let mut linear = false;
     let mut loans = Loans::default();
     let facts = facts::all(resolved, file_id, view, enclosing, &entries).ok()?;
     let mentioned = |local| facts.iter().any(|fact| fact.mentions(local));
@@ -751,8 +875,18 @@ fn callback(
         ..proverb_types::Scope::of(owner)
     };
     let mut needs = Vec::new();
+    // the entries that name a permission of the method itself
+    let mut repeated = HashMap::new();
     for need in needs::of(closure, enclosing)? {
         let at = need.written;
+        let of_method = needs::repeated(&view, method, inputs, &own.keys, need.mode, need.ty);
+        if let Some(entry) = of_method.filter(|_| !borrows) {
+            if let Some(name) = need.name() {
+                let mutable = Tokens::literal(if need.mutable() { "mut" } else { "" });
+                repeated.insert(entry, quote!([mutable] [Tokens::capture(name, src)] ":"));
+            }
+            continue;
+        }
         indices.spell(&view, need.ty, scope.params, site, at, Place::Field)?;
         // as it is written, but a key has its name in the generated items
         let ty = Tokens::capture_with(at, src, |at| {
@@ -837,12 +971,15 @@ fn callback(
                 continue;
             }
             copy &= proverb_types::is_copy(view, sigs, declared, ty);
+            held_types.push(ty);
             let field = Tokens::invented(format!("_{prefix}Held{at}"), written, src);
             fields.splice(&quote!([field] ":" [spelled] ","));
             init.splice(&quote!([field] ":" [value] ","));
-            let by_value = method.receiver?.0 == Mode::Val;
-            let borrow = Tokens::literal(if by_value { "" } else { "&" });
-            bindings.splice(&quote!("let" [field] "=" [borrow] "self." [field] ";"));
+            if once {
+                parts.splice(&quote!([field] ","));
+            } else {
+                bindings.splice(&quote!("let" [field] "= &self." [field] ";"));
+            }
             continue;
         };
         let local = enclosing.locals.get(&declaration)?;
@@ -889,8 +1026,11 @@ fn callback(
         let t = indices.spell(&view, local.ty, scope.params, site, token, Place::Field)?;
         let field_copy = proverb_types::is_copy(view, sigs, declared, local.ty);
         copy &= field_copy;
-        fields.splice(&quote!([field] ":" [t] ","));
+        held_types.push(local.ty);
+        linear |= local.opaque_linear;
+        fields.splice(&quote!([shown] [field] ":" [t] ","));
         init.splice(&quote!([field] ":" [value] ","));
+        named.insert(declaration, quote!([itself] "." [field]));
         if mentioned(declaration) {
             let borrow = match (field_copy, method.receiver?.0) {
                 (true, _) => Tokens::default(),
@@ -899,6 +1039,10 @@ fn callback(
             };
             borrowed_whole |= !field_copy;
             kept.push((field, borrow, t));
+        } else if once {
+            let mutable = entry.mode == captures::Mode::MutableOwned;
+            let mutable = Tokens::literal(if mutable { "mut" } else { "" });
+            parts.splice(&quote!([field] ":" [mutable] [field] ","));
         } else if entry.mode == captures::Mode::MutableOwned {
             state.extend(
                 outer
@@ -906,13 +1050,18 @@ fn callback(
                     .filter(|(_, decl)| *decl == declaration)
                     .map(|(at, _)| *at),
             );
-        } else if method.receiver?.0 == Mode::Val || field_copy {
+        } else if field_copy {
             bindings.splice(&quote!("let" [field] "= self." [field] ";"));
         } else {
             bindings.splice(&quote!("let" [field] "= &self." [field] ";"));
         }
     }
     let record = Tokens::invented(&prefix, closure, src);
+    if !parts.is_empty() {
+        let rest = Tokens::literal(if kept.is_empty() { "" } else { ".." });
+        bindings = quote!("let" [record] "{" [parts] [rest] "} = self;");
+    }
+    let ending = proverb_types::ending(view, sigs, owner, &held_types);
     let apply = Tokens::ident(&method.name);
     let body = Tokens::capture_with(expr, src, |at| {
         if state.contains(&at) {
@@ -922,32 +1071,52 @@ fn callback(
         (tree.node(at).kind() == K::SelfLower && outer.iter().any(|&(i, _)| i == at))
             .then(|| capture_name(tree.node(at), src, &prefix))
     });
-    let def = world.file(method.file);
-    let def_src = &def.input(method.file);
-    let declaration = def.parsed.tree.node(method.node);
-    let refs = &resolved.files[method.file.0 as usize].uses;
-    // An entry or a clause of the method's contract, as the implementation
-    // states it.
-    let restated = |part: Node<'_>| {
-        let imports = parameters::paths(resolved, file_id, method.file, part)?;
-        Some(Tokens::capture_with(part, def_src, |at| {
-            if let Some(path) = imports.get(&at) {
-                return Some(quote!([path]));
+    let (mut body, mut result) = (body, result);
+    let restated = |part: Node<'_>| restate(part, &params_by_decl);
+    let mut said = Tokens::default();
+    if let Some(answer) = answer {
+        if borrows || !logic::agrees(method, answer, declaration, def_src) {
+            return None;
+        }
+        let written = def.parsed.tree.node(answer.node).child(K::Params)?;
+        let mut written = (written.children()).filter(|p| p.kind() == K::Param);
+        let names = std::iter::once(&itself).chain(params_by_decl.iter().map(|(_, arg)| arg));
+        let mut takes = Tokens::default();
+        for name in names {
+            let ty = written
+                .next()?
+                .children()
+                .find(|n| n.kind().is_type_node())?;
+            takes.splice(&quote!([name] ":" [restated(ty)?] ","));
+        }
+        for (p, (_, arg)) in (params.children())
+            .filter(|n| n.kind() == K::ClosureParam)
+            .zip(&params_by_decl)
+        {
+            if let Some(name) = p.child(K::IdentPat).and_then(|n| n.child(K::Ident)) {
+                named.insert(name.index(), quote!([arg]));
             }
-            let Def::Local(l) = refs.within(at..at + 1).first()?.def else {
-                return None;
-            };
-            if let Some((_, arg)) = params_by_decl.iter().find(|(d, _)| *d == l.decl) {
-                return Some(quote!([arg]));
-            }
-            let i = method
-                .generics
-                .iter()
-                .position(|g| g.decl == l.decl)?
-                .checked_sub(1)?;
-            types.get(i).map(|arg| quote!([arg]))
-        }))
-    };
+        }
+        let context = logic::Context {
+            site,
+            sigs,
+            body: enclosing,
+            view,
+            src,
+            generics: scope.params,
+        };
+        let proposition = context.proposition(expr, &named).ok()?;
+        let name = Tokens::ident(&answer.name);
+        said = quote!("open logic fn" [name] "(" [takes] ") -> Prop {" [proposition] "}");
+        result = quote!("(" [outcome] ":" [result] ")");
+        // Only a branch of the program learns what a `matches!` says.
+        if inside
+            .clone()
+            .any(|i| tree.node(i).kind() == K::MatchesExpr)
+        {
+            body = quote!("if (" [body] ") { true } else { false }");
+        }
+    }
     // What the closure needs goes through associated types of the trait.
     // The accepting bound can fix one. Never grant a permission here:
     // ordinary checking must still prove the implementation and every call
@@ -1009,6 +1178,10 @@ fn callback(
     }
     let derive = if copy {
         quote!("#[derive(Copy)]")
+    } else if linear || ending == Ending::Linear {
+        quote!("#[derive(!Discard)]")
+    } else if ending == Ending::Called {
+        quote!("#[derive(Drop)]")
     } else {
         Tokens::default()
     };
@@ -1020,6 +1193,7 @@ fn callback(
         &fields,
         &bindings,
         &body,
+        &said,
         &arguments,
         &result,
         &contract,
@@ -1052,6 +1226,21 @@ fn callback(
         }
         implementation = quote!("<" [scope.formals] [formals] ">");
         free = quote!("<" [formals] ">");
+    }
+    let mut own_names = Tokens::default();
+    if !own.names.is_empty() {
+        let mut formals = Tokens::default();
+        for index in indices.named.values().filter(|i| !i.held) {
+            let ty = path(index.of)?;
+            formals.splice(&quote!([index.name] ":" [ty] ","));
+            own_names.splice(&quote!([index.name] ","));
+        }
+        for name in &own.names {
+            own_names.splice(&quote!([name] ","));
+        }
+        free = quote!("<" [formals] [own_formals] ">");
+        own_names = quote!("<" [own_names] ">");
+        own_formals = quote!("<" [own_formals] ">");
     }
     let mut inherent = Tokens::default();
     let mut code = quote!([bindings][body]);
@@ -1108,12 +1297,15 @@ fn callback(
     }
     // The body has the entries by their names and no others. The method has
     // them as one type, in which a call finds each.
-    let mut own = Tokens::default();
-    if !borrows && !needs.is_empty() {
+    let mut stated = Tokens::default();
+    if !borrows && !(needs.is_empty() && repeated.is_empty()) {
         apart = true;
         let mut entries = Tokens::default();
         for entry in contract_entries(declaration, K::Needs) {
-            if !taken.contains_key(&entry.index()) {
+            if let Some(name) = repeated.get(&entry.index()) {
+                let written = entry.children().find(|n| n.kind().is_type_node())?;
+                entries.splice(&quote!([name] [restated(written)?] ","));
+            } else if !taken.contains_key(&entry.index()) {
                 entries.splice(&quote!([restated(entry)?] ","));
             }
         }
@@ -1124,9 +1316,9 @@ fn callback(
             }
             entries.splice(&quote!([mode_tokens(need.mode)] [ty] ","));
         }
-        own = quote!("needs(" [entries] ")");
+        stated = quote!("needs(" [entries] ")");
         if let Some(gives) = declaration.child(K::Gives) {
-            own.splice(&restated(gives)?);
+            stated.splice(&restated(gives)?);
         }
     }
     if apart {
@@ -1139,13 +1331,13 @@ fn callback(
             (true, false) => return None,
         };
         inherent = quote!("impl" [scope.declarations] [record] [scope.arguments] "{ fn" [run]
-            [free] "(" [receiver] [each] [arguments] ") ->" [result] [own] "{" [code] "} }");
-        code = quote!("self." [run] "(" [passes] [given] ")");
+            [free] "(" [receiver] [each] [arguments] ") ->" [result] [stated] "{" [code] "} }");
+        code = quote!("self." [run] [own_names] "(" [passes] [given] ")");
     }
     lent_arguments.splice(&arguments);
     let arguments = lent_arguments;
     let decl = quote!([derive] "struct" [record] [scope.declarations] "{" [fields] "} impl" [implementation] [interface] [generics] "for" [record] [scope.arguments]
-        "{" [associated] "fn" [apply] "(" [receiver] [arguments] ") ->" [result] [contract] "{" [code] "} }" [inherent]);
+        "{" [associated] [said] "fn" [apply] [own_formals] "(" [receiver] [arguments] ") ->" [result] [contract] "{" [code] "} }" [inherent]);
     let mut value = quote!([record] "{" [init] "}");
     // Where the closure's list names every key of the type, so can its value.
     let keys = needs.iter().flat_map(|(need, _)| {
@@ -1206,6 +1398,9 @@ fn pointer(round: Round<'_>, owner: &FnSig, body: &Body, c: Node<'_>) -> Option<
     if c.child(K::CaptureList)
         .is_some_and(|l| l.child(K::Capture).is_some())
     {
+        return None;
+    }
+    if constants::holds(round, owner, c) {
         return None;
     }
     let file = r.world.file(owner.file);
@@ -1272,9 +1467,10 @@ pub(super) struct Round<'a> {
 
 /// What every generated name begins with. The parameters and bindings of
 /// generated functions have `_` before it.
-const GENERATED: [&str; 5] = [
+const GENERATED: [&str; 6] = [
     "ProverbBorrow",
     "ProverbCallback",
+    "ProverbConstant",
     "ProverbFn",
     "ProverbLocal",
     "ProverbPointer",
@@ -1525,6 +1721,10 @@ pub(super) fn lower(
     let mut edits: Vec<Vec<Edit>> = (0..files.len()).map(|_| Vec::new()).collect();
     let mut busy = HashSet::new();
     let first = each(&|_, f, body| {
+        // What its closures use of its blocks has to be there before them.
+        if let Some(edit) = constants::lower(round, f) {
+            return vec![edit];
+        }
         let tree = &resolved.world.file(f.file).parsed.tree;
         let pointers = body.exprs.keys().filter_map(|&i| {
             let c = tree.node(i);

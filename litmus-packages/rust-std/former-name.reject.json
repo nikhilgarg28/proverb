@@ -1,0 +1,16 @@
+{
+  "question": "Is Rust's own library still `rust_std`?",
+  "spec": [
+    "rust.names"
+  ],
+  "rfc": "0249",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nstd = true\n",
+    "app/src/main.prvb": "use rust::rust_std::vec::Vec;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let mut v = Vec<u32>::new();\n    v.push(3);\n    match v.len() { 1 => 0, _ => 1 }\n}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "rust_std"
+  }
+}

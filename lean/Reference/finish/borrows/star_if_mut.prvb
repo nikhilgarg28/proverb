@@ -1,0 +1,5 @@
+fn f(x: &mut bool, y: bool) {
+    if *x {
+        *x = y;
+    }
+}

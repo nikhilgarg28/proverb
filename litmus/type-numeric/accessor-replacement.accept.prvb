@@ -10,5 +10,5 @@ fn split(p: &mut Group) -> (&mut Ticket, &mut Ticket) { (p.a, p.b) }
 fn consume(t: Ticket) { let Ticket { n } = t; }
 
 fn update(p: &mut Group) {
-    { let (a, b) = &mut split(&mut p); let old = a; a = Ticket { n: 1u32 }; consume(old); }
+    { let (a, b) = &mut split(p); let old = *a; *a = Ticket { n: 1u32 }; consume(old); }
 }

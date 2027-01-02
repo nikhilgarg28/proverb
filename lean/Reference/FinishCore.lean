@@ -16,71 +16,87 @@ theorem everyCons {α : Type} {P : α → Prop} {x : α} {xs}
 def JoinSummary.shaped (j : JoinSummary T L) : List (String × Content T L) :=
   j.entry.locals.filterMap fun (x,l) => if isPartial l.content then some (x,l.content) else none
 
-theorem checkSplit {site arms k} {j : JoinSummary T L}
+theorem checkSplit {out edges tail site arms k} {j : JoinSummary T L}
     (entry : Enters K D S j.listed j.params j.unavailable j.moved [] (enterFlow K D S j.listed j.unavailable j.params))
-    (body : Checks K D h J (enterFlow K D S j.listed j.unavailable j.params) k)
-    (rest : Checks K D h (("$join" ++ site,{listed := j.listed, params := j.params, base := S, unavailable := j.unavailable, moved := j.moved})::J) S arms) :
-    Checks K D h J S (split site j arms k) := .join entry body rest
-
-private def shapedTypes (K : Logic T L) (shaped : List (String × Content T L)) :
-    List (String × L) :=
-  shaped.flatMap fun (x,c) =>
-    (c.wholePaths .bool []).map fun (fields,ty) => (x ++ "." ++ ".".intercalate fields,K.snap ty)
+    (body : Checks K D h J (enterFlow K D S j.listed j.unavailable j.params) k tail)
+    (rest : Checks K D h (("$join" ++ site,{listed := j.listed, params := j.params, base := S, unavailable := j.unavailable, moved := j.moved})::J) S arms edges)
+    (emit : out = edges.filter (·.1 != ("$join" ++ site)) ++ tail) :
+    Checks K D h J S (split site j arms k) out := .join entry body rest (by intro e he; cases he) emit
 
 -- Lowering may introduce extra logical names, including the result
 -- of a discarded call. Enter the source shape in the actual Core context.
 private def shapedEntry (K : Logic T L) (D : Decls T L) (s : Flow T L) (j : JoinSummary T L) : Flow T L :=
-  {j.entry with logic := s.logic ++ listedTypes K D s j.listed ++ shapedTypes K j.shaped ++ j.params}
+  {j.entry with logic := s.logic ++ listedTypes K D s j.listed ++ shapedTypes K s j.shaped ++ j.params}
 
-theorem checkSplitShaped {site arms k} {j : JoinSummary T L}
+theorem checkSplitShaped {out edges tail site arms k} {j : JoinSummary T L}
     (entry : Enters K D S j.listed j.params j.unavailable j.moved j.shaped (shapedEntry K D S j))
-    (body : Checks K D h J (shapedEntry K D S j) k)
+    (body : Checks K D h J (shapedEntry K D S j) k tail)
     (rest : Checks K D h (("$join" ++ site,
       { listed := j.listed
         params := j.params
         base := S
         unavailable := j.unavailable
         moved := j.moved
-        shaped := j.shaped })::J) S arms) :
-    Checks K D h J S (split site j arms k) := .join entry body rest
+        shaped := j.shaped })::J) S arms edges)
+    (keep : Retains K D S ("$join" ++ site) edges j.shaped)
+    (emit : out = edges.filter (·.1 != ("$join" ++ site)) ++ tail) :
+    Checks K D h J S (split site j arms k) out := .join entry body rest keep emit
 
 -- spec: core.check.loop
-theorem checkCycle {site b k} {top exit : JoinSummary T L}
-    (first : Arrives K D S {listed := top.listed, params := [], base := S, unavailable := []} [])
-    (entered : Enters K D S top.listed [] [] [] [] (enterFlow K D S top.listed []))
+theorem checkCycle {out edges tail site b k} {top exit : JoinSummary T L}
+    (first : Arrives K D S {listed := top.listed, params := top.params, base := S, unavailable := []} (top.argsFor "entry"))
+    (entered : Enters K D S top.listed top.params [] [] [] (enterFlow K D S top.listed [] top.params))
     (leaving : Enters K D S exit.listed exit.params exit.unavailable exit.moved []
       (enterFlow K D S exit.listed exit.unavailable exit.params))
     (body : Checks K D h
-      (("$loop" ++ site,{listed := top.listed, params := [], base := S, unavailable := []}) ::
+      (("$loop" ++ site,{listed := top.listed, params := top.params, base := S, unavailable := []}) ::
        ("$loop" ++ site ++ ".exit",{listed := exit.listed, params := exit.params, base := S, unavailable := exit.unavailable,moved := exit.moved}) :: J)
-      (enterFlow K D S top.listed []) b)
-    (rest : Checks K D h J (enterFlow K D S exit.listed exit.unavailable exit.params) k) :
-    Checks K D h J S (cycle site top exit b k) := .loop first entered leaving body rest
+      (enterFlow K D S top.listed [] top.params) b edges)
+    (rest : Checks K D h J (enterFlow K D S exit.listed exit.unavailable exit.params) k tail)
+    (emit : out = edges.filter (fun e => e.1 != ("$loop" ++ site) && e.1 != ("$loop" ++ site ++ ".exit")) ++ tail) :
+    Checks K D h J S (cycle site top exit b k) out := .loop first entered leaving body rest (by intro e he; cases he) emit
 
-theorem checkCycleNoExit {site b} {top : JoinSummary T L}
-    (first : Arrives K D S {listed := top.listed, params := [], base := S, unavailable := []} [])
-    (entered : Enters K D S top.listed [] [] [] [] (enterFlow K D S top.listed []))
-    (leaving : Enters K D S [] (falseExit K site) [] [] [] (S.addLogic (falseExit K site)))
+-- spec: core.check.loop
+theorem checkCycleShaped {out edges tail site b k} {top exit : JoinSummary T L}
+    (first : Arrives K D S {listed := top.listed, params := top.params, base := S, unavailable := []} (top.argsFor "entry"))
+    (entered : Enters K D S top.listed top.params [] [] [] (enterFlow K D S top.listed [] top.params))
+    (leaving : Enters K D S exit.listed exit.params exit.unavailable exit.moved exit.shaped
+      (shapedEntry K D S exit))
     (body : Checks K D h
-      (("$loop" ++ site,{listed := top.listed, params := [], base := S, unavailable := []}) ::
+      (("$loop" ++ site,{listed := top.listed, params := top.params, base := S, unavailable := []}) ::
+       ("$loop" ++ site ++ ".exit",{listed := exit.listed, params := exit.params, base := S, unavailable := exit.unavailable,moved := exit.moved, shaped := exit.shaped}) :: J)
+      (enterFlow K D S top.listed [] top.params) b edges)
+    (rest : Checks K D h J (shapedEntry K D S exit) k tail)
+    (keep : Retains K D S ("$loop" ++ site ++ ".exit") edges exit.shaped)
+    (emit : out = edges.filter (fun e => e.1 != ("$loop" ++ site) && e.1 != ("$loop" ++ site ++ ".exit")) ++ tail) :
+    Checks K D h J S (cycle site top exit b k) out := .loop first entered leaving body rest keep emit
+
+theorem checkCycleNoExit {out edges site b} {top : JoinSummary T L}
+    (first : Arrives K D S {listed := top.listed, params := top.params, base := S, unavailable := []} (top.argsFor "entry"))
+    (entered : Enters K D S top.listed top.params [] [] [] (enterFlow K D S top.listed [] top.params))
+    (leaving : Enters K D S [] (falseExit K site) [] [] [] (S.addLogic (falseExit K site)))
+    (proof : K.hasType (S.addLogic (falseExit K site)).logic (K.var (falseExitName site)) K.falseProp)
+    (body : Checks K D h
+      (("$loop" ++ site,{listed := top.listed, params := top.params, base := S, unavailable := []}) ::
        ("$loop" ++ site ++ ".exit",{listed := [], params := falseExit K site, base := S, unavailable := []}) :: J)
-      (enterFlow K D S top.listed []) b)
-    (proof : K.hasType (S.addLogic (falseExit K site)).logic (K.var (falseExitName site)) K.falseProp) :
-    Checks K D h J S (cycleNoExit K site top b) :=
-  .loop first entered leaving body (.absurd proof)
+      (enterFlow K D S top.listed [] top.params) b edges)
+    (emit : out = edges.filter (fun e => e.1 != ("$loop" ++ site) && e.1 != ("$loop" ++ site ++ ".exit")) ++ []) :
+    Checks K D h J S (cycleNoExit K site top b) out :=
+  .loop first entered leaving body (.absurd proof) (by intro e he; cases he) emit
 
 omit [DecidableEq T] in
 theorem arrayThrough {ty n i} : Through K D (.array ty n) [.elem i] :=
   .elem (t := K.var "") rfl .nil
 
-theorem boolArms {c y yes no tag}
+theorem boolArms {out l r c y yes no tag}
     (hc : OperandOk K D S (.copy (.loc c)) .bool y S)
     (tags : D.variants .bool = some [("true",[]),("false",[])])
     (fresh : S.fresh tag)
-    (left : Checks K D h J (armState K S S .bool y tag "true" none []) yes)
-    (right : Checks K D h J (armState K S S .bool y tag "false" none []) no) :
-    Checks K D h J S (.case (.copy (.loc c)) tag [("true",none,yes),("false",none,no)]) := by
-  apply Checks.case hc tags rfl fresh
+    (left : Checks K D h J (armState K S S .bool y tag "true" none []) yes l)
+    (right : Checks K D h J (armState K S S .bool y tag "false" none []) no r)
+    (emit : out = [l,r].flatten) :
+    Checks K D h J S (.case (.copy (.loc c)) tag [("true",none,yes),("false",none,no)]) out := by
+  apply Checks.case (rows := [l,r]) hc tags rfl fresh
   · intro a ha
     simp at ha
     rcases ha with rfl | rfl <;> simp
@@ -88,11 +104,13 @@ theorem boolArms {c y yes no tag}
   · intro a ha Us h
     simp at ha
     rcases ha with rfl | rfl <;> simp [List.lookup] at h <;> subst Us <;> simp [payloadNames]
-  intro a ha Us h
-  simp at ha
-  rcases ha with rfl | rfl <;> simp [List.lookup] at h <;> subst Us
-  · exact left
-  · exact right
+  · rfl
+  · intro a ha Us h
+    simp [List.zip] at ha
+    rcases ha with rfl | rfl <;> simp [List.lookup] at h <;> subst Us
+    · exact left
+    · exact right
+  · exact emit
 
 macro "emptyMem" : tactic => `(tactic| exact fun _ h => False.elim (List.not_mem_nil h))
 open Lean Meta Elab Tactic in
@@ -309,7 +327,7 @@ macro "callProof " n:num : tactic => `(tactic| (
   · apply Passes.intro
     · rfl
     · exact monomorphicCall _ trivial trivial
-    · exact ⟨by emptyMem, by emptyMem⟩
+    · exact ⟨by emptyMem, by emptyMem, by emptyMem⟩
     · exact fun _ _ h => nomatch h
     · intro h; cases h
     · first
@@ -325,7 +343,7 @@ macro "callProof " n:num : tactic => `(tactic| (
          · exact ArgsOk.nil)
       | (oneElement $n; oneElement $n; exact ArgsOk.nil)
       | (repeat' first | exact ArgsOk.nil | borrowArg $n)
-    · repeat' first | exact LArgsOk.nil | (apply LArgsOk.term; · rfl)
+    · repeat' first | exact LArgsOk.nil | (apply LArgsOk.term; · exact Or.inr rfl)
     · first
       | exact ApartAll.cons ApartFrom.nil ApartAll.nil
       | exact ApartAll.nil
@@ -408,8 +426,8 @@ macro "enterProof" : tactic => `(tactic| (
   all_goals rfl))
 
 private theorem enterOwnedAt {ls xs ms shaped} {ps : List (String × L)} {after entry : Flow T L}
-    (fresh : (ls.map Listed.var ++ (shapedTypes K shaped).map Prod.fst ++ ps.map Prod.fst).Nodup)
-    (names : ∀ v ∈ ls.map Listed.var ++ (shapedTypes K shaped).map Prod.fst ++ ps.map Prod.fst, S.fresh v)
+    (fresh : (ls.map Listed.var ++ (shapedTypes K S shaped).map Prod.fst ++ ps.map Prod.fst).Nodup)
+    (names : ∀ v ∈ ls.map Listed.var ++ (shapedTypes K S shaped).map Prod.fst ++ ps.map Prod.fst, S.fresh v)
     (typed : Forall₂ (fun (xv : Listed T) (vA : String × L) =>
       vA.1 = xv.var ∧ ∃ rp ty c, PlaceOk K D S xv.at rp ty c ∧
         match xv.value with
@@ -421,16 +439,14 @@ private theorem enterOwnedAt {ls xs ms shaped} {ps : List (String × L)} {after 
     (ok : ∀ x ∈ xs, (Mergeable D S x ∨ x ∈ ms) ∧ x ∉ ls.map Listed.place)
     (partly : ∀ e ∈ shaped, e.2.partlyMoved = true ∧ e.1 ∉ ls.map Listed.place ∧
       e.1 ∉ xs ∧ (S.lookup e.1).isSome)
-    (leaves : Forall₂ (fun (tT : T × CTy T L) (vA : String × L) =>
-      tT.1 = K.var vA.1 ∧ vA.2 = K.snap tT.2)
-      (shaped.flatMap fun e => e.2.wholeLeaves .bool) (shapedTypes K shaped))
+    (leaves : ShapeBindings K (shapeLeaves K D S shaped) (shapedTypes K S shaped))
     (entered : entry =
       {locals := after.locals.map (fun e =>
         match shaped.lookup e.1 with
         | some c => (e.1, {e.2 with content := c})
         | none => if e.1 ∈ xs then (e.1, {e.2 with content := .moved}) else e)
        holds := S.holds
-       logic := S.logic ++ listedTypes K D S ls ++ shapedTypes K shaped ++ ps
+       logic := S.logic ++ listedTypes K D S ls ++ shapedTypes K S shaped ++ ps
        known := after.known.filter fun e =>
         match e.1.root with | .loc x => x ∉ shaped.map Prod.fst | .stat _ => true
        payloads := after.payloads.filter fun e =>
@@ -459,7 +475,7 @@ open Lean Meta Elab Tactic in
 elab "normalizePairs" : tactic => withMainContext do
   let g ← getMainGoal
   let goal ← instantiateMVars (← g.getType)
-  unless goal.isAppOf ``Forall₂ do throwError "expected a pair of related lists"
+  unless goal.isAppOf ``ShapeBindings do throwError "expected shape bindings"
   let args := goal.getAppArgs
   let i := args.size - 2
   let left ← withTransparency .all (reduce args[i]!)
@@ -486,8 +502,21 @@ macro "enterOwnedProof" : tactic => `(tactic| (
       | exact ⟨Or.inl ⟨_,rfl,rfl,rfl,by emptyMem⟩, by decideCore⟩)
   · eachMember (decideCore)
   · normalizePairs
-    repeat' first | exact Forall₂.nil | (apply Forall₂.cons; · exact ⟨rfl,rfl⟩)
+    repeat' first | exact ShapeBindings.nil | apply ShapeBindings.keep | apply ShapeBindings.fresh
   · coreReflexivity))
+
+-- The reference fragment uses declared field types. Supply the
+-- instantiations at both records, including nested opened records.
+-- Match the constructor to the goal before elaborating any children.
+-- This fixes the record types and field lists before reducing substitutions.
+macro "joinedContentProof" : tactic => `(tactic| (
+  repeat' first
+    | (apply JoinContent.fresh; freshId)
+    | exact JoinContent.retained
+    | (apply JoinContent.opened; · rfl)
+    | exact JoinFields.nil
+    | (apply JoinFields.moved; · exact Or.inl rfl)
+    | (apply JoinFields.keep; · exact Or.inl ⟨rfl, rfl⟩)))
 
 macro "arriveProof" : tactic => `(tactic| (
   apply Exists.intro
@@ -497,7 +526,7 @@ macro "arriveProof" : tactic => `(tactic| (
     | (apply ListedWhole.cons
        · borrowPlace
        · first | exact True.intro | rfl)
-  refine ⟨?_, ?_, rfl, ?_, ?_, rfl⟩
+  refine ⟨?_, ?_, rfl, ?_, ?_, rfl, rfl⟩
   · repeat' first | exact JumpArgsOk.nil | (apply JumpArgsOk.term; · rfl)
   · eachMember (first
       | exact ⟨_,_,rfl,rfl,rfl,rfl,AgreeBut.listed (by decide)⟩
@@ -505,7 +534,7 @@ macro "arriveProof" : tactic => `(tactic| (
       | exact ⟨_,_,rfl,rfl,rfl,rfl,AgreeBut.fields rfl (by
           eachMember (first | exact AgreeBut.listed (by decide) | exact AgreeBut.eq))⟩)
   · eachMember (exact ⟨_,rfl,rfl⟩)
-  · eachMember (exact ⟨_,rfl,by coreReflexivity⟩)))
+  · eachMember (exact ⟨_,rfl,by joinedContentProof⟩)))
 
 macro "endProof" : tactic => `(tactic| (
   apply Checks.endE
@@ -538,6 +567,7 @@ elab "rhsProof " n:num : tactic => withMainContext do
         · rfl
         · exact fun h => h
         · exact fragmentValue _ _ _
+        · exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h)⟩
         · rfl
         · rfl
         · operandsProof
@@ -549,6 +579,7 @@ elab "rhsProof " n:num : tactic => withMainContext do
         · exact Or.inl rfl
         · exact fun h => nomatch h
         · rfl
+        · exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h)⟩
         · operandsProof
         · repeat' first | exact Forall₂.nil | (apply Forall₂.cons; · rfl)
         · exact Forall₂.nil))
@@ -612,12 +643,31 @@ private def closedOperands (statement : Expr) (hasTail : Bool) : MetaM Expr := d
 
 -- Select the constructor before solving premises. In particular, keep the
 -- join summary available until its ordinary or partial entry has been chosen.
+-- Each branch supplies its own transfer list when its proof closes.
+open Lean Meta Elab Tactic in
+elab "armRows" : tactic => withMainContext do
+  let some (_,lhs,rhs) := (← getMainTarget).eq? | throwError "expected arm count"
+  let ty := lhs.getAppArgs[0]!
+  let mut arms ← whnf rhs.getAppArgs.back!
+  let mut rows ← mkListLit ty []
+  while arms.isAppOf ``List.cons do
+    rows ← mkAppM ``List.cons #[← mkFreshExprMVar ty,rows]
+    arms ← whnf arms.getAppArgs.back!
+  unless ← isDefEq lhs.getAppArgs.back! rows do throwError "expected fresh rows"
+  evalTactic (← `(tactic| rfl))
+
 open Lean Meta Elab Tactic in
 private def coreBodyStep (next : Nat) : TacticM Nat := withMainContext do
   let g ← getMainGoal
   let goal ← instantiateMVars (← g.getType)
+  if goal.isAppOf ``Eq then
+    evalTactic (← `(tactic| rfl))
+    return next
+  if goal.isAppOf ``Retains then
+    evalTactic (← `(tactic| (unfold Retains; eachMember (eachMember (first | exact True.intro | (intro _ _; rfl))))))
+    return next
   unless goal.isAppOf ``Checks do throwError "expected a Core statement judgment"
-  let raw := goal.getAppArgs.back!
+  let raw := goal.getAppArgs[goal.getAppNumArgs - 2]!
   let preservesChoices := [``split, ``cycle, ``cycleNoExit]
   let body ←
     if raw.getAppFn.constName?.any preservesChoices.contains then
@@ -629,7 +679,7 @@ private def coreBodyStep (next : Nat) : TacticM Nat := withMainContext do
         withCanUnfoldPred (fun _ i => pure (!preservesChoices.contains i.name)) (whnf raw)
       else pure stmt
   let args := goal.getAppArgs
-  let i := args.size - 2
+  let i := args.size - 3
   let state ← normalizeCoreData args[i]!
   let joins ← normalizeCoreData args[i - 1]!
   let signature ← normalizeCoreData args[i - 2]!
@@ -642,7 +692,7 @@ private def coreBodyStep (next : Nat) : TacticM Nat := withMainContext do
     else if head == some ``cycle then
       let j := bodyArgs.size - 4
       let top ← joinForProof bodyArgs[j]! state false false
-      let exit ← joinForProof bodyArgs[j+1]! state true false
+      let exit ← joinForProof bodyArgs[j+1]! state true true
       pure (mkAppN body.getAppFn ((bodyArgs.set! j top).set! (j+1) exit))
     else if head == some ``cycleNoExit then
       let j := bodyArgs.size - 2
@@ -651,7 +701,7 @@ private def coreBodyStep (next : Nat) : TacticM Nat := withMainContext do
       match head with
       | some ``Stmt.ret | some ``Stmt.jump | some ``Stmt.break | some ``Stmt.continue =>
         closedOperands body false
-      | some ``Stmt.assign | some ``Stmt.var | some ``Stmt.endE | some ``Stmt.unpack | some ``Stmt.case | some ``Stmt.pack =>
+      | some ``Stmt.assign | some ``Stmt.letE | some ``Stmt.var | some ``Stmt.endE | some ``Stmt.unpack | some ``Stmt.case | some ``Stmt.pack =>
         closedOperands body true
       | _ => pure body
   let args := ((((args.set! i state).set! (i-1) joins).set! (i-2) signature).set! (i+1) body)
@@ -671,19 +721,32 @@ private def coreBodyStep (next : Nat) : TacticM Nat := withMainContext do
       fresh := fresh + 1
   let result := Syntax.mkNumLit (toString (fresh - 1))
   let tactic ← match body.getAppFn.constName? with
+    | some ``Stmt.absurd => `(tactic| (apply Checks.absurd; rfl))
     | some ``Stmt.ret => `(tactic| (checkReturn))
     | some ``cycleNoExit => `(tactic| (
         apply checkCycleNoExit
         · arriveProof
         · enterProof
         · refine ⟨[],[],_,by decide,by eachMember freshId,.nil,.nil,rfl,by emptyMem,by emptyMem,.nil,rfl⟩
-        rotate_left
         · rfl))
-    | some ``cycle => `(tactic| (
-        apply checkCycle
-        · arriveProof
-        · enterProof
-        · enterProof))
+    | some ``cycle =>
+      let exit := body.getAppArgs[body.getAppNumArgs - 3]!
+      let shaped ← mkAppM ``JoinSummary.shaped #[exit]
+      let .ok shaped := Kernel.whnf (← getEnv) (← getLCtx) shaped
+        | throwError "cannot reduce the loop exit shape"
+      if shaped.isAppOf ``List.nil then
+        `(tactic| (
+           apply checkCycle
+           · arriveProof
+           · enterProof
+           · enterProof))
+      else if shaped.isAppOf ``List.cons then
+        `(tactic| (
+           apply checkCycleShaped
+           · arriveProof
+           · enterProof
+           · enterOwnedProof))
+      else throwError "the loop exit shape did not reduce to a list"
     | some ``Stmt.break => `(tactic| (apply Checks.break rfl; arriveProof))
     | some ``Stmt.continue => `(tactic| (apply Checks.continue rfl; arriveProof))
     | some ``split =>
@@ -715,6 +778,7 @@ private def coreBodyStep (next : Nat) : TacticM Nat := withMainContext do
                          simp [List.lookup] at same
                          subst tys
                          eachMember (unfold State.fresh; decideCore))
+           · armRows
            eachMemberGoal (intro tys same
                            simp [List.lookup] at same
                            subst tys))))
@@ -727,6 +791,10 @@ private def coreBodyStep (next : Nat) : TacticM Nat := withMainContext do
         · exact fragmentValue _ _ _
         · exact ⟨by emptyMem,rfl,by first | exact trivial | rfl⟩
         · ownedWrite))
+    | some ``Stmt.letE => `(tactic| (
+        apply Checks.letE
+        · freshId
+        · rfl))
     | some ``Stmt.var => `(tactic| (
         apply Checks.var
         · freshId
@@ -744,6 +812,7 @@ private def coreBodyStep (next : Nat) : TacticM Nat := withMainContext do
         apply Checks.pack
         · ownedPlace
         · rfl
+        · exact ⟨(fun _ h => nomatch h), (fun _ h => nomatch h)⟩
         · rfl
         · repeat' first | exact Forall₂.nil | (apply Forall₂.cons; · rfl)
         · eachMember (intro ty found; cases found; rfl)
@@ -767,7 +836,7 @@ partial def proveBody (next : Nat) : TacticM Unit := do
 
 open Lean Elab Tactic in
 elab "coreSteps" : tactic => do
-  evalTactic (← `(tactic| refine ⟨(fun h => nomatch h), ?_⟩))
+  evalTactic (← `(tactic| refine ⟨⟨sizedHeader _ _ _, (fun h => nomatch h)⟩, ?_⟩))
   proveBody 0
 
 end Reference.Shared

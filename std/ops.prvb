@@ -20,13 +20,7 @@ use std::perm::{Abort, Fungible};
 
 // `unreachable` is declared in `foundation`, whose own proofs use it
 // (RFC 0085 `mod.foundation.basics`).
-pub use foundation::ops::unreachable;
-
-// Ends the process abnormally (`perm.root`): the one way a program stops
-// other than returning from its entry.
-#[attr(Lang { item: "abort" })]
-pub trusted "Abort ends the run"
-fn abort() -> ! needs(&Abort);
+pub use foundation::ops::{unreachable, abort};
 
 // Aborts when `c` is false: a run-time test turned into a fact
 // (`ops.assert`). It calls `abort`, so it needs `&Abort`.

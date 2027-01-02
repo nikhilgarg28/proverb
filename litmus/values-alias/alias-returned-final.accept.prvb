@@ -11,6 +11,6 @@ fn first_mut(v: &mut Vec<u32, Malloc>) -> (e: &mut u32)
 
 fn user(v: &mut Vec<u32, Malloc>) needs(@(v.len() > 0)) {
     let before = model!(v);
-    first_mut(&mut v) = 7;
+    *first_mut(v) = 7;
     prove!(model!(v) === before.update(0, 7));
 }

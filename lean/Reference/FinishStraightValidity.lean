@@ -5,6 +5,7 @@ import Reference.FinishValidity
 candidate tree, plan or Core body. They do not compare against a runner's
 choice of local names or return temporary. -/
 namespace Reference.Shared
+variable {L : Type} [Connectives L]
 open Proverb.CoreSpec
 
 namespace TypingStage
@@ -35,11 +36,11 @@ inductive BodyValid (K : Logic T L) (rules : SourceRules T L) (w : World) :
   | finish : BodyValid K rules w p names s .done .done
   | ret : Build.Yields (select K rules w s p (a.rename (TypingCandidate.name names))) v →
       Build.Yields (exits rules w p v.after) cs →
-      out = v.wrap (.ret v.op cs v.after) →
+      out = v.wrap (.ret v.op cs v.after v.value) →
       BodyValid K rules w p names s (.ret a) out
   | implicitUnit : Build.Yields (select K rules w s p .unit) v →
       Build.Yields (exits rules w p s.flow) cs →
-      BodyValid K rules w p names s .implicitReturn (.ret v.op cs s.flow)
+      BodyValid K rules w p names s .implicitReturn (.ret v.op cs s.flow v.value)
   | bind : Build.Yields (select K rules w s p (a.rename (TypingCandidate.name names))) v →
       Build.Yields (bindName rules w {s with flow := v.after} p y) () →
       BodyValid K rules w (p ++ ".next") ((x,y)::names)
@@ -74,13 +75,14 @@ inductive BodyValid (K : Logic T L) (rules : SourceRules T L) (w : World) :
 
 def ValidWith (K : Logic T L) (rules : SourceRules T L) (p : Input) (plan : Plan T L) : Prop :=
   BodyValid K rules p.world "body" (p.header.params.map fun (x,_,_) => (x,x))
-    {flow := initial K p.header} p.body plan
+    (initialContext K p.header) p.body plan
 
 def Valid (K : Logic T L) (p : Input) (plan : Plan T L) : Prop :=
   ValidWith K (sourceRules K) p plan
 
 def Direct : Atom → Prop
-  | .applied .. | .callValue .. => False
+  -- Proof binders add logical variables, not runtime locals.
+  | .absurd .. | .prove .. | .proofInput .. | .applied .. | .callValue .. => False
   | _ => True
 
 /-- The straight-line fragment can select values, perform cleanup, and
@@ -115,13 +117,20 @@ private theorem identityName (h : IdentityBindings names) (x : String) :
       have differs : (x == y) = false := beq_eq_false_iff_ne.mpr ne
       simpa [TypingCandidate.name,List.lookup_cons,differs] using ih
 
+private theorem renameNeed (q : Need) : q.rename id = q := by
+  induction q <;> simp_all [Need.rename]
+
 mutual
 private theorem renameIdentity (h : IdentityBindings names) (a : Atom) :
     a.rename (TypingCandidate.name names) = a := by
   cases a <;> try simp only [Atom.rename,identityName h]
+  · simp [show TypingCandidate.name names = id from funext (identityName h)]
+  · simp [show TypingCandidate.name names = id from funext (identityName h)]
+  · simp [renameNeed,show TypingCandidate.name names = id from funext (identityName h)]
   · rename_i x f rhs; cases rhs <;> rfl
   · rw [renameIdentity h]
   · rw [renameArgsIdentity h]
+    simp [show TypingCandidate.name names = id from funext (identityName h),Contract.Slots.rename_id]
   · rw [renameIdentity h]
   · rename_i x i; cases i <;> simp only [Atom.rename,identityName h]
   · rw [renameIdentity h]
@@ -150,7 +159,7 @@ private theorem straightNode (K : Logic T L) (rules : SourceRules T L) (w : Worl
     simp only [Tree.fold,sourceNode] at accepted
     obtain ⟨v,picked,h⟩ := Build.stage_accept accepted
     obtain ⟨cs,cleanup,h⟩ := Build.stage_accept h
-    change Work.Outcome.accept (Plan.ret v.op cs s.flow,s) = Work.Outcome.accept (plan,output) at h
+    change Work.Outcome.accept (Plan.ret v.op cs s.flow v.value,s) = Work.Outcome.accept (plan,output) at h
     cases h
     exact .implicitUnit picked cleanup
   | @ret a direct =>
@@ -158,7 +167,7 @@ private theorem straightNode (K : Logic T L) (rules : SourceRules T L) (w : Worl
     all_goals
       obtain ⟨v,picked,h⟩ := Build.stage_accept accepted
       obtain ⟨cs,cleanup,h⟩ := Build.stage_accept h
-      change Work.Outcome.accept (v.wrap (.ret v.op cs v.after),_) = Work.Outcome.accept (plan,output) at h
+      change Work.Outcome.accept (v.wrap (.ret v.op cs v.after v.value),_) = Work.Outcome.accept (plan,output) at h
       cases h
       apply BodyValid.ret _ cleanup rfl
       rw [renameIdentity namesOk]
@@ -239,9 +248,9 @@ theorem source_valid (K : Logic T L) (rules : SourceRules T L) (p : Input)
 end SourceStage
 
 namespace CoreStage
-variable {T L : Type} [DecidableEq T] [DecidableEq L]
+variable {T : Type} [DecidableEq T] [DecidableEq L]
 
-omit [DecidableEq T] [DecidableEq L] in
+omit [DecidableEq T] [DecidableEq L] [Connectives L] in
 private theorem runtimeShape (t : Ty) :
     (t.core : CTy T L).unsized = false ∧ (t.core : CTy T L).isLogical = false := by
   cases t <;> exact ⟨rfl,rfl⟩
@@ -315,7 +324,7 @@ theorem moveLocal (K : Logic T L) (w : World) (s : State T L) (x : String) (ty :
       intro e _
       simp [path,RPlace.prefixOf,RPlace.push]
     exact unmergedWrite (by intros; rfl) noPayload ⟨x,_,.moved,rfl,found,.here,rfl⟩
-omit [DecidableEq T] [DecidableEq L] in
+omit [DecidableEq T] [DecidableEq L] [Connectives L] in
 private theorem lookupOpened (K : Logic T L) (old : T) (f : String)
     (table : List (String × CTy T L)) (h : table.lookup f = some ty) :
     (table.map (fun (name,t) => (name,t,Content.whole (LT := L) (K.part old (.field name))))).lookup f =
@@ -385,21 +394,25 @@ inductive CleanupValid (K : Logic T L) (p : String) :
       name ∉ live → CleanupValid K p live cs rest tail →
       CleanupValid K p live (.drop ⟨.loc x,f::fs⟩ c::cs) rest
         (unitCall c.target name [.val (.move (projected chosen field))] [] [] tail)
+  | unpack : CleanupValid K p live cs rest tail →
+      CleanupValid K p live (.unpack q::cs) rest (.unpack q tail)
+  | clear : CleanupValid K p live cs rest tail →
+      CleanupValid K p live (.clear q::cs) rest (.clear q tail)
   | endLocal : CleanupValid K p (live.filter (· != x)) cs rest tail →
       CleanupValid K p live (.endLocal x::cs) rest (.endE x tail)
 
 inductive BodyValid (K : Logic T L) (h : Header) :
     String → List String → Plan T L → Stmt T L → Prop
   | done : BodyValid K h p live .done (.ret (.const .unit) [])
-  | ret : Build.Checked (returnProofs {} K search p h flow) proofs →
+  | ret : Build.Checked (returnProofs {} K search p h flow value) proofs →
       CleanupValid K p live cs (.ret (.const v) proofs) body →
-      BodyValid K h p live (.ret (.const v) cs flow) body
-  | direct : Build.Checked (returnProofs {} K search p h flow) proofs →
-      Build.Yields (operand p o) o → BodyValid K h p live (.ret o [] flow) (.ret o proofs)
-  | saved : Build.Checked (returnProofs {} K search p h flow) proofs →
+      BodyValid K h p live (.ret (.const v) cs flow value) body
+  | direct : Build.Checked (returnProofs {} K search p h flow value) proofs →
+      Build.Yields (operand p o) o → BodyValid K h p live (.ret o [] flow value) (.ret o proofs)
+  | saved : Build.Checked (returnProofs {} K search p h flow value) proofs →
       Build.Yields (operand p o) o → name ∉ live →
       CleanupValid K p (name::live) cs (.ret (savedOperand name o) proofs) rest →
-      BodyValid K h p live (.ret o cs flow) (.var name h.result.core (.assign (.loc name) (.use o) rest))
+      BodyValid K h p live (.ret o cs flow value) (.var name h.result.core (.assign (.loc name) (.use o) rest))
   | bind : Build.Yields (operand p o) o → x ∉ live →
       BodyValid K h (p ++ ".next") (x::live) next rest →
       BodyValid K h p live (.bind x ty o next) (.var x ty (.assign (.loc x) (.use o) rest))
@@ -459,6 +472,7 @@ private theorem acceptedBind (accepted : Build.Yields (bindSlot p live x) ()) :
   intro mem
   simp [bindSlot,mem,Build.Yields,Build.invalidCandidate,Work.result,Work.replay] at accepted
 
+omit [Connectives L] in
 private theorem cleanup_valid (K : Logic T L) (p : String) (cs : List (Cleanup T L))
     (accepted : Build.Yields (closeAt K p k live cs) out) :
     CleanupValid K p live cs k out := by
@@ -469,6 +483,18 @@ private theorem cleanup_valid (K : Logic T L) (p : String) (cs : List (Cleanup T
     exact .done
   | cons c rest ih =>
     cases c with
+    | unpack q =>
+      simp only [closeAt] at accepted
+      obtain ⟨tail,cleaned,done⟩ := Build.stage_accept accepted
+      change Work.Outcome.accept (.unpack q tail) = Work.Outcome.accept out at done
+      cases done
+      exact .unpack (ih cleaned)
+    | clear q =>
+      simp only [closeAt] at accepted
+      obtain ⟨tail,cleaned,done⟩ := Build.stage_accept accepted
+      change Work.Outcome.accept (.clear q tail) = Work.Outcome.accept out at done
+      cases done
+      exact .clear (ih cleaned)
     | endLocal x =>
       simp only [closeAt] at accepted
       obtain ⟨tail,cleaned,done⟩ := Build.stage_accept accepted
@@ -505,6 +531,7 @@ private theorem cleanup_valid (K : Logic T L) (p : String) (cs : List (Cleanup T
           exact .drop picked (fun mem => freshSlot_fresh _ _ (List.mem_append_left _ mem)) (ih cleaned)
     | exitScope | release => cases accepted
 
+omit [Connectives L] in
 private theorem checkHole_valid (K : Logic T L) (flow : Flow T L) (p : String)
     (q : Goal T) (hint : T) (fromFact : Bool)
     (accepted : Build.Checked (checkHole K flow p q hint fromFact) proof) :
@@ -522,6 +549,7 @@ private theorem checkHole_valid (K : Logic T L) (flow : Flow T L) (p : String)
   cases result
   exact ⟨fromFact,accepted.1,ready.1⟩
 
+omit [Connectives L] in
 private theorem fill_valid {K : Logic T L} {search : Search T L} {flow : Flow T L}
     (accepted : Build.Checked (fill K search h flow p q) proof) :
     HoleValid K flow p q proof := by
@@ -542,7 +570,7 @@ private theorem fill_valid {K : Logic T L} {search : Search T L} {flow : Flow T 
 
 inductive Straight : Plan T L → Prop
   | done : Straight .done
-  | ret : Straight (.ret o cs flow)
+  | ret : Straight (.ret o cs flow value)
   | bind : Straight next → Straight (.bind x ty o next)
   | prepare : Straight next → Straight (.prepare steps next)
   | unpack : Straight next → Straight (.unpack x next)
@@ -551,7 +579,7 @@ inductive Straight : Plan T L → Prop
   | result : Straight (.result c o ty cs)
   | elements : Straight next → Straight (.elements c x i j n next)
 
-omit [DecidableEq T] in
+omit [DecidableEq T] [Connectives L] in
 private theorem Straight.wrap (v : Selected T L) (straight : Straight plan) : Straight (v.wrap plan) := by
   unfold Selected.wrap
   split
@@ -580,7 +608,7 @@ def terminalWithoutIndexed : Plan T L → Prop
     terminalWithoutIndexed rest
   | _ => False
 
-omit [DecidableEq T] in
+omit [DecidableEq T] [Connectives L] in
 private theorem terminalWrap (v : Selected T L) (h : terminalWithoutIndexed rest) :
     terminalWithoutIndexed (v.wrap rest) := by
   unfold Selected.wrap
@@ -615,7 +643,7 @@ private theorem lowerNode_valid (K : Logic T L) (search : Search T L) (h : Heade
     change Work.Outcome.accept (.ret (.const .unit) []) = Work.Outcome.accept out at result
     cases result
     exact .done
-  | @ret o cs flow =>
+  | @ret o cs flow value =>
     simp only [lowerWith] at accepted
     obtain ⟨proofs,verified,continued⟩ := Build.stage_checked accepted
     have ran := continued.1
@@ -635,7 +663,7 @@ private theorem lowerNode_valid (K : Logic T L) (search : Search T L) (h : Heade
         change Work.Outcome.accept (.ret (.const v) proofs) = Work.Outcome.accept tail at ret
         cases ret
         exact .ret verified (cleanup_valid K p _ clean)
-      | param | fnAddr | staticAddr => cases picked
+      | param | offsetOf | fnAddr | staticAddr => cases picked
       | move place | copy place =>
         simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at ran
         obtain ⟨saved,selection,ran⟩ := Build.stage_accept ran

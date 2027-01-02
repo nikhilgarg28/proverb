@@ -1,0 +1,16 @@
+{
+  "question": "Is a constant refused if its calls nest too deeply?",
+  "spec": [
+    "const.fn.bounds"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "const fn down(n: u32) -> u32 { if n == 0 { 0 } else { down(n - 1) } }\nconst N: u32 = down(100_000);\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "nested calls"
+  }
+}

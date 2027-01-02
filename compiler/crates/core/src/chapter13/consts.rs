@@ -41,6 +41,9 @@ fn type_arguments<'t>(callee: &'t str, types: &'t [Ty], f: Visit<'_, 't>) {
 }
 
 fn operand<'t>(o: &'t Operand, f: Visit<'_, 't>) {
+    if let Operand::OffsetOf { record, .. } = o {
+        f(Written::Ty(record));
+    }
     if let Operand::FnAddr { g, types, .. } = o {
         type_arguments(g, types, f);
     }
@@ -260,6 +263,20 @@ impl<'p> Consts<'p> {
         })
     }
 
+    /// Trait arguments have positions just as nominal arguments do.
+    fn trait_args(&self, scope: &[TyParam], key: &str, args: &[Ty]) -> bool {
+        if args.is_empty() {
+            return true;
+        }
+        let has = args.iter().any(|t| matches!(t, Ty::Const { .. }));
+        let Some(t) = declared(&self.program.traits, key) else {
+            return !has && self.args(scope, args);
+        };
+        (!has || t.param_decls.len() == args.len())
+            && kinds_match(&t.param_decls, args)
+            && self.args(scope, args)
+    }
+
     /// The parameters of a declaration and the types `ts` it writes.
     fn declaration<'t>(
         &self,
@@ -275,8 +292,8 @@ impl<'p> Consts<'p> {
         }
         let mut bounds = scope.iter().flat_map(|q| &q.bounds);
         let ok = bounds.all(|b| {
-            let mut ts = b.args.iter().chain(b.bindings.iter().map(|(_, t)| t));
-            ts.all(|t| self.ty(scope, t))
+            self.trait_args(scope, &b.r#trait, &b.args)
+                && b.bindings.iter().all(|(_, t)| self.ty(scope, t))
         }) && ts.into_iter().all(|t| self.ty(scope, t));
         match ok {
             true => Ok(()),
@@ -327,7 +344,10 @@ impl<'p> Consts<'p> {
                     .members
                     .first()
                     .map_or(i.r#trait.as_str(), |(_, f)| f.as_str());
-                let head = std::iter::once(&i.ty).chain(&i.args);
+                if !self.trait_args(&i.type_params, &i.r#trait, &i.args) {
+                    return Err(bad("a trait argument has the wrong kind").in_decl(decl));
+                }
+                let head = std::iter::once(&i.ty);
                 let types = head.chain(i.assoc_tys.iter().map(|(_, t)| t));
                 self.declaration(decl, &i.type_params, types)?;
             }

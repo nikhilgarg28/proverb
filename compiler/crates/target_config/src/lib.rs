@@ -1,6 +1,8 @@
 //! Target assumptions shared by checking, elaboration and artifact emission.
 use serde::{Deserialize, Serialize};
 
+pub mod bounds;
+pub mod layout;
 mod platform;
 pub use platform::{COLUMNS, EVERY, Platform, X86_FEATURES, values_in};
 

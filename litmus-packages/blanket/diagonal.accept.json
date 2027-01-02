@@ -1,0 +1,13 @@
+{
+  "question": "Does matching both occurrences of T rule out a common instance?",
+  "spec": [
+    "gen.impl.no-blanket",
+    "gen.impl.coherence"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait From<X> {}\nimpl<T> From<T> for T {}\nimpl From<u8> for u32 {}\n"
+  }
+}

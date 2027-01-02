@@ -36,6 +36,8 @@ pub enum DataRef<'a> {
     /// A member table, with the type's evidence for the bound's trait.
     Members(&'a c::Bound, &'a c::Ty, &'a [c::Ev]),
     Record(&'a c::Ty),
+    /// What a shared body is told of an enum.
+    Enum(&'a c::Ty),
 }
 
 impl Instance {
@@ -82,9 +84,19 @@ impl<'p> Erasure<'p> {
     /// Take from a library that was translated when it was made only what
     /// the program reaches.
     pub fn beside(mut self, library: Option<&c::kernel::LibraryKernel>) -> Self {
-        self.cx.prebuilt = library
-            .and_then(|library| library.prefix(self.cx.st, self.cx.p))
-            .map_or(0, |library| library.fns.len());
+        self.cx.prebuilt = super::link::prebuilt(self.cx.st, self.cx.p, library);
+        self
+    }
+
+    /// The program uses generic Rust code. Each function is compiled once for
+    /// each choice of type arguments then, since a shared body doesn't know
+    /// the sizes that rustc gave.
+    pub fn with_rust(mut self, rust: Option<&'p crate::Rust>) -> Self {
+        self.cx.rust = rust;
+        if rust.is_some() {
+            self.policy.specialization = Specialization::AlwaysSpecialize;
+            self.cx.specialization = Specialization::AlwaysSpecialize;
+        }
         self
     }
 
@@ -222,6 +234,7 @@ impl<'e, 'p> LocalBody<'e, 'p> {
             body::Data::Table(k) => match &self.body.slots.tables[*k] {
                 (Table::Members(b), t, e) => DataRef::Members(b, t, e),
                 (Table::Record, t, _) => DataRef::Record(t),
+                (Table::Enum, t, _) => DataRef::Enum(t),
             },
         })
     }
@@ -234,6 +247,7 @@ impl<'e, 'p> LocalBody<'e, 'p> {
 pub enum DataKey {
     Static(String),
     Record(super::ClosedType),
+    Enum(super::ClosedType),
     Members {
         receiver: super::ClosedType,
         bound: Vec<u8>,
@@ -322,6 +336,7 @@ impl<'b, 'e, 'p> DataRequest<'b, 'e, 'p> {
         match self.item {
             DataRef::Static(name) => Ok(DataKey::Static(name.into())),
             DataRef::Record(t) => Ok(DataKey::Record(cx.closed_type(t, &[])?)),
+            DataRef::Enum(t) => Ok(DataKey::Enum(cx.closed_type(t, &[])?)),
             DataRef::Members(bound, t, e) => DataKey::members(cx.st, cx.closed_type(t, e)?, bound),
         }
     }
@@ -332,6 +347,9 @@ impl<'b, 'e, 'p> DataRequest<'b, 'e, 'p> {
             DataRef::Static(name) => super::data::source(cx, &cx.statics[cx.static_ids[name]])?,
             DataRef::Record(t) => {
                 super::data::table(cx, &Table::Record, t, &[], &cx.closed_type(t, &[])?)?
+            }
+            DataRef::Enum(t) => {
+                super::data::table(cx, &Table::Enum, t, &[], &cx.closed_type(t, &[])?)?
             }
             DataRef::Members(bound, t, e) => {
                 let table = Table::Members(bound.clone().into());

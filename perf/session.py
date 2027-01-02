@@ -548,7 +548,9 @@ def measure(args, root, jitter, compiler, sysroot):
                     raise RuntimeError("driver did not report the expected failing test")
                 row["process_exit_ms"] = (clock_ns()-exiting)/1e6
                 if daemon != process.pid and sys.platform == "linux":
-                    os.waitpid(daemon, 0)
+                    # Since #1274 the command has waited for it already.
+                    with contextlib.suppress(ChildProcessError):
+                        os.waitpid(daemon, 0)
                 if args.fresh:
                     # Exactly one process tree per request. Include waited
                     # children, linker and shutdown. Never subtract across

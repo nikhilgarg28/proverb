@@ -41,6 +41,9 @@ pub mod option;
 #[path = "perm/perm.prvb"]
 pub mod perm;
 
+#[path = "result/result.prvb"]
+pub mod result;
+
 // Proof strategies (RFC 0101).
 #[path = "proof/proof.prvb"]
 pub mod proof;

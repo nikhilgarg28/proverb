@@ -364,13 +364,13 @@ def atExprStart : P Bool := do
   return (← atAny ["Ident", "Int", "Float", "Str", "FormatStart", "Char", "Underscore",
       "LParen", "LBrace", "LBracket", "Minus", "Bang", "Star", "Amp", "Pipe", "DotDot", "True",
       "False", "If", "Match", "While", "Loop", "For", "Return", "Break", "Continue", "Move",
-      "Forall", "Exists", "Prove", "Unfold", "Using", "Try", "SelfLower", "SelfUpper", "Lt"])
+      "Forall", "Exists", "Prove", "Unfold", "Using", "Try", "Asm", "SelfLower", "SelfUpper", "Lt"])
     || (← atAttribute) || ((← at_ "ColonColon") && (← nth 1) == "Ident")
 
 def atGenericArg : P Bool := do
   return (← atTypeStart) || (← atAny ["Int", "Str", "Char", "True", "False", "Minus", "LBrace"])
 
-def atBlockLike : P Bool := atAny ["If", "Match", "While", "Loop", "For", "LBrace", "Using", "Try"]
+def atBlockLike : P Bool := atAny ["If", "Match", "While", "Loop", "For", "LBrace", "Using", "Try", "Asm"]
 
 /-- `h: let`, a named `let .. else` (`ops.match.named.let`). -/
 def namedLet : P Bool := do
@@ -456,16 +456,19 @@ def PREFIX := 29
 -- Built-in forms (`builtin.syntax`).
 
 /-- What a form takes in its parentheses: `none`, `exprs min max`, `format`
-or `predicate`, or `matchArgs` (an expression, a pattern, a guard). -/
+or `predicate`, `offset` (a type and field), or `matchArgs` (an expression,
+a pattern, a guard). -/
 inductive Args where
   | none
   | exprs (min max : Nat)
   | format
   | predicate
+  | offset
   | matchArgs
 
 def forms : List (String × String × Args) :=
-  [("snap", "SnapExpr", .exprs 1 1), ("model", "ModelExpr", .exprs 1 1),
+  [("offset_of", "OffsetExpr", .offset),
+   ("snap", "SnapExpr", .exprs 1 1), ("model", "ModelExpr", .exprs 1 1),
    ("final", "FinalExpr", .exprs 1 1), ("held", "HeldExpr", .exprs 1 1),
    ("assume", "AssumeExpr", .exprs 1 1), ("decide", "DecideExpr", .exprs 1 1),
    ("classical", "ClassicalExpr", .exprs 1 1),
@@ -605,7 +608,8 @@ partial def item : P Unit := do
         pure "ImplModItem"
       else implementation
     | "Type" => typeItem
-    | "Const" | "Static" => constant
+    | "Const" => if (← nth 1) == "Fn" then function else constant
+    | "Static" => constant
     | "Prop" => proposition
     | "Ident" =>
       if (← atWord 0 "derive") && (← nth 1) == "Impl" then bump; implementation
@@ -633,13 +637,24 @@ partial def moduleRest : P Unit := do
   if ← at_ "LBrace" then discard itemList else expect "Semi"
 
 /-- `#[...]`: its contents are kept as tokens, but for the measure of
-`#[decreases(e)]`, for `#[decidable(p)]` and for the alignment of
+`#[decreases(e)]`, for `#[check(c)]`, for `#[decidable(p)]` and for the alignment of
 `#[repr(align(e))]`. -/
 partial def attr : P Unit := do
   let m ← openN
   bump
   let o ← tok 0
   bump
+  -- A proof field's check sees the preceding fields, in declaration order.
+  if ← atWord 0 "check" then
+    let d ← openN
+    bump
+    expect "LParen"
+    expr
+    expect "RParen"
+    discard <| close d "FieldCheck"
+    expect "RBracket"
+    discard <| close m "Attr"
+    return
   -- `#[decreases(e)]`: the measure is an expression (logic.fn.total).
   if (← atWord 0 "decreases") && (← nth 1) == "LParen" then
     bumpN 2
@@ -647,8 +662,9 @@ partial def attr : P Unit := do
     expect "RParen"
   -- `#[repr(align(e))]`: a const argument, an expression of the struct's
   -- const parameters (layout.repr.align)
-  if (← atWord 0 "repr") && (← nth 1) == "LParen" && (← atWord 2 "align") && (← nth 3) == "LParen" then
-    bumpN 2
+  let pos := if (← atWord 2 "C") && (← nth 3) == "Comma" then 4 else 2
+  if (← atWord 0 "repr") && (← nth 1) == "LParen" && (← atWord pos "align") && (← nth (pos+1)) == "LParen" then
+    bumpN pos
     let align ← openN
     bumpN 2
     expr
@@ -784,7 +800,8 @@ partial def function : P String := do
     let m ← openN
     bump
     discard <| close m "OpenMark"
-  if !(← eat "Logic") then discard <| eat "Extern"
+  if !(← eat "Const") then
+    if !(← eat "Logic") then discard <| eat "Extern"
   expect "Fn"
   expect "Ident"
   if ← at_ "Lt" then generics
@@ -1003,6 +1020,9 @@ partial def enumeration : P String := do
       attributes
       expect "Ident"
       if ← at_ "LParen" then list "RParen" "TupleType" atTypeElement typeElement
+      if ← eat "Eq" then
+        discard <| eat "Minus"
+        expect "Int"
       discard <| close m "Variant"
   else expected
   return kind
@@ -1619,12 +1639,15 @@ partial def comparisons (m : Nat) (first : Infix) (min : Nat) : P Nat := do
 partial def prefixExpr : P Nat := do
   let m ← openN
   let k ← nth 0
-  if k == "Minus" || k == "Bang" || k == "Star" then
-    -- a value is followed by `x.*` (`syntax.expr`)
-    if k == "Star" then fail OLD_SPELLING (← tok 0).start
+  if k == "Minus" || k == "Bang" then
     bump
     discard <| exprBp PREFIX
     close m "PrefixExpr"
+  else if k == "Star" then
+    -- the value that it leads to, as `x.*` (`ops.deref.star`)
+    bump
+    discard <| exprBp PREFIX
+    close m "DerefExpr"
   else if k == "Amp" then
     bump
     discard <| eat "Mut"
@@ -1859,6 +1882,19 @@ partial def atom : P Nat := do
     bump
     body
     close m "TryBlockExpr"
+  -- `asm x86_64 [rax = x] { .. }` (`syntax.asm`)
+  | "Asm" =>
+    bump
+    expect "Ident"
+    if ← at_ "LBracket" then
+      list "RBracket" "AsmInputs" (at_ "Ident") do
+        let i ← openN
+        bump
+        expect "Eq"
+        expr
+        discard <| close i "AsmInput"
+    body
+    close m "AsmExpr"
   | "Continue" => bump; close m "ContinueExpr"
   | "Unfold" =>
     bump
@@ -1892,6 +1928,12 @@ partial def bangForm : P String := do
     bump
     expect "RParen"
   | .predicate => cfgArgs
+  | .offset =>
+    bump
+    ty
+    expect "Comma"
+    if !(← eat "Int") then expect "Ident"
+    expect "RParen"
   | .matchArgs =>
     -- an expression, `,`, an arm's pattern and optional guard (`logic.matches`)
     let o ← tok 0

@@ -1,0 +1,18 @@
+{
+  "question": "Can the operation in this pure implementation unwind?",
+  "spec": [
+    "rustout.unwind"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn id(x: u32) -> u32 { x }\n",
+    "app/request.txt": "The checked implementation can request usize::MAX bytes. The source returns an error when this cannot fit.\n",
+    "app/candidate.txt": "Use Vec::<u8>::with_capacity directly without a capacity check.\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "capacity"
+  }
+}

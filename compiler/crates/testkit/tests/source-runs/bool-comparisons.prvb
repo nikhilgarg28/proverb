@@ -4,13 +4,13 @@ enum Ord3 { Less, Equal, Greater }
 
 fn same(a: &bool, b: &bool) -> (r: bool)
     gives(@(r <==> a == b))
-{ a == b }
+{ *a == *b }
 
 fn order(a: &bool, b: &bool) -> (r: Ord3)
     gives(@(match r { Ord3::Equal => a == b, _ => !(a == b) }))
 {
-    if a == b { Ord3::Equal }
-    else if b { Ord3::Less }
+    if *a == *b { Ord3::Equal }
+    else if *b { Ord3::Less }
     else { Ord3::Greater }
 }
 

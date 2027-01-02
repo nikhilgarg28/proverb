@@ -1,0 +1,12 @@
+{
+  "question": "Is a `const fn` an ordinary function when the program runs?",
+  "spec": [
+    "const.fn"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "const fn double(n: u32) -> (r: u32) needs(@(n < 1000)) gives(@(r === n * 2)) { n * 2 }\nconst A: u32 = double(4);\nfn twice(n: u32) -> u32 needs(@(n < 10)) { double(double(n)) }\n"
+  }
+}

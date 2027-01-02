@@ -1,0 +1,16 @@
+{
+  "question": "May a constant of a generic block call a function?",
+  "spec": [
+    "const.fn.call"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "const fn double(n: usize) -> usize needs(@(n < 1000)) { n * 2 }\nstruct Ring<const N: usize> { items: [u8; N] }\nimpl<const N: usize> Ring<N> { const TWICE: usize = double(8); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "parameter"
+  }
+}

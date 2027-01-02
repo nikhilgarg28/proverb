@@ -32,6 +32,54 @@ allocator/origin-from-logic-fn.reject.prvb:13 P0290: reported
 allocator/release-partial-stake.reject.prvb:17 P0312: reported
 allocator/zero-release.reject.prvb:10 P0312: reported
 allocator/zero-split.reject.prvb:10 P0312: reported
+bytes-class/align-parameter-padding.reject.prvb:8 P0341: reported
+bytes-class/bool-field-any-bytes.reject.prvb:8 P0341: reported
+bytes-class/byte-order-other.reject.prvb:12 P0312: reported
+bytes-class/drop.reject.prvb:8 P0341: reported
+bytes-class/enum-payload-into.reject.prvb:8 P0341: reported
+bytes-class/generic-aligned.reject.prvb:8 P0341: reported
+bytes-class/generic-padding.reject.prvb:8 P0341: reported
+bytes-class/generic-without-bound.reject.prvb:8 P0341: reported
+bytes-class/guard-before-slice.reject.prvb:24 P0312: reported
+bytes-class/guard-in-a-variant.reject.prvb:24 P0312: reported
+bytes-class/guard-without-bytes.reject.prvb:26 P0312: reported
+bytes-class/padding-into.reject.prvb:8 P0341: reported
+bytes-class/payload-proof.reject.prvb:8 P0341: reported
+bytes-class/pointer-field.reject.prvb:8 P0341: reported
+bytes-class/proof-field.reject.prvb:8 P0341: reported
+bytes-class/round-trip-over-limit.reject.prvb:11 P0312: reported
+bytes-class/same-model-same-bytes.reject.prvb:10 P0312: reported
+bytes-class/slice-too-long.reject.prvb:10 P0312: reported
+bytes-class/without-derive.reject.prvb:14 P0225: reported
+bytes-class/without-repr.reject.prvb:7 P0341: reported
+bytes-class/written-by-hand.reject.prvb:12 P0223: reported
+cell-views/bytes-as-an-argument.reject.prvb:12 P0225: reported
+cell-views/bytes-derived.reject.prvb:9 P0341: reported
+cell-views/bytes-derived.reject.prvb:13 P0341: reported
+cell-views/bytes-derived.reject.prvb:17 P0341: reported
+cell-views/cell-in-place-of-a-number.reject.prvb:15 P0312: reported
+cell-views/content-behind-a-borrow.reject.prvb:8 P0312: reported
+cell-views/content-from-a-cell.reject.prvb:8 P0312: reported
+cell-views/number-in-place-of-a-cell.reject.prvb:15 P0312: reported
+cell-views/union-common.reject.prvb:14 P0312: reported
+cell-views/wrapper-coerced.reject.prvb:11 P0312: reported
+coerce/drop.reject.prvb:21 P0312: reported
+coerce/empty-arrays-say-nothing.reject.prvb:8 P0312: reported
+coerce/empty-vec-size.reject.prvb:12 P0312: reported
+coerce/newtype-mut-proof.reject.prvb:14 P0312: reported
+coerce/newtype-without-proof.reject.prvb:14 P0312: reported
+coerce/other-type.reject.prvb:8 P0312: reported
+coerce/permission.reject.prvb:15 P0312: reported
+coerce/regroup-count.reject.prvb:8 P0312: reported
+coerce/regroup-empty.reject.prvb:8 P0312: reported
+coerce/regroup-inner-empty.reject.prvb:8 P0312: reported
+coerce/regroup-proofs.reject.prvb:14 P0312: reported
+coerce/regroup-rest.reject.prvb:8 P0312: reported
+coerce/same-type-lengths.reject.prvb:8 P0312: reported
+coerce/same-type-lifetime.reject.prvb:11 P0225: reported
+coerce/same-type-untested.reject.prvb:9 P0312: reported
+coerce/text-by-value.reject.prvb:10 P0263: reported
+coerce/whole-vec.reject.prvb:15 P0312: reported
 conservative-extern/alias-target.reject.prvb:6 P0222: reported
 conservative-extern/borrow.reject.prvb:4 P0221: wrong: accepted
 conservative-extern/elided-gives.reject.prvb:4 P0221: reported
@@ -134,6 +182,7 @@ fn-contract/generic-body-proves-callee-needs-variant-2.reject.prvb:14 P0312: rep
 fn-contract/generic-contract-certificate-reuse.reject.prvb:4 P0312: reported
 fn-contract/generic-requirements-model-variant-3.reject.prvb:14 P0312: reported
 fn-contract/generic-requirements-model-variant-4.reject.prvb:13 P0312: reported
+fn-contract/inferred-from-a-later-block.reject.prvb:19 P0201: reported
 fn-contract/let-names-no-operation.reject.prvb:11 P0201: reported
 fn-contract/let-names-no-operation.reject.prvb:12 P0201: reported
 fn-contract/let-names-no-operation.reject.prvb:13 P0201: reported
@@ -168,14 +217,15 @@ fn-contract/recursive-contracts-declared-variant-3.reject.prvb:9 P0312: reported
 fn-contract/requirement-shared-field-argument-variant-2.reject.prvb:7 P0312: reported
 fn-contract/requirements-at-calls-and-entry-variant-2.reject.prvb:11 P0312: reported
 fn-contract/requirements-at-calls-and-entry-variant-3.reject.prvb:14 P0312: reported
+fn-contract/result-index-not-from-scope.reject.prvb:17 P0201: reported
 fn-contract/return-entries-count.reject.prvb:7 P0201: reported
 fn-contract/shared-payload-guarantee.reject.prvb:12 P0312: reported
 fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb:56 P0224: reported
-fn-contract/sparse-named-inputs-outputs-variant-3.reject.prvb:56 P0224: not yet: `#` entries with wrong labels
-fn-contract/sparse-named-inputs-outputs-variant-4.reject.prvb:56 P0224: not yet: `#` entries with wrong labels
+fn-contract/sparse-named-inputs-outputs-variant-3.reject.prvb:56 P0224: reported
+fn-contract/sparse-named-inputs-outputs-variant-4.reject.prvb:56 P0224: reported
 fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb:84 P0224: reported
-fn-contract/sparse-unit-arguments-variant-2.reject.prvb:9 P0224: not yet: `#` entries with wrong labels
-fn-contract/sparse-unit-arguments-variant-3.reject.prvb:9 P0224: not yet: `#` entries with wrong labels
+fn-contract/sparse-unit-arguments-variant-2.reject.prvb:9 P0224: reported
+fn-contract/sparse-unit-arguments-variant-3.reject.prvb:9 P0224: reported
 fn-contract/sparse-unit-arguments-variant-4.reject.prvb:9 P0307: reported
 fn-contract/two-mutable-outputs-order-variant-2.reject.prvb:14 P0312: reported
 fn-contract/unit-arguments-requirements-variant-2.reject.prvb:13 P0312: not yet: `final!` outside the signature that borrows the place
@@ -366,6 +416,27 @@ gen-trait/supertrait-type-keeps-parameters-apart.reject.prvb:16 P0312: reported
 gen-trait/unused-false-law.reject.prvb:4 P0312: reported
 impl-evidence/logical-head-growing-bound.reject.prvb:14 P0236: reported
 impl-evidence/missing-implementation.reject.prvb:12 P0225: reported
+layout-repr/align-by-own-size.reject.prvb:9 P0296: reported
+layout-repr/align-no-bytes.reject.prvb:5 P0296: reported
+layout-repr/align-not-a-power.reject.prvb:5 P0296: reported
+layout-repr/align-parameter-not-a-power.reject.prvb:11 P0901: reported
+layout-repr/align-parameter-unknown.reject.prvb:14 P0312: reported
+layout-repr/align-too-large.reject.prvb:5 P0296: reported
+layout-repr/c-offset-is-padded.reject.prvb:12 P0312: reported
+layout-repr/enum-c-alone.reject.prvb:5 P0296: reported
+layout-repr/enum-parameter-without-c.reject.prvb:5 P0296: reported
+layout-repr/enum-payload-without-c.reject.prvb:5 P0296: reported
+layout-repr/enum-without-variants.reject.prvb:5 P0296: reported
+layout-repr/offset-of-a-proof.reject.prvb:12 P0329: reported
+layout-repr/offset-without-repr.reject.prvb:11 P0329: reported
+layout-repr/on-extern-struct.reject.prvb:5 P0296: reported
+layout-repr/packed.reject.prvb:5 P0296: reported
+layout-repr/transparent-two-fields.reject.prvb:5 P0296: reported
+layout-repr/transparent-two-parameters.reject.prvb:5 P0296: reported
+layout-repr/union-common-enum.reject.prvb:18 P0312: reported
+layout-repr/union-common-padding.reject.prvb:18 P0312: reported
+layout-repr/union-common-pointer.reject.prvb:20 P0312: reported
+layout-repr/union-common-validity.reject.prvb:11 P0312: reported
 life-alive/alive-through-fields-variant-2.reject.prvb:19 P0310: stopped: P0311 on line 17
 life-alive/alive-through-fields-variant-3.reject.prvb:11 P0224: stopped: P0311 on line 24
 life-alive/alive-through-parameters-variant-2.reject.prvb:12 P0224: wrong: reports P0310
@@ -412,8 +483,13 @@ logic-call-infer/written-form-only.reject.prvb:11 P0281: reported
 logic-capture/argument-not-switched.reject.prvb:10 P0200: reported
 logic-capture/comparison-not-switched.reject.prvb:8 P0200: reported
 logic-capture/field-not-switched.reject.prvb:9 P0200: reported
+logic-capture/logical-receiver.reject.prvb:9 P0269: reported
 logic-capture/model-method-hidden.reject.prvb:6 P0203: reported
-logic-capture/receiver-not-switched.reject.prvb:12 P0200: reported
+logic-capture/model-self-over-model.reject.prvb:21 P0203: reported
+logic-capture/receiver-and-argument.reject.prvb:10 P0200: reported
+logic-capture/runtime-receiver.reject.prvb:8 P0269: reported
+logic-capture/trait-receiver.reject.prvb:6 P0269: reported
+logic-capture/two-forms.reject.prvb:11 P0219: reported
 logic-decide/a-named-decision.reject.prvb:4 P0312: reported
 logic-decide/bare-decider-is-not-read.reject.prvb:21 P0312: reported
 logic-decide/bound-needs-another-part.reject.prvb:7 P0325: reported
@@ -577,7 +653,8 @@ logic-hole/denied-and.reject.prvb:6 P0312: reported
 logic-hole/denied-comparison.reject.prvb:6 P0312: reported
 logic-hole/denied-negation.reject.prvb:7 P0312: reported
 logic-hole/denied-premise.reject.prvb:6 P0312: reported
-logic-hole/equal-snapshots-converse-integer.reject.prvb:8 P0312: reported
+logic-hole/equal-integers-inside-a-struct.reject.prvb:13 P0312: reported
+logic-hole/equal-integers-under-a-function.reject.prvb:14 P0312: reported
 logic-hole/equal-snapshots-converse.reject.prvb:23 P0312: reported
 logic-hole/explicit-prove-typed-variant-6.reject.prvb:6 P0312: reported
 logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: reported
@@ -595,6 +672,7 @@ logic-hole/linear-nonlinear.reject.prvb:5 P0312: reported
 logic-hole/linear-omega-shadow.reject.prvb:8 P0312: reported
 logic-hole/match-value-case-fails.reject.prvb:9 P0312: reported
 logic-hole/matched-twice.reject.prvb:11 P0312: reported
+logic-hole/or-left.reject.prvb:6 P0312: reported
 logic-hole/private-witnesses-other-goals-variant-2.reject.prvb:13 P0312: reported
 logic-hole/private-witnesses-other-goals-variant-3.reject.prvb:13 P0312: reported
 logic-hole/proofs-after-calls.reject.prvb:6 P0312: reported
@@ -692,6 +770,7 @@ logic-prop/recursive-props-positive.reject.prvb:4 P0239: reported
 logic-prop/std-propositions.reject.prvb:4 P0103: reported
 logic-prop/visible-proposition-arms-variant-2.reject.prvb:8 P0102: reported
 logic-prop/witness-leaves-proof.reject.prvb:11 P0232: reported
+logic-recursion/loop1.reject.prvb:16 P0312: not yet: a recursive call that is not structural
 logic-rewrite/different-value.reject.prvb:11 P0312: reported
 logic-rewrite/equation-wrong-rewrite-variant-2.reject.prvb:5 P0200: reported
 logic-rewrite/equation-wrong-rewrite-variant-3.reject.prvb:4 P0200: wrong: reports P0312
@@ -760,6 +839,7 @@ machine/size-of-snapshot-generic.reject.prvb:9 P0312: reported
 machine/size-of-snapshot-part.reject.prvb:11 P0312: reported
 machine/size-of-snapshot.reject.prvb:9 P0312: reported
 machine/size-of-union.reject.prvb:11 P0312: reported
+machine/size-option-of-cell.reject.prvb:8 P0312: reported
 machine/size-option-of-parameter.reject.prvb:8 P0312: reported
 machine/size-over-limit.reject.prvb:9 P0312: reported
 machine/stake-in-a-cell.reject.prvb:14 P0336: wrong: reported on line 10
@@ -977,7 +1057,6 @@ perm-charter/charter-results-scope-variant-4.reject.prvb:25 P0200: core rejects
 perm-charter/charter-results-scope-variant-5.reject.prvb:36 P0312: reported
 perm-charter/charter-results-scope-variant-6.reject.prvb:30 P0312: reported
 perm-charter/charter-steps-borrow-records-variant-3.reject.prvb:55 P0230: reported
-perm-charter/charter-steps-borrow-records-variant-4.reject.prvb:55 P0202: reported
 perm-charter/charter-steps-borrow-records-variant-5.reject.prvb:60 P0230: reported
 perm-charter/charter-steps-construct-records-variant-2.reject.prvb:49 P0200: wrong: reported on line 52
 perm-charter/charter-steps-proof-requirements-variant-2.reject.prvb:60 P0312: reported
@@ -1190,8 +1269,39 @@ static-mut-cell/page-unaligned.reject.prvb:14 P0312: reported
 static-mut-cell/static-past-the-limit.reject.prvb:9 P0901: reported
 static-mut-cell/without-globals.reject.prvb:9 P0224: reported
 static-read/static-written.reject.prvb:7 P0228: reported
+static-shared/cell-of-one-thread.reject.prvb:5 P0225: reported
+static-shared/in-a-proposition.reject.prvb:7 P0230: reported
+static-shared/start-of-another-type.reject.prvb:5 P0200: reported
+static-shared/way-to-an-abort.reject.prvb:8 P0225: reported
+static-shared/written.reject.prvb:10 P0228: reported
 text-char/as-u32-is-not-the-next-scalar.reject.prvb:8 P0312: reported
 text-lit/literal-without-from-static.reject.prvb:8 P0200: reported
+transmute/align-to-bool.reject.prvb:10 P0225: reported
+transmute/bool-unknown.reject.prvb:10 P0312: reported
+transmute/char-surrogate.reject.prvb:10 P0312: reported
+transmute/generic-size-unknown.reject.prvb:8 P0312: reported
+transmute/generic-some-bytes.reject.prvb:10 P0312: reported
+transmute/recast-vec-alignment.reject.prvb:10 P0312: reported
+transmute/signed-to-bool.reject.prvb:10 P0312: reported
+transmute/sizes-differ.reject.prvb:8 P0312: reported
+transmute/tagged-empty-run.reject.prvb:8 P0312: reported
+transmute/tagged-pointer-too-large.reject.prvb:10 P0312: reported
+transmute/target-not-fixed.reject.prvb:8 P0201: reported
+transmute/try-sizes-differ.reject.prvb:8 P0312: reported
+transmute/two-bools.reject.prvb:17 P0312: reported
+transmute/view-as-bytes-text.reject.prvb:14 P0263: reported
+transmute/view-bools.reject.prvb:8 P0312: reported
+transmute/view-holds-the-place.reject.prvb:10 P0307: reported
+transmute/view-larger-elements.reject.prvb:16 P0312: reported
+transmute/view-mut-bool.reject.prvb:8 P0225: reported
+transmute/view-mut-unchecked.reject.prvb:8 P0312: reported
+transmute/view-no-bytes.reject.prvb:8 P0312: reported
+transmute/view-over-limit.reject.prvb:8 P0901: reported
+transmute/view-try-after-end.reject.prvb:8 P0224: reported
+transmute/view-try-none.reject.prvb:14 P0312: reported
+transmute/view-unaligned.reject.prvb:8 P0312: reported
+transmute/zeroed-present-pointer.reject.prvb:7 P0341: reported
+transmute/zeroed-proof.reject.prvb:7 P0341: reported
 trust-abi/extern-fn-call-untrusted.reject.prvb:4 P0231: wrong: accepted
 trust-assume/trust-marker-keeps-obligations-variant-2.reject.prvb:19 P0312: reported
 trust-assume/trust-marker-keeps-obligations-variant-3.reject.prvb:7 P0312: reported
@@ -1391,7 +1501,7 @@ types-recursive/measure-without-its-function.reject.prvb:12 P0203: reported
 types-recursive/proof-about-children.reject.prvb:12 P0291: reported
 types-recursive/proof-about-length.reject.prvb:14 P0291: reported
 types-recursive/recursion-without-measure.reject.prvb:14 P0312: not yet: a recursive call that is not structural
-types-slice/array-loan-width.reject.prvb:8 P0312: stopped: P0100 on line 5
+types-slice/array-loan-width.reject.prvb:8 P0312: reported
 types-slice/range-length.reject.prvb:8 P0312: reported
 types-static/form-generic-unknown.reject.prvb:10 P0200: reported
 types-static/form-local-array.reject.prvb:7 P0200: reported

@@ -326,7 +326,7 @@ fn max_blocks<T: Copy + Model + Ord>(xs: &[T]) -> (at: usize)
         |_j, _h, _b| unreachable(_);
     while start < xs.len() {
         let end = block_end(start, xs.len());
-        let m # (grown, block, found) = max_part(&xs, top, start, end);
+        let m # (grown, block, found) = max_part(xs, top, start, end);
         let upto: @(
             forall |j: Nat| j < end ==> j < xs.len() ==> <ModelOf<T> as TotalOrder>::le(xs[j], m)
         ) =
@@ -373,7 +373,7 @@ fn max_blocks<T: Copy + Model + Ord>(xs: &[T]) -> (at: usize)
     }
     let all: @(forall |j: Nat| j < xs.len() ==> <ModelOf<T> as TotalOrder>::le(xs[j], top)) =
         |j, b| below(j, _, b);
-    first_max(&xs, top, best, there, all, before)
+    first_max(xs, top, best, there, all, before)
 }
 
 // The same in one pass, for elements so wide that blocks gain too little
@@ -481,7 +481,7 @@ fn max_plain<T: Copy + Model + Ord>(xs: &[T]) -> (at: usize)
 
 impl [u8] {
     fn count(&self, x: u8) -> (n: usize) gives(@(n === occurrences(self, x))) {
-        count_u8(&self, x)
+        count_u8(self, x)
     }
 
     fn max_index(&self) -> (at: usize)
@@ -492,7 +492,7 @@ impl [u8] {
             @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
         )
     {
-        let at # (_inside, all, first) = max_blocks<u8>(&self);
+        let at # (_inside, all, first) = max_blocks<u8>(self);
         let _all: @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]) =
             |j, b| Nat::le_of_order(self[j], self[at], all(j, b));
         let _first: @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]) =
@@ -501,7 +501,7 @@ impl [u8] {
     }
 
     fn wrapping_sum(&self) -> (s: u64) gives(@(s === total(self, |v: Nat| v) % pow2(64))) {
-        wrapping_sum_u8(&self)
+        wrapping_sum_u8(self)
     }
 }
 
@@ -511,7 +511,7 @@ fn count_u8(xs: &[u8], x: u8) -> (n: usize) gives(@(n === occurrences(xs, x))) {
     let none: @(forall |v: Nat| !(v == x) ==> one_at<Nat>(v, x) === 0) =
         |v, other| one_at_other<Nat>(v, x, other);
     let _total = occurrences_total<Nat, xs, x>();
-    count_all_u8(&xs, x, |v: Nat| one_at<Nat>(v, x), one, none)
+    count_all_u8(xs, x, |v: Nat| one_at<Nat>(v, x), one, none)
 }
 
 // How many elements are `x`: the sum of `f`, which is 1 for `x` and 0 for
@@ -525,7 +525,7 @@ fn count_all_u8<E: Copy + Model + PartialEq>(
 ) -> (n: usize)
     gives(@(n === total<ModelOf<E>>(xs, f)))
 {
-    let _ # size = slice_model_len(&xs);
+    let _ # size = slice_model_len(xs);
     let _size: @(length<ModelOf<E>>(xs) === xs.len()) = size;
     let mut n = 0usize;
     let mut start = 0usize;
@@ -534,7 +534,7 @@ fn count_all_u8<E: Copy + Model + PartialEq>(
         total_none<ModelOf<E>, xs>(f);
     while start < xs.len() {
         let end = block_end(start, xs.len());
-        let part = count_part_u8(&xs, x, f, one, none, start, end);
+        let part = count_part_u8(xs, x, f, one, none, start, end);
         n = n + part as usize;
         start = end;
         within = _;
@@ -565,7 +565,7 @@ fn count_part_u8<E: Copy + Model + PartialEq>(
         ),
     )
 {
-    let _ # size = slice_model_len(&xs);
+    let _ # size = slice_model_len(xs);
     let _size: @(length<ModelOf<E>>(xs) === xs.len()) = size;
     let mut n = 0u8;
     let mut i = from;
@@ -575,7 +575,7 @@ fn count_part_u8<E: Copy + Model + PartialEq>(
         total(take_list<ModelOf<E>>(i, xs), f) === total(take_list<ModelOf<E>>(from, xs), f) + n
     ) = _;
     while i < end {
-        let _ # read = slice_model_read(&xs, i);
+        let _ # read = slice_model_read(xs, i);
         let h: @(i < length<ModelOf<E>>(xs)) = _;
         let here: @(read_at<ModelOf<E>>(xs, i, h) === xs[i]) = read(h);
         let step: @(
@@ -622,7 +622,7 @@ fn count_part_u8<E: Copy + Model + PartialEq>(
 }
 
 fn wrapping_sum_u8(xs: &[u8]) -> (s: u64) gives(@(s === total(xs, |v: Nat| v) % pow2(64))) {
-    let _ # size = slice_model_len(&xs);
+    let _ # size = slice_model_len(xs);
     let mut s = 0u64;
     let mut start = 0usize;
     let mut within: @(start <= xs.len()) = _;
@@ -630,7 +630,7 @@ fn wrapping_sum_u8(xs: &[u8]) -> (s: u64) gives(@(s === total(xs, |v: Nat| v) % 
         congr(sym(total_none<Nat, xs>(|v: Nat| v)), |t: Nat| t % pow2(64));
     while start < xs.len() {
         let end = block_end(start, xs.len());
-        let part # more = sum_part_u8(&xs, start, end);
+        let part # more = sum_part_u8(xs, start, end);
         let next # sum = s.wrapping_add(part as u64);
         let added: @(next === (s + part) % pow(2, 64)) = sum;
         let on: @(next === total(take_list<Nat>(end, xs), |v: Nat| v) % pow2(64)) =
@@ -659,7 +659,7 @@ fn sum_part_u8(xs: &[u8], from: usize, end: usize) -> (s: u16)
         ),
     )
 {
-    let _ # size = slice_model_len(&xs);
+    let _ # size = slice_model_len(xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let mut s = 0u16;
     let mut i = from;
@@ -668,7 +668,7 @@ fn sum_part_u8(xs: &[u8], from: usize, end: usize) -> (s: u16)
         total(take_list<Nat>(i, xs), |v: Nat| v) === total(take_list<Nat>(from, xs), |v: Nat| v) + s
     ) = _;
     while i < end {
-        let _ # read = slice_model_read(&xs, i);
+        let _ # read = slice_model_read(xs, i);
         let h: @(i < length<Nat>(xs)) = _;
         let v = xs[i];
         let here: @(read_at<Nat>(xs, i, h) === v) = read(h);
@@ -697,7 +697,7 @@ fn sum_part_u8(xs: &[u8], from: usize, end: usize) -> (s: u16)
 
 impl [u16] {
     fn count(&self, x: u16) -> (n: usize) gives(@(n === occurrences(self, x))) {
-        count_u16(&self, x)
+        count_u16(self, x)
     }
 
     fn max_index(&self) -> (at: usize)
@@ -708,7 +708,7 @@ impl [u16] {
             @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
         )
     {
-        let at # (_inside, all, first) = max_blocks<u16>(&self);
+        let at # (_inside, all, first) = max_blocks<u16>(self);
         let _all: @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]) =
             |j, b| Nat::le_of_order(self[j], self[at], all(j, b));
         let _first: @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]) =
@@ -717,7 +717,7 @@ impl [u16] {
     }
 
     fn wrapping_sum(&self) -> (s: u64) gives(@(s === total(self, |v: Nat| v) % pow2(64))) {
-        wrapping_sum_u16(&self)
+        wrapping_sum_u16(self)
     }
 }
 
@@ -727,7 +727,7 @@ fn count_u16(xs: &[u16], x: u16) -> (n: usize) gives(@(n === occurrences(xs, x))
     let none: @(forall |v: Nat| !(v == x) ==> one_at<Nat>(v, x) === 0) =
         |v, other| one_at_other<Nat>(v, x, other);
     let _total = occurrences_total<Nat, xs, x>();
-    count_all_u16(&xs, x, |v: Nat| one_at<Nat>(v, x), one, none)
+    count_all_u16(xs, x, |v: Nat| one_at<Nat>(v, x), one, none)
 }
 
 // How many elements are `x`: the sum of `f`, which is 1 for `x` and 0 for
@@ -741,7 +741,7 @@ fn count_all_u16<E: Copy + Model + PartialEq>(
 ) -> (n: usize)
     gives(@(n === total<ModelOf<E>>(xs, f)))
 {
-    let _ # size = slice_model_len(&xs);
+    let _ # size = slice_model_len(xs);
     let _size: @(length<ModelOf<E>>(xs) === xs.len()) = size;
     let mut n = 0usize;
     let mut start = 0usize;
@@ -750,7 +750,7 @@ fn count_all_u16<E: Copy + Model + PartialEq>(
         total_none<ModelOf<E>, xs>(f);
     while start < xs.len() {
         let end = block_end(start, xs.len());
-        let part = count_part_u16(&xs, x, f, one, none, start, end);
+        let part = count_part_u16(xs, x, f, one, none, start, end);
         n = n + part as usize;
         start = end;
         within = _;
@@ -781,7 +781,7 @@ fn count_part_u16<E: Copy + Model + PartialEq>(
         ),
     )
 {
-    let _ # size = slice_model_len(&xs);
+    let _ # size = slice_model_len(xs);
     let _size: @(length<ModelOf<E>>(xs) === xs.len()) = size;
     let mut n = 0u16;
     let mut i = from;
@@ -791,7 +791,7 @@ fn count_part_u16<E: Copy + Model + PartialEq>(
         total(take_list<ModelOf<E>>(i, xs), f) === total(take_list<ModelOf<E>>(from, xs), f) + n
     ) = _;
     while i < end {
-        let _ # read = slice_model_read(&xs, i);
+        let _ # read = slice_model_read(xs, i);
         let h: @(i < length<ModelOf<E>>(xs)) = _;
         let here: @(read_at<ModelOf<E>>(xs, i, h) === xs[i]) = read(h);
         let step: @(
@@ -838,7 +838,7 @@ fn count_part_u16<E: Copy + Model + PartialEq>(
 }
 
 fn wrapping_sum_u16(xs: &[u16]) -> (s: u64) gives(@(s === total(xs, |v: Nat| v) % pow2(64))) {
-    let _ # size = slice_model_len(&xs);
+    let _ # size = slice_model_len(xs);
     let mut s = 0u64;
     let mut start = 0usize;
     let mut within: @(start <= xs.len()) = _;
@@ -846,7 +846,7 @@ fn wrapping_sum_u16(xs: &[u16]) -> (s: u64) gives(@(s === total(xs, |v: Nat| v) 
         congr(sym(total_none<Nat, xs>(|v: Nat| v)), |t: Nat| t % pow2(64));
     while start < xs.len() {
         let end = block_end(start, xs.len());
-        let part # more = sum_part_u16(&xs, start, end);
+        let part # more = sum_part_u16(xs, start, end);
         let next # sum = s.wrapping_add(part as u64);
         let added: @(next === (s + part) % pow(2, 64)) = sum;
         let on: @(next === total(take_list<Nat>(end, xs), |v: Nat| v) % pow2(64)) =
@@ -875,7 +875,7 @@ fn sum_part_u16(xs: &[u16], from: usize, end: usize) -> (s: u32)
         ),
     )
 {
-    let _ # size = slice_model_len(&xs);
+    let _ # size = slice_model_len(xs);
     let _size: @(length<Nat>(xs) === xs.len()) = size;
     let mut s = 0u32;
     let mut i = from;
@@ -884,7 +884,7 @@ fn sum_part_u16(xs: &[u16], from: usize, end: usize) -> (s: u32)
         total(take_list<Nat>(i, xs), |v: Nat| v) === total(take_list<Nat>(from, xs), |v: Nat| v) + s
     ) = _;
     while i < end {
-        let _ # read = slice_model_read(&xs, i);
+        let _ # read = slice_model_read(xs, i);
         let h: @(i < length<Nat>(xs)) = _;
         let v = xs[i];
         let here: @(read_at<Nat>(xs, i, h) === v) = read(h);
@@ -913,7 +913,7 @@ fn sum_part_u16(xs: &[u16], from: usize, end: usize) -> (s: u32)
 
 impl [u32] {
     fn count(&self, x: u32) -> (n: usize) gives(@(n === occurrences(self, x))) {
-        count_u32(&self, x)
+        count_u32(self, x)
     }
 
     fn max_index(&self) -> (at: usize)
@@ -924,7 +924,7 @@ impl [u32] {
             @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
         )
     {
-        let at # (_inside, all, first) = max_blocks<u32>(&self);
+        let at # (_inside, all, first) = max_blocks<u32>(self);
         let _all: @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]) =
             |j, b| Nat::le_of_order(self[j], self[at], all(j, b));
         let _first: @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]) =
@@ -939,7 +939,7 @@ fn count_u32(xs: &[u32], x: u32) -> (n: usize) gives(@(n === occurrences(xs, x))
     let none: @(forall |v: Nat| !(v == x) ==> one_at<Nat>(v, x) === 0) =
         |v, other| one_at_other<Nat>(v, x, other);
     let _total = occurrences_total<Nat, xs, x>();
-    count_all_u32(&xs, x, |v: Nat| one_at<Nat>(v, x), one, none)
+    count_all_u32(xs, x, |v: Nat| one_at<Nat>(v, x), one, none)
 }
 
 // How many elements are `x`: the sum of `f`, which is 1 for `x` and 0 for
@@ -953,7 +953,7 @@ fn count_all_u32<E: Copy + Model + PartialEq>(
 ) -> (n: usize)
     gives(@(n === total<ModelOf<E>>(xs, f)))
 {
-    let _ # size = slice_model_len(&xs);
+    let _ # size = slice_model_len(xs);
     let _size: @(length<ModelOf<E>>(xs) === xs.len()) = size;
     let mut n = 0usize;
     let mut start = 0usize;
@@ -962,7 +962,7 @@ fn count_all_u32<E: Copy + Model + PartialEq>(
         total_none<ModelOf<E>, xs>(f);
     while start < xs.len() {
         let end = block_end(start, xs.len());
-        let part = count_part_u32(&xs, x, f, one, none, start, end);
+        let part = count_part_u32(xs, x, f, one, none, start, end);
         n = n + part as usize;
         start = end;
         within = _;
@@ -993,7 +993,7 @@ fn count_part_u32<E: Copy + Model + PartialEq>(
         ),
     )
 {
-    let _ # size = slice_model_len(&xs);
+    let _ # size = slice_model_len(xs);
     let _size: @(length<ModelOf<E>>(xs) === xs.len()) = size;
     let mut n = 0u32;
     let mut i = from;
@@ -1003,7 +1003,7 @@ fn count_part_u32<E: Copy + Model + PartialEq>(
         total(take_list<ModelOf<E>>(i, xs), f) === total(take_list<ModelOf<E>>(from, xs), f) + n
     ) = _;
     while i < end {
-        let _ # read = slice_model_read(&xs, i);
+        let _ # read = slice_model_read(xs, i);
         let h: @(i < length<ModelOf<E>>(xs)) = _;
         let here: @(read_at<ModelOf<E>>(xs, i, h) === xs[i]) = read(h);
         let step: @(
@@ -1051,7 +1051,7 @@ fn count_part_u32<E: Copy + Model + PartialEq>(
 
 impl [u64] {
     fn count(&self, x: u64) -> (n: usize) gives(@(n === occurrences(self, x))) {
-        count_u64(&self, x)
+        count_u64(self, x)
     }
 
     fn max_index(&self) -> (at: usize)
@@ -1062,7 +1062,7 @@ impl [u64] {
             @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
         )
     {
-        let at # (_inside, all, first) = max_plain<u64>(&self);
+        let at # (_inside, all, first) = max_plain<u64>(self);
         let _all: @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]) =
             |j, b| Nat::le_of_order(self[j], self[at], all(j, b));
         let _first: @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]) =
@@ -1077,12 +1077,12 @@ fn count_u64(xs: &[u64], x: u64) -> (n: usize) gives(@(n === occurrences(xs, x))
     let none: @(forall |v: Nat| !(v == x) ==> one_at<Nat>(v, x) === 0) =
         |v, other| one_at_other<Nat>(v, x, other);
     let _total = occurrences_total<Nat, xs, x>();
-    count_all_usize(&xs, x, |v: Nat| one_at<Nat>(v, x), one, none)
+    count_all_usize(xs, x, |v: Nat| one_at<Nat>(v, x), one, none)
 }
 
 impl [u128] {
     fn count(&self, x: u128) -> (n: usize) gives(@(n === occurrences(self, x))) {
-        count_u128(&self, x)
+        count_u128(self, x)
     }
 
     fn max_index(&self) -> (at: usize)
@@ -1093,7 +1093,7 @@ impl [u128] {
             @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
         )
     {
-        let at # (_inside, all, first) = max_plain<u128>(&self);
+        let at # (_inside, all, first) = max_plain<u128>(self);
         let _all: @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]) =
             |j, b| Nat::le_of_order(self[j], self[at], all(j, b));
         let _first: @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]) =
@@ -1108,12 +1108,12 @@ fn count_u128(xs: &[u128], x: u128) -> (n: usize) gives(@(n === occurrences(xs, 
     let none: @(forall |v: Nat| !(v == x) ==> one_at<Nat>(v, x) === 0) =
         |v, other| one_at_other<Nat>(v, x, other);
     let _total = occurrences_total<Nat, xs, x>();
-    count_all_usize(&xs, x, |v: Nat| one_at<Nat>(v, x), one, none)
+    count_all_usize(xs, x, |v: Nat| one_at<Nat>(v, x), one, none)
 }
 
 impl [usize] {
     fn count(&self, x: usize) -> (n: usize) gives(@(n === occurrences(self, x))) {
-        count_usize(&self, x)
+        count_usize(self, x)
     }
 
     fn max_index(&self) -> (at: usize)
@@ -1124,7 +1124,7 @@ impl [usize] {
             @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
         )
     {
-        let at # (_inside, all, first) = max_plain<usize>(&self);
+        let at # (_inside, all, first) = max_plain<usize>(self);
         let _all: @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]) =
             |j, b| Nat::le_of_order(self[j], self[at], all(j, b));
         let _first: @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]) =
@@ -1139,7 +1139,7 @@ fn count_usize(xs: &[usize], x: usize) -> (n: usize) gives(@(n === occurrences(x
     let none: @(forall |v: Nat| !(v == x) ==> one_at<Nat>(v, x) === 0) =
         |v, other| one_at_other<Nat>(v, x, other);
     let _total = occurrences_total<Nat, xs, x>();
-    count_all_usize(&xs, x, |v: Nat| one_at<Nat>(v, x), one, none)
+    count_all_usize(xs, x, |v: Nat| one_at<Nat>(v, x), one, none)
 }
 
 // The same in one pass, for elements that leave no more room in a vector
@@ -1153,12 +1153,12 @@ fn count_all_usize<E: Copy + Model + PartialEq>(
 ) -> (n: usize)
     gives(@(n === total<ModelOf<E>>(xs, f)))
 {
-    let _ # _size = slice_model_len(&xs);
+    let _ # _size = slice_model_len(xs);
     let whole: @(xs.len() === length<ModelOf<E>>(xs)) = _;
     let _none: @(total(take_list<ModelOf<E>>(0, xs), f) === 0) = total_none<ModelOf<E>, xs>(f);
     let _all: @(total(take_list<ModelOf<E>>(xs.len(), xs), f) === total<ModelOf<E>>(xs, f)) =
         total_all<ModelOf<E>, xs>(f, model!(xs.len()), whole);
-    count_part_usize(&xs, x, f, one, none, 0, xs.len())
+    count_part_usize(xs, x, f, one, none, 0, xs.len())
 }
 
 // How many of the elements from `from` up to `end` are `x`.
@@ -1180,7 +1180,7 @@ fn count_part_usize<E: Copy + Model + PartialEq>(
         ),
     )
 {
-    let _ # size = slice_model_len(&xs);
+    let _ # size = slice_model_len(xs);
     let _size: @(length<ModelOf<E>>(xs) === xs.len()) = size;
     let mut n = 0usize;
     let mut i = from;
@@ -1190,7 +1190,7 @@ fn count_part_usize<E: Copy + Model + PartialEq>(
         total(take_list<ModelOf<E>>(i, xs), f) === total(take_list<ModelOf<E>>(from, xs), f) + n
     ) = _;
     while i < end {
-        let _ # read = slice_model_read(&xs, i);
+        let _ # read = slice_model_read(xs, i);
         let h: @(i < length<ModelOf<E>>(xs)) = _;
         let here: @(read_at<ModelOf<E>>(xs, i, h) === xs[i]) = read(h);
         let step: @(
@@ -1238,7 +1238,7 @@ fn count_part_usize<E: Copy + Model + PartialEq>(
 
 impl [i8] {
     fn count(&self, x: i8) -> (n: usize) gives(@(n === occurrences(self, x))) {
-        count_i8(&self, x)
+        count_i8(self, x)
     }
 
     fn max_index(&self) -> (at: usize)
@@ -1249,7 +1249,7 @@ impl [i8] {
             @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
         )
     {
-        let at # (_inside, all, first) = max_blocks<i8>(&self);
+        let at # (_inside, all, first) = max_blocks<i8>(self);
         let _all: @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]) =
             |j, b| Int::le_of_order(self[j], self[at], all(j, b));
         let _first: @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]) =
@@ -1264,12 +1264,12 @@ fn count_i8(xs: &[i8], x: i8) -> (n: usize) gives(@(n === occurrences(xs, x))) {
     let none: @(forall |v: Int| !(v == x) ==> one_at<Int>(v, x) === 0) =
         |v, other| one_at_other<Int>(v, x, other);
     let _total = occurrences_total<Int, xs, x>();
-    count_all_u8(&xs, x, |v: Int| one_at<Int>(v, x), one, none)
+    count_all_u8(xs, x, |v: Int| one_at<Int>(v, x), one, none)
 }
 
 impl [i16] {
     fn count(&self, x: i16) -> (n: usize) gives(@(n === occurrences(self, x))) {
-        count_i16(&self, x)
+        count_i16(self, x)
     }
 
     fn max_index(&self) -> (at: usize)
@@ -1280,7 +1280,7 @@ impl [i16] {
             @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
         )
     {
-        let at # (_inside, all, first) = max_blocks<i16>(&self);
+        let at # (_inside, all, first) = max_blocks<i16>(self);
         let _all: @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]) =
             |j, b| Int::le_of_order(self[j], self[at], all(j, b));
         let _first: @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]) =
@@ -1295,12 +1295,12 @@ fn count_i16(xs: &[i16], x: i16) -> (n: usize) gives(@(n === occurrences(xs, x))
     let none: @(forall |v: Int| !(v == x) ==> one_at<Int>(v, x) === 0) =
         |v, other| one_at_other<Int>(v, x, other);
     let _total = occurrences_total<Int, xs, x>();
-    count_all_u16(&xs, x, |v: Int| one_at<Int>(v, x), one, none)
+    count_all_u16(xs, x, |v: Int| one_at<Int>(v, x), one, none)
 }
 
 impl [i32] {
     fn count(&self, x: i32) -> (n: usize) gives(@(n === occurrences(self, x))) {
-        count_i32(&self, x)
+        count_i32(self, x)
     }
 
     fn max_index(&self) -> (at: usize)
@@ -1311,7 +1311,7 @@ impl [i32] {
             @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
         )
     {
-        let at # (_inside, all, first) = max_blocks<i32>(&self);
+        let at # (_inside, all, first) = max_blocks<i32>(self);
         let _all: @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]) =
             |j, b| Int::le_of_order(self[j], self[at], all(j, b));
         let _first: @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]) =
@@ -1326,12 +1326,12 @@ fn count_i32(xs: &[i32], x: i32) -> (n: usize) gives(@(n === occurrences(xs, x))
     let none: @(forall |v: Int| !(v == x) ==> one_at<Int>(v, x) === 0) =
         |v, other| one_at_other<Int>(v, x, other);
     let _total = occurrences_total<Int, xs, x>();
-    count_all_u32(&xs, x, |v: Int| one_at<Int>(v, x), one, none)
+    count_all_u32(xs, x, |v: Int| one_at<Int>(v, x), one, none)
 }
 
 impl [i64] {
     fn count(&self, x: i64) -> (n: usize) gives(@(n === occurrences(self, x))) {
-        count_i64(&self, x)
+        count_i64(self, x)
     }
 
     fn max_index(&self) -> (at: usize)
@@ -1342,7 +1342,7 @@ impl [i64] {
             @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
         )
     {
-        let at # (_inside, all, first) = max_plain<i64>(&self);
+        let at # (_inside, all, first) = max_plain<i64>(self);
         let _all: @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]) =
             |j, b| Int::le_of_order(self[j], self[at], all(j, b));
         let _first: @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]) =
@@ -1357,12 +1357,12 @@ fn count_i64(xs: &[i64], x: i64) -> (n: usize) gives(@(n === occurrences(xs, x))
     let none: @(forall |v: Int| !(v == x) ==> one_at<Int>(v, x) === 0) =
         |v, other| one_at_other<Int>(v, x, other);
     let _total = occurrences_total<Int, xs, x>();
-    count_all_usize(&xs, x, |v: Int| one_at<Int>(v, x), one, none)
+    count_all_usize(xs, x, |v: Int| one_at<Int>(v, x), one, none)
 }
 
 impl [i128] {
     fn count(&self, x: i128) -> (n: usize) gives(@(n === occurrences(self, x))) {
-        count_i128(&self, x)
+        count_i128(self, x)
     }
 
     fn max_index(&self) -> (at: usize)
@@ -1373,7 +1373,7 @@ impl [i128] {
             @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
         )
     {
-        let at # (_inside, all, first) = max_plain<i128>(&self);
+        let at # (_inside, all, first) = max_plain<i128>(self);
         let _all: @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]) =
             |j, b| Int::le_of_order(self[j], self[at], all(j, b));
         let _first: @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]) =
@@ -1388,12 +1388,12 @@ fn count_i128(xs: &[i128], x: i128) -> (n: usize) gives(@(n === occurrences(xs, 
     let none: @(forall |v: Int| !(v == x) ==> one_at<Int>(v, x) === 0) =
         |v, other| one_at_other<Int>(v, x, other);
     let _total = occurrences_total<Int, xs, x>();
-    count_all_usize(&xs, x, |v: Int| one_at<Int>(v, x), one, none)
+    count_all_usize(xs, x, |v: Int| one_at<Int>(v, x), one, none)
 }
 
 impl [isize] {
     fn count(&self, x: isize) -> (n: usize) gives(@(n === occurrences(self, x))) {
-        count_isize(&self, x)
+        count_isize(self, x)
     }
 
     fn max_index(&self) -> (at: usize)
@@ -1404,7 +1404,7 @@ impl [isize] {
             @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]),
         )
     {
-        let at # (_inside, all, first) = max_plain<isize>(&self);
+        let at # (_inside, all, first) = max_plain<isize>(self);
         let _all: @(forall |j: Nat| j < self.len() ==> self[j] <= self[at]) =
             |j, b| Int::le_of_order(self[j], self[at], all(j, b));
         let _first: @(forall |j: Nat| j < at ==> j < self.len() ==> self[j] < self[at]) =
@@ -1419,5 +1419,5 @@ fn count_isize(xs: &[isize], x: isize) -> (n: usize) gives(@(n === occurrences(x
     let none: @(forall |v: Int| !(v == x) ==> one_at<Int>(v, x) === 0) =
         |v, other| one_at_other<Int>(v, x, other);
     let _total = occurrences_total<Int, xs, x>();
-    count_all_usize(&xs, x, |v: Int| one_at<Int>(v, x), one, none)
+    count_all_usize(xs, x, |v: Int| one_at<Int>(v, x), one, none)
 }

@@ -22,7 +22,7 @@ impl<T: Atom + Copy> Atomic<T> {
     }
 
     fn get_mut(&mut self) -> (place: &mut T) {
-        let out = &mut self.cell.get_atomic_mut(&mut self.right) # (self.is);
+        let out = &mut *self.cell.get_atomic_mut(&mut self.right) # (self.is);
         out
     }
 
