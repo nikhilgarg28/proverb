@@ -15,17 +15,18 @@ pub(super) const PART: usize = crate::ENUM_PART;
 /// Each word of the result. The first are a part, which is the enum.
 pub(super) mod result {
     /// The offset of the number that says which variant it is.
-    pub const AT: usize = 7;
+    pub const AT: usize = 9;
     /// How many bytes it has, or 0.
-    pub const BYTES: usize = 8;
+    pub const BYTES: usize = 10;
     /// The ones of a number of that many bytes, and at most 64.
-    pub const MASK: usize = 9;
+    pub const MASK: usize = 11;
     /// The number `FIRST` is of the variant `FROM`, and the `COUNT` numbers from
     /// there on are of the variants in order. Any other is of the variant `HELD`.
-    pub const FIRST: usize = 10;
-    pub const FROM: usize = 11;
-    pub const COUNT: usize = 12;
-    pub const HELD: usize = 13;
+    pub const FIRST: usize = 12;
+    pub const FIRST_HIGH: usize = 13;
+    pub const FROM: usize = 14;
+    pub const COUNT: usize = 15;
+    pub const HELD: usize = 16;
     pub const WORDS: usize = crate::ENUM_RESULT;
 }
 /// The words in front of the fields of a variant: how many there are, its size,
@@ -36,12 +37,15 @@ pub(super) const HEADER: usize = crate::ENUM_HEADER;
 pub(super) const NUMBER: usize = 4;
 pub(super) const NUMBER_BYTES: usize = 6;
 
-/// An expression of `u64`, or of `bool` for a comparison.
+/// Word arithmetic for table positions, full-width arithmetic for spare
+/// ranges, and booleans for comparisons.
 #[derive(Clone)]
 enum E {
     Var(LocalId),
     Num(u64),
     Op(Op, Box<E>, Box<E>),
+    Wide(Op, Box<E>, Box<E>),
+    Convert(u32, Box<E>),
     /// The word at this position of the table.
     Word(Box<E>),
 }
@@ -73,6 +77,21 @@ fn le(a: E, b: E) -> E {
 }
 fn word(base: LocalId, i: usize) -> E {
     E::Word(Box::new(add(Var(base), Num(i as u64))))
+}
+fn wide(x: E) -> E {
+    E::Convert(128, Box::new(x))
+}
+fn low(x: LocalId) -> E {
+    E::Convert(64, Box::new(Var(x)))
+}
+fn high(x: LocalId) -> E {
+    E::Convert(64, Box::new(full(Op::Shr, Var(x), Num(64))))
+}
+fn full(op: Op, a: E, b: E) -> E {
+    E::Wide(op, Box::new(a), Box::new(b))
+}
+fn pair(lo: E, hi: E) -> E {
+    full(Op::Add, wide(lo), full(Op::Shl, wide(hi), Num(64)))
 }
 /// `n` rounded up to a multiple of `a`, a power of two.
 fn up(n: E, a: E) -> E {
@@ -109,6 +128,27 @@ impl Code<'_, '_, '_> {
         match e {
             Var(x) => Operand::Read(Place::local(x)),
             Num(n) => u64_const(n),
+            E::Convert(bits, value) => {
+                let src = self.eval(*value);
+                let ty = RTy::int(bits, false);
+                let (id, to) = (self.fx.type_id(ty), self.fx.temp(ty));
+                self.emit(Stmt::Assign(
+                    Place::local(to),
+                    Value::Convert(Overflow::Wrapping, src, id),
+                ));
+                Operand::Read(Place::local(to))
+            }
+            E::Wide(op, a, b) => {
+                let (a, b) = (self.eval(*a), self.eval(*b));
+                let to = self.fx.temp(RTy::int(128, false));
+                let mode = if op == Op::BitAnd {
+                    Overflow::Checked
+                } else {
+                    Overflow::Wrapping
+                };
+                self.emit(Stmt::Assign(Place::local(to), Value::Prim(op, mode, a, b)));
+                Operand::Read(Place::local(to))
+            }
             E::Op(op, a, b) => {
                 let (a, b) = (self.eval(*a), self.eval(*b));
                 let (to, mode) = match op.is_comparison() {
@@ -220,33 +260,37 @@ impl Code<'_, '_, '_> {
         });
         to
     }
-    /// How many values are spare. For a number of 16 bytes it is what is left
-    /// over by 2^64.
-    fn count(&mut self, s: Spares) -> LocalId {
-        let mask = self.mask(Var(s.bytes));
-        let n = sub(sub(Var(s.first), Var(s.last)), Num(1));
-        self.hold(and(n, Var(mask)))
+    fn number(&mut self, e: E) -> LocalId {
+        let x = self.fx.temp(RTy::int(128, false));
+        self.set(x, e);
+        x
     }
-    /// Whether `a` has more spare values than `b`, as 1 or 0.
+    fn number_mask(&mut self, bytes: LocalId) -> LocalId {
+        let low = self.mask(Var(bytes));
+        let mask = self.number(wide(Var(low)));
+        self.when(eq(Var(bytes), Num(16)), |c| {
+            c.set(mask, full(Op::Sub, wide(Num(0)), wide(Num(1))));
+        });
+        mask
+    }
+    fn count(&mut self, s: Spares) -> LocalId {
+        let mask = self.number_mask(s.bytes);
+        let gap = full(Op::Sub, Var(s.first), Var(s.last));
+        let n = full(Op::Sub, gap, wide(Num(1)));
+        self.number(full(Op::BitAnd, n, Var(mask)))
+    }
     fn more(&mut self, a: Spares, b: Spares) -> LocalId {
         let (x, y) = (self.count(a), self.count(b));
         let more = self.hold(Num(0));
         self.when(lt(Var(y), Var(x)), |c| c.set(more, Num(1)));
-        // a number of 16 bytes has more than any other
-        self.when(eq(Var(a.bytes), Num(16)), |c| {
-            c.when(lt(Var(b.bytes), Num(16)), |c| c.set(more, Num(1)));
-        });
-        self.when(eq(Var(b.bytes), Num(16)), |c| {
-            c.when(lt(Var(a.bytes), Num(16)), |c| c.set(more, Num(0)));
-        });
         more
     }
     fn spares(&mut self, [at, bytes, first, last]: [E; 4]) -> Spares {
         Spares {
             at: self.hold(at),
             bytes: self.hold(bytes),
-            first: self.hold(first),
-            last: self.hold(last),
+            first: self.number(first),
+            last: self.number(last),
         }
     }
     fn copy(&mut self, to: Spares, from: Spares) {
@@ -258,7 +302,7 @@ impl Code<'_, '_, '_> {
 
     /// The whole function (`Rule::enum`).
     fn layout(&mut self, n: LocalId, integers: &[u64]) {
-        let none = || [Num(0), Num(0), Num(0), Num(0)];
+        let none = || [Num(0), Num(0), wide(Num(0)), wide(Num(0))];
         // the largest variant, the last of several
         let held = self.hold(Num(0));
         let size = self.hold(Num(0));
@@ -267,8 +311,8 @@ impl Code<'_, '_, '_> {
         // the smallest alignment of a variant's first field with bytes
         let lead = self.hold(Num(u64::MAX));
         // the first and the last variant that can have values
-        let low = self.hold(Num(0));
-        let high = self.hold(Num(0));
+        let tag_low = self.hold(Num(0));
+        let tag_high = self.hold(Num(0));
         let never = self.hold(Num(1));
         // the first two and the last two that are there
         let there = self.hold(Num(0));
@@ -279,11 +323,16 @@ impl Code<'_, '_, '_> {
             let most = c.spares(none());
             let (al, first, lacks) = (c.hold(Num(1)), c.hold(Num(0)), c.hold(Num(0)));
             c.place(h, end, |c, f, at| {
-                let of = c.spares([add(Var(at), word(f, 2)), word(f, 3), word(f, 4), word(f, 5)]);
+                let of = c.spares([
+                    add(Var(at), word(f, 2)),
+                    word(f, 3),
+                    pair(word(f, 4), word(f, 6)),
+                    pair(word(f, 5), word(f, 7)),
+                ]);
                 let more = c.more(of, most);
                 c.when(eq(Var(more), Num(1)), |c| c.copy(most, of));
                 c.max(al, word(f, 1));
-                c.max(lacks, word(f, 6));
+                c.max(lacks, word(f, 8));
                 c.when(eq(Var(first), Num(0)), |c| {
                     c.when(lt(Num(0), word(f, 0)), |c| c.set(first, word(f, 1)));
                 });
@@ -304,8 +353,8 @@ impl Code<'_, '_, '_> {
             c.either(
                 eq(Var(lacks), Num(0)),
                 |c| {
-                    c.when(eq(Var(never), Num(1)), |c| c.set(low, Var(v)));
-                    c.set(high, Var(v));
+                    c.when(eq(Var(never), Num(1)), |c| c.set(tag_low, Var(v)));
+                    c.set(tag_high, Var(v));
                     c.set(never, Num(0));
                 },
                 |c| c.when(eq(Var(end), Num(0)), |c| c.set(is, Num(0))),
@@ -324,7 +373,7 @@ impl Code<'_, '_, '_> {
         let inside = self.hold(Num(0));
         let (bytes, first, from, count) = (
             self.hold(Num(0)),
-            self.hold(Num(0)),
+            self.number(wide(Num(0))),
             self.hold(Num(0)),
             self.hold(Num(0)),
         );
@@ -333,8 +382,8 @@ impl Code<'_, '_, '_> {
         self.when(lt(Num(1), Var(there)), |c| {
             // with a number of its own
             c.set(start, Num(1));
-            c.when(le(Num(256), Var(high)), |c| c.set(start, Num(2)));
-            c.when(le(Num(65536), Var(high)), |c| c.set(start, Num(4)));
+            c.when(le(Num(256), Var(tag_high)), |c| c.set(start, Num(2)));
+            c.when(le(Num(65536), Var(tag_high)), |c| c.set(start, Num(4)));
             let end = c.hold(Num(0));
             c.variants(n, |c, _, h| {
                 let all = c.hold(Var(start));
@@ -343,11 +392,16 @@ impl Code<'_, '_, '_> {
             });
             let al = c.hold(Var(align));
             c.max(al, Var(start));
-            let wide = c.hold(Var(start));
+            let tag_wide = c.hold(Var(start));
             for bytes in integers {
-                c.when(eq(Var(lead), Num(*bytes)), |c| c.max(wide, Var(lead)));
+                c.when(eq(Var(lead), Num(*bytes)), |c| c.max(tag_wide, Var(lead)));
             }
-            let own = c.spares([Num(0), Var(wide), Var(low), Var(high)]);
+            let own = c.spares([
+                Num(0),
+                Var(tag_wide),
+                pair(Var(tag_low), Num(0)),
+                pair(Var(tag_high), Num(0)),
+            ]);
             let whole = c.hold(up(Var(end), Var(al)));
 
             // or in the spare values of the largest variant
@@ -358,7 +412,7 @@ impl Code<'_, '_, '_> {
             let others = c.hold(add(sub(Var(to), Var(of)), Num(1)));
             let within = c.hold(up(Var(size), Var(align)));
             let spares = c.count(spare);
-            c.when(le(Var(others), Var(spares)), |c| {
+            c.when(le(pair(Var(others), Num(0)), Var(spares)), |c| {
                 c.set(inside, Num(1));
                 c.variants(n, |c, v, h| {
                     let moved = c.hold(Num(0));
@@ -395,7 +449,7 @@ impl Code<'_, '_, '_> {
                 });
             });
             c.when(eq(Var(inside), Num(0)), |c| {
-                c.set(bytes, Var(wide));
+                c.set(bytes, Var(tag_wide));
                 c.set(count, Var(n));
                 c.set(only, Var(n));
                 c.set(size, Var(whole));
@@ -410,15 +464,14 @@ impl Code<'_, '_, '_> {
             });
             let end = c.hold(word(h, 3));
             c.place(h, end, |c, f, at| c.put(Var(f), Var(at)));
-            let number = c.hold(sub(add(Var(first), Var(v)), Var(from)));
-            let sign = op(Op::Shr, Var(number), Num(63));
-            let sign = c.hold(sub(Num(0), sign));
+            let delta = full(Op::Sub, wide(Var(v)), wide(Var(from)));
+            let number = c.number(full(Op::Add, Var(first), delta));
             let halves = match c.fx.big_endian() {
-                true => [sign, number],
-                false => [number, sign],
+                true => [high(number), low(number)],
+                false => [low(number), high(number)],
             };
             for (i, x) in halves.into_iter().enumerate() {
-                c.put(add(Var(h), Num((NUMBER + i) as u64)), Var(x));
+                c.put(add(Var(h), Num((NUMBER + i) as u64)), x);
             }
             let stored = c.hold(Var(bytes));
             c.when(eq(Var(v), Var(only)), |c| c.set(stored, Num(0)));
@@ -426,49 +479,52 @@ impl Code<'_, '_, '_> {
         });
         let mask = self.mask(Var(bytes));
         let words = [
-            size,
-            align,
-            spare.at,
-            spare.bytes,
-            spare.first,
-            spare.last,
-            never,
-            at,
-            bytes,
-            mask,
-            first,
-            from,
-            count,
-            only,
+            Var(size),
+            Var(align),
+            Var(spare.at),
+            Var(spare.bytes),
+            low(spare.first),
+            low(spare.last),
+            high(spare.first),
+            high(spare.last),
+            Var(never),
+            Var(at),
+            Var(bytes),
+            Var(mask),
+            low(first),
+            high(first),
+            Var(from),
+            Var(count),
+            Var(only),
         ];
         for (i, x) in words.into_iter().enumerate() {
-            self.put(Num(i as u64), Var(x));
+            self.put(Num(i as u64), x);
         }
     }
 
     /// The first of `n` spare numbers in a row, and what is left (`Spare::take`).
     fn take(&mut self, s: Spares, n: LocalId) -> (LocalId, Spares) {
-        let mask = self.mask(Var(s.bytes));
-        let before = self.hold(and(sub(Var(s.first), Var(n)), Var(mask)));
-        let after = self.hold(and(add(Var(s.last), Num(1)), Var(mask)));
-        let end = self.hold(and(add(Var(s.last), Var(n)), Var(mask)));
+        let mask = self.number_mask(s.bytes);
+        let masked = |e| full(Op::BitAnd, e, Var(mask));
+        let before = self.number(masked(full(Op::Sub, Var(s.first), wide(Var(n)))));
+        let after = self.number(masked(full(Op::Add, Var(s.last), wide(Num(1)))));
+        let end = self.number(masked(full(Op::Add, Var(s.last), wide(Var(n)))));
         let front = self.hold(Num(0));
         self.when(le(Var(s.first), Var(s.last)), |c| {
             c.either(
-                le(Var(s.first), sub(Var(mask), Var(s.last))),
-                |c| c.when(le(Var(n), Var(s.first)), |c| c.set(front, Num(1))),
+                le(Var(s.first), full(Op::Sub, Var(mask), Var(s.last))),
+                |c| c.when(le(wide(Var(n)), Var(s.first)), |c| c.set(front, Num(1))),
                 |c| {
-                    c.when(le(Num(1), Var(end)), |c| {
+                    c.when(le(wide(Num(1)), Var(end)), |c| {
                         c.when(le(Var(end), Var(s.last)), |c| c.set(front, Num(1)));
                     });
                 },
             );
         });
         self.when(eq(Var(n), Num(1)), |c| {
-            // all but the numbers 0 and 1
             let other = c.hold(Num(1));
-            c.when(eq(Var(s.first), Num(0)), |c| {
-                c.when(eq(Var(s.last), Num(1)), |c| c.set(other, Num(0)));
+            c.when(eq(Var(s.first), wide(Num(0))), |c| {
+                c.when(eq(Var(s.last), wide(Num(1))), |c| c.set(other, Num(0)));
             });
             c.when(eq(Var(other), Num(1)), |c| {
                 let (x, y) = (c.far(before, mask), c.far(after, mask));
@@ -476,7 +532,7 @@ impl Code<'_, '_, '_> {
                 c.when(le(Var(x), Var(y)), |c| c.set(front, Num(1)));
             });
         });
-        let number = self.hold(Var(after));
+        let number = self.number(Var(after));
         let left = self.spares([Var(s.at), Var(s.bytes), Var(s.first), Var(end)]);
         self.when(eq(Var(front), Num(1)), |c| {
             c.set(number, Var(before));
@@ -485,10 +541,13 @@ impl Code<'_, '_, '_> {
         });
         (number, left)
     }
-    /// How far a number is from 0, as a signed one.
     fn far(&mut self, x: LocalId, mask: LocalId) -> LocalId {
-        let far = self.hold(Var(x));
-        let back = self.hold(add(sub(Var(mask), Var(x)), Num(1)));
+        let far = self.number(Var(x));
+        let back = self.number(full(
+            Op::Add,
+            full(Op::Sub, Var(mask), Var(x)),
+            wide(Num(1)),
+        ));
         self.when(lt(Var(back), Var(far)), |c| c.set(far, Var(back)));
         far
     }

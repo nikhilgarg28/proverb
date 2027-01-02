@@ -79,7 +79,8 @@ def checked (l : SpareValues.Layout) : Except String Layout :=
 64 bits of the first and the last, and whether the type has no values. -/
 def Layout.spares (l : Layout) : List Nat :=
   let s := l.parts.spare.getD { bytes := 0, first := 0, last := 0 }
-  [s.start, s.bytes, s.first % 2 ^ 64, s.last % 2 ^ 64, if l.parts.never then 1 else 0]
+  [s.start, s.bytes, s.first % 2 ^ 64, s.last % 2 ^ 64,
+    s.first / 2 ^ 64, s.last / 2 ^ 64, if l.parts.never then 1 else 0]
 
 /-- The words that shared code reads of an enum without a declared tag, where the
 table of `lowerEnumLayout` has them: what the whole is, then for each variant its
@@ -93,14 +94,14 @@ def Layout.enumWords (big : Bool) (l : Layout) : List Nat :=
     | _, _ => (0, 0, 0)
   let mask := 2 ^ (8 * min tag.bytes 8) - 1
   let result := [l.size, l.align] ++ l.spares ++
-    [tag.offset, tag.bytes, mask, number % 2 ^ 64, from_, count, tag.held.getD tag.values.length]
+    [tag.offset, tag.bytes, mask, number % 2 ^ 64, number / 2 ^ 64, from_, count, tag.held.getD tag.values.length]
   let variant := fun (n, offsets) =>
     let number := match n with
       | some n =>
         let (low, high) := (n % 2 ^ 64, n / 2 ^ 64)
         (if big then [high, low] else [low, high]) ++ [tag.bytes]
       | none => [0, 0, 0]
-    [0, 0, 0, 0] ++ number ++ offsets.flatMap fun at_ => [at_, 0, 0, 0, 0, 0, 0]
+    [0, 0, 0, 0] ++ number ++ offsets.flatMap fun at_ => [at_, 0, 0, 0, 0, 0, 0, 0, 0]
   result ++ (tag.values.zip l.variants).flatMap variant
 
 mutual
