@@ -5783,6 +5783,40 @@ def declarationScopeCases : List TraitCase :=
       bodies := [getBody, ("f", .case (.move (loc "o")) "h" [("No", some [], done_), ("Yes", some ["d"], inside)])]
       body := .var "o" mayTy (.assign (loc "o") (.variant mayTy "No" [] [])
         (call { callee := .fn "f" } (.val (.move (loc "o"))))) }
+  -- What writes the opened `S`, or evidence that only `S` has, outside its `open`
+  -- (`closedTypeNamed`), and the same inside it
+  let lemma_never := ("lemma", { falseSig with typeParams := [{ name := "T", bounds := ["Never"] }] })
+  let lemma_body : String × S := ("lemma", .ret (.const (.bool true)) [.term (v "T::Never")])
+  let lemma_call (T_ : Ty) (recv : Ty) : S :=
+    .var "r" .bool (.assign (loc "r")
+      (.call { callee := .fn "lemma", types := [T_], evidence := [.bound recv 0 []] } [] [] ["q"] [])
+      (.ret (.copy (loc "r")) [.term (v "q")]))
+  let repack : S :=
+    .var "z" packed (.assign (loc "z") (.anyMk packed [.param "S"] [] [.bound (.param "S") 0 []] (.const (.bool true)))
+      (.openAny (loc "z") packed ["R"] [] (.pack (loc "z") [] (.letE "q" (claim F) (v "R::Never")
+        (.endE "z" (.ret (.const (.bool true)) [.term (v "q")]))))))
+  let tr : TraitDecl :=
+    { name := "Tr", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["A"]
+      assocBounds := [("A", { trait := "Never" })] }
+  let packedTr : Ty := .any [([("Tr", [], [("A", .bool)])], {})] [] .bool
+  let assocS : Ty := .assoc "Tr" "A" [.param "S"] [] []
+  let elsewhere (name : String) (traits : List TraitDecl) (U : Ty) (law : KTm) (use : S) : TraitCase :=
+    let inside := Stmt.openAny (loc "d") U ["S"] [] <| .pack (loc "d") [] <|
+      .letE "law" (claim F) law
+        (.ret (.const (.bool true)) [.term (v "law")])
+    { name, expect := "core.any.open", sig := falseSig, traits
+      enums := [{ name := "May", variants := [("No", []), ("Yes", [U])] }]
+      fns := [get, lemma_never, ("f", { falseSig with params := [("o", .val, mayTy)] })]
+      bodies := [getBody, lemma_body, ("f", .case (.move (loc "o")) "h" [("No", some [], use), ("Yes", some ["d"], inside)])]
+      body := .var "o" mayTy (.assign (loc "o") (.variant mayTy "No" [] [])
+        (call { callee := .fn "f" } (.val (.move (loc "o"))))) }
+  let within (name : String) (traits : List TraitDecl) (U : Ty) (use : S) : TraitCase :=
+    { name, expect := "ok", sig := { ret := .owned .bool }, traits
+      fns := [get, lemma_never, ("f", { falseSig with params := [("d", .val, U)] })]
+      bodies := [getBody, lemma_body, ("f", .openAny (loc "d") U ["S"] [] (.pack (loc "d") [] use))]
+      body := yes }
+  let inAny : Ty :=
+    .any [([("Flag", [], [])], {})] [] (.ptr (wrapOf (.tuple [.param (anyBinder 0 0), .bool])))
   -- A fresh final value of x cannot be the function's const parameter.
   let natL : Ty := .logical nat .plain
   let put : Sig := { generic := [("y", nat)], params := [("x", .mut, natL)], ret := .owned .bool
@@ -5799,6 +5833,14 @@ def declarationScopeCases : List TraitCase :=
       body := .case (.move (loc "o")) "h" [("No", some [], yes), ("Yes", some ["d"], .endE "d" yes)] }
   [ arms "an opened dictionary stays in its arm" false,
     arms "an opened dictionary is used in a sibling arm" true,
+    elsewhere "an opened type is an argument in a sibling arm" [never] packed (v "S::Never") (lemma_call (.param "S") (.param "S")),
+    within "an opened type is an argument inside its open" [never] packed (lemma_call (.param "S") (.param "S")),
+    elsewhere "an opened type is packed in a sibling arm" [never] packed (v "S::Never") repack,
+    within "an opened type is packed inside its open" [never] packed repack,
+    elsewhere "evidence names an opened type in a sibling arm" [never, tr] packedTr (v "S::A::Never") (lemma_call .bool assocS),
+    within "evidence names an opened type inside its open" [never, tr] packedTr (lemma_call .bool assocS),
+    { plain "a body writes a trait value type whose body applies a type to its binder" "ok" with
+      body := .var "p" inAny yes },
     afterCall "a fresh final value has a const parameter's name" "%0" "core.ctx",
     afterCall "a fresh final value has a closed const parameter's name" "%0" "core.ctx" ["%0"],
     afterCall "a fresh final value proves nothing about a different const parameter" "N" "core.check.join",

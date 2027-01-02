@@ -2666,6 +2666,9 @@ pub struct Kernel<'p> {
     /// Only the signature contributes logical variables at entry. The
     /// remaining declarations introduce theirs locally, at each open.
     entry_params: usize,
+    /// The last this many of `scope` are binders of trait value types that
+    /// the kernel has gone under. They contribute their variables too.
+    under: usize,
     /// [`Self::scope_context`] of `scope`, once asked for.
     context: RefCell<Option<ScopeContext>>,
 }
@@ -2967,6 +2970,7 @@ impl<'p> Shared<'_, 'p> {
             context: RefCell::default(),
             definition_levels: 0,
             entry_params: 0,
+            under: 0,
             scope: vec![],
         }
     }
@@ -5649,6 +5653,7 @@ impl<'p> Kernel<'p> {
             context: RefCell::default(),
             definition_levels: 0,
             entry_params: 0,
+            under: 0,
             scope: vec![],
         }
     }
@@ -5878,6 +5883,7 @@ impl<'p> Kernel<'p> {
             context: RefCell::default(),
             definition_levels: 0,
             entry_params: scope.len(),
+            under: 0,
             scope,
         }
     }
@@ -5886,6 +5892,7 @@ impl<'p> Kernel<'p> {
     pub fn rescope(&mut self, scope: Vec<TyParam>) {
         self.definition_levels = 0;
         self.entry_params = scope.len();
+        self.under = 0;
         self.scope = scope;
         self.types.scoped = RefCell::default();
         self.context.take();
@@ -8311,7 +8318,13 @@ impl<'p> Kernel<'p> {
         {
             return (Rc::clone(&kept.variables), kept.level_params);
         }
-        let (entries, level_params) = self.find_scope_context(st, &self.scope[..self.entry_params]);
+        let (entries, level_params) = if self.under == 0 {
+            self.find_scope_context(st, &self.scope[..self.entry_params])
+        } else {
+            let binders = &self.scope[self.scope.len() - self.under..];
+            let entry = [&self.scope[..self.entry_params], binders].concat();
+            self.find_scope_context(st, &entry)
+        };
         let variables: Rc<[_]> = entries.into();
         *self.context.borrow_mut() = Some(ScopeContext {
             lineage: st.lineage(),
@@ -8367,7 +8380,11 @@ impl<'p> Kernel<'p> {
     }
 
     pub(super) fn under_any(&self, binders: &[super::AnyBinder]) -> Kernel<'p> {
-        self.scoped(super::any::in_any(&self.scope, binders))
+        // only the new binders enter: a type that a body opens stays out
+        let mut under = self.scoped(super::any::in_any(&self.scope, binders));
+        under.entry_params = self.entry_params;
+        under.under = self.under + binders.len();
+        under
     }
 
     pub(super) fn type_level_ok(
@@ -8760,7 +8777,7 @@ impl<'p> Kernel<'p> {
         }
         // An entry is kept only as what it was, a type parameter's or the
         // judgement's own: what was lowered under it depends on that.
-        let opened = &self.scope[self.entry_params..];
+        let opened = &self.scope[self.entry_params..self.scope.len() - self.under];
         if !tele
             .opened
             .iter()

@@ -12309,6 +12309,13 @@ fn body_type_names(k: &Kernel<'_>, body: &Stmt) -> Chk<()> {
         let taken = format!("the name {x} is a type's");
         return Err(CoreError::new(Rule::SyntaxFunctions, taken).here());
     }
+    // A type that an `open` brings is written only inside that `open`.
+    let opened = super::names::opened_types(body);
+    let all = opened.iter().map(String::as_str).collect();
+    if super::opened::closed_type_named(body, &all, &mut vec![]) {
+        let closed = "a statement names a type that is not open there";
+        return Err(CoreError::new(Rule::AnyOpen, closed).here());
+    }
     Ok(())
 }
 
