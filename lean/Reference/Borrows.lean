@@ -94,11 +94,17 @@ def split (bounds : Bounds) (lifetime : String) (group : Group) : Option Split :
 Each entry carries its own lifetime. A written slot supplies one place per
 leaf in source order. `live` lists loans of leaves still in use, including
 ordinary arguments. All type numbers come from the same bounds table. -/
-def lookup (bounds : Bounds) (scope needs : List (String × Group))
+def resolveEntries (bounds : Bounds) (scope needs : List (String × Group))
     (unnamed : List Nat := []) (written : List (Nat × List Held) := [])
     (live : List (Held × Mode) := []) :
-    Option (List Held) := do
+    Option (List (Asked × Held)) := do
   let parts := fun (l, g) => (checkGroup bounds l g).map (·.parts)
-  findParts (← scope.mapM parts) (← needs.mapM parts) unnamed written live
+  resolveParts (← scope.mapM parts) (← needs.mapM parts) unnamed written live
+
+/-- Just the places, in argument order. -/
+def lookup (bounds : Bounds) (scope needs : List (String × Group))
+    (unnamed : List Nat := []) (written : List (Nat × List Held) := [])
+    (live : List (Held × Mode) := []) : Option (List Held) :=
+  (resolveEntries bounds scope needs unnamed written live).map (List.map Prod.snd)
 
 end Reference.Borrows

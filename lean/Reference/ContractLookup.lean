@@ -234,9 +234,9 @@ private def reserve (available : List Asked) (parts : List (List Asked))
 commit in declaration order. Otherwise commit to the newest Merged with
 an eligible part, deferring only its choice of side. The result gives
 places in request order, including duplicates and written arguments. -/
-def findParts (scope needs : List Need) (unnamed : List Nat := [])
+def resolveParts (scope needs : List Need) (unnamed : List Nat := [])
     (written : List (Nat × List Held) := []) (live : List (Held × Mode) := []) :
-    Option (List Held) := do
+    Option (List (Asked × Held)) := do
   let parts := needs.zipIdx.map fun (n, slot) => asked slot n
   let available ← afterLoans (scope.zipIdx.flatMap fun (n, i) => asked i n) live
   let fixed ← reserve available parts written
@@ -264,7 +264,13 @@ def findParts (scope needs : List Need) (unnamed : List Nat := [])
     chosen := (← chooseSides switch [] wants) ++ chosen
   parts.flatten.mapM fun p => do
     let (_, h) ← chosen.find? fun (q, _) => p.place == q.place
-    return h.place
+    return (p, h.place)
+
+/-- For callers that only need the selected places. -/
+def findParts (scope needs : List Need) (unnamed : List Nat := [])
+    (written : List (Nat × List Held) := []) (live : List (Held × Mode) := []) :
+    Option (List Held) :=
+  (resolveParts scope needs unnamed written live).map (List.map Prod.snd)
 
 private def partCases : Bool :=
   let (j, c) := (Need.one 0, Need.one 1)

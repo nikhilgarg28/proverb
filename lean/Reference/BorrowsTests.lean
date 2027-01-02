@@ -1,4 +1,4 @@
-import Reference.Borrows
+import Reference.BorrowCalls
 
 namespace Reference.Borrows.Tests
 
@@ -168,5 +168,136 @@ private def either := Group.merged write changeCache
   (call scope [wrap (.merged write write)]).isSome &&
     (call scope [wrap (.merged write inspectJournal)]).isNone &&
     (call scope [wrap (.tuple [write, write])]).isNone
+
+/-! Loan extents over successive calls. -/
+private def runCall (s : CallState) (c : Call) : Option CallResult :=
+  s.invoke bounds [("a", write), ("a", group "I")] c
+
+private def pass : Call := { entries := [{ binder := "a", type := group "I" }] }
+private def single : Entry := { binder := "a", type := write, namedLifetime := true }
+private def keep : Call := { entries := [single], retained := ["a"] }
+
+-- A group must be elided, including in the method implementation. A
+-- tuple entry cannot become an ordinary tuple parameter by giving it a name.
+#guard (runCall {} { pass with retained := ["a"] }).isNone
+#guard (runCall {} { entries := [{ binder := "a", type := group "I", namedLifetime := true }] }).isNone
+#guard (runCall {} { keep with entries := [{ single with declaredUnknown := true }] }).isNone
+#guard (runCall {} { keep with entries := [{ binder := "a", type := .tuple [write] }] }).isNone
+#guard (runCall {} { keep with entries := [{ binder := "a", type := .merged write write }] }).isNone
+#guard (runCall {} { keep with reserved := [("b", (0, []), .mut)] }).isNone
+
+private def ordinaryLoan : Option Bool := do
+  let ordinary : Call := { reserved := [("b", (0, []), .mut)], retained := ["b"] }
+  let result ← runCall {} ordinary
+  return (runCall result.state keep).isNone &&
+    (runCall (result.state.endUse (0, "b")) keep).isSome
+
+#guard ordinaryLoan == some true
+
+private def groupCalls : Option Bool := do
+  let a ← runCall {} pass
+  let b ← runCall a.state pass
+  let c ← runCall b.state { entries := [{ binder := "a", type := .merged write write }] }
+  let d ← runCall c.state keep
+  return a.places == [(1, [])] && b.places == a.places &&
+    c.places == [(0, []), (0, [])] && c.origins.isEmpty &&
+    (runCall d.state keep).isNone && (runCall (d.state.endUse (3, "a")) keep).isSome
+
+#guard groupCalls == some true
+
+-- Two results may each keep a shared reborrow from an exclusive entry.
+-- Releasing one result does not release the other's loan.
+private def sharedResults : Option Bool := do
+  let see := { keep with entries := [{ single with type := inspectJournal }] }
+  let a ← runCall {} see
+  let b ← runCall a.state see
+  let firstDone := b.state.endUse (0, "a")
+  return (runCall firstDone keep).isNone &&
+    (runCall (firstDone.endUse (1, "a")) keep).isSome
+
+#guard sharedResults == some true
+
+-- A result from one side of Merged keeps the other side unavailable,
+-- even for a written argument, until the result's last use.
+private def switchAfterUse : Option Bool := do
+  let scope := [("a", either)]
+  let see := { keep with entries := [{ single with type := inspectJournal }] }
+  let change := { pass with entries := [{ binder := "a", type := changeCache }] }
+  let writtenCall := { change with written := [(0, [(0, [1])])] }
+  let a ← CallState.invoke {} bounds scope see
+  let done := a.state.endUse (0, "a")
+  return a.places == [(0, [0])] && (a.state.invoke bounds scope change).isNone &&
+    (a.state.invoke bounds scope writtenCall).isNone && (done.invoke bounds scope change).isSome &&
+    (done.invoke bounds scope writtenCall).isSome
+
+#guard switchAfterUse == some true
+
+private def pairArg : Argument :=
+  { place := (0, []), type := .tuple [.ref "a" .mut, .ref "a" .mut] }
+private def pairCall : Call := { arguments := [pairArg] }
+private def project (i : Nat) : Call :=
+  { arguments := [{ place := (0, [i]), type := .ref "a" .mut }] }
+
+-- Ordinary reference tuples have no Fungible requirement. Each exclusive
+-- component gets a fresh origin, including on later calls at the same site.
+private def tupleCalls : Option Bool := do
+  let a ← runCall {} pairCall
+  let b ← runCall a.state { pairCall with retained := ["a"] }
+  let done := b.state.endUse (1, "a")
+  return a.origins.length == 2 && a.origins.eraseDups.length == 2 &&
+    b.origins.length == 2 && b.origins.all (fun x => !a.origins.contains x) &&
+    (runCall b.state pairCall).isNone && (runCall b.state (project 1)).isNone &&
+    (runCall done pairCall).isSome
+
+#guard tupleCalls == some true
+#guard (runCall {} { arguments := [pairArg, pairArg] }).isNone
+#guard (runCall {} { arguments := [{ pairArg with access := .shr }] }).isNone
+#guard (runCall {} { arguments := [{ pairArg with access := .mut }] }).isSome
+
+-- A result can keep one component live while its sibling is reborrowed.
+-- A binding of the whole tuple still conflicts with the live component.
+private def splitResult : Option Bool := do
+  let arg := { pairArg with type := .tuple [.ref "a" .mut, .ref "b" .mut] }
+  let a ← runCall {} { arguments := [arg], retained := ["a"] }
+  let b ← runCall a.state (project 1)
+  return (runCall b.state (project 0)).isNone && (b.state.transfer pairArg).isNone &&
+    (runCall (b.state.endUse (0, "a")) pairCall).isSome
+
+#guard splitResult == some true
+
+private def moves : Option Bool := do
+  let bound ← CallState.transfer {} pairArg
+  let mixed := { pairArg with type := .tuple [.value true, .ref "a" .mut] }
+  let moved ← runCall {} { arguments := [mixed] }
+  let part := { pairArg with type := .tuple [.ref "a" .mut true, .ref "b" .mut] }
+  let used ← runCall {} { arguments := [part], retained := ["a"] }
+  let done := used.state.endUse (0, "a")
+  return (runCall bound pairCall).isNone && (runCall moved.state (project 1)).isNone &&
+    (runCall done (project 0)).isNone && (runCall done (project 1)).isSome &&
+    (runCall {} { arguments := [{ part with access := .mut }] }).isNone
+
+#guard moves == some true
+
+-- Put one exclusive leaf at different depths and tuple positions. A
+-- result tied to that leaf blocks another call until its last use. A
+-- result tied only to the shared siblings permits immediate reuse.
+private def nestedArgument : Nat → Nat → Component
+  | 0, _ => .ref "held" .mut
+  | depth + 1, seed =>
+    let next := (1664525 * seed + 1013904223) % 4294967296
+    let child := nestedArgument depth next
+    let sibling := Component.ref "read" .shr
+    if next < 2147483648 then .tuple [child, sibling] else .tuple [sibling, child]
+
+private def reuse (seed : Nat) : Option Bool := do
+  let arg := { pairArg with type := nestedArgument (1 + seed % 7) seed }
+  let both : Call := { arguments := [arg], entries := pass.entries }
+  let held ← runCall {} { both with retained := ["held"] }
+  let released := held.state.endUse (0, "held")
+  let shared ← runCall released { both with retained := ["read"] }
+  return (runCall held.state both).isNone && (runCall shared.state both).isSome &&
+    (runCall released { arguments := [{ arg with access := .shr }] }).isNone
+
+#guard (List.range 128).all fun seed => reuse seed == some true
 
 end Reference.Borrows.Tests
