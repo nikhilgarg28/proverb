@@ -104,3 +104,18 @@ fn endless(l: &Loop, g: &Grow<u32>, b: &Box<Loop, Malloc>) {
     let _f = takes(l);
     let _g = takes(g);
 }
+
+// Each of these has a known target when the argument is reached.
+fn via_result(b: &Box<Shared, Malloc>) -> &Point { b }
+fn via_let(b: &Box<Point, Malloc>) -> u32 {
+    let p: &Point = b;
+    takes(p)
+}
+fn via_shared(b: &mut Box<Point, Malloc>) -> u32 { takes(b) }
+fn copy_value<T: Copy>(x: &T) -> T { *x }
+fn after<T: Copy>(_first: T, next: &T) -> T { *next }
+fn inferred(b: &Box<u32, Malloc>) -> u32 {
+    let i: u32 = copy_value(b);
+    let j = copy_value<u32>(b);
+    after(i, b).wrapping_add(j)
+}

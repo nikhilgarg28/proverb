@@ -3187,8 +3187,9 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       if f.has n "Mut" then changesPlace place
       let mode := if f.has n "Mut" then Mode.mut else .shr
       let t ← borrowExpr n place (← read).sig.retMode exp
-      checkYieldedPlace place (mode == .mut && mode == (← read).sig.retMode)
-      if mode != (← read).sig.retMode then report "P0202" n
+      let fits ← borrowModeFits n mode (← read).sig.retMode
+      checkYieldedPlace place (mode == .mut && fits)
+      if !fits then report "P0202" n
       return t
     else
       -- a borrow is not a value (`values.second-class`)
@@ -5098,6 +5099,14 @@ partial def noEnd (n base : Nat) (way : Way) : B Bool := do
     return true
   | _ => return false
 
+/-- A written exclusive borrow can supply a shared reference to a
+different target. The original place must still be mutable. -/
+partial def borrowModeFits (n : Nat) (written mode : Mode) : B Bool := do
+  if written == mode then return true
+  if written != .mut || mode != .shr then return false
+  let some site := coercionSite (← file) n | return false
+  return (← get).steps.contains site
+
 /-- Try one candidate without letting a partial match constrain later ones. -/
 partial def tryUnify (a b : Ty) : B Bool := do
   let saved ← get
@@ -5536,8 +5545,9 @@ partial def yieldedComponent (p : Nat) (exp : Option Ty) (mode : Mode) : B Ty :=
     if f.has p "Mut" then changesPlace place
     let t ← borrowExpr p place mode exp
     let written := if f.has p "Mut" then Mode.mut else .shr
-    checkYieldedPlace place (written == .mut && mode == .mut)
-    if written != mode then report "P0202" p
+    let fits ← borrowModeFits p written mode
+    checkYieldedPlace place (written == .mut && fits)
+    if !fits then report "P0202" p
     record p t
     return t
   if mode == .mut then changesPlace p
@@ -5685,8 +5695,9 @@ partial def lentPlace (g : Nat) (m : Mode) (exp : Option Ty) : B Ty := do
   let t ← borrowExpr g inner m exp
   let held ← if bare then borrowedMode inner else pure none
   let written := if held.any (fun h => h == m || m == .shr) then m else written
-  if written != m then report "P0202" g
-  if written == .mut && m == .mut then changeable inner g
+  let fits ← borrowModeFits g written m
+  if !fits then report "P0202" g
+  if written == .mut && fits then changeable inner g
   -- only a place is borrowed (`P0220`)
   if f.kind g == "RefExpr" && !(← isPlaceExpr inner) then report "P0220" inner
   return t

@@ -163,6 +163,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
         false
     }
 
+    /// An exclusive borrow may be followed to a shared target. The
+    /// written borrow still needs a mutable place.
+    pub(super) fn borrow_mode_fits(&self, n: Node<'r>, written: Mode, mode: Mode) -> bool {
+        written == mode
+            || written == Mode::Mut
+                && mode == Mode::Shr
+                && coercion_site(n).is_some_and(|s| self.steps.contains_key(&s.index()))
+    }
+
     /// Check a reference where the context asks for a borrow. Keep the
     /// original place's type and record only steps that led to a match.
     pub(super) fn check_borrow(
@@ -172,7 +181,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         mode: Mode,
         exp: Option<&super::Exp<'r>>,
     ) -> Ty {
-        let mutable = mode == Mode::Mut;
+        let mutable = mode == Mode::Mut || n.kind() == K::RefExpr && n.child(K::Mut).is_some();
         let Some(expected) = exp.filter(|_| !self.logic && mode != Mode::Val) else {
             return self.check_place(inner, exp, mutable);
         };
@@ -204,7 +213,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 if self.keeps(site) {
                     self.exprs.push((site.index(), to));
                 }
-                if mutable {
+                if mode == Mode::Mut {
                     self.change_steps(&[site], inner, "borrowed by `&mut`");
                 }
                 return to;

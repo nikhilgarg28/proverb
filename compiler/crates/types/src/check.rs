@@ -9713,8 +9713,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unknown();
         };
         let t = self.check_borrow(n, place, mode, exp);
-        self.check_yielded_place(place, written == Mode::Mut && written == mode);
-        if written != mode {
+        let fits = self.borrow_mode_fits(n, written, mode);
+        self.check_yielded_place(place, written == Mode::Mut && fits);
+        if !fits {
             let start = n.span().start;
             let d = Diagnostic::new(
                 codes::WRONG_MODE,
@@ -13838,27 +13839,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // what a call returns by is known once it is checked, and a name
         // that is a borrow is one already (`refs.reborrow`)
         let reborrowed = written == Mode::Val && mode != Mode::Val;
-        let early = match inner {
-            Some(e) if reborrowed => Some(self.check_borrow(a, e, mode, exp)),
-            _ => None,
+        let Some(e) = inner else {
+            return self.unknown();
         };
-        let held = inner.filter(|_| reborrowed).and_then(|e| self.borrowed(e));
+        let t = if reborrowed || written == mode || written == Mode::Mut && mode == Mode::Shr {
+            self.check_borrow(a, e, mode, exp)
+        } else {
+            self.check_place(e, exp, written == Mode::Mut)
+        };
+        let held = reborrowed.then(|| self.borrowed(e)).flatten();
         let written = match held {
             Some(held) if held == mode || mode == Mode::Shr => mode,
             Some(held) => held,
             None => written,
         };
-        if written != mode {
+        let fits = self.borrow_mode_fits(a, written, mode);
+        if !fits {
             self.wrong_mode(a, inner, fname, pname, mode, written, file, span);
         }
-        let Some(e) = inner else {
-            return self.unknown();
-        };
-        let t = match early {
-            Some(t) => t,
-            None if written == mode => self.check_borrow(a, e, mode, exp),
-            None => self.check_place(e, exp, written == Mode::Mut),
-        };
         if is_ref && !self.is_place(e) {
             self.report(
                 Diagnostic::new(
@@ -13874,7 +13872,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // may be lent exclusively, just as in implicit lookup. This
         // does not allow reassignment or upgrading a shared loan.
         if written == Mode::Mut
-            && mode == Mode::Mut
+            && fits
             && !(e.kind() == K::PathExpr
                 && self.root(e).is_some_and(|(_, local)| {
                     local.origin == Origin::ContractPermission && local.mode == Mode::Val

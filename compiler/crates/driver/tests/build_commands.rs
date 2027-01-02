@@ -18471,8 +18471,9 @@ fn main() -> u32 needs(Heap, Abort) {
     let m = same(0u32, &b);
     let via_result = read(target(&b));
     let via_call = read(outer(&b));
+    let shared = read(&mut b);
     let value = b.into_inner().into_inner();
-    if via_let != 42 || k != 42 || m != 42 || via_result != 42 || via_call != 42 { 1 } else { value }
+    if via_let != 42 || k != 42 || m != 42 || via_result != 42 || via_call != 42 || shared != 42 { 1 } else { value }
 }
 "#;
     w.write("main.prvb", source);
