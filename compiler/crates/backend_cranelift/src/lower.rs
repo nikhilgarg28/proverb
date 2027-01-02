@@ -1645,8 +1645,8 @@ impl Lower<'_, '_> {
                 let mut switch = Switch::new();
                 let mut other = invalid;
                 for (arm, block) in arms.iter().zip(&blocks) {
-                    if let Some(n) = tag.value(arm.variant) {
-                        switch.set_entry(n.into(), *block);
+                    if let Some(n) = tag.values[arm.variant] {
+                        switch.set_entry(n, *block);
                     } else if tag.held == Some(arm.variant) {
                         other = *block;
                     }
@@ -1657,6 +1657,15 @@ impl Lower<'_, '_> {
                     let at = tag.at.cast_signed();
                     let flags = MemFlagsData::new();
                     let n = self.b.ins().load(number(tag.read()), flags, saved, at);
+                    let n = if let Some(offset) = tag.high() {
+                        let hi = self
+                            .b
+                            .ins()
+                            .load(types::I64, flags, saved, offset.cast_signed());
+                        self.b.ins().iconcat(n, hi)
+                    } else {
+                        n
+                    };
                     switch.emit(&mut self.b, n, other);
                 }
                 self.b.switch_to_block(invalid);
