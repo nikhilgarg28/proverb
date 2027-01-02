@@ -1,0 +1,13 @@
+//~ question: Can two adjacent equalities be joined in both lists?
+//~ spec: std.logical.ranges
+//~ rfc: 0181
+use std::logical::List;
+use std::logical::range_eq::{RangeEq, join};
+
+logic fn adjacent<
+    a: List<Nat>, b: List<Nat>, m: Nat, n: Nat
+>(
+    first: @(RangeEq(a, 0, b, 0, m)), next: @(RangeEq(a, m, b, m, n)),
+) -> @(RangeEq(a, 0, b, 0, m + n)) {
+    join(first, next)
+}

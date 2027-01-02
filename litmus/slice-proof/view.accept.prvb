@@ -1,0 +1,12 @@
+//~ question: Does a list argument accept the same snapshot as brackets?
+//~ spec: logic.snapshot.sequence
+//~ rfc: 0181
+use std::logical::{List, snapshots};
+
+logic fn count<T: Logical>(xs: List<T>) -> Nat {
+    xs.len()
+}
+
+logic fn same<T: ?Discard>(s: Snap<[T]>) -> @(count(s) === count(snapshots(s))) {
+    _
+}

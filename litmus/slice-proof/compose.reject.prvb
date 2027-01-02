@@ -1,0 +1,14 @@
+//~ question: May an equality for a different list supply the second premise?
+//~ spec: std.logical.ranges
+//~ rfc: 0181
+use std::logical::List;
+use std::logical::range_eq::{RangeEq, compose};
+
+logic fn chain<
+    a: List<Nat>, b: List<Nat>, c: List<Nat>, d: List<Nat>, n: Nat
+>(
+    ab: @(RangeEq(a, 0, b, 0, n)), bc: @(RangeEq(d, 0, c, 0, n)),
+) -> @(RangeEq(a, 0, c, 0, n)) {
+    compose(ab, bc) //~ error[P0312]: no fact in scope proves what this needs
+}
+//~ if-run: no runtime effect, the proof would claim equality at an unjustified position

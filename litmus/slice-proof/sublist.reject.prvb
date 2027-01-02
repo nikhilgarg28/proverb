@@ -1,0 +1,13 @@
+//~ question: Does an extra cell of slack permit a clipped destination?
+//~ spec: std.logical.ranges
+//~ rfc: 0181
+use std::logical::List;
+use std::logical::range_eq::{RangeEq, from_sublist};
+
+logic fn recover<a: List<Nat>, b: List<Nat>, u: Nat, w: Nat, n: Nat>(
+    same: @(a.sublist(u, u + n) === b.sublist(w, w + n)),
+    left: @(u + n <= a.len()), right: @(w + n <= b.len() + 1),
+) -> @(RangeEq(a, u, b, w, n)) {
+    from_sublist<Nat, a, u, b, w, n>(same, left, _) //~ error[P0312]: no fact in scope proves what this needs
+}
+//~ if-run: no runtime effect, a short destination would count as a complete copy

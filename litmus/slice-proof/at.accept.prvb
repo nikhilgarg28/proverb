@@ -1,0 +1,14 @@
+//~ question: Does the position proof determine which equality to read?
+//~ spec: std.logical.ranges
+//~ rfc: 0181
+use std::logical::List;
+use std::logical::range_eq::{RangeEq, at};
+
+logic fn lookup<
+    a: List<Nat>, b: List<Nat>, n: Nat, i: Nat
+>(
+    same: @(RangeEq(a, 0, b, 0, n)), inside: @(i < n),
+    l: @(0 + i < a.len()), r: @(0 + i < b.len()),
+) -> @(a[0 + i] === b[0 + i]) {
+    at(same, inside)
+}

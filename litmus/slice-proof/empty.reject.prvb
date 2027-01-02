@@ -1,0 +1,12 @@
+//~ question: Can an empty range start one position past the end?
+//~ spec: std.logical.ranges
+//~ rfc: 0181
+use std::logical::List;
+use std::logical::range_eq::RangeEq;
+
+logic fn empty<a: List<Nat>, b: List<Nat>>()
+    -> @(RangeEq(a, a.len() + 1, b, b.len(), 0))
+{
+    RangeEq::ByIndex @ (_, _, |_i, _h| unreachable(_)) //~ error[P0312]: no fact in scope proves what this needs
+}
+//~ if-run: no runtime effect, the proof would assert a start beyond the end fits
