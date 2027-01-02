@@ -5850,6 +5850,7 @@ impl<'a> Emit<'a> {
 
     /// Whether a `let` with this pattern gives a borrow a name.
     fn names_borrow(&self, pattern: Node<'_>) -> bool {
+        let pattern = crate::check::ungroup_pattern(pattern);
         pattern.kind() == K::IdentPat
             && (pattern.child(K::Ident))
                 .and_then(|name| self.body.locals.get(&name.index()))

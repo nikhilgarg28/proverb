@@ -474,6 +474,7 @@ impl<'a> Finder<'a> {
             K::LetExpr | K::LetStmt => {
                 let mut parts = n.children().filter(|c| !c.is_token());
                 let Some(pattern) = parts.next() else { return };
+                let pattern = crate::check::ungroup_pattern(pattern);
                 let mode = self.binds(pattern);
                 let names = matches!(pattern.kind(), K::IdentPat | K::WildPat);
                 for c in parts {

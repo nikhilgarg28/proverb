@@ -1240,6 +1240,16 @@ pub(crate) fn is_pattern(k: K) -> bool {
     )
 }
 
+/// Grouping does not turn a single binding into a destructuring pattern.
+pub(crate) fn ungroup_pattern(mut p: Node<'_>) -> Node<'_> {
+    while p.kind() == K::ParenPat
+        && let Some(inner) = p.children().find(|c| is_pattern(c.kind()))
+    {
+        p = inner;
+    }
+    p
+}
+
 /// Whether a block statement is code that runs: an expression with
 /// something in it, or a `let`, never a declaration.
 fn runs(s: Node<'_>) -> bool {
@@ -7744,13 +7754,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn let_stmt(&mut self, s: Node<'r>) -> Ty {
         let pat = s.children().find(|c| is_pattern(c.kind()));
+        let binding = pat.map(ungroup_pattern);
+        let name = binding
+            .filter(|p| p.kind() == K::IdentPat)
+            .and_then(|p| p.child(K::Ident));
         let annot = s.children().find(|c| crate::items::is_type_node(c.kind()));
         let init = s
             .children()
             .skip_while(|c| c.kind() != K::Eq)
             .find(|c| is_expr(c.kind()));
         // Preserve contextual callback types through simple local moves.
-        if let Some(id) = s.child(K::IdentPat).and_then(|p| p.child(K::Ident))
+        if let Some(id) = name
             && let Some(value) = init
         {
             let literal = match value.kind() {
@@ -7780,10 +7794,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.lower_at(t, SomeAt::Value)
             };
             // the local's name tells two `let` opaque types apart
-            let local = pat
-                .filter(|p| p.kind() == K::IdentPat)
-                .and_then(|p| p.child(K::Ident))
-                .map(|n| n.text(self.text).to_string());
+            let local = name.map(|n| n.text(self.text).to_string());
             let ty = match self.let_some(ty, t, local.as_deref()) {
                 Some((checked, bound)) => {
                     hidden_as = Some(bound);
@@ -7796,11 +7807,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if let Some(t) = annot {
             self.propositions(t);
         }
-        if let (Some(proof), Some(name)) = (
-            s.proof_annotation(),
-            pat.filter(|p| p.kind() == K::IdentPat)
-                .and_then(|p| p.child(K::Ident)),
-        ) {
+        if let (Some(proof), Some(name)) = (s.proof_annotation(), name) {
             self.stated.insert(name.index(), proof.index());
         }
         // `let x = &p;` names a place
@@ -7839,7 +7846,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.expect(p, ty, Some(&exp));
                 }
             }
-            let mode = if annotated.is_some() && pat.is_some_and(|p| p.kind() == K::IdentPat) {
+            let mode = if annotated.is_some() && name.is_some() {
                 let mut d = Diagnostic::new(
                     codes::MISMATCH,
                     "a borrow is used where the value is needed",
@@ -7899,7 +7906,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // a pattern that takes apart a place reached through a local
             // held by `&` or `&mut` matches it in that mode, as `match`
             // does (`ops.pat.modes`); a plain name still takes the value
-            let mode = match pat {
+            let mode = match binding {
                 Some(p) if p.kind() != K::IdentPat => self.held_mode(init, Mode::Val),
                 // `let y = x;` of a borrow `x` is the borrow (`refs.value`)
                 Some(_) if !self.logic && annotated.is_none() => {
@@ -7954,7 +7961,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.subject_pattern(p, ty, mode, init);
             self.matched = of;
             if mode != Mode::Val
-                && let Some(name) = p.child(K::Ident)
+                && let Some(name) = name
                 && let Some(local) = self.locals.get_mut(&name.index())
             {
                 local.origin = Origin::Alias;
@@ -7966,8 +7973,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.require_irrefutable(p, ty, "`let`");
             }
             if init.is_none()
-                && p.kind() == K::IdentPat
-                && let Some(name) = p.child(K::Ident)
+                && let Some(name) = name
                 && let Some(local) = self.locals.get_mut(&name.index())
             {
                 local.deferred = true;
