@@ -318,20 +318,30 @@ impl Item<'_, '_> {
                         self.ty(p.ty)?
                     ));
                 }
+                let block = f.body.as_ref().ok_or("function without a body")?;
+                let mut body = body::Body {
+                    item: self,
+                    fun: f,
+                    loans,
+                    used: vec![false; f.locals.len()],
+                    test,
+                };
+                let printed = body.block(block)?;
+                for (param, text) in f.params.iter().zip(&mut params) {
+                    let index = param.local.0 as usize;
+                    if !body.used[index] && !f.locals[index].name.starts_with('_') {
+                        // Only this binding lost its uses. Keep its public
+                        // spelling and let rustc check all other bindings.
+                        text.insert_str(0, "#[expect(unused_variables)] ");
+                    }
+                }
                 out += &format!("fn {id}({})", params.join(", "));
                 let ret = self.ty(f.ret)?;
                 if ret != "()" {
                     out += &format!(" -> {ret}");
                 }
                 out.push(' ');
-                let block = f.body.as_ref().ok_or("function without a body")?;
-                out += &body::Body {
-                    item: self,
-                    fun: f,
-                    loans,
-                    test,
-                }
-                .block(block)?;
+                out += &printed;
             }
             _ => return Err("only functions and plain Copy C records can be printed".into()),
         }

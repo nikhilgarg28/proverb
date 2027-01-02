@@ -11,6 +11,7 @@ pub(super) struct Body<'a, 's, 't> {
     pub item: &'a mut Item<'s, 't>,
     pub fun: &'s FnDecl,
     pub loans: Vec<Mode>,
+    pub used: Vec<bool>,
     pub test: bool,
 }
 
@@ -227,7 +228,14 @@ impl Body<'_, '_, '_> {
             return Ok(None);
         }
         let x = self.expr(a, POSTFIX)?;
-        let count = self.expr(b, POSTFIX)?;
+        let count = self.expr(
+            b,
+            if matches!(self.item.decl.ty(b.ty), Ty::Int(proverb_typed::IntTy::U32)) {
+                0
+            } else {
+                CAST
+            },
+        )?;
         let n = match self.item.decl.ty(b.ty) {
             Ty::Int(proverb_typed::IntTy::U32) => count,
             Ty::Int(t) if integer(*t).starts_with('u') => {
@@ -247,7 +255,10 @@ impl Body<'_, '_, '_> {
     fn expr(&mut self, e: &Expr, min: u8) -> Result<String> {
         let item = self.item.decl;
         let (mut text, precedence) = match &e.kind {
-            E::Local(id) => (self.local(*id)?.to_owned(), POSTFIX),
+            E::Local(id) => {
+                self.used[id.0 as usize] = true;
+                (self.local(*id)?.to_owned(), POSTFIX)
+            }
             E::Use { place, .. } => return self.expr(place, min),
             E::Borrow { mode, place } => {
                 if let E::Local(id) = place.kind

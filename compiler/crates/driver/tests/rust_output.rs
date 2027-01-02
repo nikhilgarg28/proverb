@@ -438,6 +438,18 @@ fn integer_constants_ranges_and_slices() {
     let root = tmp.path();
     let text = r#"mod decode {
     const MARK: u8 = 42;
+
+    fn point(base: usize, index: usize, room: usize, last: usize) -> (at: usize)
+        needs(@(base + room === last), @(index <= room / 4))
+        gives(@(at <= last))
+    {
+        base + index * 4
+    }
+
+    fn mask_of(h: usize) -> u8 {
+        let low = h % 8;
+        1u8.wrapping_shl(low as u32)
+    }
     const END: u8 = 255;
 
     #[derive(Copy)]
@@ -475,6 +487,10 @@ pub extern fn tag(bytes: &[u8]) -> u8 { decode_tag(&bytes) }
     let rust = fs::read_to_string(workspace.join("records/src/lib.rs")).unwrap();
     for fragment in [
         "const MARK: u8 = 42;",
+        "#[expect(unused_variables)]",
+        "room: usize",
+        "last: usize",
+        "1u8.unbounded_shl(low as u32)",
         "for i in 0..pattern.len()",
         "let tag = [b'L', b'0'];",
         "if !head.matches || head.len >= bytes.len()",
