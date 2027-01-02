@@ -363,6 +363,7 @@ when it is out of date.
 | [The fibers of a pool may move between its threads, and those of `fiber::run` stay on theirs](pool-fibers-may-move.md) | 2026-12-26 00:30Z | `fiber.pool` (proposed) | — |
 | [**Prefer adding knowledge to search over elaboration or Core**; Core's `Lang.pow` removed, search fact `pow(2,n) = pow2(n)`](prefer-knowledge-in-search.md) | 2026-12-12 06:34Z | search | D60 |
 | [Primitive operations take an explicit proof `(a+b) by h`, else search; `+` on non-primitives → `std::ops::Add`](primitive-ops-take-explicit-proof.md) | 2026-12-09 | ch06, 37 | D13 |
+| [Accept RFC 0248 for readable Rust output](print-checked-crates-as-rust.md) | 2027-01-02 03:21Z | `rustout.*`, `trust.abi`, `rust.toolchain` | — |
 | [Printing lists `&mut Suspend`, like all other I/O, so it is refused in the block of a lock](printing-may-wait.md) | 2026-12-26 06:17Z | `std.io.print` (proposed) | — |
 | [An implementation may be bounded on an associated type, with a limit on the search instead of a rule on its form](projected-bounds-in-implementations.md) | 2026-12-23 02:12Z | `core.check.impl.founded` (RFC 0099) | — |
 | [Where two places fix one parameter of a logic call differently, that they agree is an obligation discharged as a hole, as for permission indices](proof-argument-inference-agreement-obligation.md) | 2026-12-19 16:44Z | `logic.call.infer.agree` (RFC 0088, Q4) | — |
@@ -487,6 +488,7 @@ when it is out of date.
 | [Rust code that calls a Proverb function that waits comes later; Proverb calling async Rust comes first](rust-calls-waiting-proverb-later.md) | 2026-12-31 20:35Z | `rust.async` (proposed) | — |
 | [Rust crates are listed in Proverb.toml, in the scopes of other dependencies; Cargo resolves them, the bridge is generated at build time, and Proverb downloads its own Rust](rust-crates-are-listed-in-the-manifest.md) | 2026-12-31 21:19Z | `rust.package`, `rust.resolve`, `rust.toolchain`, `rust.bridge` (proposed) | — |
 | [What any Rust crate states in `#[proverb::needs(..)]` is trusted](rust-crates-are-trusted-with-what-they-declare.md) | 2026-12-31 23:39Z | `rust.rights.stated` | — |
+| [Rust can supply a fresh Malloc when it drops a value](rust-drops-may-use-malloc.md) | 2027-01-02 03:21Z | `rustout.drop`, `rustout.rights`, `rustout.allocator` | — |
 | [A Rust caller lends `&Rust` or parts of it in either direction](rust-entries-borrow-rust.md) | 2027-01-01 21:22Z | `rustout.rights`, `rust.rights`, `foreign.roots` | — |
 | [In printed Rust a function needing a proof is `pub(crate)` and one needing only roots C can supply is public](rust-exports-take-foreign-roots.md) (superseded by [Rust callers lend shared rights](rust-entries-borrow-rust.md)) | 2027-01-01 20:18Z | `rustout.public`, `foreign.roots` | — |
 | [Keep one Rust crate per Proverb crate and share a dependency through its own library crate](rust-keeps-crate-boundaries.md) | 2027-01-01 22:42Z | `rustout.modules`, `rustout.identity`, `pkg.target` | — |
@@ -499,8 +501,9 @@ when it is out of date.
 | [Only unrestricted `pub extern` entries become public Rust functions](rust-public-entries-are-external.md) (superseded by [Hidden calls between crates](rust-proof-calls-between-crates.md)) | 2027-01-01 21:22Z | `rustout.public`, `trust.abi.export` | — |
 | [Safe Rust must never receive a `!Discard` value](rust-results-must-be-discardable.md) | 2027-01-01 22:28Z | `rustout.forget` | — |
 | [A package turns on Rust's `std` in its manifest, or by listing a Rust crate](rust-std-is-turned-on-in-the-manifest.md) | 2027-01-01 19:35Z | `rust.std` (proposed) | — |
+| [Print plain calls and allow a test unwind to break a proved fact while preserving memory safety](rust-test-unwind-exception.md) | 2027-01-02 03:21Z | `rustout.safe`, `rustout.unwind-safety`, `rustout.reentry`, `rustout.feature` | — |
 | [Generated Rust tests use a panic hook to stop unexpected panics](rust-tests-use-a-hook.md) | 2027-01-01 21:22Z | `rustout.hook`, `rustout.callback` | — |
-| [Outside Rust must use `unsafe` to break anything Proverb proved about generated code](safe-rust-preserves-proofs.md) | 2027-01-01 22:44Z | `rustout.safe`, `rustout.barrier`, `rustout.construct` | — |
+| [Outside Rust must use `unsafe` to break anything Proverb proved about generated code](safe-rust-preserves-proofs.md) (superseded by [The test unwind exception](rust-test-unwind-exception.md) for unwinding in the test configuration only.) | 2027-01-01 22:44Z | `rustout.safe`, `rustout.barrier`, `rustout.construct` | — |
 | [Character snapshots preserve the full Unicode scalar invariant](scalar-validity.md) | 2026-12-19 06:05Z | text.char, types.logical.snapshot, types.logical.model, core.syntax.types, core.check.prim | — |
 | [Nikhil: `Scope`'s associated type `Deed<k>`, the permission held while inside a `using` block, is renamed `Held<k>`, since RFC 0080's build renamed Deed to Share](scope-deed-renamed-held.md) | 2026-12-19 03:20Z | RFC 0030 `ops.using.deed`, `gen.scope.tuple`; ch06, ch10; `std::lifetime::Scope` | — |
 | [PROVISIONAL (agent): `std::lifetime::Scope`'s `Held<k>` is `?Discard + Fungible`, and `Alive<k>` implements `Fungible`, so what a scope holds can be the permission `enter` gives under RFC 0080](scope-held-is-fungible.md) | 2026-12-19 | ch10 `life.lend`, `perm.fungible`; RFC 0030 `ops.using.deed` | — |

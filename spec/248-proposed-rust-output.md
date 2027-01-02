@@ -1,4 +1,4 @@
-# 248. Proposed: Rust source output
+# 248. Rust source output
 
 [RFC 0248](../design/rfcs/0248-readable-rust.md) · [Decision issue](../issues/readable-rust-output.md)
 
@@ -464,6 +464,20 @@ second drop. Never build a Rust vector from a C buffer on
 the strength of an address alone. If the mapping holds throughout the
 value's lifetime, create and grow a Rust `Vec<T>` with its own allocator
 and let its normal destructor run.
+
+r[rustout.allocator]
+Generated crates never set `#[global_allocator]`. The final Rust program chooses its allocator.
+
+Rust rejects a second such declaration. Rust's ordinary `Vec`, `Box`
+and `String` allocate and release through the selected allocator.
+`MallocBox` uses C's `malloc` and matching `free` for its own storage.
+
+r[rustout.copy-allocation]
+Moving data between Rust global storage and C storage requires copying it into a fresh allocation of the destination kind.
+
+For example, a program can select an allocator that returns a pointer
+16 bytes past the start of a block. Its vector and a `MallocBox<u64>`
+can coexist. Passing the vector's pointer to C's `free` is invalid.
 
 r[rustout.native]
 Each native import must resolve to the selected provider or an explicit final host requirement under `pkg.native.link`.

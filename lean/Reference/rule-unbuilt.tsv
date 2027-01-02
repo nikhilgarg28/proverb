@@ -101,12 +101,14 @@ refs.value	0227	The build comes in steps, and none has finished this rule.
 rust.toolchain	0248	Rust publication and validation remain unbuilt.
 rustout.abort	0248	Rust publication and validation remain unbuilt.
 rustout.agreement	0248	Rust publication and validation remain unbuilt.
+rustout.allocator	0248	Rust publication and validation remain unbuilt.
 rustout.atomic	0248	Rust publication and validation remain unbuilt.
 rustout.callback	0248	Rust publication and validation remain unbuilt.
 rustout.case	0248	Rust publication and validation remain unbuilt.
 rustout.cleanup	0248	Rust publication and validation remain unbuilt.
 rustout.command	0248	Rust publication and validation remain unbuilt.
 rustout.construct	0248	Rust publication and validation remain unbuilt.
+rustout.copy-allocation	0248	Rust publication and validation remain unbuilt.
 rustout.crates	0248	Rust publication and validation remain unbuilt.
 rustout.cross	0248	Rust publication and validation remain unbuilt.
 rustout.drop	0248	Rust publication and validation remain unbuilt.

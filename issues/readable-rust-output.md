@@ -1,14 +1,14 @@
 # Which Rust interface should Proverb print?
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** accepting RFC 0248
+- **Status:** closed
+- **Closed by:** Nikhil accepted [RFC 0248](../design/rfcs/0248-readable-rust.md) on 2027-01-02
 - **Rules:** `rustout.safe`, `rustout.forget`, `rustout.rights`, `rustout.drop`, `rustout.unwind-safety`
 
-## Question
+## Answers
 
 [RFC 0248](../design/rfcs/0248-readable-rust.md) and its
-[chapter](../spec/248-proposed-rust-output.md) propose two refinements.
+[chapter](../spec/248-proposed-rust-output.md) record both decisions.
 
 ### 1. Can a destructor use ambient Malloc?
 
@@ -27,7 +27,7 @@ It excludes even a box of bytes because its destructor needs
 `&mut Malloc`. That rule still applies to the bridge. Consider
 changing it separately once the same checks are available there.
 
-For LevelDB the proposal treats a private foreign field consumed
+For LevelDB the rule treats a private foreign field consumed
 by a checked destructor as internal. Rust cannot extract it. If
 forgetting the enclosing result can violate a proof, refuse it.
 A ban on all private linear fields too would exclude the filter builder.
@@ -63,7 +63,7 @@ ordinary calls and still needs the observer check.
   are clients of its normal library.
 - [Proof-taking calls between crates](../design/decisions/rust-proof-calls-between-crates.md)
   use `#[doc(hidden)] pub unsafe fn` with the proved fact at each call.
-  The coordinator proposes hidden safe functions for unrestricted calls.
+  Unrestricted calls can use hidden safe functions.
 - Only crates calling Rust or caller code check the panic strategy.
   Cargo tests use a hook. Compare output with C and check common
   programs byte for byte.
@@ -170,3 +170,12 @@ unwinding. The new LevelDB probe used `#[derive(Drop)]` on
 with `NeedsMut = Malloc`. Both boxes dropped in scope. Both still
 failed a `Discard` bound with P0225. Omitting `cxx_string_free` failed
 P0311. These are checks of Proverb source, not tests of a Rust printer.
+
+### 2027-01-02, Nikhil in the project thread at 03:21:09Z
+
+Nikhil agreed to [ambient Malloc](../design/decisions/rust-drops-may-use-malloc.md)
+and [plain calls with the test exception](../design/decisions/rust-test-unwind-exception.md).
+They concluded, “With these I accept the RFC”. The final program chooses
+the Rust allocator. The coordinator's allocator returned offset pointers.
+Its vector worked alongside a C-backed box. Freeing that vector with C's
+`free` aborted.

@@ -1,6 +1,6 @@
 # RFC 0248: Print a checked package as readable Rust
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/readable-rust-output.md
 - **Supersedes:** none
 
@@ -142,7 +142,7 @@ let last = unsafe { bytes::at(b"ab", 1) };
 ```
 
 Each call records its proof. Other obligations need a precise unsafe
-contract or the printer refuses the call. The coordinator proposes
+contract or the printer refuses the call. Use
 `#[doc(hidden)] pub fn` for unrestricted calls between crates.
 Anyone can call a hidden function, so it needs the full safety check.
 
@@ -223,8 +223,15 @@ A C-backed `Box<T, Malloc>` can print as `MallocBox<T>`. Its destructor
 drops `T` and calls the matching C `free` on the original allocation.
 Use Rust's `Vec<T>` or `String` when Rust owns the storage throughout
 and the allocation contract matches. Otherwise keep the C-backed
-representation with its own destructor. A Rust program can change
-its global allocator.
+representation with its own destructor.
+
+Generated crates never set `#[global_allocator]`. The final Rust program
+chooses it, and Rust rejects two declarations. Ordinary Rust vectors,
+boxes and strings use that allocator for both allocation and release.
+`MallocBox` uses C's `malloc` and `free` directly. Copy to cross between
+them. In the coordinator's trial, a Rust allocator that offset its
+pointers worked alongside `MallocBox`. Passing a vector's pointer to
+C's `free` aborted.
 
 For LevelDB, derive `Drop` on `BlockBuilder`. Write `Drop` for
 `FilterBlockBuilder` to release the private C++ string. Both boxed
@@ -365,7 +372,7 @@ directory updater, file inventory and cache with printed C.
 
 ## Rules
 
-[Proposed chapter](../../spec/248-proposed-rust-output.md).
+[Chapter 248](../../spec/248-proposed-rust-output.md).
 `rustout.unwind-safety` replaces the proposed `rustout.barrier`.
 
 <details>
@@ -411,6 +418,8 @@ directory updater, file inventory and cache with printed C.
 | `rustout.import` | `litmus-packages/rust-output/import-ok.accept.json`, `litmus-packages/rust-output/import-bad.reject.json` |
 | `rustout.library` | `litmus-packages/rust-output/ceiling-ok.accept.json`, `litmus-packages/rust-output/ceiling-bad.reject.json` |
 | `rustout.mapping` | `litmus-packages/rust-output/drop-runtime-ok.accept.json`, `litmus-packages/rust-output/mapping-ok.accept.json`, `litmus-packages/rust-output/mapping-bad.reject.json`, `litmus-packages/rust-output/drop-runtime-bad.reject.json` |
+| `rustout.allocator` | `litmus-packages/rust-output/global-allocator-ok.accept.json`, `litmus-packages/rust-output/global-allocator-bad.reject.json` |
+| `rustout.copy-allocation` | `litmus-packages/rust-output/copy-allocation-ok.accept.json`, `litmus-packages/rust-output/copy-allocation-bad.reject.json` |
 | `rustout.native` | `litmus-packages/rust-output/prototype-ok.accept.json`, `litmus-packages/rust-output/prototype-bad.reject.json` |
 | `rustout.operation` | `litmus-packages/rust-output/float-ok.accept.json`, `litmus-packages/rust-output/float-bad.reject.json` |
 | `rustout.unsafe` | `litmus-packages/rust-output/unsafe-ok.accept.json`, `litmus-packages/rust-output/unsafe-bad.reject.json` |
@@ -458,8 +467,8 @@ directory updater, file inventory and cache with printed C.
 ## Interactions
 
 The [decision register](../decisions/README.md) records Nikhil's choices.
-The test exception narrows their [safe Rust guarantee](../decisions/safe-rust-preserves-proofs.md)
-and needs their approval.
+The [test exception](../decisions/rust-test-unwind-exception.md)
+narrows their [safe Rust guarantee](../decisions/safe-rust-preserves-proofs.md).
 
 [`rust.generic.types`](../../spec/234-proposed-generic-rust.md) still
 excludes a drop that needs `&mut Malloc`. Printing a concrete value
@@ -475,7 +484,7 @@ even for a pure package, an exception to `rust.toolchain`. Use the accepted rule
 dereferences. It only retains simple constant names. Preserve the
 chosen implementation as blanket impls land.
 
-On acceptance extend [TRUST.md](../TRUST.md) for the printer, export
+[TRUST.md](../TRUST.md) covers the printer, export
 checks, library mappings, Cargo graph, panic policy and Rust toolchain.
 The Cargo exception to `ops.assert` differs from [process abort](../decisions/an-abort-ends-the-process.md).
 It cannot justify unsafe code. Retain RFC 0115's host assumptions.
@@ -513,11 +522,8 @@ loses ordinary discovery.
 [Cargo discovery](https://doc.rust-lang.org/cargo/reference/cargo-targets.html#target-auto-discovery)
 and [nextest isolation](https://nexte.st/docs/design/how-it-works/).
 
-## Unresolved questions
+## Decision
 
-[Two recommendations for Nikhil](../../issues/readable-rust-output.md)
-await a decision.
-
-1. Allow ambient `Malloc` in result destructors.
-2. Print plain calls and limit the exception to a panic unwinding through
-   generated code under the test configuration.
+Nikhil [accepted RFC 0248](../decisions/print-checked-crates-as-rust.md)
+on 2027-01-02, including ambient `Malloc` and the test unwind exception.
+[All questions are closed.](../../issues/readable-rust-output.md)
