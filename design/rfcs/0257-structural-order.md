@@ -41,8 +41,8 @@ permutation depends on the calls, independent of match nesting.
 
 | Rule | Examples |
 |---|---|
-| `logic.fn.total` | `litmus/logic-recursion/lexgrow.accept.prvb`, `litmus/logic-recursion/lexgrow2.accept.prvb`, `litmus/logic-recursion/loop1.reject.prvb`, `litmus/types-logical/nested-match-changes-refined.accept.prvb` |
-| `logic.fn.total.nested` | `litmus/logic-recursion/lexgrow.accept.prvb`, `litmus/logic-recursion/lexgrow2.accept.prvb`, `litmus/logic-recursion/loop1.reject.prvb`, `litmus/types-logical/nested-match-changes-refined.accept.prvb` |
+| `logic.fn.total` | `litmus/logic-recursion/lexgrow.accept.prvb`, `litmus/logic-recursion/lexgrow2.accept.prvb`, `litmus/logic-recursion/loop1.reject.prvb` |
+| `logic.fn.total.nested` | `litmus/logic-recursion/lexgrow.accept.prvb`, `litmus/logic-recursion/lexgrow2.accept.prvb`, `litmus/logic-recursion/loop1.reject.prvb` |
 
 ## Interactions
 
