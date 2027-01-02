@@ -7,8 +7,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "fn report(message: &str) {}\nuse std::macros::Expr;\nmacro fn check(e: Expr<bool>) -> Expr<()> {\n    if e.source == \"true\" {\n        return `()`;\n    }\n    `if !$e { report(&\"check failed\") }`\n}\n\nfn f(x: bool) {\n    check!(true);\n    check!((// always\n        true));\n    check!(x);\n}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

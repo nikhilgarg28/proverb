@@ -533,18 +533,26 @@ impl Selector<'_> {
             }
             _ => {
                 // `syntax.attr`: the attributes are a closed set.
-                self.diags.push(
-                    Diagnostic::new(
-                        UNKNOWN_ATTRIBUTE,
-                        format!("unknown attribute `{name}`"),
-                        name_span,
-                        "not an attribute of Proverb",
-                    )
-                    .note(
-                        "the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, \
+                let mut diagnostic = Diagnostic::new(
+                    UNKNOWN_ATTRIBUTE,
+                    format!("unknown attribute `{name}`"),
+                    name_span,
+                    if matches!(position, Kind::Field | Kind::TupleField) {
+                        "an attribute on a field is #[attr(..)]"
+                    } else {
+                        "not an attribute of Proverb"
+                    },
+                )
+                .note(
+                    "the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, \
                          `decreases`, `decidable`, `check`, `repr` and `attr`",
-                    ),
                 );
+                if name == "wrap" && position == Kind::FnItem {
+                    diagnostic = diagnostic.help(
+                        "use a function generator at module scope to declare a second function",
+                    );
+                }
+                self.diags.push(diagnostic);
                 Self::skip_payload(tokens)?;
                 Ok(true)
             }
@@ -650,6 +658,8 @@ impl Selector<'_> {
             node.kind(),
             Kind::ModItem
                 | Kind::FnItem
+                | Kind::MacroItem
+                | Kind::DeriveItem
                 | Kind::StructItem
                 | Kind::EnumItem
                 | Kind::UnionItem

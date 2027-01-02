@@ -7,8 +7,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "use std::macros::Expr;\nfn base() -> i64 { 10 }\n\nmacro fn plus_base(e: Expr<i64>) -> Expr<i64> { `$e.wrapping_add(base())` }\n\nfn f() -> i64 {\n    let base = 3;\n    plus_base!(base)\n}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

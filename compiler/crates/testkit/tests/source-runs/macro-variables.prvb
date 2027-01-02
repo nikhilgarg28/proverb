@@ -1,0 +1,21 @@
+//~ exit 43
+use std::macros::{Expr, Var};
+
+fn read(v: Var<u32>) -> Expr<u32> {
+    `$v`
+}
+
+macro fn combine(x: Expr<u32>, y: Expr<u32>) -> Expr<u32> {
+    let first: Var<u32> = Var::new("slot");
+    let second: Var<u32> = Var::new("slot");
+    let a = read(first);
+    let b = read(second);
+    `{ let $first = $x; let $second = $y; $a | $b | $first }`
+}
+
+fn main() -> u32 {
+    let slot = 2u32;
+    let a = combine!(40u32, slot);
+    let b = combine!(slot, 1u32);
+    if a == 42u32 && b == 3u32 { a | b } else { 0u32 }
+}

@@ -12,6 +12,7 @@ const INPUTS: &[&str] = &[
     "compiler/Cargo.lock",
     "compiler/crates/core/src/lib.rs",
     "compiler/crates/elab/src/from_typed.rs",
+    "compiler/crates/erase/src/ir.rs",
     "compiler/crates/types/Cargo.toml",
     "compiler/crates/sysroot/build.rs",
     "compiler/crates/std/build.rs",

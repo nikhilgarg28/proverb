@@ -11,8 +11,5 @@
   },
   "files": {
     "app/main.prvb": "use std::macros::{Name, concat};\nmacro fn setter(name: Name) -> Name { concat(\"with_\", name) }\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

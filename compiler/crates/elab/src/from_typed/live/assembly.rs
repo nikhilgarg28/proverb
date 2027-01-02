@@ -717,7 +717,8 @@ fn difference(whole: &c::Program, edited: &c::Program) -> String {
         )*};
     }
     tables!(
-        structs, enums, snaps, traits, impls, fns, erased_fns, bodies, statics, bound, reserved
+        structs, enums, snaps, traits, impls, fns, erased_fns, bodies, statics, bound, reserved,
+        open
     );
     out
 }
@@ -836,6 +837,17 @@ impl Snapshot {
         let old = trees.filter_map(|key| Some(&*self.items.get(key)?.input));
         let new = changed.iter().map(|change| &*change.tree);
         if !old.chain(new).all(|d| followed(base, d)) {
+            return None;
+        }
+        // The sparse tables have no rows for Program.open. Reassemble when
+        // a definition enters or leaves it, including a rename. A body edit
+        // that preserves the public path can still use the sparse tables.
+        let opened =
+            |d: &t::TypedDecl| super::super::is_open(d).then(|| d.path_of(d.path).to_owned());
+        let prior = |key| self.items.get(key).and_then(|entry| opened(&entry.input));
+        if changed.iter().any(|c| prior(&c.key) != opened(&c.tree))
+            || gone.iter().any(|key| prior(key).is_some())
+        {
             return None;
         }
         // Only a whole assembly defines the measures that a program names.
@@ -1006,12 +1018,12 @@ impl Snapshot {
             item.ids(&mut c::ids::Moved::new(&own, st));
             let mut rows = match Rows::of(&self.env, tree, Some(key), item.clone()) {
                 Ok(rows) => rows,
-                Err(e) => return Some(Err(e.in_file(tree.file))),
+                Err(e) => return Some(Err(e.in_declaration(tree))),
             };
             if let Some(adapter) = rows.restated.take() {
                 match adapter.lowered(st, &self.env, tree.node) {
                     Ok(definition) => rows.definitions.push(definition),
-                    Err(e) => return Some(Err(e.in_file(tree.file))),
+                    Err(e) => return Some(Err(e.in_declaration(tree))),
                 }
             }
             if let Some((fns, holes, member)) = signatures.remove(&key) {

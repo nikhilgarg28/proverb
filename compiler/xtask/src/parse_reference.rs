@@ -1000,6 +1000,39 @@ impl Gen {
         )
     }
 
+    /// The written result sets the template category. Each template
+    /// holds code with splices. Some forms are wrong on purpose.
+    fn macro_item(&mut self) -> String {
+        let result = self.one(&["Expr<T>", "Expr<u8>", "Stmts", "u8", "Result<Expr<T>, E>"]);
+        let splice = |g: &mut Gen| match g.pick(6) {
+            0 | 1 => "$a".to_string(),
+            2 => format!("$({})", g.expr()),
+            3 => format!("$(m!(`{} + $a`))", g.expr()),
+            4 => "$ a".to_string(),
+            _ => "$ (a)".to_string(),
+        };
+        let template = match self.pick(7) {
+            0 => format!("`{}`", splice(self)),
+            1 => format!("`{} + {}`", splice(self), self.expr()),
+            2 => format!("`{}({}, {})`", self.name(), splice(self), splice(self)),
+            3 => format!("`{}.{}()`", splice(self), self.name()),
+            4 => format!("`{{ let x = {}; x }}`", splice(self)),
+            5 => format!("`{} {}`", splice(self), splice(self)),
+            _ => format!("`{}", splice(self)),
+        };
+        let body = match self.pick(4) {
+            0 | 1 => template,
+            2 => format!("let t = {template}; t"),
+            _ => format!("if {} {{ {template} }} else {{ {template} }}", self.expr()),
+        };
+        format!(
+            "{} fn {}{}(a: Expr<T>) -> {result} {{ {body} }}",
+            self.one(&["macro", "macro", "macro", "pub macro", "macro unsafe"]),
+            self.name(),
+            self.generics(),
+        )
+    }
+
     fn item(&mut self) -> String {
         let attrs = if self.chance(20) {
             self.attribute()
@@ -1115,13 +1148,23 @@ impl Gen {
     }
 }
 
-fn programs(count: usize) -> Vec<(String, String)> {
+// Preserve the original grammar sequence. Add template cases from a
+// separate seed so a macro change never replaces an existing input.
+fn programs(ordinary: usize) -> Vec<(String, String)> {
     let mut g = Gen { seed: 7, depth: 0 };
-    (0..count)
+    (0..ordinary)
         .map(|i| {
             g.depth = 0;
             let items = g.list(4, |g| g.item());
             (format!("program #{i}"), items.join("\n"))
         })
+        .chain(macro_programs(400))
+        .collect()
+}
+
+fn macro_programs(count: usize) -> Vec<(String, String)> {
+    let mut g = Gen { seed: 16, depth: 0 };
+    (0..count)
+        .map(|i| (format!("macro #{i}"), g.macro_item()))
         .collect()
 }

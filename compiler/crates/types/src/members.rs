@@ -23,7 +23,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         };
         let trait_name = &reader.item(*interface).name;
         if let Some(d) = required(reader, sigs, imp, tr, trait_name) {
-            out.push((imp.file, d));
+            out.push(sigs.impl_diagnostic(reader, i, (imp.file, d)));
         }
         let Some(arguments) = &imp.interface_args else {
             continue;
@@ -47,7 +47,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
                 reader,
                 sigs,
                 store: Types::new(&sigs.interner),
-                imp: ImplId(i as u32),
+                imp: Some(ImplId(i as u32)),
                 own,
                 declared,
                 trait_name,
@@ -60,11 +60,44 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
                 1 + tr.generics.len(),
             );
             if let Some(d) = cx.found {
-                out.push((own.file, d));
+                out.push(sigs.impl_diagnostic(reader, i, (own.file, d)));
             }
         }
     }
     out
+}
+
+pub(crate) fn required_method(reader: &Reader<'_>, method: &FnSig) -> bool {
+    method.restated_by.is_none()
+        && reader
+            .node(method.file, method.node)
+            .child(K::Block)
+            .is_none()
+}
+
+/// Before a subject exists a declaring template has no concrete impl row.
+/// Both methods bind Self at index zero. Compare under that binder, leaving
+/// the usual instantiated checks and Core conversion in place at each use.
+pub(crate) fn template_matches(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    trait_name: &str,
+    own: &FnSig,
+    declared: &FnSig,
+) -> bool {
+    let mut cx = Member {
+        reader,
+        sigs,
+        store: Types::new(&sigs.interner),
+        imp: None,
+        own,
+        declared,
+        trait_name,
+        found: None,
+    };
+    let receiver = cx.store.mk(Kind::Param(0));
+    cx.compare(receiver, &[], 1, 1);
+    cx.found.is_none()
 }
 
 /// Presence depends only on the declarations, even for an unused
@@ -95,12 +128,11 @@ fn required(
     }
     for &id in &tr.methods {
         let m = &sigs.fns[id.0 as usize];
-        if m.restated_by.is_none()
+        if required_method(reader, m)
             && !imp
                 .methods
                 .iter()
                 .any(|id| sigs.fns[id.0 as usize].name == m.name)
-            && reader.node(m.file, m.node).child(K::Block).is_none()
         {
             missing.push(("function", &m.name, m.file, m.name_span));
         }
@@ -197,7 +229,7 @@ struct Member<'a, 'r> {
     reader: &'a Reader<'r>,
     sigs: &'a Sigs,
     store: Types<'a>,
-    imp: ImplId,
+    imp: Option<ImplId>,
     own: &'a FnSig,
     declared: &'a FnSig,
     trait_name: &'a str,
@@ -506,18 +538,18 @@ impl Member<'_, '_> {
     /// the projections of exactly known implementations taken.
     fn normal(&mut self, t: Ty, args: &[Ty]) -> Ty {
         let t = self.store.subst(t, args);
-        crate::projection::direct(self.sigs, &mut self.store, Some(self.imp), t)
+        crate::projection::direct(self.sigs, &mut self.store, self.imp, t)
     }
 
     fn same(&mut self, own: Ty, declared: Ty, args: &[Ty]) -> bool {
-        let a = crate::projection::direct(self.sigs, &mut self.store, Some(self.imp), own);
+        let a = crate::projection::direct(self.sigs, &mut self.store, self.imp, own);
         let b = self.normal(declared, args);
         // what was not understood is reported where it is written
         a == b || unclear(&self.store, a) || unclear(&self.store, b)
     }
 
     fn show_own(&mut self, t: Ty) -> String {
-        let t = crate::projection::direct(self.sigs, &mut self.store, Some(self.imp), t);
+        let t = crate::projection::direct(self.sigs, &mut self.store, self.imp, t);
         crate::show_in(self.reader, &self.store, &self.own.generics, t)
     }
 

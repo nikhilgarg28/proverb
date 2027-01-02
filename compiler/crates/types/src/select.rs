@@ -63,7 +63,8 @@ pub fn check_selected(
 /// Recover a single body that was not asked for.
 pub fn provisional_body(resolved: &Resolved, sigs: &Sigs, id: FnId) -> Option<Body> {
     let foreign = foreign::Values::new(Names::new(resolved), sigs);
-    let cx = body_context(Names::new(resolved), sigs, &foreign, true);
+    let mut cx = body_context(Names::new(resolved), sigs, &foreign, true);
+    cx.capture_only = true;
     check::check_fn(&cx, id).body
 }
 
@@ -169,7 +170,8 @@ impl ResidentBodies {
     pub fn select(&self, resolved: &Resolved, threads: usize, wanted: &[FnId]) -> Option<Selected> {
         let saved = self.declared(resolved)?;
         let foreign = foreign::Values::new(Names::new(resolved), &saved.sigs);
-        let cx = body_context(Names::new(resolved), &saved.sigs, &foreign, true);
+        let mut cx = body_context(Names::new(resolved), &saved.sigs, &foreign, true);
+        cx.capture_only = true;
         let found = proverb_resolve::in_parallel(wanted.len(), threads, |i| {
             check::check_fn(&cx, wanted[i]).body
         });

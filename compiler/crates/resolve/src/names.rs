@@ -53,9 +53,11 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("Logical", "marker"),
     ("Phantom", "marker"),
     ("Literal", "marker"),
+    ("DerivedModel", "marker"),
     ("Closed", "marker"),
     ("PartialEq", "cmp"),
     ("Eq", "cmp"),
+    ("Structural", "cmp"),
     ("PartialOrd", "cmp"),
     ("Ord", "cmp"),
     ("Clone", "clone"),
@@ -138,6 +140,7 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     // the class of closed types and values (`gen.any.closed`)
     ("Closed", "marker", Standing::Trait),
     ("Ambient", "marker", Standing::Trait),
+    ("DerivedModel", "marker", Standing::Trait),
     // Only the type. The constructor and pattern belong to Option.
     (SOME.0, SOME.1, Standing::Type),
 ];

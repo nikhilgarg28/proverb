@@ -125,6 +125,7 @@ impl Rows {
             Elaborated::Fn(f) => {
                 rows.origins.push(FnOrigins::of_function(identity, d, &f));
                 let ElabFn {
+                    constructors,
                     adapter,
                     name,
                     sig,
@@ -137,6 +138,10 @@ impl Rows {
                     sig_holes,
                     unwritten: _,
                 } = *f;
+                for (signature, body) in constructors {
+                    rows.fns.push((body.name().to_owned(), signature));
+                    rows.bodies.push(body);
+                }
                 rows.prims = prims;
                 rows.placed = by_name(placed);
                 rows.pointers = pointers;

@@ -1,0 +1,36 @@
+//~ exit 43
+use std::macros::{Decl, Impl};
+
+pub trait Label {
+    fn label(&self) -> u32;
+}
+
+derive Label using attach;
+
+macro fn attach<S>(s: Decl<S>) -> Impl<S: Label> {
+    `impl Label for S {
+        fn label(&self) -> u32 {
+            43u32
+        }
+    }`
+}
+
+#[derive(Label)]
+struct Alpha {}
+
+#[derive(Label)]
+enum Beta { Ready }
+
+fn read<T: Label>(x: &T) -> u32 {
+    x.label()
+}
+
+fn main() -> u32 {
+    let a = Alpha {};
+    let b = Beta::Ready;
+    if read(&b) == 43u32 {
+        a.label()
+    } else {
+        0u32
+    }
+}

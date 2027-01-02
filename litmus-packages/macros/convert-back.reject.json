@@ -8,9 +8,6 @@
   "files": {
     "app/main.prvb": "use std::macros::Expr;\nmacro fn as_int(e: Expr) -> Expr<i64> { e.typed<i64>().unwrap() }\n\nfn f() -> i64 { as_int!(3) }\n"
   },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
-  },
   "error": {
     "path": "app/main.prvb",
     "contains": "has no method `typed`"

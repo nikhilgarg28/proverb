@@ -15,6 +15,9 @@ pub mod cmp;
 #[path = "cmp/int.prvb"]
 mod cmp_int;
 
+#[path = "cmp/array.prvb"]
+mod cmp_array;
+
 // Corps (RFC 0082 `corp.trait`).
 #[path = "corp/corp.prvb"]
 pub mod corp;
@@ -23,6 +26,8 @@ pub mod corp;
 pub use foundation::corp::atomic;
 
 pub mod logical;
+
+pub mod macros;
 
 #[path = "marker/drop.prvb"]
 pub mod marker;

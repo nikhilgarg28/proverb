@@ -625,7 +625,7 @@ pub struct ImplSig {
     /// (`Type::NAME`).
     #[serde(default)]
     pub consts: Vec<ConstSig>,
-    /// `derive impl<T> Tr for T`: the one implementation of a derived
+    /// `impl<T> Tr for T`: the one implementation of a derived
     /// trait, for every type (`gen.impl.no-blanket`)
     #[serde(default)]
     pub derived: bool,
@@ -805,6 +805,42 @@ type PrimitiveMethods = std::sync::Arc<FastMap<String, Vec<SelectedMethod>>>;
 
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Sigs {
+    /// Fixed templates in function order. Rebuild while assigning the
+    /// merged function numbers, including on a file-shard hit.
+    #[serde(skip)]
+    pub(crate) macro_fns: Vec<usize>,
+    /// The derive index is rebuilt after merging signature shards.
+    #[serde(skip)]
+    pub(crate) declaring_templates: bool,
+    /// Resolved, checked producers survive the frozen library prefix. File
+    /// shards never own this index. Build it after merging the signatures.
+    #[serde(skip)]
+    pub(crate) registered_derives: FastMap<ItemId, Registered>,
+    /// Closed typed guest from the checked library. A client only pays
+    /// for preparing this program when it requests a computed derive.
+    #[serde(skip)]
+    pub(crate) library_producers: Option<crate::templates::Library>,
+    /// The library checked these jobs while making its private program.
+    /// Their signatures still occupy slots, but they have no runtime body.
+    #[serde(skip)]
+    pub(crate) library_templates: std::sync::Arc<[usize]>,
+    // Derived only in the completed signature world. Never transfer
+    // unreconciled type IDs in a shard, package image or cache entry.
+    #[serde(skip)]
+    pub(crate) closed_functions: Option<std::sync::Arc<closed_functions::Functions>>,
+    /// All methods added during the declaring pass, numbered after
+    /// written signatures and before default inheritance.
+    #[serde(skip)]
+    pub(crate) declaring_methods: std::ops::Range<u32>,
+    #[serde(skip)]
+    pub(crate) generated: Option<std::sync::Arc<generated::Generated>>,
+    /// Signature for checking the function as code. Fixed macros still
+    /// use their index signature. A body edit can switch representations
+    /// without changing the signature table.
+    #[serde(skip)]
+    pub(crate) macro_code: std::collections::BTreeMap<(u32, u32), crate::templates::Code>,
+    #[serde(skip)]
+    pub(crate) code_helpers: std::collections::BTreeSet<ItemId>,
     #[serde(skip)]
     pub(crate) solver: crate::queries::Catalog,
     /// Which parameters each run-time struct and enum holds inline
@@ -833,6 +869,10 @@ pub struct Sigs {
     /// of physical sharing, which can change after a mutable access.
     #[serde(skip)]
     pub(crate) done_fns: usize,
+    /// Like done_fns, count frozen rows. An implementation added later
+    /// can have the source file of a library template.
+    #[serde(skip)]
+    pub(crate) done_impls: usize,
     /// The declarations that those passes still have to go through, in a
     /// live session that changes only these.
     #[serde(skip)]
@@ -945,6 +985,49 @@ pub struct Sigs {
 const STATIC_MUT: &str = "mem.static_mut";
 
 impl Sigs {
+    /// Both declaring and expression macros use the same checked
+    /// implementations in std. An operator may join only like lists.
+    pub(crate) fn fragment_operator(
+        &self,
+        reader: &Reader<'_>,
+        id: ItemId,
+        interface: &str,
+        name: &str,
+    ) -> Option<(FnId, ImplId)> {
+        let tr = reader.std().std_item("ops", interface)?;
+        let mut found = self
+            .adt_methods
+            .get(&id)?
+            .get(name)?
+            .iter()
+            .filter(|(owner, _)| {
+                let imp = &self.impls[owner.0 as usize];
+                matches!(imp.interface, Some((Def::Item(t), _)) if t == tr)
+                    && reader.std().in_std(reader.module(imp.file))
+                    && matches!(imp.interface_args.as_deref(), Some([arg]) if *arg == imp.self_ty)
+            });
+        let &(_, (member, Some(owner))) = found.next()? else {
+            return None;
+        };
+        found.next().is_none().then_some((member, owner))
+    }
+
+    pub(crate) fn declaring_helpers(&self) -> &[crate::declaring_calls::Target] {
+        self.closed_functions
+            .as_ref()
+            .map_or(&[], |table| &table.helpers)
+    }
+
+    pub(crate) fn placed_function(
+        &self,
+        reader: &Reader<'_>,
+        id: FnId,
+    ) -> Option<crate::check::FnResult> {
+        self.closed_functions
+            .as_ref()?
+            .place(reader, &self.fns[id.0 as usize])
+    }
+
     /// A lowered use depends on the defining body as well as its header.
     pub(crate) fn hidden_type(&self, f: FnId, k: u32) -> Option<Ty> {
         if let Some(deps) = self.hidden_reads.get(&f) {
@@ -1189,11 +1272,7 @@ impl Sigs {
     pub(crate) fn pending_impls(&self) -> Vec<usize> {
         match &self.pending {
             Some(pending) => pending.impls.clone(),
-            None => {
-                let impls = self.impls.unrecorded().iter().enumerate();
-                let todo = impls.filter(|(_, imp)| !self.done(imp.file));
-                todo.map(|(i, _)| i).collect()
-            }
+            None => (self.done_impls..self.impls.unrecorded().len()).collect(),
         }
     }
 
@@ -1335,11 +1414,54 @@ impl<'r> Reader<'r> {
         self.resolved.world.item(id)
     }
 
+    /// A module output can have the same declaration text as a written
+    /// item. The item's content revision includes this distinction.
+    pub(crate) fn module_output(&self, id: ItemId) -> bool {
+        let item = self.item(id);
+        self.resolved.world.module_output(item.file, item.name_span)
+    }
+
     /// What is known of the standard library: its language items, the
     /// prelude and which modules are std's.
     pub fn std(&self) -> &'r proverb_resolve::World {
         crate::record::record(crate::record::Dep::Std);
         &self.resolved.world
+    }
+
+    /// Source-level categories for the generic fragment representation.
+    /// Match the alias before type lowering discards its identity.
+    pub(crate) fn fragment_alias(&self, id: ItemId) -> bool {
+        let item = self.item(id);
+        if item.kind != ItemKind::Type {
+            return false;
+        }
+        proverb_resolve::package::fragment_alias_tag(&item.name)
+            .is_some_and(|tag| self.std().is_lang(id, tag))
+    }
+
+    /// Public descriptors available to a declaring macro. User types
+    /// with the same spelling are ordinary runtime types.
+    pub(crate) fn fragment_entry(&self, id: ItemId, name: &str) -> bool {
+        let tag = match name {
+            "Field" => "macros.field",
+            "Attrs" => "macros.attrs",
+            "FieldOf" => "macros.field_of",
+            "Variant" => "macros.variant",
+            "Trait" => "macros.trait",
+            "VariantBinding" => "macros.binding",
+            "VariantPattern" => "macros.pattern",
+            "VariantPayload" => "macros.payload",
+            "Fn" => "macros.fn",
+            "Param" => "macros.param",
+            "Generic" => "macros.generic",
+            "Init" => "macros.init",
+            "Arm" => "macros.arm",
+            "Elem" => "macros.elem",
+            "Arg" => "macros.arg",
+            "Bound" => "macros.bound",
+            _ => return false,
+        };
+        self.std().is_lang(id, tag)
     }
 
     /// The module of a file. The organization of the packages fixes it: it
@@ -1371,6 +1493,7 @@ impl<'r> Reader<'r> {
     ) -> bool {
         crate::record::record(crate::record::Dep::At(file, bound.index()));
         (Some(interface) == sigs.model_trait && bound.child(K::DeriveArgs).is_none())
+            || sigs.derived_bound(file, bound.index(), interface)
             || self
                 .resolved
                 .world
@@ -1505,6 +1628,18 @@ pub(crate) fn segments(path: Node<'_>) -> Vec<Node<'_>> {
         })
         .collect()
 }
+
+mod closed_functions;
+mod closed_templates;
+mod declaring;
+
+pub(crate) use declaring::{Registered, subject_initializer};
+pub(crate) use declaring::{fragment_interface, quoted_interface, record_subject, subject_bounds};
+pub(crate) mod generated;
+pub(crate) mod members;
+pub(crate) use closed_templates::{BoolPattern, closed as closed_type};
+pub(crate) use declaring::selector_type;
+pub use generated::{DeriveSites, ExportIdentities};
 
 /// The name of the last segment of a path, found without collecting the
 /// others.
@@ -1647,6 +1782,51 @@ pub struct Filled {
     pub args: Vec<(usize, String, Ty)>,
 }
 
+/// Reject value-only results before projecting parameters to an expression
+/// call signature. Otherwise valid helper parameters can cause cascades in
+/// a body which cannot be used as a macro entry in the first place.
+fn collect_non_expression_macro(
+    reader: &Reader<'_>,
+    sigs: &mut Sigs,
+    file: FileId,
+    decl: Node<'_>,
+) -> bool {
+    if let Some(ret) = decl.child(K::Ret).and_then(|r| r.only_child())
+        && (macro_scalar(reader, file, ret).is_some()
+            || matches!(last_segment(ret).and_then(|n| reader.def(file, n.index())),
+                Some(Def::Item(id)) if reader.std().is_lang(id, "macros.name")))
+    {
+        let ty = ret.text(reader.text(file)).trim();
+        sigs.diags.push((
+            file,
+            Diagnostic::new(
+                codes::MACRO_UNSUPPORTED,
+                format!("no use form takes a macro result of type {ty}"),
+                ret.span(),
+                "this is a value computed while building code",
+            )
+            .help("use an ordinary `fn` to return the value to a macro"),
+        ));
+        return true;
+    }
+    closed_templates::collect(reader, sigs, file, decl)
+}
+
+fn macro_scalar(reader: &Reader<'_>, file: FileId, node: Node<'_>) -> Option<Kind> {
+    if last_args(node).is_some() {
+        return None;
+    }
+    let name = last_segment(node)?;
+    let Def::Builtin(i) = reader.def(file, name.index())? else {
+        return None;
+    };
+    Some(match BUILTIN[i as usize].0 {
+        "bool" => Kind::Bool,
+        "char" => Kind::Char,
+        name => Kind::Int(IntTy::from_name(name)?),
+    })
+}
+
 impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     fn mk(&mut self, k: Kind) -> Ty {
         self.interner.mk(k)
@@ -1662,10 +1842,15 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     pub fn ty(&mut self, n: Node<'r>) -> Ty {
+        self.ty_at(n, None)
+    }
+
+    fn ty_at(&mut self, n: Node<'r>, signature: Option<u32>) -> Ty {
         let n = n.unparenthesized_type();
         match n.kind() {
             K::NeverType => self.mk(Kind::Never),
-            K::PathType => self.path(n),
+            K::MacroType => self.place_type(n),
+            K::PathType => self.path_in(n, signature),
             K::QualifiedType => self.qualified_type(n),
             K::TupleType => {
                 // each component's type sees the components before it
@@ -1681,7 +1866,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                         _ => (u32::MAX, Some(c)),
                     };
                     parts.push(match written {
-                        Some(t) => self.ty(t),
+                        Some(t) => self.ty_at(t, signature),
                         None => self.unknown(),
                     });
                     if let Some(frame) = self.components.last_mut() {
@@ -1819,8 +2004,8 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     /// binders are found by position and whose bounds are sorted, so that
     /// two trait value types equal up to renaming are one type. Name
     /// resolution has reported a malformed argument (`syntax.any.type`).
-    fn any_type(&mut self, n: Node<'r>) -> Ty {
-        self.trait_value(n, false)
+    fn any_type(&mut self, n: Node<'r>, carrier: Option<ItemId>) -> Ty {
+        self.trait_value(n, false, carrier)
     }
 
     /// `Some<|S: B, ..| -> Body>` (`gen.some.type`), where the position
@@ -1852,7 +2037,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             return self.error(misplaced_some(n.span()));
         }
         let at = self.some;
-        let ty = self.trait_value(n, true);
+        let ty = self.trait_value(n, true, None);
         let Kind::Some(binders, body) = self.interner.kind(ty) else {
             return ty;
         };
@@ -1876,7 +2061,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     /// `Any` or, when `some` is set, `Some`.
-    fn trait_value(&mut self, n: Node<'r>, some: bool) -> Ty {
+    fn trait_value(&mut self, n: Node<'r>, some: bool, carrier: Option<ItemId>) -> Ty {
         let form = last_args(n).and_then(|a| {
             let mut args = a.children().filter(|c| !c.is_token());
             let first = args.next()?;
@@ -1910,6 +2095,52 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 innermost[i].1 = Some(hidden);
             }
             binders.push(hidden);
+        }
+        // Static witnesses share the binder scope and canonical bounds
+        // with trait values. They never request a runtime dispatch table.
+        if let Some(marker) = carrier {
+            let entry = last_segment(body).and_then(|t| self.reader.def(self.file, t.index()));
+            let args = self.args(body);
+            self.binders.pop();
+            let simple = |entries: List| {
+                (0..self.interner.len(entries)).all(|i| {
+                    matches!(self.interner.kind(self.interner.at(entries, i)),
+                        Kind::Trait(_, args) if self.interner.len(args) == 0)
+                })
+            };
+            if let (Some(Def::Item(carrier)), [binder]) = (entry, binders.as_slice())
+                && body.kind() == K::PathType
+                && match args.as_slice() {
+                    [subject, _] => {
+                        self.reader.is_lang(carrier, "macros.field_of")
+                            && matches!(self.interner.kind(*subject), Kind::Param(_))
+                    }
+                    [_] => self.reader.is_lang(carrier, "macros.expr"),
+                    _ => false,
+                }
+                && let Some(&hidden) = args.last()
+                && (matches!(self.interner.kind(hidden), Kind::BoundVar(0, 0))
+                    || (args.len() == 1
+                        && matches!(self.interner.kind(hidden), Kind::Std(Std::Snap, inner)
+                        if self.interner.len(inner) == 1 && matches!(self.interner.kind(self.interner.at(inner, 0)), Kind::BoundVar(0, 0)))))
+                && let Kind::Hidden(entries, flags) = self.interner.kind(*binder)
+                && flags & !(HIDDEN_LINEAR | HIDDEN_COPY) == 0
+                && (self.interner.len(entries) > 0 || flags & HIDDEN_COPY != 0)
+                && simple(entries)
+            {
+                let fields = self.interner.mk_list(&args);
+                let payload = self.mk(Kind::Adt(carrier, fields));
+                let l = self.interner.mk_list(&binders);
+                let scope = self.mk(Kind::Any(l, payload));
+                let args = self.interner.mk_list(&[scope]);
+                return self.mk(Kind::Adt(marker, args));
+            }
+            return self.error(Diagnostic::new(
+                codes::MACRO_STAGE,
+                "invalid static field requirement",
+                form.span(),
+                "expected one hidden type with simple trait bounds in `Some<|T: Trait| -> FieldOf<S, T>>`",
+            ));
         }
         let body_ty = self.ty(body);
         self.binders.pop();
@@ -2190,6 +2421,171 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         ))
     }
 
+    /// A fixed macro has the signature of the code it places. Resolve the
+    /// outer type by language item, then lower the index as an ordinary type.
+    /// This path is shared by full and incremental signature collection.
+    fn expression_index(&mut self, node: Node<'r>) -> Ty {
+        self.code_index(node, false)
+    }
+
+    fn any_index(&self, t: Node<'r>) -> bool {
+        t.kind() == K::PathType
+            && last_args(t).is_none()
+            && matches!(last_segment(t).and_then(|n| self.reader.def(self.file, n.index())),
+                Some(Def::Builtin(i)) if (BUILTIN[i as usize].0, BUILTIN[i as usize].1) == proverb_resolve::names::ANY)
+    }
+
+    fn code_index(&mut self, node: Node<'r>, result: bool) -> Ty {
+        if let Some(name) = last_segment(node) {
+            match self.reader.def(self.file, name.index()) {
+                Some(Def::Unresolved) | None => return self.mk(Kind::Error),
+                Some(Def::Item(id)) if self.reader.std().lang_item("macros.expr") == Some(id) => {
+                    let index = last_args(node);
+                    let mut slots = index
+                        .into_iter()
+                        .flat_map(|args| args.children().filter(|c| !c.is_token()));
+                    let value = slots.next();
+                    let erased = index.is_none() || value.is_some_and(|t| self.any_index(t));
+                    if slots.next().is_none() {
+                        if erased {
+                            if result {
+                                return self.error(Diagnostic::new(
+                                    codes::MACRO_STAGE,
+                                    "the result of a macro needs a named expression type",
+                                    node.span(),
+                                    "write `Expr<T>` with the type the macro produces",
+                                ));
+                            }
+                            if let Some(marker) = self.reader.std().lang_item("macros.any") {
+                                return self.mk(Kind::Adt(marker, List::ANY));
+                            }
+                        } else if let Some(index) = value
+                            && is_type_node(index.kind())
+                        {
+                            return self.ty(index);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let written = node.text(self.reader.text(self.file)).trim();
+        let message = if result {
+            format!("an expression macro needs `Expr<T>`, found {written}")
+        } else {
+            format!("a macro parameter cannot have type {written}")
+        };
+        self.error(Diagnostic::new(
+            codes::MACRO_UNSUPPORTED,
+            message,
+            node.span(),
+            "expected code for one expression",
+        ).help("import `std::macros::Expr` and write the type of the expression inside `Expr<...>`"))
+    }
+
+    /// Recognize exactly the standard Result<Expr<T>, Error>. Only
+    /// the success index T is visible at the call with `!`.
+    fn fallible_index(&mut self, node: Node<'r>, entry: bool) -> Option<Ty> {
+        let args = last_args(node)?;
+        let def = |n| self.reader.def(self.file, last_segment(n)?.index());
+        let Def::Item(result) = def(node)? else {
+            return None;
+        };
+        if self.reader.std().lang_item("result") != Some(result) {
+            return None;
+        }
+        let mut parts = args.children().filter(|n| !n.is_token());
+        let code = parts.next()?;
+        let error = parts.next()?;
+        if parts.next().is_some() || last_args(error).is_some() {
+            return None;
+        }
+        let (Def::Item(expr), Def::Item(err)) = (def(code)?, def(error)?) else {
+            return None;
+        };
+        if self.reader.std().lang_item("macros.expr") != Some(expr)
+            || self.reader.std().lang_item("macros.error") != Some(err)
+        {
+            return None;
+        }
+        Some(self.code_index(code, entry))
+    }
+
+    /// A scalar stays visible during evaluation. An expression with
+    /// the same index remains opaque, even in a collected sequence.
+    fn macro_scalar(&mut self, node: Node<'r>) -> Option<Ty> {
+        let kind = macro_scalar(self.reader, self.file, node)?;
+        Some(self.mk(kind))
+    }
+
+    /// A visible tuple is distinct from Expr<(...)>. The standard
+    /// structural instances cover anonymous tuples through arity 12.
+    fn macro_constant(&mut self, node: Node<'r>) -> Option<Ty> {
+        if node.kind() != K::TupleType {
+            return self.macro_scalar(node);
+        }
+        let mut parts = Vec::new();
+        for part in node.children().filter(|p| !p.is_token()) {
+            if parts.len() == 12 || part.kind() == K::Param {
+                return None;
+            }
+            parts.push(self.macro_constant(part)?);
+        }
+        let args = self.interner.mk_list(&parts);
+        Some(self.mk(Kind::Tuple(args)))
+    }
+
+    /// A named record in the last slot is passed by field. Recognize
+    /// the written record before projecting Expr<Record> to Record.
+    fn option_record(&self, node: Node<'r>) -> bool {
+        last_args(node).is_none()
+            && last_segment(node)
+                .and_then(|name| self.reader.def(self.file, name.index()))
+                .is_some_and(|def| {
+                    matches!(def, Def::Item(id)
+                if self.reader.item(id).kind == ItemKind::Struct
+                    && self.reader.std().lang_item("macros.expr") != Some(id)
+                    && self.reader.std().lang_item("macros.const_array") != Some(id)
+                    && self.reader.std().lang_item("macros.name") != Some(id)
+                    && self.reader.std().lang_item("macros.fragments") != Some(id)
+                    && self.reader.std().lang_item("macros.var") != Some(id)
+                    && self.reader.std().lang_item("macros.error") != Some(id))
+                })
+    }
+
+    /// A homogeneous variadic argument presents only the element index
+    /// to each caller. Resolve both layers by identity, including aliases
+    /// introduced by imports. Never treat an arbitrary container as code.
+    fn variadic_index(&mut self, node: Node<'r>) -> Ty {
+        if let Some(name) = last_segment(node)
+            && let Some(Def::Item(id)) = self.reader.def(self.file, name.index())
+            && self.reader.std().lang_item("macros.const_array") == Some(id)
+            && let Some(args) = last_args(node)
+        {
+            let mut args = args.children().filter(|c| !c.is_token());
+            if let Some(expr) = args.next()
+                && is_type_node(expr.kind())
+                && args.next().is_none()
+            {
+                return self
+                    .macro_scalar(expr)
+                    .unwrap_or_else(|| self.expression_index(expr));
+            }
+        }
+        self.error(Diagnostic::new(
+            codes::MACRO_UNSUPPORTED,
+            "expected `ConstArray<Expr<T>>` or `ConstArray` of a scalar",
+            node.span(),
+            "give the type of the collected expressions",
+        ))
+    }
+
+    /// A free helper's signature and explicitly typed code locals can
+    /// group handles in tuples. No such group may escape into runtime data.
+    pub(crate) fn signature_ty(&mut self, node: Node<'r>, at: u32) -> Ty {
+        self.ty_at(node, Some(at))
+    }
+
     fn args(&mut self, path: Node<'r>) -> Vec<Ty> {
         self.generic_arguments(last_args(path), &[])
     }
@@ -2198,6 +2594,15 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         &mut self,
         written: Option<Node<'r>>,
         parameters: &[Generic],
+    ) -> Vec<Ty> {
+        self.generic_arguments_at(written, parameters, None)
+    }
+
+    fn generic_arguments_at(
+        &mut self,
+        written: Option<Node<'r>>,
+        parameters: &[Generic],
+        signature: Option<u32>,
     ) -> Vec<Ty> {
         match written {
             Some(args) => args
@@ -2225,7 +2630,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                         }
                     }
                     if is_type_node(arg.kind()) {
-                        self.ty(arg)
+                        self.ty_at(arg, signature)
                     } else {
                         // A literal or an expression is a const or logical argument.
                         self.unknown()
@@ -2415,9 +2820,19 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     pub(crate) fn applied_data(&mut self, id: ItemId, written: Option<Node<'r>>, at: Span) -> Ty {
+        self.applied_data_at(id, written, at, None)
+    }
+
+    fn applied_data_at(
+        &mut self,
+        id: ItemId,
+        written: Option<Node<'r>>,
+        at: Span,
+        signature: Option<u32>,
+    ) -> Ty {
         let item = self.reader.item(id);
         let parameters = generics_of(self.reader, id);
-        let args = self.generic_arguments(written, &parameters);
+        let args = self.generic_arguments_at(written, &parameters, signature);
         let wanted = parameters.len();
         let mut args = args;
         let given = args.len();
@@ -2899,6 +3314,20 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             }
             from = to;
             out.extend(self.where_bounds(part));
+            // A generated impl can repeat a bound already inherited from
+            // the subject. Keep the same evidence prefix for the impl and
+            // each member, in first occurrence order. Compare resolved
+            // applications including the receiver and trait arguments.
+            if part.kind() == K::ImplItem {
+                let mut i = 1;
+                while i < out.len() {
+                    if out[..i].contains(&out[i]) {
+                        out.remove(i);
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
         }
         out
     }
@@ -3299,6 +3728,10 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
     }
 
     pub(crate) fn path(&mut self, n: Node<'r>) -> Ty {
+        self.path_in(n, None)
+    }
+
+    fn path_in(&mut self, n: Node<'r>, signature: Option<u32>) -> Ty {
         let Some(last) = last_segment(n) else {
             return self.unknown();
         };
@@ -3419,7 +3852,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 if (BUILTIN[i as usize].0, BUILTIN[i as usize].1)
                     == proverb_resolve::names::ANY =>
             {
-                self.any_type(n)
+                self.any_type(n, None)
             }
             Some(Def::Builtin(i))
                 if (BUILTIN[i as usize].0, BUILTIN[i as usize].1)
@@ -3435,14 +3868,248 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             }
             Some(Def::Item(id)) => {
                 let item = self.reader.item(id);
+                if item.name == "Some" && self.reader.is_lang(id, "macros.some") {
+                    if !signature.is_some_and(|at| {
+                        self.body_locals
+                            || self.reader.unrecorded().files[self.file.0 as usize]
+                                .local_functions
+                                .binary_search(&at)
+                                .is_err()
+                    }) {
+                        if self.body_locals
+                            && n.parent().is_some_and(|p| p.kind() == K::GenericArgs)
+                        {
+                            return self.error(
+                                Diagnostic::new(
+                                    codes::MACRO_STAGE,
+                                    "a static witness cannot be nested in a type argument",
+                                    n.span(),
+                                    "require gives a field with evidence directly",
+                                )
+                                .help("write the static witness as the target type"),
+                            );
+                        }
+                        return self.error(Diagnostic::new(
+                            codes::MACRO_STAGE,
+                            "a static witness is a compile-time value",
+                            n.span(),
+                            "write the target in a macro computation",
+                        ));
+                    }
+                    return self.any_type(n, Some(id));
+                }
+                // Only a generated computing environment can store these
+                // descriptors outside an ordinary helper signature.
+                let callback = || {
+                    matches!(
+                        item.name.as_str(),
+                        "Field" | "Trait" | "Generic" | "Attrs" | "Name" | "Type" | "Expr"
+                    ) && proverb_resolve::macro_code::guest_declaration(
+                        self.reader.text(self.file),
+                        n,
+                    )
+                };
+                let descriptor = || {
+                    // A narrowing intrinsic returns an optional view. Its
+                    // signature is written in std, outside a producer.
+                    if matches!(item.name.as_str(), "Struct" | "Enum")
+                        && self.reader.std().in_std(self.reader.module(self.file))
+                        && let Some(method) = std::iter::successors(n.parent(), |p| p.parent())
+                            .find(|p| p.kind() == K::FnItem)
+                        && matches!(
+                            proverb_resolve::lang_attr(method, self.reader.text(self.file))
+                                .as_deref(),
+                            Some("macros.decl.as_struct" | "macros.decl.as_enum")
+                        )
+                    {
+                        return true;
+                    }
+                    if self.file == item.file
+                        && (self.reader.is_lang(id, "macros.variant")
+                            || self.reader.is_lang(id, "macros.binding")
+                            || self.reader.is_lang(id, "macros.decl"))
+                    {
+                        return true;
+                    }
+                    signature.is_some_and(|at| {
+                        self.reader.unrecorded().files[self.file.0 as usize]
+                            .local_functions
+                            .binary_search(&at)
+                            .is_err()
+                    }) || callback()
+                };
+                // Bare Struct denotes one generated declaration, not a
+                // view of an unspecified subject. Never form Struct<>.
+                if item.name == "Struct"
+                    && self.reader.std().lang_item("macros.struct") == Some(id)
+                    && last_args(n).is_none()
+                    && descriptor()
+                    && let Some(record) = self.reader.std().lang_item("macros.record")
+                {
+                    let args = self.interner.mk_list(&[]);
+                    return self.mk(Kind::Adt(record, args));
+                }
+                // Sequences have a shared representation. Check the public
+                // category at the *use*, before entering the alias's file.
+                if item.kind == ItemKind::Type
+                    && self.file != item.file
+                    && self.reader.fragment_alias(id)
+                {
+                    let helper = signature.is_some_and(|at| {
+                        self.reader.unrecorded().files[self.file.0 as usize]
+                            .local_functions
+                            .binary_search(&at)
+                            .is_err()
+                    });
+                    if !helper || last_args(n).is_some() {
+                        return self.error(Diagnostic::new(
+                            codes::MACRO_STAGE,
+                            format!("`{}` is a compile-time marker", item.name),
+                            n.span(),
+                            "use the sequence category in a macro or its helper",
+                        ));
+                    }
+                }
                 match item.kind {
                     ItemKind::Struct | ItemKind::Enum | ItemKind::Union => {
+                        if (item.name == "Pat"
+                                && self.reader.std().lang_item("macros.pat") == Some(id))
+                            || (item.name == "Enum"
+                                && self.reader.std().lang_item("macros.enum") == Some(id) && !descriptor())
+                            || (item.name == "Decl"
+                                && self.reader.std().lang_item("macros.decl") == Some(id) && !descriptor())
+                            || (((item.name == "Type"
+                                && self.reader.std().lang_item("macros.type") == Some(id))
+                                || (item.name == "Struct"
+                                && self.reader.std().lang_item("macros.struct") == Some(id))
+                                || (item.name == "Impl"
+                                    && self.reader.std().lang_item("macros.impl") == Some(id)))
+                                && !descriptor())
+                            // The category was checked before entering its definition.
+                            // A fragment can be declared in a lower library layer.
+                            || (self.reader.fragment_entry(id, &item.name)
+                                && !(item.name == "Fn" && signature.is_some_and(|at|
+                                    self.reader.std().record_input(self.file, at)))
+                                && !self.expanding.last().is_some_and(|&alias| self.reader.fragment_alias(alias))
+                                && !(matches!(item.name.as_str(), "Field" | "Trait" | "Generic" | "Attrs" | "Variant" | "VariantBinding" | "VariantPattern" | "VariantPayload")
+                                    && descriptor()))
+                            || (self.file != item.file
+                                && item.name == "Fragments"
+                                && self.reader.std().lang_item("macros.fragments") == Some(id)
+                                // The public sequence aliases and operator impls live
+                                // together above the storage type in foundation.
+                                && !self.reader.std().lang_item("macros.items")
+                                    .is_some_and(|items| self.reader.item(items).file == self.file))
+                        {
+                            return self.error(Diagnostic::new(
+                                codes::MACRO_STAGE,
+                                format!("`{}` is a compile-time marker", item.name),
+                                n.span(),
+                                "use this code type as a macro result",
+                            ));
+                        }
+                        // The outer Result of a free helper carries ordinary
+                        // computation values in either arm. Keep all ordinary
+                        // generic argument checks and stage only its payloads.
+                        if signature.is_some()
+                            && n.parent().is_some_and(|p| p.kind() == K::Ret)
+                            && self.reader.std().lang_item("result") == Some(id)
+                        {
+                            return self.applied_data_at(id, last_args(n), last.span(), signature);
+                        }
+                        if ((item.name == "Name"
+                            && self.reader.std().lang_item("macros.name") == Some(id))
+                            || (item.name == "Var"
+                                && self.reader.std().lang_item("macros.var") == Some(id))
+                            || (item.name == "Error"
+                                && self.reader.std().lang_item("macros.error") == Some(id)))
+                            && !self.reader.std().in_std(self.reader.module(self.file))
+                            && !descriptor()
+                        {
+                            return self.error(Diagnostic::new(
+                                codes::MACRO_STAGE,
+                                format!("`{}` is available while building code", item.name),
+                                n.span(),
+                                "this position requires an ordinary type",
+                            ));
+                        }
+                        // Var<Any> hides its index until a checked binding.
+                        // Resolve the marker by identity, like Expr<Any>.
+                        if item.name == "Var"
+                            && self.reader.std().lang_item("macros.var") == Some(id)
+                            && let Some(args) = last_args(n)
+                            && {
+                                let mut args = args.children().filter(|c| !c.is_token());
+                                args.next().is_some_and(|t| self.any_index(t))
+                                    && args.next().is_none()
+                            }
+                            && let Some(marker) = self.reader.std().lang_item("macros.any")
+                        {
+                            let ty = self.mk(Kind::Adt(marker, List::ANY));
+                            let args = self.interner.mk_list(&[ty]);
+                            return self.mk(Kind::Adt(id, args));
+                        }
+                        if item.name == "ConstArray"
+                            && self.reader.std().lang_item("macros.const_array") == Some(id)
+                            && !self.reader.std().in_std(self.reader.module(self.file))
+                        {
+                            // A helper can accept the same elements as a
+                            // macro collects, including immutable scalars.
+                            if let Some(at) = signature
+                                && self.reader.unrecorded().files[self.file.0 as usize]
+                                    .local_functions
+                                    .binary_search(&at)
+                                    .is_err()
+                                && let Some(args) = last_args(n)
+                            {
+                                let mut parts = args.children().filter(|c| !c.is_token());
+                                if let Some(element) = parts.next()
+                                    && parts.next().is_none()
+                                    && is_type_node(element.kind())
+                                {
+                                    let element = if let Some(ty) = self.macro_scalar(element) {
+                                        ty
+                                    } else {
+                                        self.ty_at(element, signature)
+                                    };
+                                    let args = self.interner.mk_list(&[element]);
+                                    return self.mk(Kind::Adt(id, args));
+                                }
+                            }
+                            return self.error(Diagnostic::new(
+                                codes::MACRO_STAGE,
+                                "`ConstArray` is a sequence available during macro evaluation",
+                                n.span(),
+                                "write `..xs: ConstArray<Expr<T>>` on a macro",
+                            ));
+                        }
+                        if item.name == "Expr"
+                            && self.reader.std().lang_item("macros.expr") == Some(id)
+                            && !self.reader.std().in_std(self.reader.module(self.file))
+                        {
+                            if descriptor() {
+                                let ty = self.expression_index(n);
+                                let args = self.interner.mk_list(&[ty]);
+                                return self.mk(Kind::Adt(id, args));
+                            }
+                            self.diags.push((
+                                self.file,
+                                Diagnostic::new(
+                                    codes::MACRO_STAGE,
+                                    "`Expr` describes code for an expression",
+                                    n.span(),
+                                    "this position requires an ordinary type",
+                                )
+                                .help("write the type of the expression here, such as `u32`"),
+                            ));
+                            return self.unknown();
+                        }
                         self.applied_data(id, last_args(n), last.span())
                     }
                     ItemKind::Type => self.alias(id, n),
                     // permissions and propositions are logical
                     ItemKind::Perm | ItemKind::Prop | ItemKind::Interface => self.unknown(),
-                    ItemKind::Fn | ItemKind::Const | ItemKind::Static => {
+                    ItemKind::Fn | ItemKind::Macro | ItemKind::Const | ItemKind::Static => {
                         let d = Diagnostic::new(
                             codes::NOT_A_VALUE,
                             format!(
@@ -3465,6 +4132,10 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     Some(i) if self.generics[i].kind == GenericKind::Type => {
                         self.mk(Kind::Param(i as u32))
                     }
+                    None => self
+                        .self_ty
+                        .filter(|_| declaring::subject_alias(self.reader, self.file, n, local.decl))
+                        .unwrap_or_else(|| self.unknown()),
                     _ => self.unknown(),
                 }
             }
@@ -3522,14 +4193,28 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         }) else {
             return self.unknown();
         };
-        self.expanding.push(id);
+        let ty = self.in_definition(file, target, &generics, Some(id));
+        // the alias's parameters are its arguments here
+        self.interner.subst(ty, &args)
+    }
+
+    fn in_definition(
+        &mut self,
+        file: FileId,
+        target: Node<'r>,
+        generics: &[Generic],
+        alias: Option<ItemId>,
+    ) -> Ty {
+        if let Some(id) = alias {
+            self.expanding.push(id);
+        }
         let mut inner = Lower {
             heads: self.heads,
             reader: self.reader,
             target: self.target,
             interner: &mut *self.interner,
             file,
-            generics: &generics,
+            generics,
             scoped_indices: None,
             value_params: Vec::new(),
             body_locals: false,
@@ -3551,9 +4236,10 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         };
         let ty = inner.ty(target);
         self.expanding = inner.expanding;
-        self.expanding.pop();
-        // the alias's parameters are its arguments here
-        self.interner.subst(ty, &args)
+        if alias.is_some() {
+            self.expanding.pop();
+        }
+        ty
     }
 }
 
@@ -4265,6 +4951,8 @@ fn derive_name(reader: &Reader<'_>, file: FileId, bound: Node<'_>) -> Option<Dia
     let name = match def {
         // an error has been reported
         Some(Def::Unresolved) => return None,
+        // Declaring macros validate their own result category and arguments.
+        Some(Def::Item(id)) if !bang && reader.item(id).kind == ItemKind::Macro => return None,
         Some(Def::Item(id)) if reader.item(id).kind == ItemKind::Interface => {
             reader.item(id).name.clone()
         }
@@ -4354,6 +5042,20 @@ fn derive_list(
             continue;
         };
         let name = last.text(text);
+        // Record producers already validated the nested derive list at
+        // expansion. Impl producers check their own named options below.
+        if let Some(Def::Item(id)) = reader.def(file, last.index()) {
+            let item = reader.item(id);
+            if item.kind == ItemKind::Macro
+                && (declaring::accepts_derives(
+                    reader,
+                    item.file,
+                    reader.node(item.file, item.node),
+                ) || declaring::producer(reader, item.file, reader.node(item.file, item.node)))
+            {
+                continue;
+            }
+        }
         let generates = matches!(
             reader.def(file, last.index()),
             Some(Def::Item(id)) if reader.is_lang(id, "model")
@@ -4374,6 +5076,15 @@ fn derive_list(
         }
         for arg in args.children().filter(|a| a.kind() == K::DeriveArg) {
             let Some(word) = arg.child(K::Ident) else {
+                diags.push((
+                    file,
+                    Diagnostic::new(
+                        codes::DERIVE_ARGUMENT,
+                        format!("`{name}` takes `derive(..)`"),
+                        arg.span(),
+                        "expected a nested derive list",
+                    ),
+                ));
                 continue;
             };
             if word.text(text) != "derive" {
@@ -4544,10 +5255,37 @@ pub(crate) fn logical_type_node(reader: &Reader<'_>, file: FileId, n: Node<'_>) 
 /// Read the signatures of every declaration of the packages: each file's
 /// on its own, on `threads` threads, then put together in the order of the
 /// files.
+#[cfg(test)]
 pub(crate) fn collect(resolved: &Resolved, threads: usize, target: proverb_target::Target) -> Sigs {
+    collect_library(resolved, threads, target).0
+}
+
+/// Fresh jobs only. Never copy these across revisions or serialize them
+/// as part of the signature table.
+pub(crate) type Producers = FastMap<usize, crate::check::FnResult>;
+
+pub(crate) fn collect_library(
+    resolved: &Resolved,
+    threads: usize,
+    target: proverb_target::Target,
+) -> (Sigs, Producers) {
     let identities =
         std::sync::Arc::new(crate::identity::Identities::new(&resolved.world, threads));
-    collect_with_cache(resolved, identities, threads, target, None, None, None).0
+    let (sigs, _, _, producers) =
+        collect_with_cache(resolved, identities, threads, target, None, None, None);
+    (sigs, producers)
+}
+
+pub(crate) fn code_signature(
+    interner: &crate::ty::Interner,
+    f: &FnSig,
+    stages: &[Option<ItemId>],
+    result: Option<ItemId>,
+) -> bool {
+    let is_code = |ty| crate::templates::contains_code(interner, ty, stages);
+    is_code(f.ret)
+        || matches!(interner.global_kind(f.ret), Kind::Adt(id, parts) if Some(id)==result && interner.global_list(parts).iter().any(|&part| is_code(part)))
+        || f.params.iter().any(|p| is_code(p.ty))
 }
 
 /// The signatures of every file, each reused from `cache` where it can be.
@@ -4562,20 +5300,189 @@ pub(crate) fn collect_with_cache(
     cache: Option<(&dyn SourceCache, &Revisions, bool)>,
     prefix: Option<&Merged>,
     resident: Option<&mut crate::replay::ResidentBodies>,
-) -> (Sigs, Reuse, Vec<FileId>) {
-    let (mut sigs, reuse, differs) =
+) -> (Sigs, Reuse, Vec<FileId>, Producers) {
+    let (mut sigs, reuse, differs, macros) =
         collect_merged(resolved, threads, target, cache, prefix, resident);
     sigs.identities = identities;
     // Only the merged table knows the final FnIds. Resolution already
     // associates top-level and foreign declarations with items. Methods
     // and block locals have no item at their declaration node.
-    let first = prefix.map_or(0, |p| p.sigs.fns.len());
+    // A library-only check requests the producer bodies themselves.
+    // Recover their source roles from the signatures, even for a loaded
+    // prefix whose portable program has replaced these transient maps.
+    let first = if resolved.world.client_package().is_none() {
+        sigs.library_templates = Default::default();
+        0
+    } else {
+        prefix.map_or(0, |p| p.sigs.fns.len())
+    };
+    let code = resolved.world.lang_item("macros.expr");
+    let array = resolved.world.lang_item("macros.const_array");
+    let error = resolved.world.lang_item("macros.error");
+    let erased = resolved.world.lang_item("macros.any");
+    let result = resolved.world.lang_item("result");
+    let stages = resolved.code_stages();
+    // The standard intrinsic supplies a signature only. It is neither an
+    // entry nor a source helper to recheck in each user's program.
+    let concat = resolved.world.lang_item("macros.concat");
     for (i, f) in sigs.fns.indexed_from(first) {
         if let Some(item) = sigs.identities.item_at(f.file, f.node) {
             sigs.fn_of_item.insert(item, FnId(i as u32));
+            let entry = resolved.world.item(item).kind == ItemKind::Macro;
+            if entry {
+                sigs.macro_fns.push(i);
+                let output = crate::templates::result_payload(&resolved.world, &sigs, f.ret)
+                    .unwrap_or(f.ret);
+                if resolved.world.record_input(f.file, f.node)
+                    || matches!(sigs.interner.global_kind(output), Kind::Adt(id, _) if resolved.world.is_lang(id, "macros.impl"))
+                {
+                    sigs.macro_code
+                        .insert((f.file.0, f.node), crate::templates::Code::Helper);
+                    continue;
+                }
+            }
+            let Some(expr) = code else { continue };
+            if Some(item) == concat {
+                continue;
+            }
+            if !entry && !code_signature(&sigs.interner, f, &stages, result) {
+                continue;
+            }
+            let own = if entry {
+                // Index projection makes T and Expr<T> indistinguishable
+                // in a caller signature. Recover the distinction even when
+                // reusing the signature, from this revision's type nodes.
+                let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+                let constants: Vec<_> = decl
+                    .child(K::Params)
+                    .into_iter()
+                    .flat_map(|ps| ps.children())
+                    .filter(|p| p.kind() == K::Param)
+                    .filter_map(|p| {
+                        let t = p.children().find(|t| is_type_node(t.kind()))?;
+                        if p.child(K::DotDot).is_some()
+                            && let Some(element) = last_args(t)
+                                .and_then(|args| args.children().find(|t| is_type_node(t.kind())))
+                        {
+                            return Some(element);
+                        }
+                        Some(t)
+                    })
+                    .zip(&f.params)
+                    .enumerate()
+                    .filter_map(|(i, (ty, p))| {
+                        let constant = match sigs.interner.global_kind(p.ty) {
+                            Kind::Tuple(_) => ty.kind() == K::TupleType,
+                            Kind::Bool | Kind::Int(_) | Kind::Char | Kind::Str => {
+                                last_args(ty).is_none()
+                            }
+                            _ => false,
+                        };
+                        constant.then_some(i)
+                    })
+                    .collect();
+                let rest = decl.child(K::Params).and_then(|ps| {
+                    ps.children()
+                        .filter(|p| p.kind() == K::Param)
+                        .position(|p| p.child(K::DotDot).is_some())
+                });
+                let options = decl
+                    .child(K::Params)
+                    .and_then(|ps| ps.children().filter(|p| p.kind() == K::Param).last())
+                    .filter(|p| p.child(K::DotDot).is_none())
+                    .and_then(|p| p.children().find(|t| is_type_node(t.kind())))
+                    .filter(|ty| last_args(*ty).is_none())
+                    .and_then(|_| {
+                        let Kind::Adt(id, _) = sigs.interner.global_kind(f.params.last()?.ty)
+                        else {
+                            return None;
+                        };
+                        (Some(id) != erased).then_some(id)
+                    });
+                let mut ret = {
+                    let args = sigs.interner.mk_list(&[f.ret]);
+                    sigs.interner.mk(Kind::Adt(expr, args))
+                };
+                let fallible = decl.child(K::Ret)
+                    .and_then(|r| r.children().find(|t| is_type_node(t.kind())))
+                    .and_then(last_segment)
+                    .is_some_and(|n| matches!(resolved.files[f.file.0 as usize].uses.within(n.index()..n.end_index()).first(),
+                      Some(u) if matches!(u.def,Def::Item(id) if Some(id)==result)));
+                if let (true, Some(result), Some(error)) = (fallible, result, error) {
+                    let empty = sigs.interner.mk_list(&[]);
+                    let err = sigs.interner.mk(Kind::Adt(error, empty));
+                    let args = sigs.interner.mk_list(&[ret, err]);
+                    ret = sigs.interner.mk(Kind::Adt(result, args));
+                }
+                let opaque = f.params.iter().any(|p| matches!(sigs.interner.global_kind(p.ty), Kind::Adt(id, _) if Some(id)==erased));
+                let name = resolved.world.lang_item("macros.name").map(|id| {
+                    let args = sigs.interner.mk_list(&[]);
+                    sigs.interner.mk(Kind::Adt(id, args))
+                });
+                let wrap = |interner: &mut crate::ty::Interner, id, ty| {
+                    let args = interner.mk_list(&[ty]);
+                    interner.mk(Kind::Adt(id, args))
+                };
+                crate::templates::Code::Entry {
+                    opaque,
+                    rest,
+                    options,
+                    ret,
+                    fallible,
+                    params: f
+                        .params
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| {
+                            let element = if let Some(name) = name
+                                && constants.binary_search(&i).is_ok()
+                                && matches!(sigs.interner.global_kind(p.ty), Kind::Str)
+                            {
+                                name
+                            } else if constants.binary_search(&i).is_ok()
+                                || (options.is_some() && i + 1 == f.params.len())
+                            {
+                                p.ty
+                            } else {
+                                wrap(&mut sigs.interner, expr, p.ty)
+                            };
+                            if rest == Some(i)
+                                && let Some(array) = array
+                            {
+                                wrap(&mut sigs.interner, array, element)
+                            } else {
+                                element
+                            }
+                        })
+                        .collect(),
+                    constants,
+                }
+            } else {
+                sigs.macro_fns.push(i);
+                sigs.code_helpers.insert(item);
+                crate::templates::Code::Helper
+            };
+            sigs.macro_code.insert((f.file.0, f.node), own);
+        } else if f.receiver.is_some() && {
+            let file = resolved.world.file(f.file);
+            proverb_resolve::macro_code::guest_declaration(
+                &file.text,
+                file.parsed.tree.node(f.node),
+            )
+        } {
+            sigs.macro_fns.push(i);
+            sigs.macro_code
+                .insert((f.file.0, f.node), crate::templates::Code::Helper);
         }
     }
-    (finish(sigs, resolved), reuse, differs)
+    crate::queries::macro_evidence(&mut sigs);
+    let mut producers = Producers::default();
+    (
+        finish(sigs, resolved, &macros, &mut producers),
+        reuse,
+        differs,
+        producers,
+    )
 }
 
 /// The signatures of a world's files, with what the passes over every
@@ -4596,6 +5503,7 @@ impl Merged {
         let files = resolved.world.files.len();
         sigs.done_files = files as u32;
         sigs.done_fns = sigs.fns.len();
+        sigs.done_impls = sigs.impls.unrecorded().len();
         sigs.fns.freeze();
         sigs.impls.freeze();
         // what the passes' queries met: a program's are its own
@@ -4611,7 +5519,7 @@ fn collect_merged(
     cache: Option<(&dyn SourceCache, &Revisions, bool)>,
     prefix: Option<&Merged>,
     mut resident: Option<&mut crate::replay::ResidentBodies>,
-) -> (Sigs, Reuse, Vec<FileId>) {
+) -> (Sigs, Reuse, Vec<FileId>, Vec<ItemId>) {
     // the files the prefix has: the runs start after them
     let done = prefix.map_or(0, |p| p.files);
     let world = &resolved.world;
@@ -4631,7 +5539,11 @@ fn collect_merged(
         .map(|(id, i)| (id, (i.file, i.node)))
         .collect();
     let mut items_of: Vec<Vec<ItemId>> = vec![Vec::new(); world.files.len()];
+    let mut macros = Vec::new();
     for (id, item) in world.items.iter() {
+        if item.kind == ItemKind::Macro && item.file.0 as usize >= done {
+            macros.push(id);
+        }
         items_of[item.file.0 as usize].push(id);
     }
     // runs of files, a few for each thread, so that each run is worth an
@@ -4744,14 +5656,30 @@ fn collect_merged(
     let mut sigs = sigs;
     sigs.target = target;
     sigs.short_heads = heads;
-    (sigs, reuse, differs)
+    (sigs, reuse, differs, macros)
 }
 
 /// What is derived from the merged signatures of every file.
-fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
+fn finish(
+    mut sigs: Sigs,
+    resolved: &Resolved,
+    macros: &[ItemId],
+    producers: &mut Producers,
+) -> Sigs {
     // module specs: restating `impl` blocks join their declared `impl`s
     if crate::specs::fold(&mut sigs, resolved) {
         index_impls(&mut sigs);
+    }
+    // A declaring method's contract can use the model of its abstract
+    // receiver. Establish the same projection identity as a loaded prefix.
+    sigs.model_trait = resolved.world.lang_item("model");
+    if !macros.is_empty() || !sigs.code_helpers.is_empty() || !sigs.registered_derives.is_empty() {
+        let first = sigs.fns.len() as u32;
+        declaring::prepare(&Reader::new(resolved), &mut sigs, macros, producers);
+        sigs.declaring_methods = first..sigs.fns.len() as u32;
+        if let Some(g) = &sigs.generated {
+            sigs.diags.extend(g.postponed.iter().cloned());
+        }
     }
     // The trait and implementation can come from independent shards.
     // Instantiate after folding module specs, before any body projection,
@@ -4804,7 +5732,6 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
     sigs.drop_trait = resolved.world.lang_item("drop");
     crate::dropping::derive(&mut sigs, resolved);
     inherit_bounds(&mut sigs, resolved);
-    sigs.model_trait = resolved.world.lang_item("model");
     sigs.typed_trait = resolved.world.lang_item("typed");
     sigs.one_thread = resolved.world.lang_item("one_thread");
     runtime_parameters_in_logic(&mut sigs, resolved);
@@ -5142,6 +6069,24 @@ fn class_arguments(sigs: &mut Sigs, reader: &Reader<'_>, file_id: FileId, within
         let class = last_segment(path)
             .and_then(|t| reader.def(file_id, t.index()))
             .and_then(|d| std_name(Some(d)));
+        if matches!(class, Some(("DerivedModel", _, _))) {
+            // An erased bound is safe only where we check the receiver
+            // at every application. Other calls need dictionary support.
+            if !declaring::model_subject(reader, file_id, bound)
+                || bound.child(K::Bang).is_some()
+                || bound.child(K::Question).is_some()
+            {
+                sigs.diags.push((
+                    file_id,
+                    Diagnostic::new(
+                        codes::MACRO_STAGE,
+                        "`DerivedModel` requires a declaring macro subject",
+                        bound.span(),
+                        "only the structural model of a derive subject supplies this class",
+                    ),
+                ));
+            }
+        }
         if matches!(class, Some(("Ambient", _, _))) {
             // A generic bound would need a constructor dictionary at
             // the call. Never silently drop such a requirement.
@@ -5164,7 +6109,14 @@ fn class_arguments(sigs: &mut Sigs, reader: &Reader<'_>, file_id: FileId, within
                 ));
             }
         }
-        if !matches!(class, Some(("Copy" | "Discard" | "Send" | "Ambient", _, _))) {
+        if !matches!(
+            class,
+            Some((
+                "Copy" | "Discard" | "Send" | "Ambient" | "DerivedModel",
+                _,
+                _
+            ))
+        ) {
             continue;
         }
         for args in path
@@ -5355,7 +6307,14 @@ fn collect_file(
                 }
                 continue;
             }
-            K::FnItem => vec![top],
+            K::MacroItem
+                if declaring::entry(&reader, file_id, top)
+                    && !declaring::producer(&reader, file_id, top) =>
+            {
+                continue;
+            }
+            K::MacroItem if collect_non_expression_macro(&reader, sigs, file_id, top) => continue,
+            K::FnItem | K::MacroItem => vec![top],
             K::ForeignBlock => top
                 .child(K::ItemList)
                 .map(|l| l.children().filter(|c| c.kind() == K::FnItem).collect())
@@ -5367,14 +6326,36 @@ fn collect_file(
             _ => continue,
         };
         for decl in decls {
-            function(&reader, sigs, aliases, file_id, decl, &[], None, None, None);
+            function(
+                &reader,
+                sigs,
+                aliases,
+                file_id,
+                decl,
+                &[],
+                None,
+                None,
+                None,
+                None,
+            );
         }
     }
     // Resolution already visits block-local declarations. Reuse its index
     // instead of walking every expression in every body a second time.
     for &node in &resolved.files[file_id.0 as usize].local_functions {
         let decl = reader.node(file_id, node);
-        let f = function(&reader, sigs, aliases, file_id, decl, &[], None, None, None);
+        let f = function(
+            &reader,
+            sigs,
+            aliases,
+            file_id,
+            decl,
+            &[],
+            None,
+            None,
+            None,
+            None,
+        );
         if let Some(name) = decl.child(K::Ident) {
             sigs.local_fns.insert((file_id, name.index()), f);
         }
@@ -5805,6 +6786,7 @@ fn interface(
                 receiver: self_ty,
                 arguments: arguments.clone(),
             }),
+            None,
         );
         // a trait's method has one member table entry, so its own
         // parameters are not specialized: none is `Closed`
@@ -6572,8 +7554,25 @@ pub(crate) fn collect_declaration(
     decl: Node<'_>,
 ) {
     match (decl.kind(), item) {
-        (K::FnItem, _) => {
-            function(reader, sigs, aliases, file, decl, &[], None, None, None);
+        (K::MacroItem, _)
+            if declaring::entry(reader, file, decl) && !declaring::producer(reader, file, decl) =>
+        {
+            sigs.declaring_templates = true;
+        }
+        (K::MacroItem, _) if collect_non_expression_macro(reader, sigs, file, decl) => {}
+        (K::FnItem | K::MacroItem, _) => {
+            function(
+                reader,
+                sigs,
+                aliases,
+                file,
+                decl,
+                &[],
+                None,
+                None,
+                None,
+                None,
+            );
         }
         (K::ImplItem, _) => implementation(reader, sigs, aliases, file, decl),
         (_, Some(id)) => {
@@ -6690,8 +7689,20 @@ fn implementation(
     file: FileId,
     n: Node<'_>,
 ) {
-    let text = reader.text(file);
     let generics = read_generics(reader, file, n, &[]);
+    implementation_with(reader, sigs, aliases, file, n, generics, None);
+}
+
+fn implementation_with(
+    reader: &Reader<'_>,
+    sigs: &mut Sigs,
+    aliases: &crate::record::ItemTable<(FileId, u32)>,
+    file: FileId,
+    n: Node<'_>,
+    generics: Vec<Generic>,
+    concrete: Option<Ty>,
+) {
+    let text = reader.text(file);
     let paths: Vec<Node<'_>> = n.children().filter(|c| is_type_node(c.kind())).collect();
     let implements = n.child(K::For).is_some();
     let (iface, ty_node) = match (implements, paths.as_slice()) {
@@ -6725,10 +7736,10 @@ fn implementation(
         equalities: Vec::new(),
         some: SomeAt::No,
     };
-    let self_ty = match ty_node {
+    let self_ty = concrete.unwrap_or_else(|| match ty_node {
         Some(t) => lower.ty(t),
         None => lower.interner.mk(Kind::Unknown),
-    };
+    });
     if implements && matches!(lower.interner.kind(self_ty), Kind::Any(..)) {
         lower.diags.push((
             file,
@@ -6855,9 +7866,7 @@ fn implementation(
         associated,
         inherited: Vec::new(),
         consts,
-        derived: n
-            .children()
-            .any(|c| c.kind() == K::Ident && c.text(text) == "derive"),
+        derived: false,
     });
     let Some(list) = n.child(K::ItemList) else {
         return;
@@ -6873,6 +7882,7 @@ fn implementation(
             Some(self_ty),
             Some(id),
             sigs.impls[id.0 as usize].application(),
+            None,
         );
         if let Some((Def::Item(iface), _)) = &sigs.impls[id.0 as usize].interface {
             let decl = reader.item(*iface);
@@ -7041,8 +8051,40 @@ fn function(
     self_ty: Option<Ty>,
     owner: Option<ImplId>,
     trait_context: Option<TraitApplication>,
+    projected: Option<(String, Ty)>,
 ) -> FnId {
+    let signature = function_signature(
+        reader,
+        sigs,
+        aliases,
+        file,
+        n,
+        outer,
+        self_ty,
+        owner,
+        trait_context,
+        projected,
+    );
+    sigs.fns.push(signature)
+}
+
+// A quoted module function also needs an ordinary signature. It does
+// not acquire a runtime identity until its template is instantiated.
+#[allow(clippy::too_many_arguments)]
+fn function_signature(
+    reader: &Reader<'_>,
+    sigs: &mut Sigs,
+    aliases: &crate::record::ItemTable<(FileId, u32)>,
+    file: FileId,
+    n: Node<'_>,
+    outer: &[Generic],
+    self_ty: Option<Ty>,
+    owner: Option<ImplId>,
+    trait_context: Option<TraitApplication>,
+    projected: Option<(String, Ty)>,
+) -> FnSig {
     let text = reader.text(file);
+    let producer = declaring::producer(reader, file, n);
     let implementation = owner.map(|i| reader.node(file, sigs.impls[i.0 as usize].node));
     let mut generics = read_generics(reader, file, n, outer);
     // where a `Some` type may be written in the signature
@@ -7126,7 +8168,10 @@ fn function(
                     } else {
                         Mode::Val
                     };
-                    let Some(s) = p.child(K::SelfLower) else {
+                    let Some(s) = p
+                        .child(K::SelfLower)
+                        .or_else(|| declaring::parameter_token(p))
+                    else {
                         continue;
                     };
                     receiver = Some((mode, s.index()));
@@ -7152,7 +8197,7 @@ fn function(
                 }
                 K::Param => {
                     let (Some(pname), Some(tnode)) = (
-                        p.child(K::Ident),
+                        p.child(K::Ident).or_else(|| declaring::parameter_token(p)),
                         p.children().find(|c| is_type_node(c.kind())),
                     ) else {
                         continue;
@@ -7160,6 +8205,64 @@ fn function(
                     let (mode, inner) = mode_of(tnode);
                     lower.some = some_at;
                     let ty = match inner {
+                        _ if let Some(dots) = p.child(K::DotDot) => {
+                            let mut after = ps
+                                .children()
+                                .filter(|q| q.kind() == K::Param && q.index() > p.index());
+                            let last = after.next().is_none_or(|next| {
+                                after.next().is_none()
+                                    && next.child(K::DotDot).is_none()
+                                    && next
+                                        .children()
+                                        .find(|c| is_type_node(c.kind()))
+                                        .is_some_and(|ty| lower.option_record(ty))
+                            });
+                            if n.kind() == K::MacroItem && mode == Mode::Val && last {
+                                lower.variadic_index(tnode)
+                            } else {
+                                lower.error(Diagnostic::new(
+                                    codes::MACRO_UNSUPPORTED,
+                                    "expected a final positional macro parameter",
+                                    dots.span(),
+                                    "collect trailing arguments by value",
+                                ))
+                            }
+                        }
+                        Some(t) if producer && mode == Mode::Val => {
+                            lower.signature_ty(t, n.index())
+                        }
+                        _ if n.kind() == K::MacroItem => {
+                            // The caller supplies a string literal. Only the
+                            // private computation receives an opaque Name.
+                            if mode == Mode::Val
+                                && last_args(tnode).is_none()
+                                && matches!(last_segment(tnode).and_then(|n| reader.def(file, n.index())),
+                                    Some(Def::Item(id)) if reader.std().is_lang(id, "macros.name"))
+                            {
+                                lower.mk(Kind::Str)
+                            } else if mode == Mode::Val
+                                && let Some(ty) = lower.macro_constant(tnode)
+                            {
+                                ty
+                            } else if mode == Mode::Val
+                                && lower.option_record(tnode)
+                                && !ps
+                                    .children()
+                                    .any(|q| q.kind() == K::Param && q.index() > p.index())
+                            {
+                                lower.ty(tnode)
+                            } else {
+                                lower.expression_index(tnode)
+                            }
+                        }
+                        Some(t)
+                            if n.kind() == K::FnItem
+                                && owner.is_none()
+                                && lower.trait_context.is_none()
+                                && mode == Mode::Val =>
+                        {
+                            lower.signature_ty(t, n.index())
+                        }
                         Some(t) => lower.ty(t),
                         None => lower.interner.mk(Kind::Unknown),
                     };
@@ -7240,7 +8343,8 @@ fn function(
             None => match r.children().find(|c| is_type_node(c.kind())) {
                 // `-> (&mut A, &mut B)`: a tuple of places (`fn.accessor.one`)
                 Some(tnode)
-                    if tnode.kind() == K::TupleType
+                    if n.kind() != K::MacroItem
+                        && tnode.kind() == K::TupleType
                         && tnode.children().filter(|c| !c.is_token()).count() > 1
                         && tnode
                             .children()
@@ -7266,9 +8370,59 @@ fn function(
                 }
                 Some(tnode) => {
                     let (mode, inner) = mode_of(tnode);
-                    let ty = match inner {
-                        Some(t) => lower.ty(t),
-                        None => lower.interner.mk(Kind::Unknown),
+                    let ty = if let Some((_, ty)) = projected.as_ref() {
+                        *ty
+                    } else {
+                        match inner {
+                            Some(t) if producer && mode == Mode::Val => {
+                                let payload = declaring::output(reader, file, t).unwrap_or(t);
+                                // Keep the resolved trait in the type across
+                                // helper calls. Only the guest handle erases it.
+                                let code = if let Some(pred) =
+                                    last_args(payload).and_then(|args| args.child(K::WherePred))
+                                    && let Some(subject) = pred.child(K::PathType)
+                                    && let Some(item) = lower.reader.std().lang_item("macros.impl")
+                                {
+                                    let ty = lower.ty(subject);
+                                    let args = if let Some(interface) =
+                                        declaring::result_trait(reader, file, pred)
+                                    {
+                                        let empty = lower.interner.mk_list(&[]);
+                                        let index = lower.mk(Kind::Trait(interface, empty));
+                                        lower.interner.mk_list(&[ty, index])
+                                    } else {
+                                        lower.interner.mk_list(&[ty])
+                                    };
+                                    lower.mk(Kind::Adt(item, args))
+                                } else {
+                                    lower.signature_ty(payload, n.index())
+                                };
+                                if payload.index() != t.index()
+                                    && let Some(result) = reader.std().lang_item("result")
+                                    && let Some(error) = reader.std().lang_item("macros.error")
+                                {
+                                    let empty = lower.interner.mk_list(&[]);
+                                    let err = lower.mk(Kind::Adt(error, empty));
+                                    let parts = lower.interner.mk_list(&[code, err]);
+                                    lower.mk(Kind::Adt(result, parts))
+                                } else {
+                                    code
+                                }
+                            }
+                            _ if n.kind() == K::MacroItem => lower
+                                .fallible_index(tnode, true)
+                                .unwrap_or_else(|| lower.code_index(tnode, true)),
+                            Some(t)
+                                if n.kind() == K::FnItem
+                                    && owner.is_none()
+                                    && lower.trait_context.is_none()
+                                    && mode == Mode::Val =>
+                            {
+                                lower.signature_ty(t, n.index())
+                            }
+                            Some(t) => lower.ty(t),
+                            None => lower.interner.mk(Kind::Unknown),
+                        }
                     };
                     (ty, mode, Vec::new(), Some(tnode.span()))
                 }
@@ -7461,10 +8615,13 @@ fn function(
         })
         .collect();
     let logical_tys = logical_tys(&mut lower, file, &generics);
-    sigs.fns.push(FnSig {
+    FnSig {
         inherited_generics: outer.len(),
         needs,
-        name: name.map_or_else(String::new, |n| n.text(text).to_string()),
+        name: projected.map_or_else(
+            || name.map_or_else(String::new, |n| n.text(text).to_string()),
+            |(name, _)| name,
+        ),
         file,
         node: n.index(),
         name_span: name.map_or(n.span(), |n| n.span()),
@@ -7508,7 +8665,7 @@ fn function(
                 ))
             }
         }),
-    })
+    }
 }
 
 /// `ty`, a function's result type, with each binder of each `Some` in it

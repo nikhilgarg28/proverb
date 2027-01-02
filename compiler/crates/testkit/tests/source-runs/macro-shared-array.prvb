@@ -1,0 +1,20 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Expr};
+use std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+struct Pair { values: [u32; 2] }
+fn read(p: &Pair) -> u32 { p.values[1usize] }
+fn through(p: &Pair) -> u32 { read(&p) }
+macro fn part(o: Pair) -> Expr<u32> {
+    let n = through(&o);
+    `$n`
+}
+macro fn sum<S>(_s: Struct<S>, o: Pair) -> Impl<S> {
+    let n = through(&o);
+    `impl S { fn answer() -> u32 { $n } }`
+}
+#[derive(sum(values = [1u32, 10u32]))]
+struct Row { x: u32 }
+fn main() -> u32 {
+    let pair = Pair { values: [4u32, 20u32] };
+    Row::answer().wrapping_add(part!(values = [2u32, 13u32])).wrapping_add(through(&pair))
+}

@@ -137,6 +137,20 @@ pub(super) const LINEAR: &str = "$linear";
 /// In a request, what `v[i]` asks for its bound (`ops.index.bound`).
 pub(super) const INDEX: &str = "$index";
 
+// A proof hole in a generated contract or prove! statement has no
+// strategy, local-name table or user code to run. Preserve this restriction
+// through body reuse and hole renumbering using the normal request form.
+const EXACT_ENTRY: &str = "$macro.exact";
+
+pub(super) fn exact_request(id: u32) -> Tree {
+    applied(Tree::Hole { id }, c::tree::c(EXACT_ENTRY, &[]))
+}
+
+pub(super) fn exact_entry(st: &mut Store, hole: Tm) -> Tm {
+    let marker = mk::c(st, EXACT_ENTRY, &[]);
+    mk::app(st, hole, marker)
+}
+
 /// The hole `id` for a proof that `strategy` finds, in a declaration of the
 /// crate `within`. `locals` are those of its place whose names here are not
 /// the program's own.
@@ -433,6 +447,14 @@ fn by_strategy(
     want: &c::LogicalTy,
 ) -> Result<Tm, Why> {
     let (id, args) = mk::spine(st, hole);
+    if let [marker] = args.as_slice()
+        && matches!(st.tm_view(id), View::Hole { .. })
+        && mk::as_const(st, *marker) == Some(EXACT_ENTRY)
+    {
+        return prop_of(want)
+            .and_then(|goal| search::by_a_fact(k, st, l, goal))
+            .ok_or_else(|| Why::Note("a generated proof needs a matching fact in scope".into()));
+    }
     let (View::Hole { id }, [strategy, place, given @ ..]) = (st.tm_view(id), args.as_slice())
     else {
         return Err(Why::Broken(

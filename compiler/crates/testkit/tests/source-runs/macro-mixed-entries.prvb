@@ -1,0 +1,31 @@
+//~ exit 43
+use std::macros::{Field, Fields, Struct, Items, concat};
+
+fn decorated(slots: Fields) -> Fields {
+    `enabled: bool, $slots`
+}
+
+fn publish(head: Items, tail: Struct) -> Items {
+    `$head struct Middle { n: u32 } $tail`
+}
+
+macro fn views<S>(s: Struct<S>) -> Items {
+    let mut slots: Fields = ``;
+    for f in s.fields {
+        let entry: Field = `$(f.name): $(f.ty),`;
+        slots += entry;
+    }
+    let fields = decorated(slots);
+    let a: Items = `struct $(concat(s.name, "A")) { $fields }`;
+    let b: Struct = `struct $(concat(s.name, "B")) { marker: bool }`;
+    publish(a, b)
+}
+
+#[derive(views)]
+struct P { x: u32 }
+
+fn main() -> u32 {
+    let mid = Middle { n: 43u32 };
+    let a = PA { enabled: true, x: mid.n };
+    if (PB { marker: a.enabled }).marker { a.x } else { 0u32 }
+}

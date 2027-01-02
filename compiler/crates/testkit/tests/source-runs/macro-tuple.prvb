@@ -1,0 +1,25 @@
+//~ exit 43
+// A helper with a tuple result can construct code. A second helper
+// selects a handle after destructuring two tuples. The unselected
+// expression must not run in the caller.
+use std::macros::Expr;
+
+fn pair() -> (Expr<u32>, bool) {
+    let value: Expr<u32> = `43u32`;
+    (value, true)
+}
+
+fn select(p: ((Expr<u32>, bool), Expr<u32>)) -> Expr<u32> {
+    let ((value, first), other) = p;
+    if first { value } else { other }
+}
+
+macro fn choose(other: Expr<u32>) -> Expr<u32> {
+    select((pair(), other))
+}
+
+fn main() -> u32 {
+    let mut used = false;
+    let value = choose!({ used = true; 19u32 });
+    if used { 1u32 } else { value }
+}

@@ -11,8 +11,5 @@
   "error": {
     "path": "app/main.prvb",
     "contains": "an argument of a macro does not use size_of"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

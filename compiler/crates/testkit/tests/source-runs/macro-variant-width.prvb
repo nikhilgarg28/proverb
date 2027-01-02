@@ -1,0 +1,12 @@
+//~ exit 43
+use std::macros::{Enum, Impl, Variant};
+fn width(v: Variant) -> usize { v.bind().fields.len() }
+macro fn widths<S>(s: Enum<S>) -> Impl<S> {
+    let mut result = 0usize;
+    for v in s.variants {
+        if !v.bind().fields.is_empty() { result = width(v); }
+    }
+    `impl S { fn width() -> usize { $result } }`
+}
+#[derive(widths)] enum Shape { Circle(u32), Rect(u32, u32), Dot }
+fn main() -> u32 { if Shape::width() == 2usize { 43u32 } else { 9u32 } }

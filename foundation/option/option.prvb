@@ -13,6 +13,30 @@ pub enum Option<T: ?Discard + ?Send> {
     None,
 }
 
+// A transform consumes its input and is called at most once.
+pub trait Transform<T> {
+    type Output;
+
+    fn apply(self, value: T) -> Self::Output;
+}
+
+impl<T> Option<T> {
+    pub fn map<F: Transform<T>>(self, transform: F) -> Option<F::Output> {
+        match self {
+            Some(x) => Some(transform.apply(x)),
+            None => None,
+        }
+    }
+
+    // The fallback is evaluated even when the option holds a value.
+    pub fn unwrap_or(self, fallback: T) -> T {
+        match self {
+            Some(x) => x,
+            None => fallback,
+        }
+    }
+}
+
 impl<T: ?Discard + ?Send> Option<T> {
     pub fn is_some(&self) -> (r: bool)
         gives(

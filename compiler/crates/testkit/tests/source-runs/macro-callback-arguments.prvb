@@ -1,0 +1,21 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Items, Name, concat};
+
+macro fn first<S>(s: Struct<S>) -> Impl<S> {
+    let n = s.fields.get(0usize)
+        .map(|field| field)
+        .map(|field| field.name)
+        .unwrap_or(Name::of("empty"));
+    let mut gs: Items = ``;
+    gs += `fn $(concat("first_", n))() -> u32 { 43u32 }`;
+    `impl S { $gs }`
+}
+
+#[derive(first)]
+struct Empty {}
+#[derive(first)]
+struct Pair { size: u32, used: bool }
+
+fn main() -> u32 {
+    if Empty::first_empty() == 43u32 { Pair::first_size() } else { 1u32 }
+}

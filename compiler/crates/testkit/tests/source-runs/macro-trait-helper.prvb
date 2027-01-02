@@ -1,0 +1,29 @@
+//~ exit 43
+use std::macros::{Struct, FieldOf, Impl, Var, Stmts};
+trait Same { fn same(&self, other: &Self) -> bool; }
+impl Same for u32 { fn same(&self, other: &Self) -> bool { self == other } }
+
+fn same_impl<S>(s: Struct<S>) -> Impl<S: Same> {
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    let ok: Var<bool> = Var::new("ok");
+    let mut body: Stmts = ``;
+    for f in s.fields {
+        let g: Some<|T: Same| -> FieldOf<S, T>> = f.require();
+        body += `$ok = $ok && $me.$g.same(&$other.$g);`;
+    }
+    `impl Same for S { fn same(&$me, $other: &Self) -> bool { let mut $ok = true; $body; $ok } }`
+}
+
+fn via<S>(s: Struct<S>) -> Impl<S: Same> { same_impl(s) }
+macro fn same<S>(s: Struct<S>) -> Impl<S: Same> { via(s) }
+
+derive Same using same;
+
+#[derive(Same)]
+struct Pair { x: u32, y: u32 }
+fn main() -> u32 {
+    let a = Pair { x: 2u32, y: 3u32 };
+    let b = Pair { x: 2u32, y: 4u32 };
+    if a.same(&a) && !a.same(&b) { 43u32 } else { 1u32 }
+}

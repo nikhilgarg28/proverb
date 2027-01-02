@@ -1,5 +1,5 @@
-//! The compiler's own run of erased code, for code that runs when a program
-//! is compiled.
+//! The compiler's own run of erased code: how the code of a macro is
+//! evaluated (`macro.fn.code`).
 //!
 //! The reference is `lean/Proverb/CoreSpec/TreeRun.lean`, and this file
 //! follows it rule for rule; `cargo xtask diff-run --core` compares the two
@@ -27,6 +27,7 @@
 //! The input must be checked specialized IR. Even so, check lifetimes on
 //! every indirect access, since a later call can reuse the same storage.
 
+pub mod expressions;
 mod prepare;
 mod prim;
 
@@ -79,12 +80,42 @@ pub enum Val {
     Struct(Vec<Val>),
     Enum(u32, Vec<Val>),
     Array(Vec<Val>),
+    /// Immutable text computed by the macro guest. No runtime pointer
+    /// and no right to inspect the syntax of an expression.
+    Name(std::sync::Arc<expressions::Name>),
+    /// A diagnostic may flow through ordinary Result code. Nothing
+    /// is reported unless the entry itself returns an error.
+    Diagnostic {
+        argument: u32,
+        message: std::sync::Arc<expressions::Name>,
+    },
+    /// An immutable range of expression inputs. Neither the arguments
+    /// nor syntax trees are stored in the guest. In particular a pack
+    /// cannot be returned or spliced as a single expression handle.
+    Pack {
+        first: u32,
+        len: u32,
+        reversed: bool,
+    },
+    /// A value the compiler made for the run ([`Host`]): code a macro
+    /// builds. The host owns its parts. Copy a handle, but charge for the
+    /// entire logical value, including any parts shared by two splices.
+    Made {
+        index: u32,
+        scalars: u64,
+    },
 }
 
 /// The functions the compiler supplies to a run: what a call of a function
 /// with no body gives, by its resolved function index and arguments.
 /// A missing implementation fails the use. Never dispatch by a source spelling.
 pub trait Host {
+    /// Additional work to charge before invoking a supplied operation.
+    /// A refused call never builds its result.
+    fn extra_steps(&self, _function: usize, _args: &[Val]) -> u64 {
+        0
+    }
+
     fn call(&mut self, function: usize, args: Vec<Val>) -> Option<Result<Val, String>>;
 }
 
@@ -108,6 +139,12 @@ pub enum Bound {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stop {
     Abort,
+    /// An intentional rejection names an input position, never a span
+    /// from a particular caller of the shared program.
+    Rejected {
+        argument: u32,
+        message: std::sync::Arc<expressions::Name>,
+    },
     /// Undefined behaviour, or a form this run refuses.
     Stuck(String),
     Over(Bound),
@@ -121,7 +158,7 @@ pub struct Budget {
 }
 
 impl Default for Budget {
-    /// The bounds of one run.
+    /// The bounds of `macro.fn.code`.
     fn default() -> Self {
         Budget {
             steps: 10_000_000,
@@ -151,6 +188,9 @@ fn nodes(v: &Val) -> u64 {
         Val::Struct(vs) | Val::Enum(_, vs) | Val::Array(vs) => {
             vs.iter().map(nodes).fold(1, u64::saturating_add)
         }
+        Val::Made { scalars, .. } => *scalars,
+        Val::Pack { len, .. } => u64::from(*len),
+        Val::Diagnostic { .. } => 2,
         _ => 1,
     }
 }
@@ -1031,7 +1071,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             return stuck("no such function");
         };
         if self.allowed.is_some_and(|seen| !seen.contains(&g)) {
-            return stuck("call outside the admitted code");
+            return stuck("call outside the checked macro code");
         }
         let count = match &given {
             Given::Args(args, _) => args.len(),
@@ -1069,6 +1109,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                     values
                 }
             };
+            self.spend(self.host.extra_steps(g, &values))?;
             return match self.host.call(g, values) {
                 Some(Ok(v)) => Ok(v),
                 Some(Err(why)) => stuck(why),
@@ -1338,6 +1379,7 @@ pub fn render(p: &Program, main: usize, result: &Result<Val, Stop>) -> String {
             }
         }
         Err(Stop::Abort) => "aborts".into(),
+        Err(Stop::Rejected { message, .. }) => format!("rejected: {}", message.as_str()),
         Err(Stop::Stuck(why)) => format!("stuck: {why}"),
         Err(Stop::Over(Bound::Steps)) => "over the bound on steps".into(),
         Err(Stop::Over(Bound::Bytes)) => "over the bound on bytes".into(),

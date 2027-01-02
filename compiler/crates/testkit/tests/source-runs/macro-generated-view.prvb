@@ -1,0 +1,33 @@
+//~ exit 43
+use std::macros::{Fields, Struct, Items, concat};
+
+fn describe<T>(b: Struct<T>) -> Items {
+    let mut label = b.name;
+    for f in b.fields { label = concat(label, f.name); }
+    if b.fields.is_empty() { `` } else { `struct $(label) { n: u32 }` }
+}
+
+macro fn reflect<S>(s: Struct<S>) -> Items {
+    let mut entries: Fields = ``;
+    for f in s.fields.rev() {
+        entries += `$(concat("_", f.name)): $(f.ty),`;
+    }
+    let b: Struct = `struct $(concat(s.name, "View")) { first: bool, $entries last: u32 }`;
+    describe(b)
+}
+
+#[derive(reflect)]
+struct Row { x: bool, y: u32 }
+
+#[derive(reflect)]
+struct Empty {}
+
+// Inspecting the record does not publish it.
+struct RowView { n: u32 }
+
+fn main() -> u32 {
+    let v = RowView { n: 43u32 };
+    let a = RowViewfirst_y_xlast { n: v.n };
+    let b = EmptyViewfirstlast { n: a.n };
+    b.n
+}

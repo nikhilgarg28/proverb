@@ -1,0 +1,45 @@
+//~ exit 43
+use std::macros::Expr;
+
+#[derive(Copy, Literal)]
+struct Pair {
+    a: u32,
+    b: bool,
+}
+
+#[derive(Copy, Literal)]
+enum Flag {
+    Off,
+    On(Pair),
+}
+
+macro fn packed(n: u32, enabled: bool) -> Expr<Flag> {
+    let p = Pair { b: true, a: n };
+    let flag = if enabled { Flag::On(p) } else { Flag::Off };
+    `$flag`
+}
+
+macro fn both(n: u32) -> Expr<(bool, u32)> {
+    let pair = (false, n);
+    `$pair`
+}
+
+macro fn rows(n: u32) -> Expr<[u32; 2]> {
+    let row = [n, 1u32];
+    `$row`
+}
+
+fn read(f: Flag) -> u32 {
+    match f {
+        Flag::On(p) => if p.b { p.a } else { 0u32 },
+        Flag::Off => 2u32,
+    }
+}
+
+fn main() -> u32 {
+    let a = read(packed!(32u32, true));
+    let b = read(packed!(4u32, false));
+    let (skip, c) = both!(8u32);
+    let [_, d] = rows!(16u32);
+    if !skip { a | b | c | d } else { 0u32 }
+}

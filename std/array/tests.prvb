@@ -53,3 +53,25 @@ fn yielded_element_survives_suffix_recovery() -> TestResult {
     }
     expect(data[0] == 7 && data[1] == 5 && data[2] == 5)
 }
+
+#[test]
+fn array_equality_checks_every_component() -> TestResult {
+    let a = [2u32, 3, 4];
+    let b = [2u32, 3, 4];
+    let first = [1u32, 3, 4];
+    let middle = [2u32, 1, 4];
+    let last = [2u32, 3, 1];
+    expect(a.eq(&b) && a != first && a != middle && a != last)
+}
+
+#[test]
+fn array_equality_at_generic_bounds() -> TestResult {
+    let empty: [u32; 0] = [];
+    let x = [[true, false], [false, true]];
+    let y = [[true, false], [false, false]];
+    expect(by_eq(&empty, &empty) && by_eq(&x, &x) && !by_eq(&x, &y))
+}
+
+fn by_eq<T: Eq>(a: &T, b: &T) -> bool {
+    a == b
+}

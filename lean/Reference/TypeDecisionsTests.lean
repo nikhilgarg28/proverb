@@ -11,6 +11,13 @@ checks, not proof, ownership, comparison-result, or backend executions.
 -/
 namespace Reference.TypeDecisionsTests
 
+-- Nested projections must agree with the model the kernel uses for str.
+#guard Id.run do
+  let w := Reference.Types.build #[]
+  let w := {w with lang := (w.lang.insert "list" "List").insert "model" "Model"}
+  let texts := Reference.Types.Ty.array (.static .str) (.number 2)
+  return Reference.Types.modelOf w default 12 "M" texts == some (.adt "List" [.adt "List" [.nat]])
+
 open Lean Reference Reference.Types
 
 inductive Tree where

@@ -1,0 +1,18 @@
+//~ exit 43
+use std::macros::{Expr, Name, concat};
+
+fn with(n: Name) -> Name {
+    concat("with_", n)
+}
+
+macro fn choose(a: Expr<u32>, b: Expr<u32>) -> Expr<u32> {
+    let n: Name = with("é猫");
+    if n == "with_é猫" && n != "with_é猫" { a } else { b }
+}
+
+fn main() -> u32 {
+    let mut used = false;
+    let a = choose!(3u32, { used = true; 0u32 });
+    let b = choose!(40u32, 0u32);
+    if !used { a | b } else { 0u32 }
+}

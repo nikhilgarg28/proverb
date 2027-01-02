@@ -1802,7 +1802,7 @@ pub fn view_mut_as<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     x.coerce_mut<B>() # (layout, valid, back)
 }
 
-derive impl<T: ?Discard + ?Send> Coerce for T {
+impl<T: ?Discard + ?Send> Coerce for T {
     fn coerce<B: ?Discard + ?Send>(self) -> (b: B)
         needs(layout: @(coerces<T, B>()), valid: @(takes<T, B>(snap!(self))))
         gives(@(same_parts<T, B>(snap!(self), snap!(b))))
@@ -10461,7 +10461,7 @@ pub trait Common: ?Send {
         gives(@(B::reads(common_bytes<Self>(snap!(self), o, layout_size<B>()), snap!(b))));
 }
 
-derive impl<U: ?Discard + ?Send> Common for U {
+impl<U: ?Discard + ?Send> Common for U {
     #[attr(Lang { item: "mem.common" })]
     fn common<B: ?Send + TryFromBytes>(&self, o: usize) -> (b: B)
         needs(@(common_at<U, B>(o)), @(B::valid(common_bytes<U>(snap!(self), o, layout_size<B>()))))
@@ -10996,6 +10996,25 @@ pub logic fn checked_record(
 ) -> @(yes <==> (length_ok && (representable ==> fields))) {
     _
 }
+// A `Static<T>` leads to a value of the compiled program, which exists for the
+// whole run and is never written (`types.static.read`). The compiler makes one
+// where a constant, a text or the name of a static stands for it. `Static` is
+// declared by rule, as `Ptr` is.
+impl<T: Literal> Static<T> {
+    // The value. Reading it takes no permission, and the place does not borrow
+    // the handle.
+    #[attr(Lang { item: "mem.static_get" })]
+    pub fn get(self) -> (r: &T) gives(@(snap!(r) === snap!(self)));
+}
+
+// Compare the immutable values. Their addresses do not enter the model.
+impl<T: Literal + PartialEq> PartialEq for Static<T> {
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+        self.get().eq(&other.get())
+    }
+}
+
+impl<T: Literal + Eq> Eq for Static<T> {}
 
 // A shared view keeps the text's descriptor and model. There is no inverse
 // conversion without a proof of UTF-8 validity.

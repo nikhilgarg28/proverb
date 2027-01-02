@@ -1,0 +1,10 @@
+//~ exit 43
+use std::macros::{Fn, Name, Error};
+macro fn maybe(name: Name, f: Fn, fail: bool) -> Result<Fn, Error> {
+    let sibling: Fn = `fn $name $(f.signature) { $f($(f.arguments)) }`;
+    if fail { return Err(Error::at(f, "generation refused")); }
+    Ok(sibling)
+}
+fn one() -> u32 { 1u32 }
+maybe!("two", one, false);
+fn main() -> u32 { one().wrapping_add(two()).wrapping_add(41u32) }

@@ -71,7 +71,7 @@ fn refused(file: u32, node: t::NodeId, message: String, help: String) -> Unsuppo
         node,
         construct: "logic fns that call each other".into(),
         internal: false,
-        file: Some(file),
+        origin: Some(super::ErrorOrigin::at(file)),
         diagnostic: Some(SourceError {
             file,
             code: crate::codes::LOGICAL_CYCLE.0,

@@ -12,8 +12,5 @@
   "error": {
     "path": "app/main.prvb",
     "contains": "generation refused"
-  },
-  "unparsed": {
-    "app/main.prvb": "Proposed RFC 0016 function generation and signature splices await parser support."
   }
 }

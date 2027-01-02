@@ -8,8 +8,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "use std::macros::{Fn, Name, Mode};\nfn note(s: &str) {}\nmacro fn by_mode(name: Name, f: Fn) -> Fn {\n    `fn $name $(f.signature) {\n        $for p in f.params {\n            $match p.mode {\n                Mode::Value => { note(\"value\"); },\n                Mode::Ref => { note(\"ref\"); },\n                Mode::RefMut => { note(\"mut\"); }\n            }\n        }\n        $f($(f.arguments))\n    }`\n}\nfn both(a: u32, b: &u32) -> u32 { a }\nby_mode!(\"observed\", both);\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "Proposed RFC 0016 function generation and signature splices await parser support."
   }
 }

@@ -26,7 +26,7 @@ closed entry, pass no arguments. A caller accepting bytes must validate
 the result shape, reject local addresses and check that every unwritten
 part is allowed by the type.
 
-## Use
+## Where checks happen
 
 `Prepared::new` checks the entry and follows direct calls and static references
 even in untaken branches. It rejects writable statics (including cells),
@@ -70,7 +70,6 @@ From `compiler/` run
 
 ```sh
 cargo test --locked -p proverb-eval
-cargo test --locked -p proverb-testkit --test compile_time_runs
 (cd ../lean && lake build core-run)
 cargo xtask diff-run --core
 ```
@@ -80,3 +79,35 @@ tight budgets. It checks the prepared path against the direct run on
 admitted programs. The direct path and Lean must agree on each refused
 operation. A separate aggregate entry exercises shapes the scalar backend
 harness cannot observe.
+
+## Expression-only helpers
+
+`expressions::Expressions` accepts exact typed quote constructors as
+bodyless functions. The caller must have checked the signature and the
+typed holes and proved the compile-time code before preparing it. The
+host can only return an input or the result of an earlier quote. It
+retains a compact graph of references for one invocation. Each copy
+still charges the logical tree size used by the prototype, subject to the
+open resource decision. These charges do not measure host memory use.
+
+`proverb_typed::place::compose_expression` follows the reachable splices
+of this graph into a single fixed template, with a work budget for
+output size. Cache the template for the checked dependencies of this
+entry, then place it with the normal per-use checks. A Boolean constant
+can select a branch. A Boolean expression handle remains opaque.
+
+`Expressions::new` takes ownership of the erased program and registers
+its constructors once. The first successful `entry` request computes
+layouts, shapes and initial statics for that program. Each requested entry
+checks and retains its own reachable set, including failed checks. Multiple
+inputs to the same entry can reuse this work. There is no cross-revision
+lookup by function name. The source checker supplies a fresh program when
+the inputs to erasure change.
+
+Run `cargo test --locked -p xtask macro_tests` from `compiler/`. The
+first test supplies the split into helper code and typed holes explicitly.
+It checks both programs through Core. A caller observing exactly four
+effects returns 14. Substituting the intermediate result runs only two
+effects and returns 99. The source tests below it exercise splitting,
+parallel and serial export, and first-use sharing. Test the driver,
+incremental invalidation and the native backend separately.

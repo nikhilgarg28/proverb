@@ -11,8 +11,5 @@
   },
   "files": {
     "app/main.prvb": "use std::macros::{Struct, Impl};\ntrait Same { fn same(&self, other: &Self) -> bool; }\n\nmacro fn same<S>(s: Struct<S>) -> Impl<S: Same> {\n    for f in s.fields { let g = f.require(); }\n    `impl Same for S { fn same(&self, other: &Self) -> bool { true } }`\n}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

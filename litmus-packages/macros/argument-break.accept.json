@@ -7,8 +7,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "use std::macros::{Expr, Var};\nmacro fn twice(e: Expr<()>) -> Expr<()> {\n    let i: Var<u32> = Var::new(\"i\");\n    `{ let mut $i = 0u32; while $i < 2u32 { $e; $i = $i + 1u32; } }`\n}\n\nfn f() -> u32 {\n    let mut n = 0u32;\n    loop { twice!({ n = n + 1u32; break; }); }\n    n\n}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

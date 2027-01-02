@@ -1,0 +1,33 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Items, concat};
+use std::logical::{PartialEquiv, Equiv};
+#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+struct Opts { prefix: Option<bool>, enabled: bool }
+
+macro fn getters<S>(s: Struct<S>, o: Opts) -> Impl<S> {
+    let p = match o.prefix { Some(b) => b, None => true };
+    let mut methods: Items = ``;
+    if o.enabled {
+        for f in s.fields {
+            methods += `fn $(concat(if p { "get_" } else { "read_" }, f.name))(&self) -> &$(f.ty) {
+                &self.$f
+            }`;
+        }
+    }
+    `impl S { $methods }`
+}
+
+const ON: bool = true;
+
+#[derive(getters(enabled = ON))]
+struct P { x: u32 }
+
+#[derive(getters(enabled = true, prefix = false))]
+struct Q { x: u32 }
+
+fn main() -> u32 {
+    let p = P { x: 21u32 };
+    let q = Q { x: 22u32 };
+    let x: u32 = p.get_x();
+    x.wrapping_add(q.read_x())
+}

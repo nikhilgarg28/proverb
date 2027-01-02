@@ -112,7 +112,14 @@ impl<'a> Formatter<'a> {
 
     fn node(&mut self, n: Node<'a>, depth: usize, level: usize) -> Result<(), FormatError> {
         let k = n.kind();
-        if n.is_token() || matches!(k, FormatLit | AssertExpr | AssertEqExpr | Attr | CfgExpr) {
+        // A macro can read the exact source between the first and last tokens
+        // of each argument. Even changing spaces in an inner expression is observable.
+        if n.is_token()
+            || matches!(
+                k,
+                FormatLit | AssertExpr | AssertEqExpr | BangExpr | Attr | CfgExpr
+            )
+        {
             self.doc.text(n.text(self.source));
             self.pos = n.span().end as usize;
             return Ok(());
@@ -151,6 +158,8 @@ impl<'a> Formatter<'a> {
             let mut d = depth + usize::from(inside && !closing);
             let mut sep = match prev {
                 None => Tight,
+                // A whole signature splice follows the generated name.
+                Some(_) if cur == Params && c.child(Splice).is_some() => Space,
                 Some(p) => spacing(k, p, cur, inside),
             };
             if after_attribute {
@@ -238,6 +247,11 @@ fn closes(k: Kind, t: Kind) -> bool {
 }
 
 fn spacing(k: Kind, p: Kind, c: Kind, inside: bool) -> Gap {
+    if (matches!(k, TemplateExpr | IfExpr | MatchExpr) && (p == TemplateOpen || c == TemplateClose))
+        || (matches!(k, Splice | IfExpr | MatchExpr | ForExpr) && p == Dollar)
+    {
+        return Tight;
+    }
     if k == File {
         return if p == Shebang || (p == UseItem && c == UseItem) {
             Line
@@ -337,6 +351,7 @@ fn spacing(k: Kind, p: Kind, c: Kind, inside: bool) -> Gap {
         || (c == Bang && !matches!(p, Colon | Eq | Arrow))
         || (p == Bang && !matches!(k, NeverType))
         || (p == Amp && matches!(k, RefType | RefPat | SelfParam | RefExpr | Capture))
+        || (p == DotDot && k == Param)
         || (p == At && k == ProofType)
         || (p == Minus && matches!(k, Lit | LitPat | GenericArgs | GenericParam | Variant))
         || k == PrefixExpr

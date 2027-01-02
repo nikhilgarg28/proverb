@@ -11,8 +11,5 @@
   "error": {
     "path": "app/main.prvb",
     "contains": "Option<u32> does not implement Same"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

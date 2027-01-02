@@ -1,0 +1,36 @@
+//~ exit 43
+use std::macros::{Struct, Impl};
+
+fn pick(a: usize, b: usize) -> usize {
+    if b == 0usize { 0usize } else { a }
+}
+
+fn issue<T: ?Discard>(view: Struct<T>) -> Impl<T> {
+    let n = view.fields.len();
+    let a = 17usize;
+    let b = 43usize;
+    if n == 0usize {
+        `impl T { fn value() -> usize { 0usize } }`
+    } else if n == 1usize {
+        `impl T { fn value() -> usize { pick($a, $b) } }`
+    } else {
+        `impl T { fn value() -> usize {
+            let v = pick($b, $a);
+            if $(n == 2usize) { v } else { $n }
+        } }`
+    }
+}
+macro fn attach<S: ?Discard>(s: Struct<S>) -> Impl<S> { issue(s) }
+
+#[derive(attach)] struct Empty {}
+#[derive(attach)] struct One { x: u32 }
+#[derive(attach)] struct Two { x: u32, y: bool }
+#[derive(attach)] struct Three { x: u32, y: bool, z: u32 }
+
+fn main() -> u32 {
+    if Empty::value() != 0usize { return 1u32; }
+    if One::value() != 17usize { return 2u32; }
+    if Two::value() != 43usize { return 3u32; }
+    if Three::value() != 3usize { return 4u32; }
+    43u32
+}

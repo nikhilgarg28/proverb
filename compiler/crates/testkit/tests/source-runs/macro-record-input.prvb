@@ -1,0 +1,17 @@
+//~ exit 43
+use std::macros::{Struct, Items, Fields, concat};
+macro fn copy_view<S>(s: Struct<S>) -> Items {
+    let mut fields: Fields = ``;
+    for f in s.fields { fields += `$(f.name): $(f.ty),`; }
+    let b: Struct = `struct $(concat(s.name, "View")) { $fields }`;
+    let mut reads: Items = ``;
+    for f in s.fields { reads += `fn $(concat("read_", f.name))(v: &$(s.ty)) -> &$(f.ty) { &v.$f }`; }
+    `$b impl $(b.ty) { $reads }`
+}
+
+#[derive(copy_view)]
+struct P { x: u32, flag: bool }
+fn main() -> u32 {
+    let p = P { x: 43u32, flag: true };
+    if PView::read_flag(&p) { PView::read_x(&p) } else { 1u32 }
+}

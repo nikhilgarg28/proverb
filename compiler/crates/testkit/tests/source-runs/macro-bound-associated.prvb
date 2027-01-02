@@ -1,0 +1,14 @@
+//~ exit 43
+use std::macros::{Struct, Impl};
+trait Named { fn code() -> u32; }
+impl Named for P { fn code() -> u32 { 43u32 } }
+impl P { fn code() -> u32 { 5u32 } }
+
+macro fn shout<S: Named>(s: Struct<S>) -> Impl<S> {
+    if s.fields.is_empty() { `impl S {}` }
+    else { `impl S { fn shout() -> u32 { S::code() } }` }
+}
+
+#[derive(shout)]
+struct P { x: u32 }
+fn main() -> u32 { P::shout() }

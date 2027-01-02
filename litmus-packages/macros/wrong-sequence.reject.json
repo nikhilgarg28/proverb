@@ -10,9 +10,7 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "expected a match arm in this template"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+    "contains": "expected a match arm in this template",
+    "stage": "syntax"
   }
 }

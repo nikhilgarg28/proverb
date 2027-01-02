@@ -1,0 +1,14 @@
+//~ exit 43
+
+use std::macros::{Struct, Impl, Var};
+macro fn choose<S: ?Discard>(_s: Struct<S>) -> Impl<S> {
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("self");
+    `impl S { fn right(&$me, $other: &Self) -> &Self { &$other } }`
+}
+#[derive(choose)] struct Row { value: u32 }
+fn main() -> u32 {
+    let a = Row { value: 7u32 };
+    let b = Row { value: 43u32 };
+    a.right(&b).value
+}

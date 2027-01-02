@@ -494,8 +494,7 @@ pub(super) fn expand_callbacks(
     // their call signatures before the literals become concrete records.
     let first = inputs.files.len() - clients;
     while requires_expansion(&inputs.files[first..]) {
-        let std = prefix.map(|p| &p.resolved);
-        let mut provisional = inputs.clone().resolve(std, options.threads);
+        let mut provisional = super::resolve_client(inputs.clone(), prefix, options.threads);
         if provisional.errors() != 0 {
             break;
         }

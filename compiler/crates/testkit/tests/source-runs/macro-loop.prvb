@@ -1,0 +1,24 @@
+//~ exit 43
+use std::macros::Expr;
+
+macro fn repeat(e: Expr<bool>, single: bool) -> Expr<bool> {
+    if single { return `$e`; }
+    let mut all: Expr<bool> = e;
+    let mut more = true;
+    while more {
+        all = `$all && $e`;
+        more = false;
+    }
+    all
+}
+
+fn main() -> u32 {
+    let mut a = false;
+    let mut b = false;
+    let mut c = false;
+    let x = repeat!({ c = b; b = a; a = true; true }, false);
+    let mut d = false;
+    let mut extra = false;
+    let y = repeat!({ extra = d; d = true; true }, true);
+    if x && y && a && b && !c && d && !extra { 43u32 } else { 99u32 }
+}

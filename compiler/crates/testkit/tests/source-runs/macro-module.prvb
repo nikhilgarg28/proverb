@@ -1,0 +1,27 @@
+//~ exit 43
+use std::macros::{Expr, Name, Struct, concat};
+
+fn from_view(v: AView, t: Tag) -> u32 {
+    43u32
+}
+
+macro fn view<S>(s: Struct<S>) -> Struct {
+    `struct $(concat(s.name, "View")) {}`
+}
+
+macro fn tag(n: Name) -> Struct {
+    `struct $n {}`
+}
+
+#[derive(view)]
+struct A {}
+
+tag!("Tag");
+
+macro fn empty_view() -> Expr<AView> {
+    `AView {}`
+}
+
+fn main() -> u32 {
+    from_view(empty_view!(), Tag {})
+}

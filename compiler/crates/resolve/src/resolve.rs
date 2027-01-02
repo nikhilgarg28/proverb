@@ -111,6 +111,7 @@ fn is_pattern(kind: Kind) -> bool {
     matches!(
         kind,
         Kind::WildPat
+            | Kind::MacroPat
             | Kind::IdentPat
             | Kind::LitPat
             | Kind::RefPat
@@ -142,7 +143,7 @@ fn absolute_path(path: Node<'_>) -> bool {
 pub(crate) fn is_type_like(kind: ItemKind) -> bool {
     !matches!(
         kind,
-        ItemKind::Fn | ItemKind::Const | ItemKind::Static | ItemKind::Prop
+        ItemKind::Fn | ItemKind::Macro | ItemKind::Const | ItemKind::Static | ItemKind::Prop
     )
 }
 
@@ -282,6 +283,8 @@ struct R<'w> {
     w: &'w World,
     id: FileId,
     f: &'w File,
+    template_from: u32,
+    template_scope: Option<&'w crate::module_macros::Scope>,
     organized: bool,
     imports: Vec<Imported<'w>>,
     blocks: Vec<BlockImports>,
@@ -575,6 +578,15 @@ fn find_cycle(
 /// imports and its module alone: no other declaration of the file is
 /// resolved, so a file whose derives generate nothing costs little.
 pub(crate) fn derive_paths<'w>(w: &'w World, id: FileId, paths: &[Node<'w>]) -> Vec<Def> {
+    derive_names(w, id, paths, true)
+}
+
+pub(crate) fn derive_names<'w>(
+    w: &'w World,
+    id: FileId,
+    paths: &[Node<'w>],
+    types: bool,
+) -> Vec<Def> {
     let root = w.file(id).parsed.tree.root();
     let mut r = R::new(w, id);
     for import in root.children().filter(|c| c.kind() == Kind::UseItem) {
@@ -583,7 +595,7 @@ pub(crate) fn derive_paths<'w>(w: &'w World, id: FileId, paths: &[Node<'w>]) -> 
     paths
         .iter()
         .map(|&n| {
-            r.type_namespace = true;
+            r.type_namespace = types;
             r.path_type(n)
         })
         .collect()
@@ -617,6 +629,86 @@ pub(crate) fn function(w: &World, id: FileId, owner: u32, node: u32) -> FileName
     names.block_traits.retain(|(block, _)| inside(*block));
     (names.trait_imports).retain(|import| import.within.is_some_and(inside));
     names
+}
+
+/// Files outside the organized module index need a local import table.
+/// Retain that table only for this batch. Each signature gets fresh locals.
+#[derive(Default)]
+pub(crate) struct SignatureImports<'w>(FastMap<FileId, Vec<Imported<'w>>>);
+
+/// Resolve just the signature a declaration generator consumes. In
+/// particular the function's runtime body is never walked here.
+pub(crate) fn signature_bindings<'w>(
+    w: &'w World,
+    id: FileId,
+    signature: &[Node<'w>],
+    imports: &mut SignatureImports<'w>,
+    work: &mut crate::package::FunctionInputWork,
+) -> crate::Uses {
+    let mut r = R::new(w, id);
+    work.signatures += 1;
+    if !r.organized {
+        if let Some(previous) = imports.0.get_mut(&id) {
+            r.imports = std::mem::take(previous);
+        } else {
+            work.files_scanned += 1;
+            for node in r.f.parsed.tree.root().children() {
+                work.items_visited += 1;
+                if node.kind() == Kind::UseItem {
+                    r.import(node);
+                }
+            }
+        }
+    }
+    let mut results = Vec::new();
+    for &c in signature {
+        match c.kind() {
+            Kind::Generics => r.generics(c),
+            Kind::Params => r.params(c, LocalKind::Param),
+            Kind::Ret => r.result_names(c, &mut results),
+            Kind::Needs => r.contract(c),
+            Kind::Gives => r.gives(c, &results),
+            _ => {}
+        }
+    }
+    if !r.organized {
+        imports.0.insert(id, r.imports);
+    }
+    r.uses.sort_by_key(|u| u.at);
+    r.uses.into()
+}
+
+/// Resolve only the names needed before installing module headers.
+/// The ordinary pass below owns diagnostics and import use accounting.
+pub(crate) fn module_bindings(w: &World, id: FileId) -> crate::Uses {
+    let mut r = R::new(w, id);
+    let root = w.file(id).parsed.tree.root();
+    if !r.organized {
+        for import in root.children().filter(|c| c.kind() == Kind::UseItem) {
+            r.import(import);
+        }
+    }
+    for item in root.children() {
+        match item.kind() {
+            Kind::MacroItem if crate::module_macros::candidate(item, &w.file(id).text) => {
+                r.top(item, DeclarationSite::ModuleOrMember)
+            }
+            Kind::MacroInvocation => r.children(item),
+            Kind::StructItem if item.child(Kind::Bounds).is_some() => {
+                // Bind observed field types in the subject scope. A type
+                // parameter named like a primitive is still a parameter.
+                r.top(item, DeclarationSite::ModuleOrMember);
+            }
+            Kind::EnumItem => {
+                if let Some(list) = item.child(Kind::Bounds) {
+                    r.derive_list(list);
+                }
+            }
+            _ => {}
+        }
+    }
+    r.uses.sort_by_key(|u| u.at);
+    r.uses.into()
 }
 
 /// Resolve a file, with what `spaces` shares between them all if they are.
@@ -666,10 +758,13 @@ impl<'w> R<'w> {
         let module = f.module;
         let organized = w.organized_modules.contains_key(&module);
         let record_signatures = organized && w.edges(w.module(module).package).is_some();
+        let template_scope = w.module_scopes.get(&id);
         Self {
             w,
             id,
             f,
+            template_from: template_scope.map_or(u32::MAX, |s| f.text.len() as u32 - s.len),
+            template_scope,
             organized,
             imports: Vec::new(),
             blocks: Vec::new(),
@@ -1077,6 +1172,10 @@ impl<'w> R<'w> {
     }
 
     fn arguments(&mut self, n: Node<'w>, def: Def) {
+        if matches!(def, Def::Item(id) if self.w.is_lang(id, "macros.some")) {
+            self.any_argument(n, "Some");
+            return;
+        }
         if let Def::Builtin(i) = def {
             let (head, module, _) = BUILTIN[i as usize];
             if matches!((head, module), names::ANY | names::SOME) {
@@ -1446,6 +1545,12 @@ impl<'w> R<'w> {
             .chain(second.filter(|d| Some(*d) != first))
         {
             self.used(name, definition);
+            if name.index() != target.index()
+                && crate::imports::renamed_expression(self.w, definition, self.text(target))
+            {
+                self.error(crate::imports::expression_alias_error(target.span()));
+                continue;
+            }
             self.bring_in(target, definition);
         }
     }
@@ -1794,6 +1899,19 @@ impl<'w> R<'w> {
         }
         self.w
             .prelude_name(text, self.type_namespace)
+            // Foundation's macro descriptors use the builtin existential
+            // binders even when a replacement std omits its any module.
+            // Do not add either name to the client's prelude.
+            .or_else(|| {
+                if self.type_namespace
+                    && self.w.foundation == Some(self.w.module(self.f.module).package)
+                    && (text == names::ANY.0 || text == names::SOME.0)
+                {
+                    names::find_in(BUILTIN, names::ANY.1, text).map(|i| Def::Builtin(i as u16))
+                } else {
+                    None
+                }
+            })
             // A module alone is diagnosed as such; it never becomes a value.
             .or_else(|| {
                 self.imports
@@ -1831,6 +1949,19 @@ impl<'w> R<'w> {
             return def;
         }
         if name.kind() == Kind::SelfLower {
+            // Free self in a fragment denotes a destination receiver.
+            // Use this token as its own hole, never capture a caller local.
+            // A splice operand and a written method start fresh scopes.
+            if std::iter::successors(name.parent(), |n| n.parent())
+                .find(|n| matches!(n.kind(), Kind::Splice | Kind::TemplateExpr | Kind::FnItem))
+                .is_some_and(|n| n.kind() == Kind::TemplateExpr)
+            {
+                return Def::Local(Local {
+                    decl: name.index(),
+                    kind: LocalKind::SelfValue,
+                    type_namespace: false,
+                });
+            }
             self.error(
                 Diagnostic::new(
                     codes::UNRESOLVED,
@@ -1843,6 +1974,28 @@ impl<'w> R<'w> {
             return Def::Unresolved;
         }
         if let Some(def) = self.lookup_outer(name, text) {
+            // The static existential of a code descriptor carries a guest
+            // witness. Ordinary Some types keep their native binders, and
+            // Option constructors and user-defined names are unaffected.
+            if self.type_namespace
+                && let Def::Builtin(i) = def
+                && (BUILTIN[i as usize].0, BUILTIN[i as usize].1) == names::SOME
+                && let Some(marker) = self.w.lang_item("macros.some")
+                && let Some(seg) = name.parent()
+                && let Some(args) = seg
+                    .child(Kind::GenericArgs)
+                    .or_else(|| seg.parent()?.child(Kind::GenericArgs))
+                && let Some(body) = args.child(Kind::ClosureType).and_then(|c| {
+                    c.children()
+                        .skip_while(|x| x.kind() != Kind::Arrow)
+                        .find(|x| !x.is_token())
+                })
+                && body.kind() == Kind::PathType
+                && let Def::Item(id) = self.probe(&self.segments(body), absolute_path(body), true)
+                && (self.w.is_lang(id, "macros.field_of") || self.w.is_lang(id, "macros.expr"))
+            {
+                return Def::Item(marker);
+            }
             return def;
         }
         // a name whose own import failed: the import's error stands for it
@@ -2462,8 +2615,18 @@ impl<'w> R<'w> {
     /// The names a pattern binds, and the paths it uses.
     fn pattern(&mut self, p: Node<'w>, group: usize) {
         match p.kind() {
+            // A splice operand and call arguments are value reads.
+            // Neither the macro nor its arguments introduce names here.
+            Kind::MacroPat => {
+                for child in p.children().filter(|n| !n.is_token()) {
+                    self.walk(child);
+                }
+            }
             Kind::IdentPat => {
                 let Some(name) = p.child(Kind::Ident) else {
+                    if let Some(operand) = p.child(Kind::Splice) {
+                        self.walk(operand);
+                    }
                     return;
                 };
                 if let Some(generic) = self.const_generic(name) {
@@ -3123,6 +3286,37 @@ impl<'w> R<'w> {
         }
     }
 
+    // A copied signature binds results in the same order and scope
+    // as a written declaration. In particular `needs` cannot see them.
+    fn result_names(&mut self, c: Node<'w>, results: &mut Vec<Node<'w>>) {
+        if let Some(named) = c.child(Kind::NamedRet) {
+            let scope = self.locals.len();
+            self.params(named, LocalKind::Result);
+            results.extend(
+                named
+                    .children()
+                    .filter(|p| p.kind() == Kind::Param)
+                    .filter_map(|p| p.child(Kind::Ident)),
+            );
+            self.leave(scope);
+        } else {
+            self.children(c);
+        }
+    }
+
+    fn gives(&mut self, c: Node<'w>, results: &[Node<'w>]) {
+        // the results are named in what is given, and what is
+        // given is named only there
+        let scope = self.locals.len();
+        for r in results {
+            self.bind_group(scope, *r, LocalKind::Result);
+        }
+        let foreign = self.foreign_signature.take();
+        self.contract(c);
+        self.foreign_signature = foreign;
+        self.leave(scope);
+    }
+
     /// The items of a contract clause: a name before `:` is bound for what
     /// follows it.
     fn contract(&mut self, clause: Node<'w>) {
@@ -3185,6 +3379,42 @@ impl<'w> R<'w> {
     fn top(&mut self, n: Node<'w>, site: DeclarationSite) {
         if n.kind() == Kind::ForeignBlock {
             self.header(n, DeclarationSite::Header);
+            return;
+        }
+        if n.kind() == Kind::MacroInvocation {
+            self.children(n);
+            return;
+        }
+        if n.kind() == Kind::DeriveItem {
+            // The first path names a trait and the second a macro.
+            // A registration introduces no spelling of its own.
+            let old = self.type_namespace;
+            let mut paths = n.children().filter(|c| c.kind() == Kind::PathType);
+            let mut valid = n.child(Kind::Vis).is_none()
+                && n.child(Kind::Bounds).is_none()
+                && n.child(Kind::Attr).is_none();
+            for expected in [ItemKind::Interface, ItemKind::Macro] {
+                let Some(path) = paths.next() else {
+                    valid = false;
+                    break;
+                };
+                self.type_namespace = expected == ItemKind::Interface;
+                let def = self.path_type(path);
+                valid &= matches!(self.canonical(def), Def::Item(id) if self.w.item(id).kind == expected)
+                    && path.child(Kind::ValueArgs).is_none()
+                    && !path
+                        .children()
+                        .any(|seg| seg.child(Kind::GenericArgs).is_some());
+            }
+            self.type_namespace = old;
+            if !valid {
+                self.error(Diagnostic::new(
+                    codes::UNRESOLVED,
+                    "a derive registration needs a trait and a macro",
+                    n.span(),
+                    "expected `derive Trait using maker;`",
+                ));
+            }
             return;
         }
         if ItemKind::of(n.kind()).is_none() && n.kind() != Kind::ImplItem {
@@ -3264,6 +3494,7 @@ impl<'w> R<'w> {
                 }
                 self.function(n, site);
             }
+            Kind::MacroItem => self.function(n, site),
             Kind::StructItem => {
                 self.claim(n, site);
                 self.structure(n, vis);
@@ -3307,6 +3538,9 @@ impl<'w> R<'w> {
                     match c.kind() {
                         Kind::Generics => self.generics(c),
                         Kind::Params => self.params(c, LocalKind::Param),
+                        Kind::Bounds if matches!(n.kind(), Kind::EnumItem | Kind::UnionItem) => {
+                            self.derive_list(c)
+                        }
                         _ => self.walk(c),
                     }
                 }
@@ -3408,38 +3642,13 @@ impl<'w> R<'w> {
                         self.walk(p);
                     }
                 }
-                Kind::Ret => {
-                    if let Some(named) = c.child(Kind::NamedRet) {
-                        let scope = self.locals.len();
-                        self.params(named, LocalKind::Result);
-                        results.extend(
-                            named
-                                .children()
-                                .filter(|p| p.kind() == Kind::Param)
-                                .filter_map(|p| p.child(Kind::Ident)),
-                        );
-                        self.leave(scope);
-                    } else {
-                        self.children(c);
-                    }
-                }
+                Kind::Ret => self.result_names(c, &mut results),
                 Kind::Needs => {
                     let foreign = self.foreign_signature.take();
                     self.contract(c);
                     self.foreign_signature = foreign;
                 }
-                Kind::Gives => {
-                    // the results are named in what is given, and what is
-                    // given is named only there
-                    let scope = self.locals.len();
-                    for r in &results {
-                        self.bind_group(scope, *r, LocalKind::Result);
-                    }
-                    let foreign = self.foreign_signature.take();
-                    self.contract(c);
-                    self.foreign_signature = foreign;
-                    self.leave(scope);
-                }
+                Kind::Gives => self.gives(c, &results),
                 Kind::Block => {
                     self.trusted_body = body_owner;
                     self.signature = None;
@@ -3459,6 +3668,70 @@ impl<'w> R<'w> {
                     self.walk(c);
                 }
                 _ => self.walk(c),
+            }
+        }
+    }
+
+    /// The constructor of a closed record determines its attribute type
+    /// even through an import or a type alias. Two instantiations of a
+    /// generic declaration need type arguments to decide equality.
+    fn field_attributes(&mut self, field: Node<'w>, called: &str) {
+        let mut attached = Vec::new();
+        for attr in field.children().filter(|n| n.kind() == Kind::Attr) {
+            for value in attr.children().filter(|n| !n.is_token()) {
+                let path = match value.kind() {
+                    Kind::StructExpr => value.child(Kind::PathExpr),
+                    Kind::PathExpr => Some(value),
+                    _ => None,
+                };
+                let Some(path) = path else {
+                    self.walk(value);
+                    continue;
+                };
+                // A bare name may be a constant or a unit record.
+                let ty = value.kind() == Kind::StructExpr
+                    || self.probe(&self.segments(path), absolute_path(path), false)
+                        == Def::Unresolved;
+                let old = std::mem::replace(&mut self.type_namespace, ty);
+                let def = self.path_type(path);
+                self.type_namespace = old;
+                if value.kind() == Kind::StructExpr {
+                    for part in value
+                        .children()
+                        .filter(|n| !n.is_token() && n.index() != path.index())
+                    {
+                        self.walk(part);
+                    }
+                }
+                let Def::Item(id) = self.canonical(def) else {
+                    continue;
+                };
+                let item = self.w.item(id);
+                if item.kind != ItemKind::Struct
+                    || self
+                        .w
+                        .file(item.file)
+                        .parsed
+                        .tree
+                        .node(item.node)
+                        .child(Kind::Generics)
+                        .is_some()
+                {
+                    continue;
+                }
+                if let Some(&(_, first)) = attached.iter().find(|(key, _)| *key == id) {
+                    self.error(
+                        Diagnostic::new(
+                            codes::DECLARED_TWICE,
+                            format!("{called} already has a {}", item.name),
+                            path.span(),
+                            "second attribute of this type",
+                        )
+                        .also(first, "first attached here"),
+                    );
+                } else {
+                    attached.push((id, path.span()));
+                }
             }
         }
     }
@@ -3505,10 +3778,18 @@ impl<'w> R<'w> {
         for c in n.children() {
             match c.kind() {
                 Kind::Generics => {}
+                Kind::Bounds => self.derive_list(c),
                 Kind::Params => self.params(c, LocalKind::Param),
                 Kind::FieldList => {
                     let from = self.locals.len();
-                    for field in c.children().filter(|f| f.kind() == Kind::Field) {
+                    for field in c.children().filter(|f| !f.is_token()) {
+                        if field.kind() == Kind::Splice {
+                            self.walk(field);
+                            continue;
+                        }
+                        if field.kind() != Kind::Field {
+                            continue;
+                        }
                         let field_vis = self.w.visibility_of(self.id, field);
                         if !self.organized
                             && field_vis > vis
@@ -3538,6 +3819,10 @@ impl<'w> R<'w> {
                         // a field's type is exposed as far as the field is
                         let field_name = field.child(Kind::Ident);
                         let called = field_name.map_or("", |f| self.text(f));
+                        if field.child(Kind::Attr).is_some() {
+                            self.signature = None;
+                            self.field_attributes(field, called);
+                        }
                         self.signature = (checked && field_vis.min(vis) > Vis::File).then(|| {
                             (
                                 field_vis.min(vis),
@@ -3586,6 +3871,31 @@ impl<'w> R<'w> {
         }
     }
 
+    // Bare Any hides the single index of an expression or variable handle.
+    // In nested runtime types the ordinary trait-value grammar still applies.
+    fn erased_code_index(&mut self, n: Node<'w>) -> bool {
+        let Some(args) = n.parent().filter(|a| a.kind() == Kind::GenericArgs) else {
+            return false;
+        };
+        if args.children().filter(|x| !x.is_token()).count() != 1 {
+            return false;
+        }
+        let Some(mut path) = args.parent() else {
+            return false;
+        };
+        if path.kind() == Kind::PathSeg {
+            let Some(parent) = path.parent() else {
+                return false;
+            };
+            path = parent;
+        }
+        if path.kind() != Kind::PathType {
+            return false;
+        }
+        matches!(self.probe(&self.segments(path), absolute_path(path), true), Def::Item(id)
+            if self.w.is_lang(id,"macros.expr") || self.w.is_lang(id,"macros.var"))
+    }
+
     fn path_type(&mut self, n: Node<'w>) -> Def {
         let def = self.resolve_segments(n);
         // A bare constructor in an expression infers the type from its
@@ -3599,6 +3909,7 @@ impl<'w> R<'w> {
                 && let Some(seg) = n.children().filter(|c| c.kind() == Kind::PathSeg).last()
                 && seg.child(Kind::GenericArgs).is_none()
                 && n.child(Kind::GenericArgs).is_none()
+                && !((head, module) == names::ANY && self.erased_code_index(n))
             {
                 self.invalid_trait_value_argument(self.text(seg), seg.span(), "no type argument");
             }
@@ -3613,6 +3924,31 @@ impl<'w> R<'w> {
             && let Some(name) = segment.only_child()
             && is_name(name.kind())
         {
+            // A closed template can refer to a helper, constructor or
+            // copied bound that has a different meaning in this file.
+            if matches!(n.kind(), Kind::PathExpr | Kind::PathType)
+                && n.span().start >= self.template_from
+                && let Some(def) = self
+                    .template_scope
+                    .and_then(|s| s.definition(n.span().start - self.template_from))
+            {
+                self.used(name, def);
+                return def;
+            }
+            // A primitive in a closed generated signature has already
+            // been resolved in its defining scope. Retain that identity
+            // in the ordinary use table. Value paths still bind locally.
+            if name.span().start >= self.template_from
+                && n.kind() == Kind::PathType
+                && self
+                    .template_scope
+                    .is_some_and(|s| s.template(name.span().start - self.template_from))
+                && let Some(i) = names::find_in(BUILTIN, "prim", self.text(name))
+            {
+                let def = Def::Builtin(i as u16);
+                self.used(name, def);
+                return def;
+            }
             return self.bare_name(name);
         }
         let mut segments = n
@@ -3632,8 +3968,21 @@ impl<'w> R<'w> {
                 }
             }
         } else {
-            // resolved without a heap allocation
-            self.path(first.as_slice(), absolute_path(n))
+            // Bind a generated constructor or forwarded callee by item.
+            // Its type arguments still resolve in the new signature's
+            // scope, including through a renamed import.
+            if n.span().start >= self.template_from
+                && matches!(n.kind(), Kind::PathType | Kind::PathExpr)
+                && let Some(def) = self
+                    .template_scope
+                    .and_then(|s| s.definition(n.span().start - self.template_from))
+                && let Some(name) = first
+            {
+                self.used(name, def);
+                def
+            } else {
+                self.path(first.as_slice(), absolute_path(n))
+            }
         };
         // type arguments and logical indices are ordinary uses
         let old = self.type_namespace;
@@ -4012,9 +4361,15 @@ impl<'w> R<'w> {
                     }
                     let selected = self.selected_member.take();
                     for member in c.children().filter(|m| {
-                        ItemKind::of(m.kind()).is_some()
+                        (ItemKind::of(m.kind()).is_some() || m.kind() == Kind::Splice)
                             && selected.is_none_or(|at| at == m.index())
                     }) {
+                        if member.kind() == Kind::Splice {
+                            // Resolve the repetition head in the macro's
+                            // scope. Only its body sees the loop binding.
+                            self.walk(member);
+                            continue;
+                        }
                         if let Some(g) = member.child(Kind::Generics) {
                             if member.kind() == Kind::TypeItem {
                                 self.no_defaults(
@@ -4118,6 +4473,33 @@ impl<'w> R<'w> {
         self.type_namespace = old;
     }
 
+    /// In a derive list the class or trait wins. Only look for a macro
+    /// in the value namespace if the usual type lookup failed. Avoid
+    /// allocating paths or looking up successful ordinary derives twice.
+    fn derive_list(&mut self, n: Node<'w>) {
+        for bound in n.children().filter(|b| b.kind() == Kind::Bound) {
+            for x in bound.children() {
+                if x.kind() != Kind::PathType {
+                    self.walk(x);
+                    continue;
+                }
+                let save = (self.uses.len(), self.diags.len(), self.missing.len());
+                let old = std::mem::replace(&mut self.type_namespace, true);
+                if self.path_type(x) == Def::Unresolved {
+                    let names = self.segments(x);
+                    let value = self.probe(&names, absolute_path(x), false);
+                    if matches!(self.canonical(value), Def::Item(id) if self.w.item(id).kind == ItemKind::Macro)
+                    {
+                        self.take_back(save, &names);
+                        self.type_namespace = false;
+                        self.path_type(x);
+                    }
+                }
+                self.type_namespace = old;
+            }
+        }
+    }
+
     fn segments(&self, path: Node<'w>) -> Vec<Node<'w>> {
         path.children()
             .filter(|c| c.kind() == Kind::PathSeg)
@@ -4184,6 +4566,73 @@ impl<'w> R<'w> {
         self.in_block = outer_block;
     }
 
+    /// A splice in a method's parameter list denotes a macro value. A
+    /// splice of that same binding in the method denotes the parameter.
+    /// Keep the original edge on the binder itself so the staged checker
+    /// can validate Var<T> and the receiver mode. Never bind by display name.
+    fn quoted_parameters(&mut self, template: Node<'w>, from: usize) {
+        let uses = &mut self.uses[from..];
+        let token = |site: Node<'w>| {
+            let path = site.child(Kind::PathExpr)?;
+            let name = path.only_child()?.only_child()?;
+            (name.kind() == Kind::Ident).then_some(name.index())
+        };
+        for method in template.subtree().filter(|n| n.kind() == Kind::FnItem) {
+            let Some(params) = method.child(Kind::Params) else {
+                continue;
+            };
+            let mut handles = Vec::new();
+            for param in params.children() {
+                let kind = match param.kind() {
+                    Kind::SelfParam => LocalKind::SelfValue,
+                    Kind::Param => LocalKind::Param,
+                    _ => continue,
+                };
+                let Some(decl) = param.child(Kind::Splice).and_then(token) else {
+                    continue;
+                };
+                if let Some(Def::Local(l)) = uses.iter().find(|u| u.at == decl).map(|u| u.def)
+                    && l.kind == LocalKind::Let
+                    && l.decl < template.index()
+                {
+                    handles.push((
+                        l.decl,
+                        Local {
+                            decl,
+                            kind,
+                            type_namespace: false,
+                        },
+                    ));
+                }
+            }
+            if handles.is_empty() {
+                continue;
+            }
+            for u in uses
+                .iter_mut()
+                .filter(|u| (params.end_index()..method.end_index()).contains(&u.at))
+            {
+                let Def::Local(l) = u.def else { continue };
+                let Some((_, local)) = handles.iter().find(|(orig, _)| *orig == l.decl) else {
+                    continue;
+                };
+                // Only a whole variable splice is placed. The operand of a
+                // computed splice, such as $(helper(x)), still uses the macro value.
+                let name = self.w.file(self.id).parsed.tree.node(u.at);
+                let site = name
+                    .parent()
+                    .and_then(|p| p.parent())
+                    .and_then(|p| p.parent());
+                if let Some(splice) = site
+                    && splice.kind() == Kind::Splice
+                    && token(splice) == Some(u.at)
+                {
+                    u.def = Def::Local(*local);
+                }
+            }
+        }
+    }
+
     fn walk(&mut self, n: Node<'w>) {
         match n.kind() {
             k if k.is_token() => {}
@@ -4220,6 +4669,32 @@ impl<'w> R<'w> {
                 self.children(n);
             }
             Kind::Block => self.block(n),
+            Kind::TemplateExpr
+                if n.children()
+                    .any(|c| matches!(c.kind(), Kind::ImplItem | Kind::FnItem)) =>
+            {
+                // Member bodies belong to the quoted implementation.
+                // The enclosing macro block does not own them as locals.
+                let from = self.local_functions.len();
+                let uses = self.uses.len();
+                for child in n.children() {
+                    // The method can be assembled separately from its
+                    // impl. Its receiver supplies Self only in this
+                    // fragment. Placement checks the enclosing impl.
+                    let before = self.in_container;
+                    if child.kind() == Kind::FnItem
+                        && child
+                            .child(Kind::Params)
+                            .is_some_and(|p| p.child(Kind::SelfParam).is_some())
+                    {
+                        self.in_container = true;
+                    }
+                    self.walk(child);
+                    self.in_container = before;
+                }
+                self.local_functions.truncate(from);
+                self.quoted_parameters(n, uses);
+            }
             Kind::ForeignBlock => self.header(n, DeclarationSite::BlockHeader),
             k if ItemKind::of(k).is_some() || k == Kind::ImplItem => {
                 // a declaration inside a block
@@ -4378,15 +4853,22 @@ impl<'w> R<'w> {
                 }
             }
             Kind::FieldInit => {
-                // `x: e`, or `x` alone, which is the local `x`
-                let value = n.children().find(|c| !c.is_token());
-                match (value, n.child(Kind::Ident)) {
-                    (Some(e), _) => self.walk(e),
-                    (None, Some(name)) => {
-                        let def = self.lookup(name);
-                        self.used(name, def);
+                // A computed label and the expression after its colon
+                // are separate uses, even for `$f: $me.$f`.
+                let mut values = n
+                    .children()
+                    .filter(|c| !c.is_token() && c.kind() != Kind::Attr);
+                if let Some(first) = values.next() {
+                    self.walk(first);
+                    if first.kind() == Kind::Splice {
+                        for value in values {
+                            self.walk(value);
+                        }
                     }
-                    _ => {}
+                } else if let Some(name) = n.child(Kind::Ident) {
+                    // A shorthand initializer reads the local of that name.
+                    let def = self.lookup(name);
+                    self.used(name, def);
                 }
             }
             Kind::LetStmt => {

@@ -10,9 +10,7 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "expected an expression, found `struct`"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+    "contains": "expected an expression, found `struct`",
+    "stage": "syntax"
   }
 }

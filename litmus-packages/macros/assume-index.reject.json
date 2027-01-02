@@ -11,8 +11,5 @@
   "error": {
     "path": "app/main.prvb",
     "contains": "expected `Expr<i64>`, found `Expr<OpaqueIndex>`"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

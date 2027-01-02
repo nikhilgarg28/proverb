@@ -1,0 +1,32 @@
+//~ exit 43
+use std::macros::{Impl, Struct};
+
+pub trait Choice {
+    fn value(&self) -> u32;
+}
+derive Choice using choose;
+
+fn odd(n: usize) -> bool { n % 2usize == 1usize }
+
+macro fn choose<S>(s: Struct<S>) -> Impl<S: Choice> {
+    let mut count = 0usize;
+    for f in s.fields {
+        if f.name != "skip" { count = count.wrapping_add(1usize); }
+    }
+    if odd(count) {
+        `impl Choice for S { fn value(&self) -> u32 { 40u32 } }`
+    } else {
+        `impl Choice for S { fn value(&self) -> u32 { 3u32 } }`
+    }
+}
+
+#[derive(Choice)]
+struct First { x: u32, skip: bool }
+#[derive(Choice)]
+struct Second { x: u32, y: bool }
+
+fn main() -> u32 {
+    let a = First { x: 1u32, skip: true };
+    let b = Second { x: 2u32, y: false };
+    if a.value() == 40u32 && b.value() == 3u32 { 43u32 } else { 0u32 }
+}

@@ -1,0 +1,10 @@
+// file: dep/lib.prvb
+use std::macros::{Impl, Struct};
+pub macro fn field_count<S>(s: Struct<S>) -> Impl<S> {
+    `impl S { fn count() -> usize { $(s.fields.len()) } }`
+}
+// file: app/main.prvb
+use dep::field_count;
+#[derive(field_count)] struct Alpha { x: u32 }
+#[derive(field_count)] struct Beta { x: u32, y: u32 }
+fn both() -> (usize, usize) { (Alpha::count(), Beta::count()) }

@@ -1,0 +1,33 @@
+//~ exit 43
+use std::proof::search;
+use std::logical::PartialEquiv;
+
+logic fn identical(a: Snap<u32>, b: Snap<u32>,
+    h: @(<u32 as Model>::model(a) == <u32 as Model>::model(b))
+) -> @(a === b) {
+    prove!(_) by search
+}
+
+pub struct Key { id: u32, display: u32 }
+
+impl Model for Key {
+    type M = Nat;
+    logic fn model(s: Snap<Key>) -> Nat { <u32 as Model>::model(s.id) }
+}
+
+impl PartialEq for Key {
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+        let result # h = self.id.eq(&other.id);
+        return result # (h);
+    }
+}
+
+#[derive(Model(derive(PartialEquiv)), PartialEq)]
+struct Entry { key: Key }
+
+fn main() -> u32 {
+    let a = Entry { key: Key { id: 1u32, display: 7u32 } };
+    let b = Entry { key: Key { id: 1u32, display: 8u32 } };
+    let c = Entry { key: Key { id: 2u32, display: 7u32 } };
+    if a == b && a != c { 43u32 } else { 7u32 }
+}

@@ -8,6 +8,212 @@ fn golden(input: &str, expected: &str) {
 }
 
 #[test]
+fn signature_splice_keeps_statement_fills_inside_the_generated_function() {
+    golden(
+        "macro fn by_mode(n:Name,f:Fn)->Fn{`fn $n$(f.signature){$for p in f.params{$match p.mode{Mode::Ref=>{note();},}}$f($(f.arguments))}`}",
+        "macro fn by_mode(n: Name, f: Fn) -> Fn {
+    `fn $n $(f.signature) {
+        $for p in f.params {
+            $match p.mode {
+                Mode::Ref => {
+                    note();
+                },
+            }
+        }
+        $f($(f.arguments))
+    }`
+}
+",
+    );
+}
+
+#[test]
+fn signature_splice_follows_the_generated_name() {
+    golden(
+        "macro fn forward(n:Name,f:Fn)->Fn{`fn $n$(f.signature){$f($(f.arguments))}`}",
+        "macro fn forward(n: Name, f: Fn) -> Fn {
+    `fn $n $(f.signature) {
+        $f($(f.arguments))
+    }`
+}
+",
+    );
+}
+
+#[test]
+fn templates_and_splices_preserve_argument_spelling() {
+    golden(
+        "macro fn answer<S>(s:Struct<S>)->Impl<S>{`impl S{pub fn answer(&self)->u32{value()}}`}",
+        "macro fn answer<S>(s: Struct<S>) -> Impl<S> {
+    `impl S {
+        pub fn answer(&self) -> u32 {
+            value()
+        }
+    }`
+}
+",
+    );
+    golden(
+        "fn pair(t:Type)->Type{`($t,$(t))`}",
+        "fn pair(t: Type) -> Type {
+    `($t, $(t))`
+}
+",
+    );
+    golden(
+        "fn tagged(x:Pat)->Pat{`Some($x)`}",
+        "fn tagged(x: Pat) -> Pat {
+    `Some($x)`
+}
+",
+    );
+    golden(
+        "fn value(x:word!())->u32{x}",
+        "fn value(x: word!()) -> u32 {
+    x
+}
+",
+    );
+    golden(
+        "fn part(x:Expr<u32>)->Expr<u32>{let mut s:Stmts=Stmts::new();s+=`emit($x);`;`{ $s 1u32 }`}",
+        "fn part(x: Expr<u32>) -> Expr<u32> {
+    let mut s: Stmts = Stmts::new();
+    s += `emit($x);`;
+    `{
+        $s
+        1u32
+    }`
+}
+",
+    );
+    golden(
+        "fn part(x:Expr<u32>)->Stmts{`emit($x);`}",
+        "fn part(x: Expr<u32>) -> Stmts {
+    `emit($x);`
+}
+",
+    );
+    golden(
+        "macro fn many(.. xs:ConstArray<bool>,flag:Flags)->Expr<bool>{`true`}",
+        "macro fn many(..xs: ConstArray<bool>, flag: Flags) -> Expr<bool> {
+    `true`
+}
+",
+    );
+    golden(
+        "macro fn pick(on:bool)->Expr<u32>{`{let mut v=0u32;$if on{v=43u32;}v}`}",
+        "macro fn pick(on: bool) -> Expr<u32> {
+    `{
+        let mut v = 0u32;
+        $if on {
+            v = 43u32;
+        }
+        v
+    }`
+}
+",
+    );
+    golden(
+        "macro fn each(..xs:ConstArray<Expr<u32>>)->Expr<u32>{`{ $for x in xs {observe($x);}43u32}`}",
+        "macro fn each(..xs: ConstArray<Expr<u32>>) -> Expr<u32> {
+    `{
+        $for x in xs {
+            observe($x);
+        }
+        43u32
+    }`
+}
+",
+    );
+    golden(
+        "macro fn pick(on:bool)->Expr<u32>{`{let mut v=0u32;$match on{true=>{v=43u32;}}v}`}",
+        "macro fn pick(on: bool) -> Expr<u32> {
+    `{
+        let mut v = 0u32;
+        $match on {
+            true => {
+                v = 43u32;
+            },
+        }
+        v
+    }`
+}
+",
+    );
+    golden(
+        "macro fn pick(on:bool)->Expr<u32>{`$match on{true=>1u32,_=>2u32}`}",
+        "macro fn pick(on: bool) -> Expr<u32> {
+    `$match on {
+        true => 1u32,
+        _ => 2u32
+    }`
+}
+",
+    );
+    golden(
+        "macro fn pick(on:bool)->Expr<u32>{`$if on{1u32}else $if false{2u32}else{3u32}`}",
+        "macro fn pick(on: bool) -> Expr<u32> {
+    `$if on {
+        1u32
+    } else $if false {
+        2u32
+    } else {
+        3u32
+    }`
+}
+",
+    );
+    golden(
+        "macro fn pick(on:bool)->Expr<u32>{`4u32|$if on{1u32}else{2u32}`}",
+        "macro fn pick(on: bool) -> Expr<u32> {
+    `4u32
+        | $if on {
+            1u32
+        } else {
+            2u32
+        }`
+}
+",
+    );
+    golden(
+        "macro fn pick(on:bool)->Expr<u32>{`$if on{1u32}else{2u32}`}",
+        "macro fn pick(on: bool) -> Expr<u32> {
+    `$if on {
+        1u32
+    } else {
+        2u32
+    }`
+}
+",
+    );
+    golden(
+        "macro fn twice(x:Expr<u32>)->Expr<u32>{`$x+$(x)`}\nfn call(){twice!(1u32+  2u32);}",
+        "macro fn twice(x: Expr<u32>) -> Expr<u32> {
+    `$x + $(x)`
+}
+
+fn call() {
+    twice!(1u32+  2u32);
+}
+",
+    );
+    golden(
+        "fn helper(x:Expr<u32>)->Expr<u32>{`$(helper(`$x`))`}
+fn caller(){twice!(a + // retain
+  b);}",
+        "fn helper(x: Expr<u32>) -> Expr<u32> {
+    `$(helper(`$x`))`
+}
+
+fn caller() {
+    twice!(a + // retain
+  b);
+}
+",
+    );
+}
+
+#[test]
 fn headers_and_loop_contracts() {
     golden(
         "#[cfg(test)] fn first(v:&Vec<u32>)->(r:u32)\n needs(h:@(v.len()>0))\n gives(@(r===v[0]))\n{v[0]}",
@@ -385,6 +591,17 @@ enum Message<T> {
 }
 
 #[test]
+fn initializer_fragments_preserve_runs_and_computed_labels() {
+    golden(
+        "fn part(k:Field,v:Expr<u32>,rest:Inits)->Inits{`$k:$v,$rest active:true,`}",
+        "fn part(k: Field, v: Expr<u32>, rest: Inits) -> Inits {
+    `$k: $v, $rest active: true,`
+}
+",
+    );
+}
+
+#[test]
 fn check_on_a_proof_field() {
     golden(
         "struct Span{lo:u32,hi:u32,#[check(lo <= hi)]ordered:@(lo<=hi)}",
@@ -393,6 +610,21 @@ fn check_on_a_proof_field() {
     hi: u32,
     #[check(lo <= hi)]
     ordered: @(lo <= hi),
+}
+",
+    );
+}
+
+#[test]
+fn template_parameter_handles_keep_the_receiver_mode() {
+    golden(
+        "macro fn attach<S>(s:Struct<S>)->Impl<S>{`impl S{fn eq(&$me,$other:&Self)->bool{$me==$other}}`}",
+        "macro fn attach<S>(s: Struct<S>) -> Impl<S> {
+    `impl S {
+        fn eq(&$me, $other: &Self) -> bool {
+            $me == $other
+        }
+    }`
 }
 ",
     );
@@ -412,6 +644,14 @@ fn a_prefix_star_stands_close() {
 }
 
 #[test]
+fn named_derive_arguments_keep_nested_commas() {
+    golden(
+        "#[derive(Model(derive(Eq)),table(slots=width(1,2),enabled=true))]struct T{}",
+        "#[derive(Model(derive(Eq)), table(slots = width(1, 2), enabled = true))]\nstruct T {}\n",
+    );
+}
+
+#[test]
 fn constant_function_headers() {
     golden(
         "pub const fn id(n:u32)->u32{n}",
@@ -421,4 +661,20 @@ fn constant_function_headers() {
         "pub trusted \"layout\" const fn read<T>(n:T)->T needs(&Globals) gives(@(true)) where T:Copy {n}",
         "pub trusted \"layout\"\nconst fn read<T>(n: T) -> T needs(&Globals) gives(@(true)) where T: Copy {\n    n\n}\n",
     );
+}
+
+#[test]
+fn field_attributes_preserve_value_tokens() {
+    golden(
+        "struct Row{#[attr(Tag { n: 1u32 })]x:u32,}",
+        "struct Row {\n    #[attr(Tag { n: 1u32 })]\n    x: u32,\n}\n",
+    );
+}
+
+#[test]
+fn complete_arm_splices_supply_their_own_separators() {
+    let input = "fn select(arms: Arms) -> Expr<bool> { `match value { $arms }` }";
+    let output = format_source(input, SourceKind::Module).unwrap();
+    assert!(output.contains("$arms\n"), "{output}");
+    assert_eq!(format_source(&output, SourceKind::Module).unwrap(), output);
 }

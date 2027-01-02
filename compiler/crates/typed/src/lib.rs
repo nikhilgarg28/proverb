@@ -20,6 +20,9 @@
 pub use proverb_intern::Name;
 use serde::{Deserialize, Serialize};
 
+pub mod place;
+pub mod projection;
+
 /// The index of a canonical item path in [`TypedDecl::paths`]: a path such
 /// as `std::option::Option`, `app::Point::norm`, or `std::ops::Add::add`
 /// for a trait member.
@@ -292,6 +295,13 @@ pub struct PassedOn {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct FnAttrs {
+    /// This runtime declaration was emitted by a module macro. Its
+    /// implicit contract proofs can only use matching facts in scope.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub module_output: bool,
+    /// This method belongs to an implementation emitted by a derive.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub derived_method: bool,
     /// Generated definition of a structural model comparison. This is
     /// provenance from derive expansion, never a source attribute.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -785,6 +795,9 @@ pub enum Lit {
 pub enum UseMode {
     Move,
     Copy,
+    /// A template read checked as a move before substituting its type
+    /// parameters. Decide against the caller's Copy evidence at lowering.
+    Placed,
 }
 
 /// The closed set of logical operators (chapter 5).
@@ -1116,6 +1129,10 @@ pub enum ExprKind {
         len: LenKey,
     },
     Struct {
+        /// Only an explicit constructor in a checked template carries its
+        /// definition module. A splice keeps the origin of its own code.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        definition: Option<Box<str>>,
         fields: Vec<(String, Expr)>,
         base: Option<Box<Expr>>,
     },

@@ -1,0 +1,31 @@
+//~ exit 43
+use std::logical::{PartialEquiv, Equiv};
+
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal)]
+struct Word { value: u32 }
+
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal)]
+struct Keys { values: [Static<Word>; 2] }
+
+static LEFT: Word = Word { value: 3u32 };
+static RIGHT: Word = Word { value: 3u32 };
+static OTHER: Word = Word { value: 7u32 };
+
+fn equal<T: Eq>(a: &T, b: &T) -> (r: bool) gives(@(r <==> a == b)) {
+    a.eq(&b)
+}
+
+fn main() -> u32 {
+    let a: Static<Word> = LEFT;
+    let b: Static<Word> = RIGHT;
+    let c: Static<Word> = OTHER;
+    let x = Keys { values: [a, b] };
+    let y = Keys { values: [b, a] };
+    let z = Keys { values: [a, c] };
+    if a == b && a != c && equal(&a, &b) && !equal(&a, &c)
+        && x == y && x != z {
+        43
+    } else {
+        7
+    }
+}

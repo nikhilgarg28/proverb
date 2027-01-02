@@ -1,0 +1,37 @@
+//~ exit 43
+use std::macros::{Struct, Field, Impl, Items, ConstArray, concat};
+fn one(f: Field) -> Items { `fn $(concat("get_", f.name))(&self) -> &$(f.ty) { &self.$f }` }
+fn members(fs: ConstArray<Field>) -> Items {
+    let mut out: Items = ``;
+    for f in fs { if f.name != "skip" { out += one(f); } }
+    out
+}
+macro fn getters<S>(s: Struct<S>) -> Impl<S> {
+    let fs = s.fields.rev();
+    let methods = members(fs);
+    `impl S { $methods }`
+}
+
+#[derive(getters)]
+struct P {
+    skip: bool,
+    x: u32,
+    y: bool,
+}
+
+fn f(p: &P) -> (&u32, &bool) {
+    (p.get_x(), p.get_y())
+}
+
+fn read(p: &P) -> u32 {
+    if p.get_y() {
+        p.get_x()
+    } else {
+        0u32
+    }
+}
+
+fn main() -> u32 {
+    let p = P { skip: false, x: 43u32, y: true };
+    read(&p)
+}

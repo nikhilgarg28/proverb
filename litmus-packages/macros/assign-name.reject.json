@@ -8,9 +8,6 @@
   "files": {
     "app/main.prvb": "use std::macros::{Fn, Name};\nmacro fn forward(name: Name, f: Fn) -> Fn {\n    f.name = \"other\";\n    `fn $name $(f.signature) { $f($(f.arguments)) }`\n}\nfn one() -> u32 { 1u32 }\nforward!(\"again\", one);\n"
   },
-  "unparsed": {
-    "app/main.prvb": "Proposed RFC 0016 function generation and signature splices await parser support."
-  },
   "error": {
     "path": "app/main.prvb",
     "contains": "cannot change the input function"

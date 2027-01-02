@@ -1,0 +1,20 @@
+//~ exit 43
+use std::macros::{Enum, Impl, Arms};
+macro fn first_fields<S>(e: Enum<S>) -> Impl<S> {
+    let mut arms: Arms = ``;
+    for v in e.variants {
+        let b = v.bind();
+        if b.fields.is_empty() { arms += `$(b.pat) => 0usize,`; } else { arms += `$(b.pat) => 1usize,`; }
+    }
+    `impl S { fn has_data(&self) -> usize { match self { $arms } } }`
+}
+
+#[derive(first_fields)]
+enum Shape { Dot, Circle(u32) }
+
+fn f(s: &Shape) -> usize { s.has_data() }
+fn main() -> u32 {
+    let dot = Shape::Dot;
+    let circle = Shape::Circle(7u32);
+    if f(&dot) == 0usize && f(&circle) == 1usize { 43u32 } else { 9u32 }
+}

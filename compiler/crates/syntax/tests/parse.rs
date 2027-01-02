@@ -761,6 +761,560 @@ fn a_decreases_measure_is_an_expression() {
     assert!(attr.children().all(|c| c.is_token()));
 }
 
+#[test]
+fn macro_function_signature_keeps_the_statement_template() {
+    let src = r#"macro fn by_mode(name: Name, f: Fn) -> Fn {
+        `fn $name $(f.signature) {
+            $for p in f.params {
+                $match p.mode {
+                    Mode::Value => { note("value"); },
+                    Mode::Ref => { note("ref"); },
+                    Mode::RefMut => { note("mut"); }
+                }
+            }
+            $f($(f.arguments))
+        }`
+    }"#;
+    let parsed = parse_module(src);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(src, &parsed);
+    let body = parsed
+        .tree
+        .all()
+        .find(|n| n.kind() == Kind::FnItem)
+        .unwrap();
+    assert_eq!(
+        body.subtree().filter(|n| n.kind() == Kind::Splice).count(),
+        6
+    );
+    for kind in [Kind::ForExpr, Kind::MatchExpr] {
+        let fill = body.subtree().find(|n| n.kind() == kind).unwrap();
+        assert_eq!(fill.parent().unwrap().kind(), Kind::Splice);
+    }
+    for broken in [
+        src.replace("$for p in", "$for p"),
+        src.replace("Mode::Ref =>", "Mode::Ref"),
+        src.replace("$(f.signature)", "$(f.signature) -> u32"),
+    ] {
+        assert!(!parse_module(&broken).diags.is_empty(), "{broken}");
+    }
+}
+
+#[test]
+fn macro_function_signature_splice_is_distinct_from_its_name() {
+    for (params, args) in [
+        ("name: Name, f: Fn", "\"observed\", add"),
+        ("f: Fn, name: Name", "add, \"observed\""),
+    ] {
+        let src = format!(
+            "macro fn traced({params}) -> Fn {{
+                `fn $name $(f.signature) {{ note($(f.name)); $f($(f.arguments)) }}`
+            }}
+            traced!({args});"
+        );
+        let p = parse(&src);
+        assert!(p.diags.is_empty(), "{:?}", p.diags);
+        check(&src, &p);
+        let decl = p.tree.all().find(|n| n.kind() == Kind::FnItem).unwrap();
+        let signature = decl.child(Kind::Params).unwrap();
+        assert_eq!(signature.only_child().unwrap().kind(), Kind::Splice);
+        assert_eq!(
+            decl.child(Kind::Splice).unwrap().text(src.as_str()),
+            "$name"
+        );
+        assert_eq!(signature.text(src.as_str()), "$(f.signature)");
+        assert_eq!(
+            decl.subtree().filter(|n| n.kind() == Kind::Splice).count(),
+            5
+        );
+    }
+    for src in [
+        "fn copy $(f.signature) {}",
+        "macro fn m(f: Fn) -> Fn { `fn copy $(f.signature) -> u32 { 0u32 }` }",
+        "macro fn m(f: Fn) -> Fn { `fn copy $(f.signature);` }",
+    ] {
+        assert!(!parse(src).diags.is_empty(), "{src}");
+    }
+}
+
+/// `macro fn`, a template in result position and its splices
+/// (`macro.fn`, `macro.template`, `macro.template.splice`).
+#[test]
+fn a_macro_with_one_template_parses() {
+    let text = "macro fn twice<T>(e: Expr<T>, n: Expr<u32>) -> Expr<u32> {\n    `{ let x = $n; if x > 0u32 { $(e); } x + $n }`\n}\n\nfn f(a: u32) -> u32 { twice!(a, a + 1u32) }\n";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let kinds: Vec<Kind> = parsed.tree.all().map(|n| n.kind()).collect();
+    let count = |k: Kind| kinds.iter().filter(|x| **x == k).count();
+    assert_eq!(count(Kind::MacroItem), 1);
+    assert_eq!(count(Kind::TemplateExpr), 1);
+    assert_eq!(count(Kind::Splice), 3);
+    assert_eq!(count(Kind::BangExpr), 1);
+    assert_eq!(count(Kind::FnItem), 1);
+    // the template's code is a tree, not loose tokens
+    assert_eq!(count(Kind::IfExpr), 1);
+}
+
+#[test]
+fn statement_templates_keep_separators_and_the_surrounding_category() {
+    let text = "fn do_it(x: Expr<u32>) -> Stmts { `let v = $x; use_it(v);` }
+        macro fn m(x: Expr<u32>) -> Expr<u32> {
+            let empty: Stmts = ``;
+            let both: Stmts = `$empty $(do_it(x))`;
+            `{ $both 43u32 }`
+        }";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let forms = parsed
+        .tree
+        .all()
+        .filter(|n| n.kind() == Kind::TemplateExpr)
+        .map(|n| n.child(Kind::Block).unwrap().child(Kind::LBrace).is_some())
+        .collect::<Vec<_>>();
+    assert_eq!(forms, [false, false, false, true]);
+    for text in [
+        "fn m() -> Stmts { `1u32` }",
+        "fn m() -> Stmts { `let a = ;` }",
+    ] {
+        let parsed = parse(text);
+        assert!(!parsed.diags.is_empty(), "{text}");
+        check(text, &parsed);
+    }
+}
+
+#[test]
+fn module_invocations_are_distinct_from_expression_calls_and_quoted_items() {
+    let text = r#"one!(1u32);
+    macro fn one(x: u32) -> Fn { `fn answer() -> u32 { $x }` }
+    macro fn view<S>(s: Struct<S>) -> Struct { `struct $(concat(s.name, "View")) {}` }
+    fn group(name: Name) -> Items {
+        let tag: Enum = `enum $name { On, Off }`;
+        let none: Items = ``;
+        `$tag $none pub struct Holder { value: u32 }`
+    }
+    fn use_expr() -> u32 { one!(2u32) }"#;
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    for (kind, count) in [
+        (Kind::MacroInvocation, 1),
+        (Kind::BangExpr, 2),
+        (Kind::StructItem, 2),
+        (Kind::EnumItem, 1),
+        (Kind::FnItem, 3),
+        (Kind::Splice, 5),
+    ] {
+        assert_eq!(
+            parsed.tree.all().filter(|n| n.kind() == kind).count(),
+            count,
+            "{kind:?}"
+        );
+    }
+    for bad in [
+        "one!()",
+        "impl X { one!(); }",
+        "macro fn m() -> Struct { `struct A {} struct B {}` }",
+        "macro fn m() -> Items { `fn` }",
+    ] {
+        assert!(!parse(bad).diags.is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn trait_registration_and_bounded_implementation_result() {
+    let text = "derive Label using make;
+        macro fn make<S>(s: Struct<S>) -> Impl<S: Label> {
+            `impl Label for S { fn id(&self) -> u32 { 4u32 } }` }
+        fn derive() -> u32 { 3u32 }
+        fn f() -> u32 { derive() }";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let root = parsed.tree.root();
+    let registration = root.child(Kind::DeriveItem).unwrap();
+    assert_eq!(
+        registration
+            .children()
+            .filter(|n| n.kind() == Kind::PathType)
+            .count(),
+        2
+    );
+    let pred = root
+        .child(Kind::MacroItem)
+        .unwrap()
+        .child(Kind::Ret)
+        .unwrap()
+        .subtree()
+        .find(|n| n.kind() == Kind::WherePred)
+        .unwrap();
+    assert_eq!(pred.text(text), "S: Label");
+    let helper = "fn build<S>(s: Struct<S>) -> Impl<S: Label> { `impl Label for S {}` }";
+    let parsed = parse(helper);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(helper, &parsed);
+    assert!(
+        parsed
+            .tree
+            .root()
+            .subtree()
+            .any(|n| n.kind() == Kind::WherePred)
+    );
+    for bad in [
+        "derive Label using ;",
+        "derive Label make;",
+        "derive Label using make",
+        "fn make<S>() -> Impl<S: Label> {}",
+        "fn f() { let a: X<S: Label> = v; }",
+    ] {
+        assert!(!parse(bad).diags.is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn implementation_templates_have_a_single_item() {
+    let local = "macro fn members<S>(s: Struct<S>) -> Impl<S> {
+        let mut methods: Items = ``;
+        for field in s.fields { methods += `fn f() {}`; }
+        `impl S { $methods }`
+    }";
+    let result = parse_module(local);
+    assert!(result.diags.is_empty(), "{:?}", result.diags);
+    let text = "macro fn answer<S>(s: Struct<S>) -> Impl<S> {
+        `impl S { pub fn answer(&self) -> u32 { value() } }` }
+        #[derive(answer)] struct Boxed {}";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let mut quotes = parsed.tree.all().filter(|n| n.kind() == Kind::TemplateExpr);
+    let decl = quotes.next().unwrap().child(Kind::ImplItem).unwrap();
+    assert_eq!(decl.kind(), Kind::ImplItem);
+    assert!(
+        decl.child(Kind::ItemList)
+            .unwrap()
+            .child(Kind::FnItem)
+            .is_some()
+    );
+    assert!(quotes.next().is_none());
+    for bad in [
+        "macro fn bad<S>(s: Struct<S>) -> Impl<S> { `struct Wrong {}` }",
+        "macro fn bad<S>(s: Struct<S>) -> Impl<S> { `impl S {} impl S {}` }",
+    ] {
+        assert!(!parse(bad).diags.is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn type_and_pattern_templates_keep_their_syntactic_category() {
+    let text = "macro fn int_type() -> Type { let t: Type = `u32`; t }
+    fn pair(t: Type) -> Type { `($t, [$(t); 2])` }
+    macro fn yes() -> Pat<bool> { `true` }
+    fn tagged(p: Pat<bool>) -> Pat { `Some($p)` }
+    fn use_it(x: int_type!(), y: bool) -> u32 { match y { yes!() => x, _ => 0u32 } }";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    for (kind, count) in [
+        (Kind::TemplateExpr, 4),
+        (Kind::MacroType, 3),
+        (Kind::MacroPat, 2),
+        (Kind::BangExpr, 2),
+        (Kind::Splice, 3),
+    ] {
+        assert_eq!(
+            parsed.tree.all().filter(|n| n.kind() == kind).count(),
+            count,
+            "{kind:?}"
+        );
+    }
+    for bad in [
+        "fn bad() -> Type { `x + y` }",
+        "fn bad() -> Pat { `1u32 + 2u32` }",
+        "fn bad() -> Pat { `` }",
+    ] {
+        assert!(!parse(bad).diags.is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn variable_bindings_hold_splices_instead_of_source_names() {
+    let text = "fn m(v: Var<u32>) -> Expr<u32> {
+        `{ let mut $v = 1u32; let $(v) = $v; $v }`
+    }";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let mut pats = parsed
+        .tree
+        .all()
+        .filter(|n| n.kind() == Kind::IdentPat && n.child(Kind::Splice).is_some());
+    assert!(pats.next().unwrap().child(Kind::Mut).is_some());
+    assert!(pats.next().unwrap().child(Kind::Mut).is_none());
+    assert!(pats.next().is_none());
+    let bad = text.replace("let $(v)", "let $");
+    assert!(!parse(&bad).diags.is_empty());
+    assert!(!parse("fn f() { let $v = 1u32; }").diags.is_empty());
+}
+
+#[test]
+fn assignments_use_the_local_template_category_in_scope() {
+    let text = "macro fn collect(x: Expr<u32>) -> Expr<u32> {
+            let mut steps: Stmts = Stmts::new();
+            steps = ``;
+            {
+                let mut steps: Expr<u32> = `$x`;
+                steps = `2u32`;
+            }
+            fn nested() -> Expr<u32> { steps = `3u32`; `1u32` }
+            steps += `let value = $x;`;
+            `{ $steps 43u32 }`
+        }";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let statements = parsed
+        .tree
+        .all()
+        .filter(|node| node.kind() == Kind::TemplateExpr)
+        .map(|node| {
+            node.child(Kind::Block)
+                .is_some_and(|block| block.child(Kind::LBrace).is_none())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(statements, [true, false, false, false, false, true, false]);
+    let wrong = text.replace("let value = $x;", "1u32");
+    assert!(!parse(&wrong).diags.is_empty());
+}
+
+#[test]
+fn a_local_annotation_sets_the_category_only_for_its_initializer() {
+    let text = "fn pair() -> (Expr<bool>, bool) { let t: Expr<bool> = `true`; let u = `false`; (t, false) }";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let forms = parsed
+        .tree
+        .all()
+        .filter(|n| n.kind() == Kind::TemplateExpr)
+        .map(|n| n.child(Kind::Lit).is_some())
+        .collect::<Vec<_>>();
+    assert_eq!(forms, [true, false]);
+}
+
+#[test]
+fn options_are_labels_only_at_the_top_of_a_macro_argument_list() {
+    let text = "fn f() { run!({ flag = true; }, flag = false, width = 1u32 | 2u32); }";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let call = parsed
+        .tree
+        .all()
+        .find(|n| n.kind() == Kind::BangExpr)
+        .unwrap();
+    let keys = call
+        .children()
+        .filter(|n| n.kind() == Kind::MacroOption)
+        .map(|n| n.child(Kind::Ident).unwrap().text(text))
+        .collect::<Vec<_>>();
+    assert_eq!(keys, ["flag", "width"]);
+    assert_eq!(
+        call.subtree()
+            .filter(|n| n.kind() == Kind::AssignExpr)
+            .count(),
+        1
+    );
+    assert!(!parse("fn f() { run!(flag = ); }").diags.is_empty());
+}
+
+#[test]
+fn variadic_parameters_are_confined_to_macro_entries() {
+    let text = "macro fn list<T>(..xs: ConstArray<Expr<T>>, opts: Flags) -> Expr<bool> { `true` }";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let params = parsed
+        .tree
+        .all()
+        .filter(|n| n.kind() == Kind::Param)
+        .collect::<Vec<_>>();
+    assert_eq!(params.len(), 2);
+    assert!(params[0].child(Kind::DotDot).is_some());
+    assert!(params[1].child(Kind::DotDot).is_none());
+    for bad in [
+        "fn list(..xs: ConstArray<bool>) {}",
+        "macro fn list(..: ConstArray<bool>) {}",
+        "macro fn list(..self) {}",
+        "macro fn list() { fn nested(..xs: ConstArray<bool>) {} }",
+    ] {
+        let parsed = parse(bad);
+        check(bad, &parsed);
+        assert!(!parsed.diags.is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn matching_can_fill_a_list_of_statements() {
+    let start = "macro fn keep(x: Expr<u32>, on: bool) -> Expr<u32> { `";
+    let src = format!("{start}{{ $match on {{ true => {{ let v = $x; use_it(v); }} }} 0u32 }}` }}");
+    let parsed = parse(&src);
+    check(&src, &parsed);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    let count = |k| parsed.tree.all().filter(|n| n.kind() == k).count();
+    assert_eq!(count(Kind::MatchExpr), 1);
+    assert_eq!(count(Kind::MatchArm), 1);
+    assert_eq!(count(Kind::Splice), 2);
+    let src = format!("{start}{{ $match on {{}} 0u32 }}` }}");
+    let parsed = parse(&src);
+    check(&src, &parsed);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    let src = format!("{start}{{ $match on {{ _ => $x }} | $x 0u32 }}` }}");
+    let parsed = parse(&src);
+    check(&src, &parsed);
+    assert!(!parsed.diags.is_empty());
+}
+
+#[test]
+fn a_conditional_can_fill_a_list_of_statements() {
+    let start = "macro fn keep(x: Expr<u32>, on: bool) -> Expr<u32> { `";
+    let src =
+        format!("{start}{{ $if on {{ let v = $x; use_it(v); }} else $if false {{ }} 0u32 }}` }}");
+    let parsed = parse(&src);
+    check(&src, &parsed);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    let count = |k| parsed.tree.all().filter(|n| n.kind() == k).count();
+    assert_eq!(count(Kind::IfExpr), 2);
+    assert_eq!(count(Kind::TemplateExpr), 3);
+    assert_eq!(count(Kind::Splice), 2);
+    let src = format!("{start}{{ $if on {{ 1u32 }} else {{ 2u32 }} | $x }}` }}");
+    let parsed = parse(&src);
+    check(&src, &parsed);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    for bad in [
+        "{ let n = $if on { $x }; 0u32 }",
+        "{ $if on { $x } else { $x } | $x 0u32 }",
+    ] {
+        let src = format!("{start}{bad}` }}");
+        let parsed = parse(&src);
+        check(&src, &parsed);
+        assert!(!parsed.diags.is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn a_repetition_fills_statements_only() {
+    let start = "macro fn each(..xs: ConstArray<Expr<u32>>) -> Expr<u32> { `";
+    let text = format!("{start}{{ $for x in xs.rev() {{ observe($x); }} 43u32 }}` }}");
+    let parsed = parse(&text);
+    check(&text, &parsed);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    let fill = parsed
+        .tree
+        .all()
+        .find(|n| n.kind() == Kind::ForExpr)
+        .unwrap();
+    assert!(fill.child(Kind::Dollar).is_some());
+    assert_eq!(fill.parent().unwrap().kind(), Kind::Splice);
+    let branch = fill.child(Kind::TemplateExpr).unwrap();
+    assert!(branch.child(Kind::Block).is_some());
+    for bad in [
+        "$for x in xs { $x }",
+        "{ let a = $for x in xs { $x }; a }",
+        "{ $for x in xs 43u32 }",
+    ] {
+        let text = format!("{start}{bad}` }}");
+        let parsed = parse(&text);
+        check(&text, &parsed);
+        assert!(!parsed.diags.is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn filling_a_whole_expression_checks_the_header_and_both_templates() {
+    let start = "macro fn pick(x: Expr<u32>, on: bool) -> Expr<u32> { `";
+    let text =
+        format!("{start}$if on {{ $x }} else {{ $if false {{ 1u32 }} else {{ 2u32 }} }}` }}");
+    let parsed = parse(&text);
+    check(&text, &parsed);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    let count = |k| parsed.tree.all().filter(|n| n.kind() == k).count();
+    assert_eq!(count(Kind::IfExpr), 2);
+    assert_eq!(count(Kind::TemplateExpr), 3);
+    assert_eq!(count(Kind::Splice), 1);
+    let chain = format!("{start}$if on {{ $x }} else $if false {{ 1u32 }} else {{ 2u32 }}` }}");
+    let parsed = parse(&chain);
+    check(&chain, &parsed);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    let mut nodes = parsed.tree.all().filter(|n| n.kind() == Kind::IfExpr);
+    let outer = nodes.next().unwrap();
+    assert_eq!(
+        outer.child(Kind::IfExpr).unwrap().index(),
+        nodes.next().unwrap().index()
+    );
+    assert!(nodes.next().is_none());
+    let nested = format!(
+        "{start}1u32 | $if on {{ $x }} else {{ $match on {{ true => $x, false => 0u32 }} }}` }}"
+    );
+    let parsed = parse(&nested);
+    check(&nested, &parsed);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    let count = |kind| parsed.tree.all().filter(|n| n.kind() == kind).count();
+    assert_eq!(count(Kind::TemplateExpr), 4);
+    assert_eq!(count(Kind::Splice), 3);
+    assert_eq!(count(Kind::MatchExpr), 1);
+    let matched =
+        format!("{start}$match on {{ true => $x, _ => $if false {{ 1u32 }} else {{ 2u32 }} }}` }}");
+    let tree = parse(&matched);
+    check(&matched, &tree);
+    assert!(tree.diags.is_empty(), "{:?}", tree.diags);
+    let count = |k| tree.tree.all().filter(|n| n.kind() == k).count();
+    assert_eq!(count(Kind::MatchExpr), 1);
+    assert_eq!(count(Kind::MatchArm), 2);
+    assert_eq!(count(Kind::IfExpr), 1);
+    assert_eq!(count(Kind::TemplateExpr), 3);
+    assert_eq!(count(Kind::Splice), 1);
+    for body in [
+        "$if on { $x }",
+        "$if on { $x } else { }",
+        "1u32 | $if on { $x }",
+        "$if on { $x } else $if true { 0u32 }",
+        "$if on { $x } else if true { 0u32 } else { 1u32 }",
+        "$if on { $x } else { 1u32; }",
+    ] {
+        let text = format!("{start}{body}` }}");
+        let parsed = parse(&text);
+        check(&text, &parsed);
+        assert!(!parsed.diags.is_empty(), "{body}");
+    }
+}
+
+/// A template nests through a splice, and one that is left open is
+/// reported where it opens.
+#[test]
+fn templates_nest_through_splices_and_report_when_open() {
+    let nested = "macro fn m(e: Expr<u32>) -> Expr<u32> { `1u32 + $(wrap(`$e`))` }\n";
+    let parsed = parse(nested);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(nested, &parsed);
+    let open = "macro fn m(e: Expr<u32>) -> Expr<u32> { `1u32 + $e }\n";
+    let parsed = parse(open);
+    check(open, &parsed);
+    assert!(
+        parsed
+            .diags
+            .iter()
+            .any(|d| d.message.contains("this template is not closed")),
+        "{:?}",
+        parsed.diags
+    );
+    // `$` outside a template and a backquote outside any macro are still read
+    let stray = "fn f() -> u32 { $x }\n";
+    let parsed = parse(stray);
+    check(stray, &parsed);
+    assert!(!parsed.diags.is_empty());
+}
+
 /// `spec mod m` and `impl mod m` are items of a manifest package's source
 /// (`mod.spec.syntax`); `spec` is a word only before `mod` at the start of
 /// an item, and `impl mod` with a name is not an implementation for a type.
@@ -916,4 +1470,358 @@ fn closure_needs() {
     }
     let bare = parse("fn f() { g(|x| needs(&A) x < 4) }");
     assert!(!bare.diags.is_empty());
+}
+
+#[test]
+fn template_edits_keep_the_caller_and_definition_distinct() {
+    use proverb_syntax::{identity, parse_direct_captures, reparse_module};
+    let before = "macro fn id(x: Expr<u32>) -> Expr<u32> { `$x` }
+fn call() -> u32 { id!(2u32) }
+fn leaf() -> u32 { 3u32 }";
+    let original = parse_direct_captures(before);
+    assert!(original.diags.is_empty(), "{:?}", original.diags);
+    let item = original.tree.root().child(Kind::MacroItem).unwrap();
+    assert!(identity::is_declaration(item.kind()));
+    assert_eq!(identity::head(item, before), "id");
+    for after in [
+        before.replace("2u32", "7u32 + 8u32"),
+        before.replace("3u32", "4u32"),
+    ] {
+        let updated = reparse_module(before, &original, &after).unwrap();
+        let fresh = parse_direct_captures(&after);
+        assert_eq!(
+            updated.encode_clean().unwrap(),
+            fresh.encode_clean().unwrap()
+        );
+    }
+    let broken = before.replace("`$x`", "`$x");
+    assert!(reparse_module(before, &original, &broken).is_none());
+    assert!(!parse_direct_captures(&broken).diags.is_empty());
+}
+
+#[test]
+fn template_entries_distinguish_sequences_from_computed_names() {
+    let text = r#"macro fn builder<S>(s: Struct<S>) -> Items {
+    let mut fields: Fields = ``;
+    let mut setters: Items = ``;
+    for f in s.fields {
+        let slot: Field = `$(f.name): Option<$(f.ty)>,`;
+        fields += slot;
+        setters += `fn $(concat("with_", f.name))(self, v: $(f.ty)) -> Self { let mut next = self; next.$slot = Some(v); next }`;
+    }
+    let b: Struct = `struct $(concat(s.name, "Builder")) { $fields }`;
+    `$b impl $(b.ty) { $setters }`
+}
+fn many(name: Name, rest: Fields) -> Fields { `$name: bool, $rest x: u32,` }
+fn more(name: Name, tail: Variants) -> Variants { `$name(u32), $tail None,` }
+fn copy<S>(s: Struct<S>) -> Struct { `struct CopyOf { $for f in s.fields { $(f.name): $(f.ty), } }` }
+fn tags<S>(s: Enum<S>) -> Enum { `enum Tags { $for v in s.variants { $(v.name)(u32), } }` }"#;
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    for (kind, count) in [(Kind::Field, 4), (Kind::Variant, 3), (Kind::ForExpr, 3)] {
+        assert_eq!(
+            parsed.tree.all().filter(|n| n.kind() == kind).count(),
+            count,
+            "{kind:?}"
+        );
+    }
+    for bad in [
+        "fn missing() -> Fields { `x: u32 y: bool` }",
+        "fn broken() -> Variants { `Red Blue` }",
+        "fn missing(n: Name) -> Fields { `$n: u32 y: bool` }",
+        "fn wrong() -> Items { `struct A { $for f in fields x: u32 }` }",
+    ] {
+        assert!(!parse(bad).diags.is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn initializer_sequences_own_their_separators_but_computed_labels_do_not() {
+    let text = r#"fn part(k: Field, v: Expr<u32>, rest: Inits) -> Inits {
+    `$k: $v, $rest active: true,`
+}
+macro fn build<S>(s: Struct<S>) -> Impl<S> {
+    let mut fields: Inits = ``;
+    for f in s.fields { fields += `$f: self.$f,`; }
+    `impl S { fn rebuilt(self) -> Self { S { $fields } } }`
+}
+fn more(xs: Inits) -> Inits { `$for f in fields { $f: value, } $xs` }"#;
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let fields: Vec<_> = parsed
+        .tree
+        .root()
+        .subtree()
+        .filter(|n| n.kind() == Kind::FieldInit)
+        .map(|n| n.text(text))
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            "$k: $v",
+            "$rest",
+            "active: true",
+            "$f: self.$f",
+            "$fields",
+            "$f: value",
+            "$xs"
+        ]
+    );
+    for bad in [
+        "fn broken() -> Inits { `$f: ,` }",
+        "fn missing() -> Inits { `$f: a y: b` }",
+        "fn ordinary() { S { $inits } }",
+        "fn different() -> Fields { `x: 1u32,` }",
+        "fn broken() -> Inits { `$for f in xs $f: true` }",
+        "fn broken() -> Inits { `x y` }",
+    ] {
+        assert!(!parse(bad).diags.is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn template_parameters_bind_receiver_and_argument_handles() {
+    let text = r#"macro fn compare<S>(s: Struct<S>) -> Impl<S> {
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    `impl S {
+        fn same(&$me, $other: &Self) -> bool { $me == $other }
+        fn take(mut $me) -> Self { $me }
+        fn swap(&mut $me, mut $(other): Self) {}
+    }`
+}"#;
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    for (kind, count) in [(Kind::SelfParam, 3), (Kind::Param, 3), (Kind::Splice, 8)] {
+        let nodes = parsed.tree.root().subtree().filter(|n| n.kind() == kind);
+        assert_eq!(nodes.count(), count, "{kind:?}");
+    }
+    for bad in [
+        text.replace("&$me", "&$"),
+        text.replace("$other: &Self", "$other:"),
+        "fn f(&$me) {}".to_owned(),
+        "fn f($x: u32) {}".to_owned(),
+    ] {
+        assert!(!parse(&bad).diags.is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn named_derive_arguments_and_module_macro_scope() {
+    let src =
+        "#[derive(Model(derive(Eq)), table(slots = width(1, 2), enabled = true))] struct T {}";
+    let parsed = parse_module(src);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    assert_eq!(
+        parsed
+            .tree
+            .all()
+            .filter(|n| n.kind() == Kind::DeriveArg)
+            .count(),
+        3
+    );
+    let positional = parse_module("#[derive(table(true, Limits { size: 4 }))] struct T {}");
+    assert!(positional.diags.is_empty(), "{:?}", positional.diags);
+    assert_eq!(
+        positional
+            .tree
+            .all()
+            .filter(|n| n.kind() == Kind::DeriveArg)
+            .count(),
+        2
+    );
+    assert!(
+        !parse_module("#[derive(table(slots = ))] struct T {}")
+            .diags
+            .is_empty()
+    );
+    for (src, reason) in [
+        (
+            "fn f() { macro fn m() -> Expr<u32> { `1u32` } }",
+            "a macro is declared at the top level of a module",
+        ),
+        (
+            "macro fn maker() -> Fn { `macro fn nested() -> u32 { 1u32 }` }",
+            "a template cannot declare a macro",
+        ),
+        (
+            "macro fn m(..xs: ConstArray<Expr<u32>>) -> Expr<u32> { `$for x in xs { $x }` }",
+            "$for stands only where code repeats",
+        ),
+    ] {
+        let parsed = parse_module(src);
+        assert_eq!(parsed.diags.len(), 1, "{:?}", parsed.diags);
+        assert_eq!(parsed.diags[0].message, reason);
+    }
+}
+
+#[test]
+fn field_metadata_has_one_value_expression() {
+    let parsed = parse_module("struct Row { #[attr(Tag { n: size(1, 2) })] x: u32 }");
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    let attr = parsed.tree.all().find(|n| n.kind() == Kind::Attr).unwrap();
+    assert!(attr.child(Kind::StructExpr).is_some());
+    for bad in ["", "Tag, Tag", "Tag { n: }"] {
+        let src = format!("struct Row {{ #[attr({bad})] x: u32 }}");
+        assert!(!parse_module(&src).diags.is_empty(), "{src}");
+    }
+}
+
+#[test]
+fn discarded_quotes_do_not_inherit_the_function_result() {
+    for text in [
+        "macro fn m() -> Expr<u32> { `1u32`; `2u32` }",
+        "macro fn m() -> Items { for x in xs { `fn sample() {}`; } `` }",
+        "macro fn m() -> Impl<S> { for x in xs { `fn f() { $(g(`1u32`)) }`; } `impl S {}` }",
+    ] {
+        let result = parse(text);
+        check(text, &result);
+        assert_eq!(result.diags.len(), 1, "{:?}", result.diags);
+        assert_eq!(
+            result.diags[0].message,
+            "a template here needs a written type"
+        );
+        assert_eq!(
+            result.diags[0].primary.span.start as usize,
+            text.find('`').unwrap()
+        );
+    }
+    let repaired = "macro fn m() -> Items { for x in xs { let a: Items = `fn sample() {}`; } `` }";
+    let result = parse(repaired);
+    check(repaired, &result);
+    assert!(result.diags.is_empty(), "{:?}", result.diags);
+}
+
+#[test]
+fn element_templates_repeat_only_in_list_positions() {
+    let text = r#"fn values(xs: Elems) -> Elems {
+    let mut out: Elems = ``; out += `1u32, ($x, $y),`; `$for x in xs { $x, } $y,`
+}
+macro fn arr(..xs: ConstArray<Expr<u32>>) -> Expr<[u32; 2]> { `[$for x in xs { $x, }]` }
+fn pair() -> Expr<(u32, u32)> { `(1u32, $for x in xs { $x, })` }"#;
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    for (kind, count) in [
+        (Kind::TupleExpr, 2),
+        (Kind::ArrayExpr, 1),
+        (Kind::ForExpr, 3),
+    ] {
+        assert_eq!(
+            parsed.tree.all().filter(|n| n.kind() == kind).count(),
+            count,
+            "{kind:?}"
+        );
+    }
+    for bad in [
+        "fn missing() -> Elems { `1u32 2u32` }",
+        "fn broken() -> Expr<u32> { `[$for x in xs { $x, }; 2]` }",
+        "fn broken() -> Expr<u32> { `[$for x in xs $x]` }",
+    ] {
+        assert!(!parse(bad).diags.is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn conditional_members_parse_each_branch_as_a_list() {
+    let text = "macro fn optional<S>(s: Struct<S>) -> Impl<S> {
+        `impl S { $if enabled { fn read() {} } else $if fallback { fn other() {} } }` }";
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    for (kind, count) in [(Kind::IfExpr, 2), (Kind::ItemList, 3), (Kind::FnItem, 2)] {
+        assert_eq!(
+            parsed.tree.all().filter(|n| n.kind() == kind).count(),
+            count
+        );
+    }
+    for bad in ["fn x() {}", "{ 3u32 }"] {
+        let bad = format!(
+            "macro fn missing<S>(s: Struct<S>) -> Impl<S> {{ `impl S {{ $if on {bad} }}` }}"
+        );
+        assert!(!parse(&bad).diags.is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn arm_fragments_share_match_grammar_and_keep_pattern_splices() {
+    let text = r#"macro fn pick(e: Expr<u32>) -> Expr<u32> {
+        let mut arms: Arms = ``;
+        arms += `1u32 => 1u32, 2u32 if true => 3u32,`;
+        let more: Arms = `$(get_pat(x)) => 4u32, $p if false => 5u32,`;
+        `match $e { $arms $(select(more)) _ => 0u32 }`
+    }"#;
+    let parsed = parse(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let count = |kind| parsed.tree.all().filter(|n| n.kind() == kind).count();
+    assert_eq!(count(Kind::MatchArm), 5);
+    assert_eq!(count(Kind::MacroPat), 2);
+    let m = parsed
+        .tree
+        .all()
+        .find(|n| n.kind() == Kind::MatchExpr)
+        .unwrap();
+    assert_eq!(m.children().filter(|n| n.kind() == Kind::Splice).count(), 3);
+
+    let bad = "fn f() -> Arms { `let x = 3u32;` } fn after() {}";
+    let parsed = parse(bad);
+    check(bad, &parsed);
+    assert_eq!(parsed.diags.len(), 1, "{:?}", parsed.diags);
+    assert_eq!(
+        parsed
+            .tree
+            .all()
+            .filter(|n| n.kind() == Kind::FnItem)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn quoted_methods_keep_statement_fillers_regardless_of_their_result() {
+    for (result, tail) in [("", ""), (" -> usize", "0usize")] {
+        let text = format!(
+            "macro fn visits<S>(s: Struct<S>) -> Impl<S> {{ `impl S {{ fn visit(&self){result} {{ $for f in s.fields {{ let seen = &self.$f; }} $if true {{ observe(); }} {tail} }} }}` }}"
+        );
+        let parsed = parse(&text);
+        check(&text, &parsed);
+        assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+        for kind in [Kind::ForExpr, Kind::IfExpr] {
+            let fill = parsed.tree.all().find(|n| n.kind() == kind).unwrap();
+            assert_eq!(fill.parent().unwrap().kind(), Kind::Splice);
+            assert!(fill.subtree().any(|n| n.kind() == Kind::TemplateExpr));
+        }
+    }
+}
+
+#[test]
+fn generic_sequences_distinguish_runs_from_parameter_names() {
+    let text = "macro fn make<S>(s: Struct<S>) -> Impl<S: Same> {
+        let mut gs: Generics = ``;
+        for p in s.generics { gs += `$(p.name): Same,`; }
+        `impl<$gs> Same for S {}`
+    }";
+    let parsed = parse_module(text);
+    assert!(parsed.diags.is_empty(), "{:?}", parsed.diags);
+    check(text, &parsed);
+    let mut holes = parsed.tree.all().filter(|n| n.kind() == Kind::Splice);
+    let name = holes.next().unwrap().parent().unwrap();
+    assert_eq!(name.kind(), Kind::GenericParam);
+    assert_eq!(name.text(text), "$(p.name): Same");
+    assert_eq!(
+        holes.next().unwrap().parent().unwrap().kind(),
+        Kind::Generics
+    );
+    assert!(holes.next().is_none());
+    for bad in [
+        "impl<$gs> Same for S {}",
+        "macro fn bad() -> Generics { `$(n): ,` }",
+        "macro fn bad() -> Generics { `T U` }",
+    ] {
+        assert!(!parse(bad).diags.is_empty(), "{bad}");
+    }
 }

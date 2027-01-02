@@ -8,12 +8,10 @@
   "entry": "app",
   "error": {
     "path": "app/main.prvb",
-    "contains": "a template here needs a written type"
+    "contains": "a template here needs a written type",
+    "stage": "syntax"
   },
   "files": {
     "app/main.prvb": "use std::macros::{Struct, Impl, concat};\nmacro fn getters<S>(s: Struct<S>) -> Impl<S> {\n    for f in s.fields { `fn $(concat(\"get_\", f.name))(&self) -> &$(f.ty) { &self.$f }`; }\n    `impl S {}`\n}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

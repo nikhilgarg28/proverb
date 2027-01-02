@@ -20,6 +20,11 @@ pub fn list_tail(n: Node<'_>) -> Option<(u32, Option<u32>)> {
         {
             let last: Node<'_> = previous?;
             let comma = (last.kind() == Comma).then(|| last.index());
+            // A splice of complete arms supplies its own separators.
+            // A comma after it would start an empty arm.
+            if n.kind() == MatchExpr && !matches!(last.kind(), MatchArm | Comma) {
+                return None;
+            }
             if matches!(last.kind(), LParen | LBrace | LBracket | Lt | Pipe)
                 || (matches!(n.kind(), TupleExpr | TupleType | TuplePat)
                     && count == usize::from(comma.is_some()))

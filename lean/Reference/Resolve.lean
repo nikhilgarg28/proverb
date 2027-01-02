@@ -32,7 +32,7 @@ def builtin : List (String × String) :=
   primitives.map (·, "prim") ++
   [("Ptr", "mem"), ("Static", "mem"),
    ("Copy", "marker"), ("Discard", "marker"), ("Send", "marker"), ("Logical", "marker"),
-   ("Literal", "marker"), ("Phantom", "marker"), ("Ambient", "marker"),
+   ("Literal", "marker"), ("DerivedModel", "marker"), ("Phantom", "marker"), ("Ambient", "marker"),
    ("Nat", "logical"), ("Int", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"),
    ("snap", "logical"), ("final", "logical"),
@@ -45,7 +45,7 @@ def prelude : List (String × String) :=
    ("Vec", "vec"), ("String", "text"), ("Box", "boxed"),
    ("Malloc", "alloc"), ("Ptr", "mem"), ("Static", "mem"), ("size_of", "mem"), ("align_of", "mem"),
    ("Copy", "marker"), ("Discard", "marker"), ("Send", "marker"), ("Drop", "marker"), ("Logical", "marker"),
-   ("Literal", "marker"), ("Phantom", "marker"), ("Closed", "marker"),
+   ("Literal", "marker"), ("DerivedModel", "marker"), ("Phantom", "marker"), ("Closed", "marker"),
    ("PartialEq", "cmp"), ("Eq", "cmp"), ("PartialOrd", "cmp"), ("Ord", "cmp"),
    ("Clone", "clone"), ("Hash", "hash"), ("Debug", "fmt"),
    ("Iterator", "iter"), ("Iterate", "iter"), ("IterateMut", "iter"), ("Consume", "iter"),
@@ -66,11 +66,11 @@ def codes : List String :=
   ["P0100", "P0101", "P0102", "P0103", "P0104", "P0105", "P0106", "P0107", "P0108", "P0109", "P0110", "P0111", "P0112", "P0114", "P0115", "P0116", "P0119", "P0120", "P0129", "P0130", "P0132", "P0133"]
 
 def itemKinds : List String :=
-  ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
+  ["FnItem", "MacroItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
    "ConstItem", "StaticItem", "PropItem", "PermItem"]
 
 def patternKinds : List String :=
-  ["WildPat", "IdentPat", "LitPat", "RefPat", "TuplePat", "PathPat",
+  ["WildPat", "MacroPat", "IdentPat", "LitPat", "RefPat", "TuplePat", "PathPat",
    "TupleStructPat", "StructPat", "RestPat", "WitnessPat", "BindPat", "OrPat", "RangePat",
    "SlicePat", "ParenPat"]
 
@@ -141,6 +141,8 @@ structure World where
   /-- the crate below it, `foundation` (RFC 0082), loaded with it -/
   foundation : Option Nat := none
   planned : Array (String × String)
+  /-- Type-namespace prelude declaration for existential code handles. -/
+  macroSome : Option Nat := none
   /-- the `pub use` re-exports of a standard crate loaded without its
   module roots (RFC 0085 `mod.foundation.basics`): module, name, target -/
   reexports : Array (Nat × String × Def) := #[]
@@ -155,7 +157,7 @@ def Item.attributed (it : Item) : Nat × Nat := it.spec.getD (it.file, it.node)
 /-- A declaration belongs to exactly one source namespace. Proposition and
 permission families name types; their constructors are values. -/
 def typeKind (k : String) : Bool :=
-  !["FnItem", "ConstItem", "StaticItem", "PropItem"].contains k
+  !["FnItem", "MacroItem", "ConstItem", "StaticItem", "PropItem"].contains k
 
 /-- Whether a declaration is in the type namespace (`ty`) or the value
 namespace; a tuple struct is in both. -/
@@ -323,7 +325,11 @@ def build (pkgs : Array SPackage) (planned : Array (String × String)) : World :
         vis := decl.vis
     if src.block.isSome && vis == .file then vis := .modl
     items := items.push { it with vis }
-  return { w with items := items ++ localItems w }
+  let macroSome := items.findIdx? fun it =>
+    let file := w.files[it.file]!
+    (w.std == some file.pkg || w.foundation == some file.pkg) &&
+      file.src.langAttr it.node == some "macros.some"
+  return { w with items := items ++ localItems w, macroSome }
 
 namespace World
 
@@ -673,6 +679,7 @@ structure Ctx where
   fi : Nat
   f : SFile
   prelude : List (String × Def)
+  erasedIndex : Option Nat := none
   inHeader : Bool := false
   deriving Inhabited
 
@@ -1056,9 +1063,9 @@ def boundsType (paths : Array Nat) : M Bool := do
   return true
 
 /-- What a path refers to in one namespace, with nothing recorded. -/
-def probe (segs : Array Nat) (ty : Bool) : M Def := do
+def probe (segs : Array Nat) (ty : Bool) (absolute := false) : M Def := do
   let saved ← get
-  let d ← path segs ty
+  let d ← path segs ty absolute
   set saved
   return d
 
@@ -1069,10 +1076,35 @@ def provider (block : Nat) : M Unit := do
   if let some language := f.child block "Ident" then
     if f.text language != "c" then report "P0133" language
 
+/-- A descriptor existential uses the library witness. Resolve the head
+of the result first so that local names do not impersonate a descriptor. -/
+def descriptorSome (args : Nat) : M (Option Def) := do
+  let c ← read
+  let f := c.f
+  let some marker := c.w.macroSome | return none
+  let some form := f.child args "ClosureType" | return none
+  let some arrow := f.child form "Arrow" | return none
+  let some body := (f.nodes form).find? (· > arrow) | return none
+  if f.kind body != "PathType" then return none
+  let segs := ((f.nodes body).filter (fun s => f.kind s == "PathSeg")).filterMap fun s =>
+    (f.children s).find? (fun t => ["Ident", "SelfUpper", "SelfLower"].contains (f.kind t))
+  if segs.isEmpty then return none
+  let absolute := (f.children body)[0]?.any (f.kind · == "ColonColon")
+  let .item i := c.w.canonical (← probe segs true absolute) | return none
+  let it := c.w.items[i]!
+  let file := c.w.files[it.file]!
+  if (c.w.std == some file.pkg || c.w.foundation == some file.pkg) &&
+      (file.src.langAttr it.node).any (fun a => a == "macros.expr" || a == "macros.field_of") then
+    return some (.item marker)
+  return none
+
 mutual
 
 /-- A path written as `PathSeg` nodes, in an expression or a type. -/
 partial def segPath (n : Nat) (ty : Bool := false) : M Unit := do
+  discard <| resolveSegments n ty
+
+partial def resolveSegments (n : Nat) (ty : Bool) : M Def := do
   let f := (← read).f
   let mut segs := #[]
   let mut extra := #[]
@@ -1082,16 +1114,30 @@ partial def segPath (n : Nat) (ty : Bool := false) : M Unit := do
         if ["Ident", "SelfUpper", "SelfLower"].contains (f.kind t) then segs := segs.push t
         else if !f.isToken t then extra := extra.push t
     else if !f.isToken c then extra := extra.push c
+  let mut resolved := Def.unresolved
   if segs.size == 1 && f.kind segs[0]! == "SelfLower" then
     match (← lookupLocal "self") with
-    | some d => use segs[0]! d
+    | some d =>
+      resolved := d
+      use segs[0]! d
     | none =>
       report "P0100" segs[0]!
       use segs[0]! .unresolved
   else if !segs.isEmpty then
-    let d ← path segs ty ((f.children n)[0]?.any (f.kind · == "ColonColon"))
-    notModule d segs.back!
-    if ty && f.kind n == "PathType" && World.traitValueFormer d &&
+    let absolute := (f.children n)[0]?.any (f.kind · == "ColonColon")
+    let mut descriptor := none
+    if ty && !absolute && segs.size == 1 && f.text segs[0]! == "Some" then
+      if let some args := extra.find? (fun x => f.kind x == "GenericArgs") then
+        if (← probe segs true) == .builtin "any" "Some" then
+          descriptor ← descriptorSome args
+    if let some d := descriptor then
+      resolved := d
+      use segs[0]! d
+    else
+      resolved ← path segs ty absolute
+    notModule resolved segs.back!
+    let erased := World.anyBuiltin resolved && (← read).erasedIndex == some n
+    if ty && !erased && f.kind n == "PathType" && World.traitValueFormer resolved &&
         !(extra.any (fun x => x > segs.back! && f.kind x == "GenericArgs")) then
       report "P0129" segs.back!
   for x in extra do
@@ -1106,11 +1152,35 @@ partial def segPath (n : Nat) (ty : Bool := false) : M Unit := do
             c.w.ownArgumentSpaces c.fi k (f.text segs[1]!)
           else none
         | _, _ => none
-      if d.any World.traitValueFormer then anyArgument x
+      if d.any World.traitValueFormer || c.w.macroSome.any (fun i => d == some (.item i)) then
+        anyArgument x
       else
         let spaces := own.getD (d.map c.w.argumentSpaces |>.getD #[])
-        genericArguments x spaces
+        let mut erasedIndex := none
+        if let some (.item i) := d.map c.w.canonical then
+          let it := c.w.items[i]!
+          let file := c.w.files[it.file]!
+          if (c.w.std == some file.pkg || c.w.foundation == some file.pkg) &&
+              (file.src.langAttr it.node).any (fun a => a == "macros.expr" || a == "macros.var") then
+            if let #[arg] := f.nodes x then erasedIndex := some arg
+        withReader (fun ctx => {ctx with erasedIndex}) (genericArguments x spaces)
     else visit x
+  return resolved
+
+/-- Registration publishes no name. Resolve both sides in their own
+namespace, then check the declarations behind imports. -/
+partial def registration (n : Nat) : M Unit := do
+  let c ← read
+  let f := c.f
+  let paths := (f.nodes n).filter (f.kind · == "PathType")
+  let mut valid := paths.size == 2 && !["Vis", "Bounds", "Attr"].any (f.has n ·)
+  for p in paths, kind in ["TraitItem", "MacroItem"] do
+    let d ← resolveSegments p (kind == "TraitItem")
+    if f.has p "ValueArgs" || (f.nodes p).any (f.has · "GenericArgs") then valid := false
+    match c.w.canonical d with
+    | .item i => if c.w.items[i]!.kind != kind then valid := false
+    | _ => valid := false
+  unless valid do report "P0100" n
 
 /-- A called path: a value, or an alias of a trait value type, which is
 that type's constructor though no value has its name (`gen.any.construct`):
@@ -1240,7 +1310,13 @@ partial def pattern (n : Nat) (kind : String) : M (Array (String × Nat × Strin
     for x in f.nodes n do out := out ++ (← pattern x kind)
     return out
   match f.kind n with
+  | "MacroPat" =>
+    for child in f.nodes n do visit child
+    return #[]
   | "IdentPat" =>
+    if let some operand := f.child n "Splice" then
+      visit operand
+      return #[]
     let some tok := f.child n "Ident" | sub
     let name := f.text tok
     -- a const generic parameter is not a pattern (`ops.pat.const`)
@@ -1537,7 +1613,7 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
   let f := c.f
   let skip := ["Generics", "Vis", "Attr", "TrustedNote"]
   match f.kind n with
-  | "FnItem" => function n origin
+  | "FnItem" | "MacroItem" => function n origin
   | "StructItem" =>
     -- `trusted ".." struct x` is a claim about foreign code
     -- (`foreign.thread.object`)
@@ -1553,6 +1629,33 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
       if f.kind c == "FieldList" then
         -- a field's type sees the fields before it (`types.struct.dependent`)
         for fld in f.nodes c do
+          -- Attribute values are not part of the public field signature.
+          -- Only closed constructor types are identified by the declaration
+          -- alone. Generic instantiations need the checked arguments too.
+          modify fun s => { s with signature := none }
+          let mut attached : Array Nat := #[]
+          for attr in f.nodes fld do
+            if f.kind attr != "Attr" then continue
+            for value in f.nodes attr do
+              let record := f.kind value == "StructExpr"
+              let some head := if record then f.child value "PathExpr" else
+                  if f.kind value == "PathExpr" then some value else none
+                | visit value; continue
+              -- Bare constants live in the value namespace. A unit
+              -- record can also be named by its type alone.
+              let saved ← get
+              let mut d ← resolveSegments head record
+              if !record && d == .unresolved then
+                set saved
+                d ← resolveSegments head true
+              if record then
+                for part in f.nodes value do
+                  if part != head then visit part
+              let .item i := (← read).w.canonical d | continue
+              let it := (← read).w.items[i]!
+              if it.kind != "StructItem" || (← read).w.files[it.file]!.src.has it.node "Generics" then continue
+              if attached.contains i then report "P0101" head
+              attached := attached.push i
           let fv := visOf f fld
           if visRank fv > visRank vis then report "P0106" ((f.child fld "Vis").getD fld)
           modify fun s => { s with signature := if fv == .file then none else some fv }
@@ -1800,8 +1903,27 @@ partial def closure (n : Nat) : M Unit := do
 partial def visit (n : Nat) : M Unit := do
   let f := (← read).f
   match f.kind n with
+  | "DeriveItem" => registration n
   | "PathExpr" => segPath n
   | "PathType" => segPath n true
+  | "Bounds" =>
+    if f.has n "Hash" then
+      for bound in f.nodes n do
+        for p in f.nodes bound do
+          if f.kind p != "PathType" then
+            visit p
+            continue
+          let segs := ((f.nodes p).filter (fun s => f.kind s == "PathSeg")).filterMap fun s =>
+            (f.children s).find? (fun t => ["Ident", "SelfUpper", "SelfLower"].contains (f.kind t))
+          let absolute := (f.children p)[0]?.any (f.kind · == "ColonColon")
+          let mut isMacro := false
+          if !segs.isEmpty && (← probe segs true absolute) == .unresolved then
+            let w := (← read).w
+            if let .item i := w.canonical (← probe segs false absolute) then
+              isMacro := w.items[i]!.kind == "MacroItem"
+          segPath p (!isMacro)
+    else
+      for c in f.nodes n do visit c
   | "CallExpr" =>
     for c in f.nodes n do
       if f.kind c == "PathExpr" then calleePath c else visit c

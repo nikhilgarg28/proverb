@@ -7,8 +7,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "use std::macros::Expr;\nmacro fn run(e: Expr<()>) -> Expr<()> { `$e` }\n\nfn f() { let mut x = 0u32; run!({ x = 1u32; }); }\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

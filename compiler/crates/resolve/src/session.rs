@@ -610,7 +610,17 @@ impl Snapshot {
         inputs: &Inputs,
         threads: usize,
     ) -> Option<()> {
-        if !self.is_dense() {
+        // Body edits retain the generated suffix in `advance`. Rebuild
+        // the complete header batch after changes to the inputs instead
+        // of retaining an obsolete name in another module.
+        if !self.is_dense()
+            || self.resolved.world.module_macros
+            || changes.iter().zip(given).any(|(change, file)| {
+                change.changed().iter().chain(change.added()).any(|&at| {
+                    crate::module_macros::candidate(file.parsed.tree.node(at), &file.text)
+                })
+            })
+        {
             return None;
         }
         let resolved = Arc::get_mut(&mut self.resolved)?;
@@ -715,7 +725,13 @@ impl Snapshot {
             revisions.push((
                 id,
                 Revision {
-                    file: revise(file, old, new, change)?,
+                    file: revise(
+                        file,
+                        old,
+                        new,
+                        change,
+                        resolved.world.module_scopes.get(&id).map(|s| s.len),
+                    )?,
                     bodies: change.bodies().iter().map(stood).collect(),
                     change: change.clone(),
                 },
@@ -798,7 +814,11 @@ impl FileChange {
             let at = node.index();
             let body = node.child(Kind::Block).map(|body| body.index());
             if change.changed().binary_search(&at).is_ok() {
-            } else if node.kind() != Kind::FnItem || body.is_none_or(|body| first < body) {
+            } else if !matches!(node.kind(), Kind::FnItem | Kind::MacroItem)
+                || (node.kind() == Kind::MacroItem
+                    && !proverb_syntax::macros::has_expression_body(node, &new.text))
+                || body.is_none_or(|body| first < body)
+            {
                 bodies.retain(|body| *body != at);
                 changed.push(at);
             } else if change.bodies().binary_search(&at).is_err() {
@@ -908,7 +928,13 @@ fn same_ordinals(old: &Parsed, new: &Parsed, change: &Change) -> bool {
 
 /// The file of the world for a revision of what it was made from. What
 /// derives added stands after the text as before.
-fn revise(file: &super::File, old: &Source, new: &Source, change: &Change) -> Option<super::File> {
+fn revise(
+    file: &super::File,
+    old: &Source,
+    new: &Source,
+    change: &Change,
+    module_len: Option<u32>,
+) -> Option<super::File> {
     let mut next = super::File {
         text: new.text.clone(),
         parsed: new.parsed.clone(),
@@ -917,12 +943,29 @@ fn revise(file: &super::File, old: &Source, new: &Source, change: &Change) -> Op
     if let Some(expansion) = &file.expansion {
         let (from, to) = (old.text.len() as u32, new.text.len() as u32);
         let root = file.parsed.tree.root();
-        let mut suffix = Assembly::new(root);
-        let added = root.children().filter(|n| n.span().start >= from);
-        suffix.copy(&file.text, from..file.text.len() as u32, added);
-        let (tree, text, _) = suffix.finish();
-        next.parsed.tree.append_items(&tree, to);
-        next.text.extend(|whole| whole.push_str(&text));
+        // Reproduce the boundary between compiler derives and the
+        // module macro batch. Their addressing schemes are different.
+        let end = file.text.len() as u32;
+        let split = end.checked_sub(module_len.unwrap_or(0))?;
+        if split < from {
+            return None;
+        }
+        for (range, generated) in [(from..split, false), (split..end, true)] {
+            if range.is_empty() {
+                continue;
+            }
+            let mut suffix = Assembly::new(root);
+            let added = root.children().filter(|n| range.contains(&n.span().start));
+            suffix.copy(&file.text, range.clone(), added);
+            let (tree, text, _) = suffix.finish();
+            let offset = next.text.len() as u32;
+            if generated {
+                next.parsed.tree.append_generated(&tree, offset);
+            } else {
+                next.parsed.tree.append_items(&tree, offset);
+            }
+            next.text.extend(|whole| whole.push_str(&text));
+        }
         let moved = |span: Span| Span::new(span.start - from + to, span.end - from + to);
         let origins = expansion.origins.iter().map(|origin| {
             Some(proverb_syntax::Origin {

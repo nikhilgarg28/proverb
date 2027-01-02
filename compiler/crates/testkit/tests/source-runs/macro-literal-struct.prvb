@@ -1,0 +1,25 @@
+//~ exit 43
+use std::logical::{PartialEquiv, Equiv};
+use std::macros::{Struct, Impl};
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+enum Case { Snake, Camel }
+
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+struct Opts { prefixes: [Static<str>; 2], case: Option<Case> }
+
+macro fn named<S>(s: Struct<S>, o: Opts) -> Impl<S> { `impl S { fn count() -> usize { $(o.prefixes.len()) } }` }
+
+#[derive(named(prefixes = ["get_", "set_"]))]
+struct P { x: u32 }
+
+fn main() -> u32 {
+    let a = Opts { prefixes: ["", "猫"], case: Some(Case::Snake) };
+    let b = Opts { prefixes: ["", "猫"], case: Some(Case::Snake) };
+    let c = Opts { prefixes: ["", "犬"], case: Some(Case::Snake) };
+    let d = Opts { prefixes: ["", "猫"], case: Some(Case::Camel) };
+    if P::count() == 2usize && a == b && a != c && a != d {
+        43u32
+    } else {
+        7u32
+    }
+}

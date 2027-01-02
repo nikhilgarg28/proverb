@@ -7,8 +7,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "use std::macros::{Struct, Impl};\nmacro fn field_count<S>(s: Struct<S>) -> Impl<S> { `impl S { fn count() -> usize { $(s.fields.len()) } }` }\n\n#[derive(field_count)]\nstruct P { x: u32, y: u32 }\n\nfn f() -> usize { P::count() }\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

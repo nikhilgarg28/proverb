@@ -1,0 +1,30 @@
+//~ exit 43
+use std::macros::{Enum, Impl, Arms, Elems, Expr, Var};
+trait Visit {
+    fn visit(&self) -> (r: bool) gives(@(r));
+}
+logic fn seen<T>(a: Snap<T>, b: Snap<T>, h: @(a === b)) -> @(true) { _ }
+macro fn inspect<S>(e: Enum<S>) -> Impl<S: Visit> {
+    let me: Var<S> = Var::receiver();
+    let mut arms: Arms = ``;
+    for v in e.variants {
+        let a = v.bind();
+        let mut args: Elems = ``;
+        for x in a.fields {
+            let t: Some<|T: PartialEq| -> Expr<T>> = x.require();
+            args += `snap!($t),`;
+        }
+        let value: Expr<Snap<S>> = `$v($args)`;
+        arms += `$(a.pat) => true # (seen<S>(snap!($me), $value, _)),`;
+    }
+    `impl Visit for S {
+        fn visit(&$me) -> (r: bool) gives(@(r)) {
+            match &$me { $arms }
+        }
+    }`
+}
+#[derive(inspect)]
+enum Example { Empty, Single(u32), Pair(u32, bool) }
+fn main() -> u32 {
+    if Example::Empty.visit() && Example::Single(3).visit() && Example::Pair(1, false).visit() { 43 } else { 0 }
+}

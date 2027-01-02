@@ -1,0 +1,11 @@
+//~ exit 43
+
+use std::macros::{Struct, Impl, Var, Stmts};
+macro fn make<S: ?Discard>(_s: Struct<S>) -> Impl<S> {
+    let second: Var<u32> = Var::new("same");
+    let first: Var<u32> = Var::new("same");
+    let step: Stmts = `let $first = $second;`;
+    `impl S { fn select($first: u32, $second: u32) -> u32 { $step; $first } }`
+}
+#[derive(make)] struct Pair { a: u32, b: bool }
+fn main() -> u32 { Pair::select(7u32, 43u32) }

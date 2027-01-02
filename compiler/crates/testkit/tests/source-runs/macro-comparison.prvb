@@ -1,0 +1,76 @@
+//~ exit 43
+
+use std::logical::{ModelOf, PartialEquiv};
+use std::macros::{Struct, Impl, Var, Stmts};
+
+logic fn first_differs(r: bool, p: Prop, q: Prop, h: @(r <==> p), no: @(!(r === true))) -> @(
+    false <==> p && q
+) {
+    _
+}
+
+logic fn last_agrees(
+    r: bool,
+    s: bool,
+    p: Prop,
+    q: Prop,
+    h: @(r <==> p),
+    yes: @(r),
+    k: @(s <==> q),
+) -> @(s <==> p && q) {
+    _
+}
+
+fn extend<A: ?Discard + PartialEq>(
+    p: Prop, first: bool, h: @(first <==> p), a: &A, b: &A,
+) -> (r: bool) gives(@(r <==> p && a == b)) {
+    if same: first {
+        let last # k = a.eq(&b);
+        let decided = last_agrees(first, last, p, <ModelOf<A> as PartialEquiv>::equiv(a, b), h, same, k);
+        return last # (decided);
+    } else {
+        let decided = first_differs(first, p, <ModelOf<A> as PartialEquiv>::equiv(a, b), h, same);
+        return false # (decided);
+    }
+}
+
+fn finish(p: Prop, x: bool, h: @(x <==> p)) -> bool { x }
+
+macro fn build<S: ?Discard>(s: Struct<S>) -> Impl<S> {
+    let l: Var<u32> = Var::new("left");
+    let r: Var<u32> = Var::new("right");
+    let a: Var<bool> = Var::new("a");
+    let b: Var<bool> = Var::new("b");
+    let v: Var<bool> = Var::new("value");
+    let p: Var<Any> = Var::new("proof");
+    let prefix: Var<Prop> = Var::new("prefix");
+    let begin: Stmts = `
+        let $v # k = $l.eq(&$r);
+        let $p = k;
+        let $prefix: Prop = $l == $r;
+    `;
+    let step: Stmts = `
+        let $v # k = extend($prefix, $v, $p, &$a, &$b);
+        let $p = k;
+        let $prefix: Prop = $prefix && $a == $b;
+    `;
+    let mut steps: Stmts = Stmts::new();
+    // Repeat one comparison so each iteration reuses the same handles.
+    for field in s.fields {
+        steps = `$steps $step`;
+    }
+    `impl S {
+        fn result($l: u32, $r: u32, $a: bool, $b: bool) -> bool {
+            $begin;
+            $steps;
+            finish($prefix, $v, $p)
+        }
+    }`
+}
+
+#[derive(build)] struct Row { x: u32, y: bool }
+fn main() -> u32 {
+    if Row::result(1u32, 1u32, true, true)
+        && !Row::result(1u32, 2u32, true, true)
+        && !Row::result(1u32, 1u32, true, false) { 43u32 } else { 7u32 }
+}

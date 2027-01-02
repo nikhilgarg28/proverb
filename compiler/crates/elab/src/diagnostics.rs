@@ -207,6 +207,101 @@ fn range_proof() -> Failure {
     )
 }
 
+fn rejected_decl(e: &CoreError) -> &str {
+    match &e.cause {
+        Some(Cause::ErasedCycle(caller)) => caller,
+        _ => &e.decl,
+    }
+}
+
+/// Keep the written proof as the primary location. The request can
+/// be in a different package and can move independently of the proof.
+pub fn rejection_with_derives(
+    e: &CoreError,
+    origins: &[FnOrigins],
+    files: &[impl std::borrow::Borrow<proverb_resolve::package::File>],
+    sites: &proverb_types::items::DeriveSites,
+) -> Result<(u32, Diagnostic), Failure> {
+    let (file, diagnostic) = rejection(e, origins, |index| {
+        let f = files.get(index as usize)?.borrow();
+        Some(f)
+    })?;
+    let decl = rejected_decl(e);
+    let path = origins
+        .iter()
+        .find(|f| f.contract.as_ref().is_some_and(|c| c.name == decl))
+        .map_or(decl, |f| f.name.as_str());
+    Ok((file, with_request(file, diagnostic, path, files, sites)))
+}
+
+pub fn elaboration_with_derives(
+    stop: &crate::from_source::Stop,
+    resolved: &proverb_resolve::Resolved,
+    sites: &proverb_types::items::DeriveSites,
+) -> Result<(u32, Diagnostic), Failure> {
+    let (file, diagnostic) = elaboration(stop, resolved)?;
+    let Some(path) = stop.declaration.as_deref() else {
+        return Ok((file, diagnostic));
+    };
+    Ok((
+        file,
+        with_request(file, diagnostic, path, &resolved.world.files, sites),
+    ))
+}
+
+fn with_request(
+    file: u32,
+    mut diagnostic: Diagnostic,
+    path: &str,
+    files: &[impl std::borrow::Borrow<proverb_resolve::package::File>],
+    sites: &proverb_types::items::DeriveSites,
+) -> Diagnostic {
+    if let Some(caller) = files.get(file as usize)
+        && let Some(call) = caller
+            .borrow()
+            .parsed
+            .tree
+            .root()
+            .subtree()
+            .find(|n| n.kind() == Kind::BangExpr && n.span() == diagnostic.primary.span)
+        && let Some(callee) = call.children().find(|n| !n.is_token())
+        && let Some(token) = callee
+            .children()
+            .filter(|n| n.kind() == Kind::PathSeg)
+            .last()
+            .and_then(|s| s.child(Kind::Ident))
+        && let Some((source, index)) = sites.template(file, token.index())
+        && let Some(source) = files.get(source.0 as usize)
+    {
+        let source = source.borrow();
+        let decl = source.parsed.tree.node(index);
+        let mut templates = decl.subtree().filter(|n| n.kind() == Kind::TemplateExpr);
+        // Only a single quotation has an unambiguous source without a
+        // computed constructor trace.
+        if let Some(template) = templates.next()
+            && templates.next().is_none()
+            && let Some(name) = decl.child(Kind::Ident)
+        {
+            diagnostic = diagnostic.related(
+                &source.source(),
+                template.span(),
+                format!("template of macro `{}`", name.text(&source.text)),
+            );
+        }
+    }
+    if let Some((request, node)) = sites.request(path)
+        && let Some(f) = files.get(request.0 as usize)
+    {
+        let f = f.borrow();
+        diagnostic = diagnostic.related(
+            &f.source(),
+            f.parsed.tree.node(node).span(),
+            "implementation requested here",
+        );
+    }
+    diagnostic
+}
+
 pub fn rejection<'a>(
     e: &CoreError,
     origins: &[FnOrigins],
@@ -225,10 +320,7 @@ pub fn rejection<'a>(
         }
         Some(Why::Strategy(_)) | None => {}
     }
-    let decl = match &e.cause {
-        Some(Cause::ErasedCycle(caller)) => caller,
-        _ => &e.decl,
-    };
+    let decl = rejected_decl(e);
     let Some(f) = origins.iter().find(|f| !decl.is_empty() && f.name == *decl) else {
         for f in origins {
             if let Some(contract) = &f.contract
@@ -271,6 +363,35 @@ pub fn rejection<'a>(
             None => failure.at(node, text),
         };
         return Ok((f.file, d));
+    }
+    // Match the full admission path. A failed argument may be in a
+    // nested call, so only blame the tail for a failed result.
+    if e.rule == Rule::SyntaxDecls
+        && e.detail.ends_with(proverb_core::proof_kernel::WRONG_PROOF)
+        && let Some((tree, text)) = file(f.file)
+    {
+        let error = crate::from_typed::rejected_argument(f.file);
+        // The kernel identifies the declaration, not a particular
+        // argument. A body with a single call has an unambiguous site.
+        let decl = tree.node(f.decl.0);
+        // In a template the actual argument may be a splice from
+        // elsewhere. Keep the method and the request as its two sites.
+        let quoted = std::iter::successors(decl.parent(), |n| n.parent())
+            .any(|n| n.kind() == Kind::TemplateExpr);
+        let site = decl
+            .child(Kind::Block)
+            .filter(|_| !quoted)
+            .and_then(|body| {
+                let mut calls = body
+                    .subtree()
+                    .filter(|n| matches!(n.kind(), Kind::CallExpr | Kind::MethodCall));
+                let call = calls.next()?;
+                calls.next().is_none().then_some(call)
+            });
+        return Ok((
+            f.file,
+            source_error(&error, site.unwrap_or(decl), tree, text),
+        ));
     }
     if e.rule == Rule::SyntaxDecls
         && let Some((error, node)) = f.rejected_proof()

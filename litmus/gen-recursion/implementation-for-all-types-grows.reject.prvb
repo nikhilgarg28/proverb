@@ -8,7 +8,7 @@ trait Relay {
     fn relay<U>(&self, more: u32, x: Option<U>) -> u32;
 }
 
-derive impl<T> Relay for T {
+impl<T> Relay for T {
     fn relay<U>(&self, more: u32, _x: Option<U>) -> u32 {
         if more == 0 { return 0; }
         let next: Option<Wrap<U>> = None;

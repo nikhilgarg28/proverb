@@ -11,8 +11,5 @@
   },
   "files": {
     "app/main.prvb": "fn count() -> u32 { let e: u32 = `1u32`; 1u32 }\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

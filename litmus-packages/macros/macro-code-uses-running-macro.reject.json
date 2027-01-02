@@ -11,8 +11,5 @@
   },
   "files": {
     "app/main.prvb": "use std::macros::{Expr, ConstArray};\nmacro fn count(..args: ConstArray<Expr<u32>>) -> Expr<u32> { let n = if args.is_empty() { 0u32 } else { 1u32 }; `$n` }\n\nmacro fn twice(e: Expr<u32>) -> Expr<u32> { let n = count!(1u32); `$e | $n` }\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

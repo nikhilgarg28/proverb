@@ -1354,7 +1354,7 @@ mod tests {
     use super::*;
     #[test]
     fn references_see_the_expanded_declaration_indices() {
-        let source = "#[derive(PartialEq)] struct Tag { id: u32 }";
+        let source = "#[derive(Model(derive(PartialEquiv)))] struct Tag { id: u32 }";
         let packages = PackageSource::from_example(source);
         let r = proverb_resolve::resolve(packages.clone());
         let file = r

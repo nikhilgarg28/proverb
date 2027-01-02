@@ -4,11 +4,23 @@ use std::ops::{Index as At, IndexMut as AtMut};
 use std::sync::Arc;
 
 /// A mathematical runtime integer, including values above i128::MAX.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Hash)]
-#[serde(untagged)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 pub enum IntegerValue {
     Signed(i128),
     Unsigned(u128),
+}
+
+// Printed IR uses plain numbers. The binary toolchain image must also
+// distinguish positive signed constants from unsigned ones.
+impl Serialize for IntegerValue {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Signed(n) if out.is_human_readable() => out.serialize_i128(*n),
+            Self::Unsigned(n) if out.is_human_readable() => out.serialize_u128(*n),
+            Self::Signed(n) => out.serialize_newtype_variant("IntegerValue", 0, "Signed", n),
+            Self::Unsigned(n) => out.serialize_newtype_variant("IntegerValue", 1, "Unsigned", n),
+        }
+    }
 }
 
 impl IntegerValue {
@@ -57,7 +69,7 @@ impl std::fmt::Display for IntegerValue {
 
 /// Source visibility is resolved before core: private/module/package externs
 /// become C; only unrestricted pub extern becomes Export.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Hash)]
 pub enum Linkage {
     #[default]
     Internal,
@@ -73,7 +85,7 @@ impl Linkage {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TypeId(pub usize);
 
 /// The bytes of the slot stack (W5 of issues/witness-table-dictionaries.md).
@@ -83,7 +95,7 @@ pub const SLOT_STACK_BYTES: u64 = 8 << 20;
 /// The alignment of the slot stack's base. A slot aligned to more is placed
 /// by its address.
 pub const SLOT_ALIGN: u64 = 16;
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Type {
     U32,
     Integer {
@@ -104,12 +116,12 @@ pub enum Type {
     ForeignFn,
     Enum(usize),
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Field {
     pub name: String,
     pub ty: TypeId,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Struct {
     pub name: String,
     pub linkage: Linkage,
@@ -139,7 +151,7 @@ pub struct Struct {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub numbers: Vec<(usize, Option<(u128, u128)>)>,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Variant {
     pub name: String,
     pub fields: Vec<TypeId>,
@@ -149,7 +161,7 @@ pub struct Variant {
     #[serde(default)]
     pub never: bool,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Enum {
     pub name: String,
     pub linkage: Linkage,
@@ -168,9 +180,9 @@ pub struct Enum {
     #[serde(default)]
     pub tag_values: Vec<u64>,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LocalId(pub usize);
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Local {
     pub name: String,
     pub ty: TypeId,
@@ -187,7 +199,7 @@ pub enum Mode {
     Shared,
     Mutable,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Param {
     pub local: LocalId,
     pub mode: Mode,
@@ -200,7 +212,7 @@ pub struct Param {
     pub apart: bool,
 }
 /// The numbers from `least` to `most`, both included.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Limits {
     pub least: u128,
     pub most: u128,
@@ -218,7 +230,7 @@ impl Limits {
         (self.least <= most && (self.least, most) != (0, max)).then_some(Self { most, ..self })
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Function {
     pub name: String,
     pub linkage: Linkage,
@@ -355,7 +367,8 @@ pub struct Header {
 }
 /// The functions or statics of a program. Copies of the program share each
 /// of them until one copy writes it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
+#[serde(transparent)]
 pub struct Rows<T>(Vec<Arc<T>>);
 
 impl<T> Default for Rows<T> {
@@ -472,7 +485,7 @@ impl<T: Serialize> Serialize for Rows<T> {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Program {
     /// The target the program is for; a program with none is for a 64-bit
     /// one.
@@ -531,7 +544,7 @@ pub struct Rust {
 /// An instance of a generic Rust function. The C function takes the address of
 /// the place for the result, that of each argument, and for each of `own` the
 /// address of a pointer to the function that drops a value, or null.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RustCall {
     /// The name of the C function.
     pub symbol: String,
@@ -550,7 +563,7 @@ pub struct RustCall {
 }
 
 /// A type argument of generic Rust code.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RustArgument {
     /// A type that is the same in both languages, by its name.
     Same(String),
@@ -561,7 +574,7 @@ pub enum RustArgument {
 }
 
 /// A type of the program that Rust code is used with.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RustType {
     pub name: String,
     pub ty: TypeId,
@@ -573,7 +586,7 @@ pub struct RustType {
 
 /// The bytes of a value of a generic Rust type at these arguments, with the
 /// size and alignment that the program was erased with.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct RustRoom {
     /// The name of the instance in [`Rust::sizes`].
     pub shown: String,
@@ -667,17 +680,17 @@ impl Type {
 }
 /// A place is a root followed by projections, applied left to right:
 /// `x.f[i]` is `Local(x)` then `Field(f)`, then `Element(i)`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Place {
     pub root: Root,
     pub path: Vec<Proj>,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Root {
     Local(LocalId),
     Static(usize),
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Proj {
     /// The pointee of a pointer.
     Deref,
@@ -738,7 +751,7 @@ impl Place {
         ))
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Operand {
     Function(usize),
     /// The address by which foreign code calls the function, a
@@ -783,7 +796,7 @@ pub const ENUM_PART: usize = 7;
 /// A part of the spare values of a type (`layout.spare`), a `u64`: a number in
 /// each value of it is from `First` to `Last`, where 0 follows the largest number.
 /// These four are 0 for a type without spare values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Spare {
     /// The offset of the number.
     At,
@@ -800,7 +813,7 @@ pub enum Spare {
 impl Spare {
     pub const ALL: [Self; 5] = [Self::At, Self::Bytes, Self::First, Self::Last, Self::Never];
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Arg {
     Value(Operand),
     /// A by-value argument whose operand was a `move` of a whole place: the
@@ -810,7 +823,7 @@ pub enum Arg {
     Shared(Place),
     Mutable(Place),
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Op {
     Add,
     Sub,
@@ -837,7 +850,7 @@ impl Op {
 /// How an integer operation meets a result its type cannot hold
 /// (`issues/ir-primitive-modes.md`). Comparisons and bitwise operations
 /// cannot overflow and carry `Checked`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Overflow {
     /// Abort when the mathematical result does not fit, or does not exist.
     Checked,
@@ -854,13 +867,13 @@ pub enum Overflow {
 /// A count of the bits of an unsigned integer, as a `u32`
 /// (`ops.int.bit-methods`): its one bits, or the zero bits above its highest
 /// or below its lowest one bit (the width, for zero).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CountOp {
     Ones,
     LeadingZeros,
     TrailingZeros,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Value {
     Use(Operand),
     /// A count of the bits of an unsigned integer operand, a `u32`.
@@ -927,15 +940,15 @@ pub enum Value {
     /// of an enum stored as a pointer ([`Program::nullable`]).
     NullPtr,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Arm {
     pub variant: usize,
     pub binds: Vec<LocalId>,
     pub body: StmtId,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct StmtId(pub usize);
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Stmt {
     Block(Vec<StmtId>),
     Assign(Place, Value),
@@ -1508,14 +1521,14 @@ pub struct Nullable {
     pub pointer: TypeId,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Index {
     Local(LocalId),
     Deref(LocalId),
     Literal(u64),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Static {
     pub name: String,
     pub ty: TypeId,

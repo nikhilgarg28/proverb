@@ -1,0 +1,21 @@
+//~ exit 43
+use std::macros::ConstArray;
+use std::macros::Expr;
+
+// The prefix fixes the index even with an empty tail. The two calls
+// with equal arity share a plan but each places its own argument.
+macro fn first<T>(x: Expr<T>, ..xs: ConstArray<Expr<T>>) -> Expr<T> {
+    `$x`
+}
+
+fn main() -> u32 {
+    let mut used = false;
+    let a = first!(6u32);
+    let b = first!(17u32, { used = true; 8u32 }, 13u32);
+    let c = first!(20u32, 4u32, 5u32);
+    if !used && first!(true, false) {
+        a.wrapping_add(b).wrapping_add(c)
+    } else {
+        1u32
+    }
+}

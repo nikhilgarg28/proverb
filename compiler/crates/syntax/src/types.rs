@@ -25,7 +25,7 @@ impl P<'_> {
 
     pub(crate) fn at_type_start(&self) -> bool {
         self.at_any(&[
-            Ident, SelfUpper, Bang, Amp, At, LBracket, LParen, Fn, Extern, Pipe, Lt,
+            Ident, SelfUpper, Bang, Amp, At, LBracket, LParen, Fn, Extern, Pipe, Lt, Dollar,
         ]) || self.anchored_type()
             || self.at_const_mark()
     }
@@ -93,6 +93,14 @@ impl P<'_> {
     pub(crate) fn ty_no_arrow(&mut self) -> Closed {
         let m = self.open();
         let kind = match self.nth(0) {
+            Dollar => {
+                self.splice();
+                MacroType
+            }
+            Ident if self.at_macro_call() => {
+                self.macro_call();
+                MacroType
+            }
             Bang => {
                 self.bump();
                 NeverType

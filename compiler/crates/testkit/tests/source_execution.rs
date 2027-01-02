@@ -8,6 +8,75 @@ fn assert_source_returns_42(text: &str) {
 }
 
 #[test]
+fn named_derive_arguments_select_distinct_methods_for_identical_fields() {
+    source::compare(
+        include_str!("source-runs/macro-derive-options.prvb"),
+        "returns 43",
+        false,
+    );
+}
+
+#[test]
+fn assignment_in_the_macro_loop_repeats_the_callers_effects() {
+    source::compare(
+        include_str!("source-runs/macro-loop.prvb"),
+        "returns 43",
+        false,
+    );
+}
+
+#[test]
+fn generic_macro_helpers_place_the_type_obtained_by_each_call() {
+    source::compare(
+        include_str!("source-runs/macro-generic-helpers.prvb"),
+        "returns 43",
+        false,
+    );
+}
+
+#[test]
+fn generated_methods_keep_proofs_and_use_the_traits_default_methods() {
+    let empty = include_str!("source-runs/macro-trait-empty.prvb");
+    let decision = include_str!("source-runs/macro-trait-default.prvb");
+    for program in [empty, decision] {
+        source::compare(program, "returns 43", false);
+    }
+    assert_eq!(
+        first_code(&empty.replace("return true", "return false")),
+        "P0312"
+    );
+    // The same proof no longer establishes equality for every pair.
+    let with_field = empty
+        .replace("struct Empty {}", "struct Empty { x: u32 }")
+        .replace("Empty {}", "Empty { x: 1u32 }");
+    assert_eq!(first_code(&with_field), "P0312");
+}
+
+#[test]
+fn generated_methods_use_only_the_implementation_returned_by_the_producer() {
+    let choice = include_str!("source-runs/macro-trait-computed.prvb");
+    source::compare(choice, "returns 43", false);
+    let empty = include_str!("source-runs/macro-trait-empty.prvb").replace(
+        "    `impl PartialEq",
+        "    let _count = s.fields.len();\n    `impl PartialEq",
+    );
+    source::compare(&empty, "returns 43", false);
+    assert_eq!(
+        first_code(&empty.replace("return true", "return false")),
+        "P0312"
+    );
+}
+
+#[test]
+fn generated_methods_borrow_the_captured_fields_of_both_receivers() {
+    source::compare(
+        include_str!("source-runs/macro-trait-fields.prvb"),
+        "returns 43",
+        false,
+    );
+}
+
+#[test]
 fn a_large_move_lent_twice_keeps_the_callers_value() {
     assert_source_returns_42(include_str!("source-runs/large-move-same-twice.prvb"));
 }
@@ -2162,6 +2231,53 @@ fn a_loop_s_exit_knows_only_its_condition() {
 }
 
 #[test]
+fn repeated_statement_proofs_follow_the_current_result() {
+    let source = include_str!("source-runs/macro-proof-bindings.prvb");
+    source::compare(source, "returns 43", false);
+    // The initial result now names a different proposition.
+    assert_eq!(
+        first_code(&source.replace("start(true)", "start(false)")),
+        "P0200"
+    );
+    // The second comparison must not inherit the first result's proof.
+    let stale = source.replace("keep($v, $p); let $p = h;", "keep($v, $p);");
+    assert_eq!(first_code(&stale), "P0200");
+}
+
+#[test]
+fn generated_comparisons_carry_the_current_proposition_and_proof() {
+    let source = include_str!("source-runs/macro-comparison.prvb");
+    source::compare(source, "returns 43", false);
+    // The next step must reject a proof about a longer prefix.
+    let stale = source.replace("let $prefix: Prop = $prefix && $a == $b;", "");
+    assert_eq!(first_code(&stale), "P0200");
+}
+
+#[test]
+fn generated_trait_contract_requires_a_written_proof_before_use() {
+    let source = include_str!("source-runs/macro-trait-contract.prvb");
+    source::compare(source, "returns 43", false);
+    let (producer, _) = source.split_once("#[derive(build)]").unwrap();
+    assert_eq!(first_code(&producer.replace(" # (answer())", "")), "P0271");
+}
+
+#[test]
+fn generated_field_comparison_carries_each_fields_proof() {
+    let source = include_str!("source-runs/macro-field-comparison.prvb");
+    source::compare(source, "returns 43", false);
+    // The logical operands must match the runtime comparison.
+    let wrong = source.replace("$me.$x == $other.$x", "$me.$x == $me.$x");
+    assert_eq!(first_code(&wrong), "P0200");
+    let stale = source.replace("let $prefix: Prop = $prefix && $me.$x == $other.$x;", "");
+    assert_eq!(first_code(&stale), "P0200");
+    let missing = source.replace(
+        "fn main()",
+        "struct NoEq {}\n#[derive(build)] struct Missing { field: NoEq }\nfn main()",
+    );
+    assert_eq!(first_code(&missing), "P0272");
+}
+
+#[test]
 fn some_static_bounds_follow_the_hidden_type() {
     assert_source_returns_42(include_str!("source-runs/some-static.prvb"));
 }
@@ -2339,4 +2455,19 @@ fn a_member_that_nothing_calls_may_need_several_permissions() {
 #[test]
 fn an_addition_that_saturates_stops_at_the_end_of_its_type() {
     assert_source_returns_42(include_str!("source-runs/saturating-add.prvb"));
+}
+
+#[test]
+fn large_payload_enum_compares_both_tag_and_payload() {
+    let variants = (0..200).map(|i| format!("V{i}(u32)")).collect::<Vec<_>>();
+    assert_source_returns_42(&format!(
+        "use std::logical::{{Equiv, PartialEquiv}};
+#[derive(PartialEq, Eq, Model(derive(PartialEquiv, Equiv)))]
+enum E {{ {} }}
+fn main() -> u32 {{
+    let (a, b, c, d) = (E::V7(1u32), E::V199(1u32), E::V199(1u32), E::V199(2u32));
+    if b == c && a != b && c != d {{ 42 }} else {{ 1 }}
+}}",
+        variants.join(", ")
+    ));
 }

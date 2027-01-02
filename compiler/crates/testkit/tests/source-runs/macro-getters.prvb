@@ -1,0 +1,35 @@
+//~ exit 43
+use std::macros::{Impl, Struct, concat};
+
+macro fn getters<S>(s: Struct<S>) -> Impl<S> {
+    `impl S {
+        $for f in s.fields {
+            fn $(concat("get_", f.name))(&self) -> &$(f.ty) {
+                &self.$f
+            }
+        }
+    }`
+}
+
+#[derive(getters)]
+struct P {
+    x: u32,
+    y: bool,
+}
+
+fn f(p: &P) -> (&u32, &bool) {
+    (p.get_x(), p.get_y())
+}
+
+fn read(p: &P) -> u32 {
+    if p.get_y() {
+        p.get_x()
+    } else {
+        0u32
+    }
+}
+
+fn main() -> u32 {
+    let p = P { x: 43u32, y: true };
+    read(&p)
+}

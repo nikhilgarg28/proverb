@@ -1,0 +1,31 @@
+//~ exit 43
+use std::macros::{Enum, Impl, Arms, Expr};
+
+trait Score { fn score(&self) -> u32; }
+impl Score for u32 { fn score(&self) -> u32 { self } }
+struct Record { enabled: bool }
+impl Score for Record { fn score(&self) -> u32 { if self.enabled { 1u32 } else { 0u32 } } }
+
+trait Read { fn value(&self) -> u32; }
+macro fn read<S>(e: Enum<S>) -> Impl<S: Read> {
+    let mut arms: Arms = ``;
+    for v in e.variants {
+        let b = v.bind();
+        match b.fields.get(0usize) {
+            None => { arms += `$(b.pat) => 0u32,`; }
+            Some(x) => {
+                let g: Some<|T: ?Discard + Score| -> Expr<T>> = x.require();
+                arms += `$(b.pat) => $g.score(),`;
+            }
+        }
+    }
+    `impl Read for S { fn value(&self) -> u32 { match self { $arms } } }`
+}
+
+#[derive(read)]
+enum Test { Unit, Left(u32), Right(Record) }
+fn main() -> u32 {
+    let left = Test::Left(42u32);
+    let right = Test::Right(Record { enabled: true });
+    left.value().wrapping_add(right.value())
+}

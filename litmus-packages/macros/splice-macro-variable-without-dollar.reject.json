@@ -11,8 +11,5 @@
   },
   "files": {
     "app/main.prvb": "use std::macros::Expr;\nmacro fn bad(e: Expr<u32>, n: u32) -> Expr<u32> { `$e | n` }\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
   }
 }

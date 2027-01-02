@@ -1,0 +1,4 @@
+//~ exit 43
+use std::macros::Expr;
+macro fn take(e: Expr<i64>) -> Expr<i64> { let a = [e]; a[0usize] }
+fn main() -> u32 { if take!(43i64) == 43i64 { 43 } else { 7 } }

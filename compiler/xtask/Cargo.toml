@@ -27,5 +27,8 @@ serde = "1"
 serde_json = { version = "1", features = ["unbounded_depth"] }
 proverb-backend-llvm = { path = "../crates/backend_llvm" }
 
+[dev-dependencies]
+proverb-typed = { path = "../crates/typed" }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"

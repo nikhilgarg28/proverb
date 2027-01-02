@@ -1,0 +1,33 @@
+//~ exit 43
+use std::macros::{ConstArray, Expr};
+use std::logical::{PartialEquiv, Equiv};
+#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+struct Flags {
+    on: bool,
+    alt: Option<u32>,
+}
+
+macro fn select(..xs: ConstArray<Expr<u32>>, opts: Flags) -> Expr<u32> {
+    if opts.on {
+        match xs.get(0usize) {
+            Some(e) => e,
+            None => `0u32`,
+        }
+    } else {
+        match opts.alt {
+            Some(x) => `$x`,
+            None => `2u32`,
+        }
+    }
+}
+
+fn main() -> u32 {
+    let mut used = false;
+    let a = select!(1u32, { used = true; 0u32 }, on = true);
+    let b = select!(8u32, 4u32, on = true);
+    let c = select!(on = false, alt = 32u32);
+    let d = select!(alt = 32u32 | 0u32, on = false);
+    let e = select!(on = false);
+    let f = select!(on = false, alt = 0u32);
+    if !used { a | b | c | d | (e ^ f) } else { 0u32 }
+}

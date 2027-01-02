@@ -10,3 +10,5 @@ struct Stats {
 enum Event { Start, #[cfg(test)] Trace }
 
 trait Meter { #[cfg(test)] fn count(&self) -> u32; }
+
+macro fn pick(a: Expr<u32>, #[cfg(test)] b: Expr<u32>) -> Expr<u32> { `$a` }
