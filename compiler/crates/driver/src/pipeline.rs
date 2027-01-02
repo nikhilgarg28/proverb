@@ -1915,7 +1915,7 @@ pub fn load_in(
                 reference_source,
                 &fresh,
                 &library.env,
-                &library.program,
+                library.base(),
             );
             // The session chose the order of the functions, never what
             // each of them is.

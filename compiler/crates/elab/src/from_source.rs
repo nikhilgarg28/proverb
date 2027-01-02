@@ -190,7 +190,7 @@ pub struct Stop {
     pub stage: &'static str,
     pub why: String,
     /// A source error at a particular node.
-    pub diagnostic: Option<(crate::from_typed::SourceError, proverb_typed::NodeId)>,
+    pub diagnostic: Option<(Box<crate::from_typed::SourceError>, proverb_typed::NodeId)>,
     /// A compiler bug, not a form left for later (P0907).
     pub internal: bool,
     /// The source node the stop is about, when its declaration is known.
@@ -285,12 +285,12 @@ fn collect_trees<T>(trees: Vec<(u32, Result<T, typed_out::Unsupported>)>) -> Res
                 input_error: None,
                 stage: "typed trees",
                 diagnostic: Some((
-                    SourceError {
+                    Box::new(SourceError {
                         file,
                         code,
                         message,
                         help: help.into(),
-                    },
+                    }),
                     proverb_typed::NodeId(why.node),
                 )),
                 why: why.what,
@@ -327,7 +327,7 @@ fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
         input_error: None,
         stage: "elaboration",
         why: e.to_string(),
-        diagnostic: e.diagnostic.map(|d| (d, e.node)),
+        diagnostic: e.diagnostic.map(|d| (Box::new(d), e.node)),
         internal: e.internal,
         at: e.file.map(|file| (file, e.node)),
     }
@@ -544,22 +544,24 @@ fn seal_implementations(
 /// [`std_library`]: only the program's own declarations are elaborated, and they
 /// follow the library. Check the result with
 /// [`c::check::check_program_over`], with the library's admitted environment.
-pub fn chapter13_program_after(
+pub fn chapter13_program_after<'b>(
     st: &mut Store,
     resolved: &Resolved,
     checked: &proverb_types::Checked,
     std_env: &Env,
-    library: &c::Program,
+    library: impl Into<c::kernel::Base<'b>>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    let (program, origins, _) = elaborate_client(
+    let library = library.into();
+    let (mut program, origins, _) = elaborate_client(
         st,
         own_trees(resolved, checked)?,
         Some(&checked.sigs.identities),
         std_env,
-        library.into(),
+        library,
         1,
         None,
     )?;
+    crate::made::finish(st, &mut program, || origins.iter(), library.kernel, 1, None)?;
     Ok((program, origins))
 }
 

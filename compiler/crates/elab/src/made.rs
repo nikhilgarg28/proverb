@@ -22,15 +22,18 @@ pub(crate) struct Cache {
 fn failure<'a>(mut origins: impl Iterator<Item = &'a FnOrigins>, name: &str, why: String) -> Stop {
     let at = origins.find(|o| o.name == name).map(|o| (o.file, o.decl));
     Stop {
-        input_error:None,
+        input_error: None,
         stage: "constant evaluation",
         diagnostic: at.map(|(file, node)| {
-            (SourceError {
+            let error = SourceError {
                 file,
                 code: 330,
                 message: SourceMessage::Text(why.clone().into()),
-                help: "Use a constant initializer that returns a value within the evaluation limits.".into(),
-            }, node)
+                help:
+                    "Use a constant initializer that returns a value within the evaluation limits."
+                        .into(),
+            };
+            (Box::new(error), node)
         }),
         why,
         internal: false,

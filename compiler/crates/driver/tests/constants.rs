@@ -812,16 +812,15 @@ fn main() -> u32 needs(Globals) {
 }
 
 #[test]
-fn a_mutable_static_can_store_a_function_address() {
+fn made_data_can_store_a_function_address() {
     runs(
-        "fn answer() -> u32 { 42 }
-struct Saved { run: fn() -> u32 }
-const fn keep(f: fn() -> u32) -> Saved { Saved { run: f } }
-static mut CALLBACK: Saved = keep(answer);
+        "use std::sync::Atomic;
+fn answer() -> u32 { 42 }
+struct Saved { state: Atomic<u32>, run: fn() -> u32 }
+const fn keep(f: fn() -> u32) -> Saved { Saved { state: Atomic::new(0), run: f } }
+static CALLBACK: Saved = keep(answer);
 fn main() -> u32 needs(Globals) {
-    let Some(slot) = CALLBACK.acquire() else { return 1; };
-    let f = slot.get().run;
-    CALLBACK.release(slot);
+    let f = CALLBACK.run;
     f()
 }",
     );
@@ -870,7 +869,8 @@ fn main() -> u32 needs(Globals) {
     let n = slot.get().answer;
     let len = slot.get().name.len();
     SAVED.release(slot);
-    match n { Some(v) => v.wrapping_add(len as u32), None => 0 }
+    if len != 2 { return 1; }
+    match n { Some(v) => v.wrapping_add(2), None => 0 }
 }",
     );
 }
