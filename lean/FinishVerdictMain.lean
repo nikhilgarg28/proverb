@@ -62,12 +62,17 @@ def verdictJson : Status → String × List String
 def resultFor (phase : Phase) (kinds : Array String) (tokens : Array Bool) (j : Json) :
     Except String Json := do
   let name ← j.getObjValAs? String "name"
-  match JsonInput.isolated kinds tokens j with
+  match JsonInput.verdictInput kinds tokens j with
   | .error why =>
     let gap := why.startsWith "gap: "
     return Json.mkObj [("name",toJson name),("verdict",toJson (if gap then "gap" else "unsupported")),
       ("detail",toJson [if gap then (why.drop 5).toString else why])]
-  | .ok inputs =>
+  | .ok (.inl logical) =>
+    let r := collect (logical.check.run allRules Work.done)
+    let (verdict,detail) := verdictJson r.status
+    return Json.mkObj [("name",toJson name),("verdict",toJson verdict),("detail",toJson detail),
+      ("rules",toJson r.used),("gapRules",toJson r.gapRule.toList),("checks",toJson ([] : List Json))]
+  | .ok (.inr inputs) =>
     if let .breakPlan := phase then
       return Json.mkObj [("name",toJson name),("split",toJson (inputs.any Sample.hasSplitBreak))]
     if let .contradictionPlan := phase then
