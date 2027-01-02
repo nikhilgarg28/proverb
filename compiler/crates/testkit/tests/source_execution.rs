@@ -1210,6 +1210,13 @@ fn facts_about_an_enum_that_holds_a_record_are_proved() {
 }
 
 #[test]
+fn facts_about_tuples_and_arrays_of_records_are_proved() {
+    assert_source_returns_42(include_str!(
+        "source-runs/tuples-and-arrays-of-records.prvb"
+    ));
+}
+
+#[test]
 fn logic_fns_in_a_cycle_end_by_their_measures() {
     assert_source_returns_42(include_str!("source-runs/logic-fns-in-a-cycle.prvb"));
 }
