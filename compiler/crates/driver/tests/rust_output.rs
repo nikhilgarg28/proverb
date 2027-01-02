@@ -423,6 +423,63 @@ fn value() -> u32 { 42 }
     }
 }
 
+// rustout.operation: both initializers also compile as i32, but widening
+// their results to u64 would then extend the sign bit.
+#[test]
+fn comments_before_local_types() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let text = r#"
+pub extern fn mask() -> u64 {
+    let n // type follows
+        : u32 = !0;
+    n as u64
+}
+pub extern fn high_bit() -> u64 {
+    let bit // unsigned shift
+        : u32 = 1 << 31;
+    bit as u64
+}
+#[test] fn check_mask() needs(Abort) { assert(mask() == 4294967295u64); }
+#[test] fn check_bit() needs(Abort) { assert(high_bit() == 2147483648u64); }
+"#;
+    fixture(root, "widths", &[("lib.prvb", text)]);
+    run(&mut command(root, "widths"), true);
+    let out = root.join("widths-out");
+    cargo(&out, &["test", "--workspace", "--locked"], true);
+    let rust = fs::read_to_string(out.join("widths/src/lib.rs")).unwrap();
+    for fragment in [
+        "// type follows",
+        "let n: u32",
+        "// unsigned shift",
+        "let bit: u32",
+    ] {
+        assert_eq!(rust.matches(fragment).count(), 1, "{rust}");
+    }
+}
+
+#[test]
+fn module_alias_call() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let text = r#"
+mod source { pub fn same(x: u32) -> u32 { x } }
+use crate::source as proverb_c_api;
+pub extern fn answer(x: u32) -> u32 { proverb_c_api::same(x) }
+#[test] fn check() needs(Abort) { assert(answer(42) == 42); }
+"#;
+    fixture(root, "alias", &[("lib.prvb", text)]);
+    run(&mut command(root, "alias"), true);
+    let out = root.join("alias-out");
+    cargo(&out, &["test", "--workspace", "--locked"], true);
+    let rust = fs::read_to_string(out.join("alias/src/lib.rs")).unwrap();
+    assert!(
+        rust.contains("use crate::source as proverb_c_api;"),
+        "{rust}"
+    );
+    assert!(rust.contains("proverb_c_api::same(x)"), "{rust}");
+}
+
 #[test]
 fn source_anchors_and_imports() {
     let tmp = tempfile::tempdir().unwrap();

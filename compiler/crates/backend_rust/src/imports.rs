@@ -104,10 +104,25 @@ impl Imports {
         Ok(())
     }
 
-    pub fn spelling(&self, call: &str, resolved: &str) -> Option<String> {
-        let (ident, _) = call.split_once('(')?;
-        let ident = ident.trim();
+    pub fn spelling(&self, call: Node<'_>, text: &str, resolved: &str) -> Option<String> {
+        // The import can name a module or the function itself. Require
+        // the complete path after expanding the first segment to agree.
+        let mut parts = call
+            .child(Kind::PathExpr)?
+            .children()
+            .filter(|n| n.kind() == Kind::PathSeg)
+            .map(|n| n.text(text));
+        let alias = parts.next()?;
+        let imported = self.aliases.get(alias)?;
         let (_, path) = resolved.split_once("::")?;
-        (self.aliases.get(ident)?.as_str() == path).then(|| ident.to_owned())
+        let mut rest = path.strip_prefix(imported.as_str())?;
+        let mut spelling = alias.to_owned();
+        for part in parts {
+            let id = name(part).ok()?;
+            rest = rest.strip_prefix("::")?.strip_prefix(id)?;
+            spelling.push_str("::");
+            spelling.push_str(id);
+        }
+        rest.is_empty().then_some(spelling)
     }
 }
