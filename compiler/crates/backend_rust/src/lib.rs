@@ -2,6 +2,8 @@
 //! Physical syntax orders declarations and comments. Operations and types
 //! always come from the declaration passed to elaboration.
 mod body;
+mod environment;
+pub use environment::adapters;
 mod imports;
 mod trivia;
 
@@ -242,10 +244,7 @@ impl Item<'_, '_> {
                 }
                 if exported {
                     out += "pub ";
-                    self.note(
-                        d.node,
-                        "safe Rust entry. C symbol adapters are not yet available",
-                    );
+                    self.note(d.node, "safe Rust entry");
                 } else if visibility == "pub" {
                     self.note(
                         d.node,

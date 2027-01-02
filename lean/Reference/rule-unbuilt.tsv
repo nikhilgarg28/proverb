@@ -116,7 +116,7 @@ rustout.copy-allocation	0248	Rust publication and validation remain unbuilt.
 rustout.crates	0248	Rust publication and validation remain unbuilt.
 rustout.cross	0248	Rust publication and validation remain unbuilt.
 rustout.drop	0248	Rust publication and validation remain unbuilt.
-rustout.environment	0248	Rust publication and validation remain unbuilt.
+rustout.environment	0248	Additional signatures, anonymous callbacks and targets beyond ARM64 macOS and Linux and x86-64 Linux.
 rustout.feature	0248	Rust publication and validation remain unbuilt.
 rustout.files	0248	Support configured files, macros and targets beyond the library.
 rustout.forget	0248	Rust publication and validation remain unbuilt.
@@ -148,7 +148,7 @@ rustout.signature	0248	Rust publication and validation remain unbuilt.
 rustout.source	0248	Named constants and source forms outside the first library subset.
 rustout.spelling	0248	Rust publication and validation remain unbuilt.
 rustout.stable	0248	Name conflicts and imports for additional item kinds.
-rustout.symbol	0248	Rust publication and validation remain unbuilt.
+rustout.symbol	0248	C entries beyond register-only scalars, binary targets and native dependencies.
 rustout.test-selection	0248	Support cfg selection, test dependencies and integration targets.
 rustout.tests	0248	Test modules, other return types and additional targets.
 rustout.threads	0248	Rust publication and validation remain unbuilt.

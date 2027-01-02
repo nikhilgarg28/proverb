@@ -1,0 +1,56 @@
+// Nothing compiled as ordinary Rust may run under the caller's controls.
+// The body is a non-unwinding C function with the same register-only ABI.
+// Foreign callees preserve the controls. Sticky flags are unspecified.
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_pointer_width = "64"))]
+macro_rules! enter {
+    ($body:path) => {
+        core::arch::naked_asm!(
+            "endbr64",
+            // SysV: align rsp to 16 before call. Leave all six integer
+            // arguments intact. Save SSE and x87 controls independently.
+            "sub rsp, 24",
+            "stmxcsr [rsp]",
+            "fnstcw [rsp + 4]",
+            // Mask exceptions, keep subnormals, round to nearest even.
+            "mov dword ptr [rsp + 8], 0x1f80",
+            "ldmxcsr [rsp + 8]",
+            "mov word ptr [rsp + 8], 0x037f",
+            // No waiting x87 instruction with pending unmasked exceptions.
+            "fnclex",
+            "fldcw [rsp + 8]",
+            "call {body}",
+            "fnclex",
+            "fldcw [rsp + 4]",
+            "ldmxcsr [rsp]",
+            "add rsp, 24",
+            "ret",
+            body = sym $body,
+        )
+    };
+}
+
+#[cfg(all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"), target_pointer_width = "64"))]
+macro_rules! enter {
+    ($body:path) => {
+        core::arch::naked_asm!(
+            "bti c",
+            // AAPCS64 and Darwin: keep sp aligned and preserve the frame
+            // chain. Only the caller-saved scratch register x9 is used.
+            "stp x29, x30, [sp, #-32]!",
+            "mov x29, sp",
+            "mrs x9, fpcr",
+            "str x9, [sp, #16]",
+            // Nearest even, traps disabled, no input or output flushing.
+            "msr fpcr, xzr",
+            "isb",
+            "bl {body}",
+            "ldr x9, [sp, #16]",
+            "msr fpcr, x9",
+            "isb",
+            "ldp x29, x30, [sp], #32",
+            "ret",
+            body = sym $body,
+        )
+    };
+}

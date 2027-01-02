@@ -735,7 +735,7 @@ fn emit(
             .rust_source
             .as_ref()
             .ok_or_else(|| backend_error("Rust output requires source declarations".into()))?;
-        source.emit(options, timings, &output)?;
+        source.emit(options, timings, &output, verified)?;
         return Ok(Some(output));
     }
     let split_c = options.emit == Emit::C && output.extension().is_none_or(|ext| ext != "c");

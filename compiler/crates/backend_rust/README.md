@@ -16,7 +16,7 @@ machine integers, booleans, borrowed slices, plain Copy C records and
 
 A public C entry with a supported signature becomes a safe Rust function.
 An ordinary public function stays inside the crate, with proof obligations
-in its documentation. The C symbol adapters are a later step. Dependencies,
+in its documentation. The C adapters below cover a subset of those signatures. Dependencies,
 generics, allocation, callbacks and trusted bodies are outside this step.
 Unsupported selections or operations stop publication.
 
@@ -40,3 +40,29 @@ Run `cargo test -p proverb-driver --test rust_output` from `compiler`.
 The tests generate independent Cargo workspaces and use a separate
 safe client. They also check the visibility boundary and change a result
 to verify that the client detects a wrong translation.
+
+
+## The foreign entry
+
+A library with only register-sized integer and boolean arguments (at
+most six) and scalar or unit results can enable `c-api`. The driver uses
+the verified export list and emits the C backend's header as `api.h`.
+An unsupported signature blocks the feature for the whole library.
+The reason is in `report.json`. The default Rust interface is unchanged.
+
+A C caller can supply a non-default rounding mode or unmask an exception.
+Rust [assumes default controls](https://doc.rust-lang.org/core/arch/x86_64/fn._mm_setcsr.html)
+even in code without visible arithmetic. The generated `proverb_c_api.rs`
+uses a [naked function](https://doc.rust-lang.org/reference/attributes/codegen.html#the-naked-attribute)
+so that only assembly runs outside the defaults. The same entry works
+when C calls it by address. The return crosses a non-unwinding ABI.
+
+On Linux x86-64, save MXCSR and the x87 control word separately. Clear
+pending x87 flags before loading a control word. On ARM64 macOS and
+Linux, save FPCR. Each invocation uses its own stack frame. Both paths
+keep all argument and result registers intact. A signature with stack
+arguments or a hidden return pointer needs a different adapter.
+
+The driver's `controls_on_entry_and_callback` test instruments the printed
+body to read the registers. A C host changes the controls twice, including
+at a nested callback. Removing the restore instruction must fail the test.

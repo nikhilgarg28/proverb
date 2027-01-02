@@ -42,7 +42,9 @@ fn generated(p: &Path) -> bool {
             p.to_str(),
             Some("Cargo.lock" | "Cargo.toml" | "report.json")
         ) || (p.components().count() >= 2
-            && (p.ends_with("Cargo.toml") || p.extension().is_some_and(|e| e == "rs"))))
+            && (p.ends_with("Cargo.toml")
+                || p.ends_with("api.h")
+                || p.extension().is_some_and(|e| e == "rs"))))
 }
 
 fn validate(root: &Path, at: &Path, old: &Inventory) -> Result<()> {
