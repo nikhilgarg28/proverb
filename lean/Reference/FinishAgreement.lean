@@ -1344,7 +1344,7 @@ theorem indexedPasses [DecidableEq T] (K : Logic T L) (w : World)
   · exact ⟨by simp,by simp⟩
   · intro _ mem; simp [Header.sig,noNeeds] at mem
   · intro impossible
-    cases hlt : h.lessPrimitive <;> cases hxor : h.xorPrimitive <;> simp [Header.sig, hlt, hxor] at impossible
+    cases hlt : h.comparison <;> cases hxor : h.xorPrimitive <;> simp [Header.sig, hlt, hxor] at impossible
   · exact arguments
   · simp [Header.sig,noNeeds]
     exact .nil

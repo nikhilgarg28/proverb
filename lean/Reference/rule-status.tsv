@@ -542,7 +542,7 @@ logic.eq.equiv	outside the fragment
 logic.eq.replace	outside the fragment
 logic.eq.use	outside the fragment
 logic.facts.exits	partly	Reference.Shared.carryExits	Intersects visible guard and pattern evidence on arriving edges. General proposition intersection is absent.
-logic.facts.flow	partly	Reference.Shared.logicFactsFlow	Boolean arm facts and unsigned order comparisons on the tested snapshot.
+logic.facts.flow	partly	Reference.Shared.logicFactsFlow	Boolean arm facts, unsigned comparisons and boolean equality on tested snapshots, including negated conditions and comparison locals.
 logic.facts.flow.named	outside the fragment
 logic.facts.loop-exit	partly	Reference.Shared.carryExits	Common evidence from breaks including the false exit of a while. No general invariant search.
 logic.final.pending	applies, not modelled		Mutable element calls produce final observations. Restrictions on pending final values are unmodelled.
@@ -614,7 +614,7 @@ logic.prop.match.proof	outside the fragment
 logic.prop.or	outside the fragment
 logic.prop.witness	outside the fragment
 logic.prove	partly	Reference.Shared.establish	Named and inferred scalar proof statements establish block-local evidence.
-logic.prove.due	outside the fragment
+logic.prove.due	partly	Reference.Shared.JsonInput.proofExpr	Expected propositions for typed proof bindings and kept proof updates with explicit evidence. No rewrite context.
 logic.prove.procedure	outside the fragment
 logic.prove.strategy	outside the fragment
 logic.rewrite	outside the fragment

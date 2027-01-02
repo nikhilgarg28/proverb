@@ -316,10 +316,40 @@ def elemArg (f : File) (n : Nat) : Except String (String × String) := do
   unless f.kind e == "IndexExpr" do throw "non-element argument in element pair"
   return (← simplePath f (← node f e 0),← simplePath f (← node f e 1))
 
-private def lessName (e : Nat) := "$less." ++ toString e
+private def comparisonName (e : Nat) := "$compare." ++ toString e
 
--- For x >= y the primitive computes x < y and the false arm is
--- the written then branch. Likewise x <= y uses y < x.
+-- Conditions and boolean locals use the same typed primitive. Preserve
+-- both the written operand order and the full operator token sequence.
+private def runtimeOp (f : File) (n : Nat) : Except String CmpOp := do
+  unless f.kind n == "BinExpr" && (f.nodes n).size == 2 do throw "expected binary comparison"
+  match operatorTokens f n with
+  | ["EqEq"] => return .eq
+  | ["Ne"] => return .ne
+  | ["Gt"] => return .gt
+  | ["Lt"] => return .lt
+  | ["Gt","Eq"] => return .ge
+  | ["Lt","Eq"] => return .le
+  | _ => throw "unsupported comparison"
+
+private def operands (f : File) (n : Nat) : Except String (Atom × Atom) := do
+  let operand : Nat → Except String Atom := fun i => do
+    let a ← atom f (← unparen f (← node f n i))
+    unless a matches .integer _ false _ | .localVar _ | .bool _ do throw "comparison operand"
+    pure a
+  return (← operand 0,← operand 1)
+
+private def runtimeComparison (f : File) (n : Nat) : Except String Atom := do
+  discard (runtimeOp f n)
+  let (a,b) ← operands f n
+  return .passing (comparisonName n) [.val,.val] [a,b]
+
+private partial def testSubject (f : File) (e : Nat) : Except String (Nat × Bool) := do
+  let n ← unparen f e
+  if f.kind n == "PrefixExpr" && operatorTokens f n == ["Bang"] then
+    let (x,negative) ← testSubject f (← node f n 0)
+    return (x,!negative)
+  return (n,false)
+
 private def reverseArms : Tree → Tree
   | .branch c l r k => .branch c r l k
   | .tailIf c l r => .tailIf c r l
@@ -328,22 +358,14 @@ private def reverseArms : Tree → Tree
 
 private def condition (f : File) (e : Nat) : Except String (String × (Tree → Tree)) := do
   if f.has e "Colon" then throw "named condition outside fragment"
-  let cond ← unparen f (← node f e 0)
+  let (cond,negative) ← testSubject f (← node f e 0)
+  let wrap : Tree → Tree := if negative then reverseArms else id
   if f.kind cond == "BinExpr" then
-    let (swap,negate) ← match operatorTokens f cond with
-      | ["Gt"] => pure (true,false)
-      | ["Lt"] => pure (false,false)
-      | ["Gt","Eq"] => pure (false,true)
-      | ["Lt","Eq"] => pure (true,true)
-      | _ => throw "unsupported comparison"
-    let x ← simplePath f (← node f cond 0)
-    let rhs ← atom f (← node f cond 1)
-    unless rhs matches .integer _ false _ | .localVar _ do throw "comparison operand"
-    let args := if swap then [rhs,.localVar x] else [.localVar x,rhs]
+    let value ← runtimeComparison f cond
     let c := "$guard." ++ toString e
-    return (c,fun t => .bind c (.passing (lessName e) [.val,.val] args) (if negate then reverseArms t else t))
+    return (c,fun t => .bind c value (wrap t))
   let c ← if f.kind cond == "DerefExpr" then starRoot f cond else simplePath f cond
-  return (c,id)
+  return (c,wrap)
 
 def armParts (f : File) (e : Nat) : Except String (String × (Tree → Tree) × Nat × Option Nat) := do
   -- Written stars are checked against parameter modes by writtenDeref.
@@ -508,7 +530,11 @@ where
         let v ← ns.back?.require "missing initializer"
         if f.kind v == "IfExpr" || f.kind v == "MatchExpr" then
           return ← tailBinding f st v x (f.has pat "Mut") annotation (← next ())
-        let a ← atom f v
+        let init ← unparen f v
+        let a ← if f.kind init == "BinExpr" then do
+            if f.has st "PermBinds" then throw "comparison has no proof outputs"
+            runtimeComparison f init
+          else atom f v
         let a ← match f.child st "PermBinds" with
           | none => pure a
           | some binds => do
@@ -578,6 +604,13 @@ where
           let (x,fields) ← assignmentPlace f (← node f e 0)
           let rhs ← node f e 1
           if fields.isEmpty && f.kind rhs == "ProveExpr" then
+            -- The assignment has a proof due only for a kept binder.
+            -- Its current template is instantiated by refreshProof.
+            let paren ← child f rhs "ParenExpr"
+            if f.kind (← node f paren 0) == "Hole" then
+              let #[_,term] := f.nodes rhs | throw "missing proof after by"
+              let some h ← proofName f term | throw "missing explicit proof"
+              return .assign x (.proofInput (some h)) (← next ())
             return .assign x (← proofExpr f cs rhs) (← next ())
           if fields.isEmpty && f.kind rhs == "Hole" then return .assign x (.proofInput none) (← next ())
           return .assign x (← atom f rhs) (← next ()) fields
@@ -865,14 +898,24 @@ def convert (f : File) : Except String (List Input) := do
       -- A parameter is a stable place. Use Core's existing two-input
       -- xor primitive, then the ordinary assignment check and write.
       for i in [n:f.elems[n]!.next] do
-        if f.kind i == "IfExpr" || f.kind i == "WhileExpr" then
-          let cond ← unparen f (← node f i 0)
+        let site ← match f.kind i with
+          | "IfExpr" | "WhileExpr" => pure (some (← testSubject f (← node f i 0)).1)
+          | "LetStmt" => do
+            if f.has i "Eq" && !f.has i "ProofType" then
+              pure (some (← unparen f (← (f.nodes i).back?.require "missing initializer")))
+            else pure none
+          | _ => pure none
+        if let some cond := site then
           if f.kind cond == "BinExpr" then
-            let x ← simplePath f (← node f cond 0)
-            let ty ← comparisonType f cs decl.2.1.params n i x
-            unless ty matches .int _ false _ do throw "gap: comparison outside unsigned fragment"
-            let op : Header := {params := [("a0",.val,ty),("a1",.val,ty)],result := .bool,lessPrimitive := true}
-            w := {w with functions := (lessName i,op)::w.functions}
+            let op ← runtimeOp f cond
+            let (a,b) ← operands f cond
+            let ty ← match a,b with
+              | .localVar x,_ | _,.localVar x => comparisonType f cs decl.2.1.params n i x
+              | _,_ => throw "comparison without a typed place"
+            unless (ty matches .int _ false _) || (ty == .bool && (op == .eq || op == .ne)) do
+              throw "gap: comparison outside unsigned or boolean fragment"
+            let sig : Header := {params := [("a0",.val,ty),("a1",.val,ty)],result := .bool,comparison := some op}
+            w := {w with functions := (comparisonName cond,sig)::w.functions}
         if f.kind i == "AssignExpr" && operatorTokens f i == ["CaretEq"] then
           let x ← starRoot f (← unparen f (← node f i 0))
           let some (_,ty) := decl.2.1.params.lookup x | throw "xor outside parameter fragment"

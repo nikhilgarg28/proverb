@@ -23,6 +23,26 @@ private def proves (facts : List (String × SortOf)) (goal : SortOf) : Bool :=
   | some proof => decide (infer facts proof = some goal)
   | none => false
 
+-- Evidence must come from the same comparison snapshot as the arm.
+private def checkGuard (op : CmpOp) (tag : String) (expected : SortOf) : Bool :=
+  let lhs := Term.var "x"
+  let rhs := Term.var "y"
+  let ctx := [("x",SortOf.snap (.int 32 false)),("y",.snap (.int 32 false)),
+              ("b",.definition .bool (.compared op lhs rhs)),("arm",.arm (.var "b") tag)]
+  proves ctx expected
+
+#guard checkGuard .eq "true" (.equal (.var "x") (.var "y"))
+#guard checkGuard .ne "false" (.equal (.var "y") (.var "x"))
+#guard checkGuard .eq "false" (.ne (.var "x") (.var "y"))
+#guard checkGuard .ne "true" (.ne (.var "x") (.var "y"))
+#guard !(checkGuard .ne "true" (.equal (.var "x") (.var "y")))
+#guard checkGuard .le "false" (.lt (.var "y") (.var "x"))
+#guard checkGuard .ge "true" (.neg (.lt (.var "x") (.var "y")))
+
+#guard (infer [("b",.definition .bool (.compared .eq (.var "x") (.var "y"))),
+               ("arm",.arm (.var "other") "true")]
+              (.guardFact (.unfoldDef "b") (.var "arm"))).isNone
+
 private def xPos := positive "x"
 private def yPos := positive "y"
 private def zPos := positive "z"

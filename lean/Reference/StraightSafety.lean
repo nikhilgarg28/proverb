@@ -73,7 +73,7 @@ def ScopedType (rs : Records) : CTy Term SortOf → Prop
 def ScopedTerm (rs : Records) (xs : List String) : Term → Prop
   | .intro _ x ann body => ScopedTerm rs xs ann ∧ ScopedTerm rs (x :: xs) body
   | .formula _ t u | .select _ t u | .combine _ t u
-  | .less t u | .guardFact t u | .clash t u => ScopedTerm rs xs t ∧ ScopedTerm rs xs u
+  | .compared _ t u | .guardFact t u | .clash t u => ScopedTerm rs xs t ∧ ScopedTerm rs xs u
   | .contradiction t => ScopedTerm rs xs t
   | .var x | .unfoldDef x => x ∈ xs
   | .recordBase n => n ∈ rs.map Prod.fst

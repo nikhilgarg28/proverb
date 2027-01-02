@@ -29,7 +29,7 @@ inductive Term where
   | reflexivity (t : Term)
   | symmetry (proof : Term)
   | trans (first second : Term)
-  | less (x y : Term)
+  | compared (op : CmpOp) (x y : Term)
   | guardFact (equation arm : Term)
   | clash (left right : Term)
   | contradiction (evidence : Term)
@@ -174,18 +174,28 @@ def inferIn (world : World) (ctx : List (String × SortOf)) : Term → Option So
   | .combine op p q => do
     match ← inferIn world ctx p, ← inferIn world ctx q with
     | a,b => combineFact op a b
-  | .less p q => do
+  | .compared op p q => do
     match ← inferIn world ctx p, ← inferIn world ctx q with
+    | .snap .bool, .snap .bool =>
+      if op = .eq ∨ op = .ne then some (.snap .bool) else none
     | .snap (.int i false a), .snap (.int j false b) =>
       if i = j ∧ a = b then some (.snap .bool) else none
     | _, _ => none
   | .guardFact p q => do
     match ← inferIn world ctx p, ← inferIn world ctx q with
-    | .equal (.var x) (.less a b), .arm (.var y) tag =>
-      guard (x = y)
-      if tag == "true" then return .lt a.index b.index
-      guard (tag == "false")
-      return .neg (.lt a.index b.index)
+    | .equal (.var x) (.compared op a b), .arm (.var y) tag =>
+      guard (x = y ∧ (tag = "true" ∨ tag = "false"))
+      let yes := tag == "true"
+      match op with
+      | .eq | .ne =>
+        if yes == (op == .eq) then return .equal a b
+        return .ne a.index b.index
+      | .lt | .ge =>
+        let q := SortOf.lt a.index b.index
+        return if yes == (op == .lt) then q else .neg q
+      | .gt | .le =>
+        let q := SortOf.lt b.index a.index
+        return if yes == (op == .gt) then q else .neg q
     | _, _ => none
   | .clash p q => do
     match ← inferIn world ctx p, ← inferIn world ctx q with
@@ -265,10 +275,18 @@ def value (w : World) (ctx : Ctx) (env : Env) : Term → Eval (Ty × Nat)
     let t := Ty.int bits s z
     if fits t n then .ok (t,n) else .error none
   | .value (.bool b) => .ok (.bool,if b then 1 else 0)
-  | .less t u => do
-    let (.int _ false _,i) ← value w ctx env t | throw none
-    let (.int _ false _,j) ← value w ctx env u | throw none
-    return (.bool, if i < j then 1 else 0)
+  | .compared op t u => do
+    let (a,i) ← value w ctx env t
+    let (b,j) ← value w ctx env u
+    unless a == b && (a == .bool || (a matches .int _ false _)) do throw none
+    let test : Bool := match op with
+      | .eq => i == j
+      | .ne => i != j
+      | .lt => decide (i < j)
+      | .gt => decide (i > j)
+      | .le => decide (i ≤ j)
+      | .ge => decide (i ≥ j)
+    return (.bool, if test then 1 else 0)
   | .field t f => do
     let (.record name,id) ← value w ctx env t | throw none
     let some record := w.records.lookup name | throw none
@@ -593,10 +611,18 @@ private def pendingDisjunction (ctx : Counter.Ctx) (goal : SortOf) : Option Stri
     | _ => false)
   return "logic.hole.ruled-out in an inconsistent scope"
 
+private def guardedEquality (ctx : Counter.Ctx) (q : SortOf) : Option Term := do
+  let reverse ← match q with
+    | .equal x y => some (SortOf.equal y x)
+    | .ne x y => some (SortOf.ne y x)
+    | _ => none
+  (branchFacts ctx).findSome? fun (proof,fact) =>
+    if fact == q then some proof else if fact == reverse then some (.symmetry proof) else none
+
 def search : Search Term SortOf where
   pendingRule := pendingDisjunction
   checks w ctx t goal := decide (inferIn w ctx t = some goal)
-  fact ctx q := lookup ctx q <|> formProof ctx q <|> (match q with
+  fact ctx q := lookup ctx q <|> guardedEquality ctx q <|> formProof ctx q <|> (match q with
     | .lt x n =>
       boundFromDef ctx n (ctx.length+1) x <|> boundToDef ctx x (ctx.length+1) n <|>
         rewriteBound ctx x n <|> knownBound ctx x n
@@ -623,7 +649,7 @@ def snapTy : CTy Term SortOf → Ty
 -- definition, so the number of declarations bounds the expansion depth.
 def Term.mapVars (resolve : String → Option Term) : Term → Option Term
   | .var x => resolve x
-  | .less t u => do return .less (← t.mapVars resolve) (← u.mapVars resolve)
+  | .compared op t u => do return .compared op (← t.mapVars resolve) (← u.mapVars resolve)
   | .field t f => (t.mapVars resolve).map (Term.readField f)
   | .setField t f v => do return .setField (← t.mapVars resolve) f (← v.mapVars resolve)
   | .elem t i => do return .elem (← t.mapVars resolve) (← i.mapVars resolve)
@@ -650,7 +676,7 @@ def Term.rename (f : String → String) : Term → Term
   | .formula op a b => .formula op (a.rename f) (b.rename f)
   | .select op a b => .select op (a.rename f) (b.rename f)
   | .combine op a b => .combine op (a.rename f) (b.rename f)
-  | .less t u => .less (t.rename f) (u.rename f)
+  | .compared op t u => .compared op (t.rename f) (u.rename f)
   | .guardFact t u => .guardFact (t.rename f) (u.rename f)
   | .clash t u => .clash (t.rename f) (u.rename f)
   | .trans t u => .trans (t.rename f) (u.rename f)
@@ -671,7 +697,7 @@ instance : JoinOps Term SortOf where
       | _ => if name.startsWith "$exitFact." then some (Term.var name,q) else none
     let visible : Term → Bool := fun t => match t with
       | .var x => (base.lookup x).isSome
-      | .numeral _ => true
+      | .numeral _ | .value _ => true
       | _ => false
     -- Preserve the subject of an outer fact even when another place
     -- receives a copy. Only rebase snapshots leaving scope (loop heads).
@@ -682,7 +708,7 @@ instance : JoinOps Term SortOf where
       let goal := q.mapTerms rename
       match goal with
       | .arm a _ => guard (visible a)
-      | .lt a b | .neg (.lt a b) => guard (visible a && visible b)
+      | .equal a b | .ne a b | .lt a b | .neg (.lt a b) => guard (visible a && visible b)
       | _ => none
       return (proof,goal)
   renameTerm := Term.rename
@@ -761,8 +787,10 @@ def logicFor (w : World) : Logic Term SortOf where
   falseProp := .falseProp
   indexModel _ i := i.index
   primValue
-    | .cmp .lt, [], [(x,.int i false a),(y,.int j false b)], .bool, [] =>
-      if i = j ∧ a = b then some (.less (.var x) (.var y)) else none
+    | .cmp op, [], [(x,.bool),(y,.bool)], .bool, [] =>
+      if op = .eq ∨ op = .ne then some (.compared op (.var x) (.var y)) else none
+    | .cmp op, [], [(x,.int i false a),(y,.int j false b)], .bool, [] =>
+      if i = j ∧ a = b then some (.compared op (.var x) (.var y)) else none
     | _, _, _, _, _ => none
   defined A t := match A with | .snap ty => .definition ty t | _ => A
   inBounds := .lt
@@ -850,7 +878,7 @@ private theorem infer_extends (w : World) (proof : Term) {small ctx : Counter.Ct
       rw [premise] at found
       rw [ih keep premise]
       exact found
-  | combine _ p q ihp ihq | guardFact p q ihp ihq | less p q ihp ihq | clash p q ihp ihq | trans p q ihp ihq =>
+  | combine _ p q ihp ihq | guardFact p q ihp ihq | compared _ p q ihp ihq | clash p q ihp ihq | trans p q ihp ihq =>
     unfold inferIn at found ⊢
     cases hp : inferIn w small p with
     | none => rw [hp] at found; cases found

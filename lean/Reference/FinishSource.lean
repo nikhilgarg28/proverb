@@ -1351,7 +1351,7 @@ def select [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World) (
     let result := callResultName p x after
     let (needs,posts,after) ← instantiateCall K w p sig children.after after args children.values {proofs with needs := proofs.needs.rename s.proofName} result
     let steps := children.steps ++ [.borrowCall x ty f actuals children.after needs posts (outputs ++ [result])]
-    let valueType := if sig.lessPrimitive then
+    let valueType := if sig.comparison.isSome then
         let inst := (sig.params.zip children.values).foldl
           (fun σ pair => σ.bind pair.1.1 pair.2.2) ({} : Inst T L)
         K.resultTy (sig.sig K) inst ty

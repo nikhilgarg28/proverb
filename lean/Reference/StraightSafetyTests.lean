@@ -36,7 +36,7 @@ def takeBody : Input.Src :=
 -- Only the body of an introduction sees its proof binder.
 example : ScopedTerm [] [] (.intro true "h" (.numeral 0)
     (.contradiction (.clash (.guardFact (.var "h") (.var "h"))
-      (.less (.var "h") (.var "h"))))) := by
+      (.compared .lt (.var "h") (.var "h"))))) := by
   simp [ScopedTerm]
 
 example : ¬ ScopedTerm [] [] (.intro false "h" (.var "h") (.var "h")) := by

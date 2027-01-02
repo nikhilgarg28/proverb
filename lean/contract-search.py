@@ -223,7 +223,44 @@ class Tail:
         return result, result > 0
 
 
+@dataclass(frozen=True)
+class BooleanGuard:
+    op: str
+    form: str
+    positive: bool
+    shape = "boolean_guard"
+
+    @property
+    def goal(self):
+        return "r === y" if self.positive else "r !== y"
+
+    def source(self):
+        test = f"x {self.op} y"
+        prefix = ""
+        if self.form == "local":
+            prefix, test = f"let b = {test}; ", "b"
+        elif self.form == "negated":
+            test = f"!({test})"
+        # Only the selected arm passes x through. The other arm
+        # returns y for equality and a distinct z otherwise.
+        fallback = "y" if self.positive else "z"
+        needs = "" if self.positive else "needs(@(z !== y)) "
+        return (f"fn f(x: u32, y: u32, z: u32) -> (r: u32) {needs}gives(@({self.goal})) "
+                + f"{{ {prefix}if {test} {{ x }} else {{ {fallback} }} }}\n")
+
+    def run(self, x, y):
+        take = (x == y) if self.op == "==" else (x != y)
+        if self.form == "negated":
+            take = not take
+        # Choose a witness z different from y for each pair.
+        z = (y + 1) % 4
+        result = x if take else y if self.positive else z
+        return result, (result == y) == self.positive
+
+
 def inputs(case):
+    if isinstance(case, BooleanGuard):
+        return product(range(4), repeat=2)
     if isinstance(case, OrderCase):
         return ((n, m) for n, m in product(range(4), repeat=2)
                 if case.position != "needs" or case.guard(n, m))
@@ -276,6 +313,8 @@ def cases():
     for shape, binding in product(("tail", "missing_tail", "different_tail", "return_tail"),
                                   ("", " # h", " # {pos: h}")):
         yield Tail(shape, binding)
+    for op, form, positive in product(("==", "!="), ("direct", "local", "negated"), (False, True)):
+        yield BooleanGuard(op, form, positive)
 
 
 def programs():
