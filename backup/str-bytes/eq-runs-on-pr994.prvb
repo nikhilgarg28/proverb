@@ -1,0 +1,17 @@
+use foundation::mem::IntoBytes;
+fn as_bytes(s: &str) -> (b: &[u8]) { &s.view<[u8]>() }
+fn eq(x: &str, y: &str) -> bool {
+    let a = &as_bytes(&x);
+    let b = &as_bytes(&y);
+    if a.len() != b.len() { return false; }
+    let mut i = 0usize;
+    while i < a.len() {
+        if i < b.len() { if a[i] != b[i] { return false; } }
+        i = i.wrapping_add(1);
+    }
+    true
+}
+fn main() -> u32 {
+    let ok = eq("abc", "abc") && !eq("abc", "abd") && !eq("ab", "abc") && eq("", "") && eq("h\u{e9}", "h\u{e9}");
+    if ok { 42 } else { 0 }
+}
