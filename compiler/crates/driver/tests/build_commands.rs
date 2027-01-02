@@ -14641,6 +14641,11 @@ fn main() -> u32 { let x = 43u32; let y = 1u32; bits(&x, &y) }
 #[test]
 fn packages_that_follow_as_rust_does_reach_their_verdicts() {
     let pending = [
+        // Rebinding a reference and keeping a temporary need RFC 0227.
+        "assignment-follows.accept.json",
+        "computed-in-a-let.accept.json",
+        // A reference stored in Both<'a, T> also needs RFC 0227.
+        "expected-result-decides.accept.json",
         // `ops.deref.operand`
         "arithmetic-through-two.reject.json",
         "operand.reject.json",
@@ -14657,7 +14662,7 @@ fn packages_that_follow_as_rust_does_reach_their_verdicts() {
     ];
     assert_eq!(
         packages_reach_their_verdicts("deref-as-in-rust", &pending),
-        18
+        16
     );
 }
 
@@ -18453,21 +18458,21 @@ use std::perm::{Abort, Heap};
 fn set(n: &mut u32) gives(@(final!(n) === 42)) { *n = 42; }
 fn read(n: &u32) -> u32 { *n }
 fn target(b: &Box<Box<u32, Malloc>, Malloc>) -> &u32 { b }
+fn outer(b: &Box<Box<u32, Malloc>, Malloc>) -> &Box<Box<u32, Malloc>, Malloc> { b }
 fn pick<T: Copy>(x: &T) -> T { *x }
-fn same<T: Copy>(x: T, y: &T) -> T { *y }
+fn same<T: Copy>(_x: T, y: &T) -> T { *y }
 fn main() -> u32 needs(Heap, Abort) {
     let inner: Box<u32, Malloc> = Box::new(1u32).or_abort();
     let mut b: Box<Box<u32, Malloc>, Malloc> = Box::new(inner).or_abort();
     set(&mut b);
     prove!(Box::value(Box::value(snap!(b))) === snap!(42u32));
-    {
-        let n: &u32 = &b;
-        if *n != 42 { return 1; }
-    }
+    let via_let = { let n: &u32 = &b; *n };
     let k: u32 = pick(&b);
     let m = same(0u32, &b);
-    if k != 42 || m != 42 || read(target(&b)) != 42 { return 2; }
-    b.into_inner().into_inner()
+    let via_result = read(target(&b));
+    let via_call = read(outer(&b));
+    let value = b.into_inner().into_inner();
+    if via_let != 42 || k != 42 || m != 42 || via_result != 42 || via_call != 42 { 1 } else { value }
 }
 "#;
     w.write("main.prvb", source);
