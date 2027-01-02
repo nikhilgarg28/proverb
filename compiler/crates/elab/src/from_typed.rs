@@ -15048,6 +15048,32 @@ impl<'a> Body<'a> {
     /// `drop<T>(move p)` (`core.ctx.drop`): the drop of a type parameter's
     /// class, or of a type's `Drop` implementation.
     fn drop_call(&mut self, p: c::Place, ty: &c::Ty) -> R<()> {
+        // Only here is it known whether this path still owns the value.
+        // A plain value has already been discharged by drop_value.
+        if let t::DeclKind::Fn(f) = &self.tys.d.kind
+            && f.attrs.const_fn
+        {
+            let node = match &p {
+                c::Place::Loc { x } => self
+                    .names
+                    .iter()
+                    .zip(&f.locals)
+                    .find_map(|(name, local)| (name == x).then_some(local.node)),
+                _ => None,
+            };
+            return Err(Unsupported {
+                node: node.unwrap_or(self.at),
+                construct: "a drop in a constant function".into(),
+                diagnostic: Some(SourceError {
+                    file: self.tys.d.file,
+                    code: crate::codes::CONST_DROP.0,
+                    message: SourceMessage::Plain("dropping this value may run code in a `const fn`"),
+                    help: "Return the value, borrow it instead of taking it by value, or remove `const`.".into(),
+                }),
+                internal: false,
+                file: None,
+            });
+        }
         if let Some(drop) = self.drop_of(ty)? {
             return self.drop_with(p, &drop, ty);
         }
