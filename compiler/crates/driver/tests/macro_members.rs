@@ -3477,3 +3477,39 @@ fn stored_snapshot_elements_require_the_exact_payload_type_and_view() {
         Some(("error[P0272]", "invalid variable type substitution")),
     );
 }
+
+#[test]
+fn record_snapshots_and_models_use_each_fields_declared_view() {
+    let src = include_str!("../../testkit/tests/source-runs/macro-duplicate-record.prvb")
+        .replace("trait Duplicate:", r#"use std::logical::ModelOf;
+open logic fn project<T: Model>(x: Snap<T>) -> ModelOf<T> { <T as Model>::model(x) }
+logic fn same<T: Model>(x: ModelOf<T>) -> @(x === x) { _ }
+logic fn identical<T>(x: Snap<T>) -> @(x === x) { _ }
+trait Duplicate:"#)
+        .replace("S: DerivedModel", "S: DerivedModel + Model")
+        .replace("T: Duplicate|", "T: Duplicate + Model|")
+        .replace("let mut inits:", "let mut snaps: Inits = ``; let mut models: Inits = ``; let mut inits:")
+        .replace("inits +=", "snaps += `$field: snap!($me.$f),`; models += `$field: project(snap!($me.$f)),`; inits +=")
+        .replace("let $result =", r#"
+            let snapshot: Snap<S> = S { $snaps };
+            let view: ModelOf<S> = S { $models };
+            let _a: @(snapshot === snap!($me)) = identical<S>(snap!($me));
+            let _b: @(view === project(snap!($me))) = same<S>(project(snap!($me)));
+            let $result ="#);
+    let run = program_runner();
+    run(&src, 43, None);
+    for (from, to) in [
+        ("S { $snaps }", "S { $models }"),
+        ("S { $models }", "S { $snaps }"),
+        ("S { $inits }", "S { $models }"),
+    ] {
+        run(
+            &src.replace(from, to),
+            1,
+            Some((
+                "error[P0272]",
+                "the computed expression does not match its hole",
+            )),
+        );
+    }
+}

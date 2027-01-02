@@ -195,6 +195,7 @@ pub(super) enum ElementTarget {
 pub(super) enum FrameResult {
     Proof,
     Exact(TyId),
+    SnapshotField(TyId),
     Elements(ElementTarget),
 }
 
@@ -451,7 +452,71 @@ fn compose(
     Ok(signature)
 }
 
+#[derive(Clone, Copy)]
+enum ConstructorView {
+    Value,
+    Snapshot,
+    Model(PathId),
+}
 impl Placer<'_> {
+    fn constructor_view(&self, plan: &Plan<'_>, output: TyId) -> (TyId, ConstructorView) {
+        match self.t.tys.get(output.0 as usize) {
+            Some(Ty::Snap(subject)) => (*subject, ConstructorView::Snapshot),
+            Some(Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                indices,
+            }) if Some(*r#trait) == plan.derived_model
+                && name == "M"
+                && indices.is_empty()
+                && let [subject] = args.as_slice() =>
+            {
+                (*subject, ConstructorView::Model(*r#trait))
+            }
+            _ => (output, ConstructorView::Value),
+        }
+    }
+    fn component_type(&mut self, view: ConstructorView, ty: TyId) -> (TyId, Role) {
+        match view {
+            ConstructorView::Value => (ty, Role::Runtime),
+            ConstructorView::Snapshot => (self.t.ty(Ty::Snap(ty)), Role::Term),
+            ConstructorView::Model(r#trait) => (
+                self.t.ty(Ty::Assoc {
+                    r#trait,
+                    name: "M".into(),
+                    args: vec![ty],
+                    indices: vec![],
+                }),
+                Role::Term,
+            ),
+        }
+    }
+    fn component_matches(&self, arg: &mut Expr, expected: TyId, role: Role) -> bool {
+        // A stored Var<Any> element is initially a move. Read it
+        // directly only when the declaration, place and argument
+        // have exactly the payload's snapshot or model type.
+        if role == Role::Term
+            && arg.ty == expected
+            && let ExprKind::Use {
+                mode: UseMode::Placed,
+                place,
+            } = &arg.kind
+            && let ExprKind::Local(local) = place.kind
+            && place.ty == expected
+            && self
+                .t
+                .locals
+                .get(local.0 as usize)
+                .is_some_and(|l| l.ty == expected)
+        {
+            arg.kind = ExprKind::Local(local);
+            arg.role = Role::Term;
+        }
+
+        arg.ty == expected && arg.role == role
+    }
+
     pub(super) fn initializers(
         &mut self,
         c: &mut Copy<'_>,
@@ -467,9 +532,10 @@ impl Placer<'_> {
         let Some(&Argument::Computed(plan, index, depth)) = c.arguments.get(&local.0) else {
             return self.refuse("expected a computed initializer sequence");
         };
+        let (subject, view) = self.constructor_view(plan, expected);
         let Some(layout) = plan
             .fields
-            .filter(|_| plan.subject.is_some_and(|(_, ty)| ty == expected))
+            .filter(|_| plan.subject.is_some_and(|(_, ty)| ty == subject))
         else {
             return self.refuse("initializer subject does not match the method");
         };
@@ -503,8 +569,16 @@ impl Placer<'_> {
             if std::mem::replace(&mut seen[slot], true) {
                 return self.refuse(format!("the field `{name}` is given twice"));
             }
-            let placed = self.build(plan, value, *ty, depth + 1, Some(c))?;
-            if placed.ty != *ty || placed.role != Role::Runtime {
+            let (desired, role) = self.component_type(view, *ty);
+            let mut placed = self.build_value(
+                plan,
+                value,
+                desired,
+                depth + 1,
+                Some(c),
+                matches!(view, ConstructorView::Snapshot),
+            )?;
+            if !self.component_matches(&mut placed, desired, role) {
                 return self.refuse("initializer value has the wrong type");
             }
             fields.push((name.clone(), placed));
@@ -907,6 +981,18 @@ impl Placer<'_> {
         depth: usize,
         enclosing: Option<&Copy<'_>>,
     ) -> R<Expr> {
+        self.build_value(plan, index, expected, depth, enclosing, false)
+    }
+
+    fn build_value(
+        &mut self,
+        plan: &Plan<'_>,
+        index: u32,
+        expected: TyId,
+        depth: usize,
+        enclosing: Option<&Copy<'_>>,
+        snapshot_field: bool,
+    ) -> R<Expr> {
         let node = self.at;
         let role = Role::Runtime;
         let ty = expected;
@@ -1042,7 +1128,9 @@ impl Placer<'_> {
         // A method proof and its declared goal belong to different term
         // tables. Keep both propositions intact for elaboration, just as
         // for a handwritten proof. Nested expressions still match exactly.
-        let result = if plan.method == Some(index)
+        let result = if snapshot_field {
+            FrameResult::SnapshotField(expected)
+        } else if plan.method == Some(index)
             && matches!(self.t.tys.get(expected.0 as usize), Some(Ty::Proof(_)))
         {
             FrameResult::Proof
@@ -1181,27 +1269,7 @@ impl Placer<'_> {
             return self.refuse("expected a variant descriptor");
         };
         let output = self.ty(c, e.ty)?;
-        enum View {
-            Value,
-            Snapshot,
-            Model(PathId),
-        }
-        let (subject, view) = match self.t.tys.get(output.0 as usize) {
-            Some(Ty::Snap(subject)) => (*subject, View::Snapshot),
-            Some(Ty::Assoc {
-                r#trait,
-                name,
-                args,
-                indices,
-            }) if Some(*r#trait) == plan.derived_model
-                && name == "M"
-                && indices.is_empty()
-                && let [subject] = args.as_slice() =>
-            {
-                (*subject, View::Model(*r#trait))
-            }
-            _ => (output, View::Value),
-        };
+        let (subject, view) = self.constructor_view(plan, output);
         let Some((_, variants)) = plan.variants.filter(|(ty, _)| *ty == subject) else {
             return self.refuse("variant constructor belongs to another subject");
         };
@@ -1214,7 +1282,7 @@ impl Placer<'_> {
             return self.refuse("variant descriptor outside the input declaration");
         };
         let mut actual = Vec::new();
-        let target = if matches!(view, View::Snapshot) {
+        let target = if matches!(view, ConstructorView::Snapshot) {
             ElementTarget::Snapshot
         } else {
             ElementTarget::Tuple
@@ -1233,40 +1301,8 @@ impl Placer<'_> {
             ));
         }
         for (i, (arg, ty)) in actual.iter_mut().zip(types).enumerate() {
-            let (expected, role) = match view {
-                View::Value => (*ty, Role::Runtime),
-                View::Snapshot => (self.t.ty(Ty::Snap(*ty)), Role::Term),
-                View::Model(r#trait) => (
-                    self.t.ty(Ty::Assoc {
-                        r#trait,
-                        name: "M".into(),
-                        args: vec![*ty],
-                        indices: vec![],
-                    }),
-                    Role::Term,
-                ),
-            };
-            // A stored Var<Any> element is initially a move. Read it
-            // directly only when the declaration, place and argument
-            // have exactly the payload's snapshot or model type.
-            if matches!(view, View::Model(_) | View::Snapshot)
-                && arg.ty == expected
-                && let ExprKind::Use {
-                    mode: UseMode::Placed,
-                    place,
-                } = &arg.kind
-                && let ExprKind::Local(local) = place.kind
-                && place.ty == expected
-                && self
-                    .t
-                    .locals
-                    .get(local.0 as usize)
-                    .is_some_and(|l| l.ty == expected)
-            {
-                arg.kind = ExprKind::Local(local);
-                arg.role = Role::Term;
-            }
-            if arg.ty != expected || arg.role != role {
+            let (expected, role) = self.component_type(view, *ty);
+            if !self.component_matches(arg, expected, role) {
                 return self.refuse(format!(
                     "argument {} of variant `{name}` has the wrong type",
                     i + 1
@@ -1513,23 +1549,25 @@ impl Placer<'_> {
             // A bare variable in a constructor's snapshot element can
             // carry the logical binder of a congruence proof. Keep the
             // ordinary variable substitution rule for all other uses.
-            let snapshot = if matches!(expected, FrameResult::Elements(ElementTarget::Snapshot))
-                && let ([param], [slot]) = (f.params.as_slice(), splices)
+            let snapshot = if let ([param], [slot]) = (f.params.as_slice(), splices)
                 && let Some(body) = &f.body
                 && body.stmts.is_empty()
-                && let Some(Expr {
-                    kind: ExprKind::Tuple(parts),
-                    ..
-                }) = body.tail.as_deref()
-                && let [
-                    Expr {
-                        kind: ExprKind::Use { place, .. },
-                        ..
-                    },
-                ] = parts.as_slice()
-                && matches!(place.kind, ExprKind::Local(l) if l == param.local)
+                && let Some(tail) = body.tail.as_deref()
             {
-                Some(*slot)
+                let operand = match (&expected, &tail.kind) {
+                    (FrameResult::Elements(ElementTarget::Snapshot), ExprKind::Tuple(parts))
+                        if parts.len() == 1 =>
+                    {
+                        parts.first()
+                    }
+                    (FrameResult::SnapshotField(_), _) => Some(tail),
+                    _ => None,
+                };
+                operand.and_then(|arg| match &arg.kind {
+                    ExprKind::Use { place, .. }
+                        if matches!(place.kind, ExprKind::Local(l) if l == param.local) => Some(*slot),
+                    _ => None,
+                })
             } else {
                 None
             };
@@ -1622,6 +1660,7 @@ impl Placer<'_> {
         let actual = self.ty(&mut c, f.ret)?;
         let matches = match expected {
             FrameResult::Proof => matches!(self.t.tys.get(actual.0 as usize), Some(Ty::Proof(_))),
+            FrameResult::SnapshotField(ty) => actual == ty,
             FrameResult::Exact(ty) => {
                 actual == ty
                     || (matches!(app, Application::Arms { holes, .. } if !holes.is_empty())

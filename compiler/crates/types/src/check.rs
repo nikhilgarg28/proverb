@@ -9763,6 +9763,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if matches!(n.kind(), K::CallExpr | K::StructExpr | K::PathExpr) {
             self.model_expected = match exp {
+                Some(e)
+                    if n.kind() == K::StructExpr
+                        && crate::items::subject_initializer(
+                            &self.cx.reader,
+                            self.file,
+                            n,
+                            self.sig,
+                        )
+                        .is_some() =>
+                {
+                    Some(e.ty)
+                }
                 // A literal in a variant payload needs its expected Name
                 // before ordinary string inference fixes it to str.
                 Some(e)
@@ -18389,6 +18401,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             let subject = self.mk(Kind::Param(0));
             self.exprs.push((hole.index(), subject));
+            if let Some(t) = expected {
+                let t = self.resolved_type(t);
+                let args = match self.kind(self.shallow(t)) {
+                    Kind::Std(Std::Snap, args) => Some(args),
+                    Kind::Associated(tr, _, args, _) if Some(tr) == self.cx.sigs.model_trait => {
+                        Some(args)
+                    }
+                    _ => None,
+                };
+                if args.is_some_and(|args| self.tys.list(args) == [subject]) {
+                    return t;
+                }
+            }
             return subject;
         }
         let Some(path) = n.child(K::PathExpr) else {

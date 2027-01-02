@@ -561,7 +561,7 @@ fn emit_with_form<'a>(
                 derived_model: sigs
                     .model_trait
                     .filter(|_| {
-                        enumeration
+                        (enumeration || constructs)
                             && producer_sig.generics.first().is_some_and(|g| {
                                 g.requires_derived_model(
                                     &crate::items::Reader::new(resolved),

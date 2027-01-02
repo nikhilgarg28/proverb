@@ -1607,6 +1607,11 @@ impl<'a> Emit<'a> {
 
     /// `S { f: a, .. }` in logical code: the structural model's value.
     fn logic_struct(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        if matches!(self.form, Some(super::macro_code::Form::Quote(_)))
+            && crate::templates::initializers::sequence(n).is_some()
+        {
+            return self.struct_expr(n);
+        }
         if n.children().any(|c| c.kind() == K::DotDot) {
             return unsupported(n, "a struct literal with `..`");
         }

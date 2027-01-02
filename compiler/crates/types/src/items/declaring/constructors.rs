@@ -234,6 +234,11 @@ pub(crate) fn subject_initializer<'a>(
     let path = literal.child(K::PathExpr)?;
     if self_path(path).is_none() {
         subject(reader, file, path, parameter.decl)?;
+        // In a separate fragment the impl is not an ancestor. Only the
+        // resolved subject parameter can carry DerivedModel.
+        if parameter.requires_derived_model(reader, file) {
+            return Some(hole);
+        }
     }
     if !subject_alias(reader, file, path, parameter.decl) {
         return None;
