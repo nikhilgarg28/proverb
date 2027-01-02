@@ -1,0 +1,17 @@
+//~ question: Can a zero-byte return change the original element count?
+//~ spec: recast.restore
+//~ rfc: 0258
+
+use foundation::mem::{Recast, exact, returns};
+use std::logical::{Snap, len};
+
+logic fn restore(x: Snap<[()]>, z: Snap<[()]>, back: Recast<[()], [()]>,
+    ok: @((back.when)(z)), eq: @(exact(back, z)),
+    count: @(len((back.map)(z, ok)) === len(x) + 1)
+) -> @(returns(back, z, x)) {
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}
+
+//~ if-run: the restored view disagrees with the original slice metadata

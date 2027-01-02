@@ -1,0 +1,13 @@
+//~ question: Can every replacement bool be mapped back to a byte?
+//~ spec: recast.mutable
+//~ rfc: 0258
+
+use foundation::mem::{bool_to_u8, u8_to_bool, transmute_mut_by};
+
+fn change(x: &mut u8) -> &mut bool
+    needs(@(snap!(x) === snap!(0u8)))
+{
+    transmute_mut_by(x, u8_to_bool(), bool_to_u8())
+}
+
+fn main() {}

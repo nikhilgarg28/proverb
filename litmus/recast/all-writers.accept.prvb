@@ -1,0 +1,12 @@
+//~ question: Can two full-range byte representations share a cell?
+//~ spec: recast.cell
+//~ rfc: 0258
+
+use foundation::mem::{Recast, bool_to_u8, u8_to_bool, cell, same};
+use std::cell::PrimitiveCell;
+
+logic fn view() -> Recast<PrimitiveCell<u8>, PrimitiveCell<u8>> {
+    cell(same<u8>(), same<u8>())
+}
+
+fn main() {}

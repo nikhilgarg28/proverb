@@ -1,0 +1,13 @@
+//~ question: Does the caller supply the mapped slice length?
+//~ spec: recast.slice
+//~ rfc: 0258
+
+use foundation::mem::{each_slice, same, transmute_slice_by};
+
+fn borrow(x: &[u8]) -> &[u8]
+    needs(@(x.len() === 2))
+{
+    transmute_slice_by(x, 2, each_slice(same<u8>()))
+}
+
+fn main() {}

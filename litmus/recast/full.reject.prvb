@@ -1,0 +1,20 @@
+//~ question: May a full run claim more initialized elements than it contains?
+//~ spec: recast.slots
+//~ rfc: 0258
+
+use foundation::corp::{Corp, Holding};
+use foundation::mem::{Loc, each_slice, run_change, same, transmute_slots_by};
+use foundation::perm::Charter;
+use std::logical::{Snap, len};
+
+fn relabel<S: Charter, K: Corp<Stake = S>, x: S, y: S>(
+    h: Holding<S, K, x>, a: Loc, v: Snap<[u8]>,
+) -> Holding<S, K, y>
+    needs(@(len(v) === 1), @(run_change<K, u8, u8>(x, y, a, 2, 2, Some(v), Some(v))))
+{
+    transmute_slots_by(h, a, 2, 2, Some(v), each_slice(same<u8>())) //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}
+
+//~ if-run: a read returns an element never supplied

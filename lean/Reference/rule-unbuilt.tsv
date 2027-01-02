@@ -85,6 +85,20 @@ ops.pat.modes	0227	The build comes in steps, and none has finished this rule.
 ops.precedence	0229	`.*` goes.
 ops.receiver.only	0227	The build comes in steps, and none has finished this rule.
 ops.using.period.only	0227	The build comes in steps, and none has finished this rule.
+recast.aligned	0258	Proposed conversion evidence and operations are outside the shared model.
+recast.bytes	0258	Proposed conversion evidence and operations are outside the shared model.
+recast.cell	0258	Proposed conversion evidence and operations are outside the shared model.
+recast.check	0258	Proposed conversion evidence and operations are outside the shared model.
+recast.compose	0258	Proposed conversion evidence and operations are outside the shared model.
+recast.covers	0258	Proposed conversion evidence and operations are outside the shared model.
+recast.exact	0258	Proposed conversion evidence and operations are outside the shared model.
+recast.lends	0258	Proposed conversion evidence and operations are outside the shared model.
+recast.mutable	0258	Proposed conversion evidence and operations are outside the shared model.
+recast.restore	0258	Proposed conversion evidence and operations are outside the shared model.
+recast.shared	0258	Proposed conversion evidence and operations are outside the shared model.
+recast.slice	0258	Proposed conversion evidence and operations are outside the shared model.
+recast.slots	0258	Proposed conversion evidence and operations are outside the shared model.
+recast.value	0258	Proposed conversion evidence and operations are outside the shared model.
 refs.alive	0227	The build comes in steps, and none has finished this rule.
 refs.alive.trait	0227	The build comes in steps, and none has finished this rule.
 refs.closure	0227	The build comes in steps, and none has finished this rule.

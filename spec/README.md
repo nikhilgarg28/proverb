@@ -117,6 +117,7 @@ predate numbered RFCs without changing their status.
 | [244-proposed-blanket-impls](244-proposed-blanket-impls.md) | Blanket implementations by header (RFC 0244, accepted) |
 | [248-proposed-rust-output](248-proposed-rust-output.md) | Readable Rust output, external entries and safety for Rust callers (RFC 0248, accepted) |
 | [249-proposed-rust-std](249-proposed-rust-std.md) | Rust's `std` without a crate (RFC 0249, accepted, not built) |
+| [258-proposed-recast](258-proposed-recast.md) | Conversions as logical values (RFC 0258, draft) |
 
 ## Conventions
 

@@ -1,0 +1,11 @@
+//~ question: Can a shared view omit a trailing byte?
+//~ spec: recast.shared
+//~ rfc: 0258
+
+use foundation::mem::{prefix, transmute_ref_by};
+
+fn head(x: &[u8; 2]) -> &[u8; 1] {
+    transmute_ref_by(x, prefix<u8, 2, 1>())
+}
+
+fn main() {}

@@ -1,0 +1,15 @@
+//~ question: Can the same pointer fragment be retained?
+//~ spec: recast.covers
+//~ rfc: 0258
+
+use foundation::mem::{Byte, Loc, covers};
+use std::logical::List;
+
+logic fn part(l: Loc) -> @(covers(
+    List::Cons(Byte::Ptr(l, 0), List::Nil),
+    List::Cons(Byte::Ptr(l, 0), List::Nil)
+)) {
+    _
+}
+
+fn main() {}

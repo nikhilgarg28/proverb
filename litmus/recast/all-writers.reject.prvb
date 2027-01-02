@@ -1,0 +1,14 @@
+//~ question: May a cell shared with byte writers be read as a bool cell?
+//~ spec: recast.cell
+//~ rfc: 0258
+
+use foundation::mem::{Recast, bool_to_u8, u8_to_bool, cell, same};
+use std::cell::PrimitiveCell;
+
+logic fn view() -> Recast<PrimitiveCell<u8>, PrimitiveCell<bool>> {
+    cell(u8_to_bool(), bool_to_u8()) //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}
+
+//~ if-run: a writer using the old view can still store 7

@@ -1,0 +1,21 @@
+//~ question: Does reversing the two input bytes always preserve the padded record?
+//~ spec: recast.bytes
+//~ rfc: 0258
+
+use foundation::mem::{bytes, covers, u16_of};
+use std::logical::Snap;
+
+#[repr(C)]
+struct A { a: u8, b: u8, c: u8, d: u32 }
+#[repr(C)]
+struct B { x: u16, y: u8, z: u32 }
+
+logic fn pack(v: Snap<A>) -> @(covers(bytes<A>(v), bytes<B>(
+    B { x: u16_of(v.b, v.a), y: v.c, z: v.d }
+))) {
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}
+
+//~ if-run: the first word has its two bytes reversed

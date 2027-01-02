@@ -1,0 +1,15 @@
+//~ question: Can an initialized byte lie under padding?
+//~ spec: recast.covers
+//~ rfc: 0258
+
+use foundation::mem::{Byte, covers};
+use std::logical::List;
+
+logic fn hole() -> @(covers(
+    List::Cons(Byte::Data(snap!(0u8)), List::Nil),
+    List::Cons(Byte::Pad, List::Nil)
+)) {
+    _
+}
+
+fn main() {}

@@ -1,0 +1,17 @@
+//~ question: Can padding supply a data byte?
+//~ spec: recast.covers
+//~ rfc: 0258
+
+use foundation::mem::{Byte, covers};
+use std::logical::List;
+
+logic fn hole() -> @(covers(
+    List::Cons(Byte::Pad, List::Nil),
+    List::Cons(Byte::Data(snap!(0u8)), List::Nil)
+)) {
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}
+
+//~ if-run: an uninitialized byte is read as zero

@@ -60,3 +60,53 @@ it with `rustc +1.101.0 -O rust-bytes.rs && ./rust-bytes`.
 ## Not tried
 
 References, cells, `lends`, `keeps`, `aligned`, runs of slots, `is_utf8`, and everything about Rust's `Vec` and `Box`.
+
+## Proofs for the draft
+
+[Recast.lean](Recast.lean) is a separate sequential experiment. It
+imports the existing machine. No production module imports it.
+Run from `lean/` with the repository toolchain.
+
+```sh
+lake lean ../spikes/recast/Recast.lean
+```
+
+The example functions in the RFC take a conversion and a proof of its
+domain. The file starts **after application** of the map to that proof.
+A pair of descriptions represents the actual source and chosen target.
+The results are universal in both. A different witness for the same
+pair of types needs its own evidence.
+
+| Evidence | Result | Boundary |
+|---|---|---|
+| `Over.sound`, `Covers.sound`, `Covers.append` | Entrywise coverage implies decoding of the target prefix for every actual image. Concatenation needs equal widths on the left. | The physical bytes come from the machine. `Point.codec` relates one endpoint to its description for every image of its width. |
+| `Projects.then`, `Lends.frame` | Ordered projections compose. Each projected contribution comes from a distinct occurrence, leaving a remainder. | This is accounting only. The borrower never receives the lender's stake. |
+| `Exact.sound`, `holdings`, `transmute_by` | Equal extents eliminate truncation. Equal sequences conserve all holdings in any frame. | `Point.account` must explain the entire ghost contribution. A zero-stake duty still has a distinct occurrence. |
+| `project`, `transmute_ref_by`, `by_ref` | A bounded, aligned machine read decodes at the result type. A loan fragment preserves this implication at any realizing location. | The source has a legal observation. No new typed observation, right or address equality can be obtained from the target decode. |
+| `transmute_slice_by` | The supplied count makes each indexed target fit the block at its required alignment. | The input is a fitting slice layout at that count. Runtime representability belongs to layout checking. |
+| `mutableLoan`, `close`, `transmute_mut_by`, `transmute_slice_mut_by` | Forward projection at entry and reverse decoding on every whole write. The typed place setter preserves the invariant. Slice restoration uses a separate count proof. | The setter is authorized independently. Its take/store simulation may re-encode padding. The in-place decoding result does not rely on that simulation. |
+| `Total.write`, `cell` | Total exact maps in both directions preserve the set of permitted whole images under either side's next write. | A single environment ties fragments of an id together. Rights, protocol transitions, atomic order and concurrency need independent proofs. |
+| `runImage`, `transmute_slots_by` | Repartitioning preserves the live image and the block's raw memory. Replacing a list of records preserves the global invariant. | The records are presented as the affected list followed by the frame. The caller supplies the partition, disjoint keys, accounting per run and a framed books change for its Corp. No concrete allocator proof is claimed. |
+
+The description of a `Ref` quantifies over the realizing location. The
+environment is semantic evidence and is never a field of a program's
+snapshot. Similarly `Cell` tests membership of an entire current image,
+including every fragment, and exposes no observer for the contents.
+Cells of zero width still require the access proof at the protected
+occurrence. A bare comparison of empty byte lists proves nothing about
+that access.
+
+`pack` checks the arithmetic of the two leading bytes in little-endian
+order with arbitrary following storage. `noPadRead`, `noRetag`,
+`noCopy`, `noLoss`, `noByteToBool` and `alignmentIsLocal` distinguish
+the premises from weaker conditions. `history` distinguishes exact byte
+and duty restoration from a logical round trip. A general argument that
+a compiler issues correct endpoint facts, translates every legal use of
+a loan, or implements partially open places is outside this experiment.
+
+On 2027-01-02 the command above with `-- -DwarningAsError=true`
+succeeded. The eleven `#print axioms` reports used only `propext`,
+`Quot.sound` and `Classical.choice`. Warnings replayed from the imported
+machine modules are separate. `weakOverlapFails` checks the negative
+control by allowing padding to stand for data and exhibiting an
+uninitialized byte that the proposed conclusion cannot accept.

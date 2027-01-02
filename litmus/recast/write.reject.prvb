@@ -1,0 +1,15 @@
+//~ question: Does a valid initial bool allow every byte to be written back?
+//~ spec: recast.mutable
+//~ rfc: 0258
+
+use foundation::mem::{bool_to_u8, u8_to_bool, transmute_mut_by};
+
+fn change(x: &mut bool) -> &mut u8
+    needs(@(snap!(x) === snap!(false)))
+{
+    transmute_mut_by(x, bool_to_u8(), u8_to_bool()) //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}
+
+//~ if-run: a write of 2 would leave an invalid bool

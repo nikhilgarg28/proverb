@@ -1,0 +1,16 @@
+//~ question: Can equal byte lengths excuse a missing ticket?
+//~ spec: recast.exact
+//~ rfc: 0258
+
+use foundation::mem::{prefix, transmute_by};
+
+#[derive(!Discard)]
+struct Ticket {}
+
+fn take(x: [Ticket; 2]) -> [Ticket; 1] {
+    transmute_by(x, prefix<Ticket, 2, 1>()) //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}
+
+//~ if-run: the second linear duty disappears

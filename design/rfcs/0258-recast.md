@@ -15,11 +15,30 @@ an ordinary condition or a function that returns a `bool`, and then converts wit
 Under it, the relation `reinterprets`, which only the core checker can prove, is replaced by `bytes`, which says what
 the bytes of a value are. The library can then prove what the checker proves today, and more.
 
-**State.** This is a first draft of a design discussion. Nothing in it is accepted, no rule or chapter is written and no
-Lean proof is made. Signatures are sketches: bounds such as `?Discard + ?Send` are left out, and a few spellings differ
-from what the compiler takes today. *What has been tried* says what ran. If accepted, it would replace the functions of
-RFC 0187 (`reinterpret`, `view_as`, `view_mut_from`, `coerce`), the contract of `convert_at` in RFC 0247, and the byte
-functions of RFC 0111 that say the same with less.
+**State.** Draft for review. [Chapter 258](../../spec/258-proposed-recast.md) gives proposed
+rules for parts 1–7. No change to the language, trust base or compiler
+is in force. The signatures below abbreviate bounds, proof arguments and
+lifetime arguments. The chapter states the obligations in full.
+
+The design discussion settled on a library value with `when`, `map` and
+`same`, separate operations for values, loans and slice loans, the name
+`Vec::transmute_by`, operations on whole storage runs, and a separate
+check with a fact. This is the working direction, pending acceptance.
+The precise protection and alignment evidence, mutable restoration laws,
+the fallible vector method, the word *slot*, part 8 and the build order
+remain proposals. The [decision issue](../../issues/recast.md) separates them.
+
+**Decisions affected.** Part 7 would replace the split between
+[`coerce` and `transmute`](../decisions/coerce-apart-from-transmute.md)
+in [0111](../decisions/rfc-0111-accepted.md) and the public entry points
+of [0187](../decisions/rfc-0187-accepted.md). A directional prefix view
+does not satisfy the [reversible structural contract](../decisions/coerce-ref-stays-reversible.md).
+The proposal changes [method selection](../decisions/transmute-target-is-written-or-inferred.md)
+and [derive-based authorization](../decisions/transmute-needs-a-derive.md)
+for the replacement API. Field authority, element counts, nominal barriers,
+loan lifetimes and [cell rights](../decisions/rfc-0217-accepted.md) still
+apply. Neither the old rules nor decided examples are removed here.
+The storage operation would also change the proposed contract of RFC 0247.
 
 ## Motivation
 
@@ -57,7 +76,7 @@ logic fn aligned<A: ?Sized>(a: &A, n: Nat) -> Prop;     // new: the address of `
 
 The length of `bytes(x)` is the size of `x`, padding included. The bytes of an array or slice are those of its elements
 in a row, and the bytes of a struct with a fixed layout are those of its fields at their offsets with padding between.
-Protected parts are permissions, borrows, and values that are `!Discard` or have a `Drop`.
+Protected parts include permissions, borrows, thread markers, and values that are `!Discard` or have a `Drop`.
 
 ```proverb
 enum Byte {
@@ -80,8 +99,12 @@ no longer than `xs`.
 | `Ref` | the same byte of a reference, if what it leads to converts and the alignment fits |
 | `Cell` | the same byte of the same cell, if the contents convert both ways for every value |
 
-Using a pointer takes a permission that names the type, so `Ptr` asks for nothing. A cell may be written from either
-side, so it needs both ways even behind `&`.
+Using a pointer takes a permission that names the type. Changing its
+pointee type preserves its full location and confers no such permission. A cell may be written from either
+side, so it needs both ways even behind `&`. The `Ref` entry describes a
+loan symbolically. Under `refs.value`, the referent snapshot alone cannot
+supply that loan. The stored occurrence and the proof of its projection
+must work for every actual location that realizes it.
 
 ### 2. `Recast`
 
@@ -128,24 +151,57 @@ fn transmute_mut_by<A: ?Sized, B>(a: &mut A, c: Recast<A, B>, back: Recast<B, A>
         @(snap!(final!(a)) === back.map(snap!(final!(b)), _)),
     );
 
-fn transmute_slice_by<A: ?Sized, U>(a: &A, n: usize, c: Recast<A, [U]>) -> (b: &[U]);
-fn transmute_slice_mut_by<A: ?Sized, U>(a: &mut A, n: usize, c: Recast<A, [U]>, back: Recast<[U], A>) -> (b: &mut [U]);
+fn transmute_slice_by<A: ?Sized, U>(a: &A, n: usize, c: Recast<A, [U]>) -> (b: &[U])
+    needs(
+        ok: @(c.when(snap!(a))),
+        @(aligned(a, layout_align<U>())),
+        @(len(c.map(snap!(a), ok)) === n.as_nat()),
+    )
+    gives(@(snap!(b) === c.map(snap!(a), ok)));
+fn transmute_slice_mut_by<A: ?Sized, U>(
+    a: &mut A, n: usize, c: Recast<A, [U]>, back: Recast<[U], A>,
+) -> (b: &mut [U])
+    needs(
+        ok: @(c.when(snap!(a))),
+        @(aligned(a, layout_align<U>())),
+        @(len(c.map(snap!(a), ok)) === n.as_nat()),
+        @(exact(c, snap!(a))),
+        @(forall |z: Snap<[U]>| len(z) === n.as_nat() ==> returns(back, z, snap!(a))),
+    )
+    gives(
+        @(snap!(b) === c.map(snap!(a), ok)),
+        @(snap!(final!(a)) === back.map(snap!(final!(b)), _)),
+    );
 
-fn transmute_slots_by<K: Corp, A, B, x, y>(
-    h: Holding<K, x>, at: Loc, n: Nat, m: Nat, full: Option<Snap<[A]>>, c: Recast<[A], [B]>,
-) -> Holding<K, y>
-    needs(@(n * layout_size<A>() === m * layout_size<B>()), ..);
+fn transmute_slots_by<S: Charter, K: Corp<Stake = S>, A, B, x: S, y: S>(
+    h: Holding<S, K, x>, at: Loc, n: Nat, m: Nat, full: Option<Snap<[A]>>, c: Recast<[A], [B]>,
+) -> Holding<S, K, y>
+    needs(
+        @(0 < layout_size<A>() && 0 < layout_size<B>()),
+        @(n * layout_size<A>() === m * layout_size<B>()),
+        @(layout_align<A>() === layout_align<B>()),
+        @(match full {
+            None => run_change<K, A, B>(x, y, at, n, m, None, None),
+            Some(xs) => len(xs) === n && (ok: c.when(xs)) && exact(c, xs)
+                && len(c.map(xs, ok)) === m
+                && run_change<K, A, B>(x, y, at, n, m, full, Some(c.map(xs, ok))),
+        }),
+    );
 ```
 
 `returns(back, z, x)` says that `back` applies to `z` and is `exact` for it, and that for a slice it gives as many
 elements as `x` has. That last part matters for elements of size zero.
+For a slice target the quantifier ranges over replacements of the
+entry count. For both mutable forms the separate question of lens
+equations is open. The proof below distinguishes restoration of a
+representation from restoration of the original logical value.
 
 **Why slices take `n`.** A `&[U]` is an address and a length. `map` exists only in proofs, so the program can't ask it for
 the length. The caller passes it, with the proof that it is the length of `c.map(..)`. Only the target matters: `&[T]` to
 `&[T; 4]` needs no length. `str` is the one other unsized target and gets a function of its own in std.
 
 **What each form adds.** By value, alignment doesn't matter and nothing may be lost. Behind `&` the target may be smaller
-and nothing can be lost. Behind `&mut` every value that may be written has to convert back.
+and the lender retains the whole value. Behind `&mut` every value that may be written has to convert back.
 
 **Stored values.** A `Vec<A>` doesn't contain its elements. It holds a pointer and a permission that says that there are
 `A`s. `transmute_slots_by` changes that statement for a run of slots: `n` slots of `A` become `m` slots of `B` in the same
@@ -155,11 +211,11 @@ bytes. The run is full, with the elements `full`, or empty. It needs:
 - for a full run, that `c` applies and is `exact`, and that `c.map(full)` has `m` elements
 - that `K`'s books accept the change
 
-It is `convert_at` of RFC 0247, whose relation `post` and function `after` a `Recast` replaces. That function changes one slot
+It generalizes `convert_at` of draft RFC 0247, whose relation `post` and function `after` a `Recast` replaces. That function changes one slot
 into one slot of the same size. Here that is `n = m = 1`, and a run is needed for `Vec<[u8; 4]>` to `Vec<u8>`, which
 `Vec::recast` does today.
 
-Only authors of containers call it. The containers offer, for elements of equal size and for a new carve:
+Only authors of containers call it. The first method preserves the partition. The second changes it. Its name and failure result remain open.
 
 ```proverb
 impl<T, A: Allocator> Vec<T, A> {
@@ -182,6 +238,9 @@ logic fn then<A, B, C>(c: Recast<A, B>, d: Recast<B, C>) -> Recast<A, C>;
 logic fn u32_to_bytes() -> Recast<u32, [u8; 4]>;         // and the other widths, and back
 logic fn f32_to_u32() -> Recast<f32, u32>;
 logic fn bool_to_u8() -> Recast<bool, u8>;
+logic fn u8_to_bool() -> Recast<u8, bool>;               // when: 0 or 1
+logic fn u32_from_bytes() -> Recast<[u8; 4], u32>;
+logic fn u16_of(a: Snap<u8>, b: Snap<u8>) -> Snap<u16>; // first byte, then second
 logic fn utf8() -> Recast<[u8], str>;                    // when: valid UTF-8
 
 logic fn each<A, B, const N: usize>(c: Recast<A, B>) -> Recast<[A; N], [B; N]>      needs(equal element size);
@@ -201,7 +260,9 @@ logic fn cell<A, B>(c: Recast<A, B>, back: Recast<B, A>) -> Recast<PrimitiveCell
 
 Regrouping arrays is ordinary here. Today the checker does it for `coerce`.
 
-`Cell` and `Atomic` convert by their fields, because the right that each stores names the cell and not its content type. A
+A field conversion of `Cell` or `Atomic` would also need to preserve
+every use of its right and protocol under RFC 0217. The two-way byte
+proof below alone cannot establish that. A
 bare `PrimitiveCell` keeps its `Right<i, A>` outside, so a method converts both at once:
 
 ```proverb
@@ -264,7 +325,7 @@ trait Check<B>: Transmute<B> {
 
 fn header(b: &[u8]) -> Option<&Header> {
     if !<[u8] as Check<Header>>::check(b) { return None; }
-    if !is_aligned_to<Header, _>(b) { return None; }
+    if !is_aligned_to<Header, [u8]>(b) { return None; }
     Some(transmute_ref_by(b, <[u8] as Transmute<Header>>::recast()))
 }
 ```
@@ -368,7 +429,7 @@ A refused conversion prints the first row that differs. A type without a `repr` 
 ### Names
 
 What a `Corp` keeps track of is called a *cell* today, and RFC 0217 gave that word to values that change behind `&`. Here it
-is a *slot*, whose state is the `Slot<T>` that `Heap` already has. The rename of `cell_of`, `move_cells` and the rest is
+is provisionally a *slot*, whose state is the `Slot<T>` that `Heap` already has. The rename of `cell_of`, `move_cells` and the rest is
 mechanical and would be a PR of its own.
 
 ### What stays out
@@ -418,7 +479,7 @@ Small programs on main (with the branch of PR 1355), 2027-01-02. They are in `sp
 The last two checks are gaps in proofs about integers and have to be closed first. The longer forms of `transmute_slots_by`,
 `is_utf8` and the table on cells were not tried.
 
-`Ref`, `Cell`, `lends`, `keeps` and `aligned` were not tried. The first example can't run before the core checker has `bytes`.
+`Ref`, `Cell`, `lends`, `keeps` and `aligned` were not tried in those Proverb programs. The first example needs compiler-issued `bytes` for an end-to-end run.
 
 ## How common this is
 
@@ -429,7 +490,50 @@ Both counts assume that SIMD types and `Slot` get conversions of their own.
 
 ## Rules
 
-Not written yet. They come with the chapter and its examples, before this RFC is `proposed`.
+These are [proposed rules](../../spec/258-proposed-recast.md). The
+examples specify outcomes for this RFC, pending a build.
+
+| Rule | Examples |
+|---|---|
+| `recast.aligned` | `litmus/recast/place.accept.prvb`, `litmus/recast/place.reject.prvb` |
+| `recast.bytes` | `litmus/recast/mixed-width.accept.prvb`, `litmus/recast/mixed-width.reject.prvb` |
+| `recast.cell` | `litmus/recast/all-writers.accept.prvb`, `litmus/recast/all-writers.reject.prvb` |
+| `recast.check` | `litmus/recast/condition.accept.prvb`, `litmus/recast/condition.reject.prvb` |
+| `recast.compose` | `litmus/recast/chain.accept.prvb`, `litmus/recast/chain.reject.prvb` |
+| `recast.covers` | `litmus/recast/padding.accept.prvb`, `litmus/recast/padding.reject.prvb`, `litmus/recast/fragment.accept.prvb`, `litmus/recast/fragment.reject.prvb` |
+| `recast.exact` | `litmus/recast/keep.accept.prvb`, `litmus/recast/keep.reject.prvb` |
+| `recast.lends` | `litmus/recast/ticket.accept.prvb`, `litmus/recast/ticket.reject.prvb` |
+| `recast.mutable` | `litmus/recast/write.accept.prvb`, `litmus/recast/write.reject.prvb` |
+| `recast.restore` | `litmus/recast/zero-size.accept.prvb`, `litmus/recast/zero-size.reject.prvb` |
+| `recast.shared` | `litmus/recast/shorter.accept.prvb`, `litmus/recast/shorter.reject.prvb` |
+| `recast.slice` | `litmus/recast/length.accept.prvb`, `litmus/recast/length.reject.prvb` |
+| `recast.slots` | `litmus/recast/empty.accept.prvb`, `litmus/recast/empty.reject.prvb`, `litmus/recast/full.accept.prvb`, `litmus/recast/full.reject.prvb` |
+| `recast.value` | `litmus/recast/extent.accept.prvb`, `litmus/recast/extent.reject.prvb` |
+
+## What the proofs establish
+
+The [Lean experiment](../../spikes/recast/Recast.lean) uses the sequential
+machine's bytes, decoder, places and Corp invariant. Its
+[scope and reproduction steps](../../spikes/recast/README.md#proofs-for-the-draft)
+are separate from the Proverb trials. The rules do not depend on a spike.
+
+| Question | Argument |
+|---|---|
+| May an actual image be reused? | `Covers.sound` projects every matching image to the target prefix by induction. Exactness removes the cut. Each endpoint must independently certify its size, decoder and accounting. |
+| What makes a chain valid? | Byte coverage and the ordered subsequence relation compose. Juxtaposing two conversions requires the first to consume its entire extent. |
+| Does a move preserve resources? | `Keeps` equates complete ordered occurrences. Summing their contributions permits the move under an arbitrary frame, even when logical fields change. |
+| Does a view read in bounds? | Projection shortens the read and uses alignment at that location. Loan fragments quantify over possible locations. The source record remains in place. A slice count fixes bounds and stride at every index. |
+| What about a write? | Every whole closing value decodes back, retaining its duties. The original place setter can account for incoming and outgoing resources. This requires an actual authorized setter. |
+| What changes in storage? | Exactness preserves the image and the sum of record holdings. A frame-preserving proof for the affected Corp then suffices for the global invariant. Empty runs have no live records. |
+| Can another writer invalidate a cell? | Total exact maps both ways preserve the set of admissible whole images. A partial map on the current value cannot do that. Protocol and concurrency obligations remain separate. |
+
+**A limit on the claim.** Let a record hold a pure logical flag and
+no bytes. Map both flags to unit and map unit back to false. Both
+directions are total and exact. Closing an untouched view of true
+returns false. `history` proves this distinction. If the equations of
+`reprchange.write` are retained, reject this map pair. If final-only
+restoration is desired, the contract must announce the changed history
+and the interaction with callers must be decided before building it.
 
 ## Interactions
 
@@ -459,14 +563,28 @@ pair of types and trusts it. Neither says what the new value is. Here that is th
 
 ## Unresolved questions
 
-1. Are `bytes`, `covers`, `lends` and `keeps` sound, above all for `Ref` and `Cell`? They need Lean proofs.
-2. `bytes` of a reference: the snapshot of a `&T` is that of its value and has no address. `Ref` must be defined without
-   claiming one.
-3. Must `map` and `back` of `transmute_mut_by` undo each other? The final value depends only on `back`, so it seems not.
-4. What the walk costs in compile time, and how `_` uses it.
-5. A container with holes, such as a hash map, has full and empty runs in turn. Can its author prove the change of all of
-   them by recursion over the runs, or must `transmute_slots_by` take a list of runs?
+[The decision issue](../../issues/recast.md) lists the alternatives,
+recommendations and what each blocks. Part 8 is excluded from the rules,
+examples and proof claims. A smaller projection supplies no proof about
+all possible active union arms, so `common` stays. No generic lifting
+through a type with spare representations follows from the element map.
+For containers with holes, first try a library proof by induction over
+uniform runs. If a Corp cannot admit the intermediate states, the
+single-run operation does not authorize that change.
 
-Proposed order: proof fields in logical structs, and facts of run-time conditions about snapshots of integers. Then the API over today's `reinterprets`, for numbers, arrays and structs
-whose fields line up. Then `bytes` and `covers` in Lean and the checker, with `Data` and `Pad`. Then pointers, references
-and cells.
+Proposed build gates, subject to a separate decision:
+
+1. Proof fields and facts about integer snapshots. Check a logical
+   record with a dependent proof and a conversion guarded by a branch
+   on a parameter. Measure the affected stages against the baseline.
+2. Library entry points over current evidence. Check proof use through
+   fields and helpers, including a reversed-field rejection.
+3. Data and padding in the model, then in the checker. Exercise the
+   mixed-width example by value and both loans. Check that a repeated
+   element proof for 4096 elements does not expand into 4096 proofs.
+4. Pointers, references and cells, with identity, alignment, every-write
+   and protocol obligations. Require a working conversion under a
+   reference and continued rejection of the byte-to-bool cell view.
+
+At each stage replace an older entry point only when its users and
+guarantees are accounted for. No stage is authorized by this draft.

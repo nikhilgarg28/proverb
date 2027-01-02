@@ -1,0 +1,13 @@
+//~ question: May a move discard even a plain byte suffix?
+//~ spec: recast.value
+//~ rfc: 0258
+
+use foundation::mem::{prefix, transmute_by};
+
+fn take(x: [u8; 2]) -> [u8; 1] {
+    transmute_by(x, prefix<u8, 2, 1>()) //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}
+
+//~ if-run: the last input byte is silently lost

@@ -1,0 +1,18 @@
+//~ question: Does a failed check establish the conversion domain?
+//~ spec: recast.check
+//~ rfc: 0258
+
+use foundation::mem::{Check, Transmute, exact, transmute_by};
+
+fn read<B, A: Check<B>>(x: A) -> Option<B>
+    needs(@((<A as Transmute<B>>::recast().when)(snap!(x)) ==>
+        exact(<A as Transmute<B>>::recast(), snap!(x))))
+{
+    if !<A as Check<B>>::check(&x) {
+        Some(transmute_by(x, <A as Transmute<B>>::recast())) //~ error[P0312]: no fact in scope proves what this needs
+    } else { None }
+}
+
+fn main() {}
+
+//~ if-run: the map is used outside its proved domain

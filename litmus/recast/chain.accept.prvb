@@ -1,0 +1,11 @@
+//~ question: Can a smaller prefix be taken after flattening?
+//~ spec: recast.compose
+//~ rfc: 0258
+
+use foundation::mem::{Recast, flatten, prefix, then};
+
+logic fn project() -> Recast<[[u8; 2]; 2], [u8; 3]> {
+    then(flatten<u8, 2, 2, 4>(), prefix<u8, 4, 3>())
+}
+
+fn main() {}

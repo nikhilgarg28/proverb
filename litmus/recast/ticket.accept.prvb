@@ -1,0 +1,15 @@
+//~ question: Can a projection retain one protected occurrence?
+//~ spec: recast.lends
+//~ rfc: 0258
+
+use foundation::mem::lends;
+use std::logical::Snap;
+
+#[derive(!Discard)]
+struct Ticket {}
+
+logic fn loan(t: Snap<Ticket>) -> @(lends<Ticket, Ticket>(t, t)) {
+    _
+}
+
+fn main() {}

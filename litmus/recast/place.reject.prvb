@@ -1,0 +1,18 @@
+//~ question: Does checking an equal-valued neighbour establish alignment here?
+//~ spec: recast.aligned
+//~ rfc: 0258
+
+use foundation::mem::{is_aligned_to, transmute_ref_by, u32_from_bytes};
+
+fn word(x: &[u8; 4], y: &[u8; 4]) -> u32
+    needs(@(snap!(x) === snap!(y)))
+{
+    let ok = is_aligned_to<u32, [u8; 4]>(y);
+    if ok {
+        *transmute_ref_by(x, u32_from_bytes()) //~ error[P0312]: no fact in scope proves what this needs
+    } else { 0 }
+}
+
+fn main() {}
+
+//~ if-run: the chosen buffer may start at an odd address

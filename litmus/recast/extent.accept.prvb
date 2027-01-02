@@ -1,0 +1,11 @@
+//~ question: Can a full prefix be taken by value?
+//~ spec: recast.value
+//~ rfc: 0258
+
+use foundation::mem::{prefix, transmute_by};
+
+fn take(x: [u8; 2]) -> [u8; 2] {
+    transmute_by(x, prefix<u8, 2, 2>())
+}
+
+fn main() {}

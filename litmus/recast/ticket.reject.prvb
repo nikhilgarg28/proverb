@@ -1,0 +1,17 @@
+//~ question: Can a projection double a zero-width duty?
+//~ spec: recast.lends
+//~ rfc: 0258
+
+use foundation::mem::lends;
+use std::logical::Snap;
+
+#[derive(!Discard)]
+struct Ticket {}
+
+logic fn loan(t: Snap<Ticket>) -> @(lends<Ticket, (Ticket, Ticket)>(t, (t, t))) {
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}
+
+//~ if-run: two duties are supplied by one ticket

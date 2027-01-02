@@ -1,0 +1,13 @@
+//~ question: Can a shared view exceed the source extent?
+//~ spec: recast.shared
+//~ rfc: 0258
+
+use foundation::mem::{prefix, transmute_ref_by};
+
+fn head(x: &[u8; 2]) -> &[u8; 3] {
+    transmute_ref_by(x, prefix<u8, 2, 3>()) //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}
+
+//~ if-run: the third byte is outside the loan

@@ -1,0 +1,15 @@
+//~ question: Can the caller rely on the proof to overwrite a wrong length?
+//~ spec: recast.slice
+//~ rfc: 0258
+
+use foundation::mem::{each_slice, same, transmute_slice_by};
+
+fn borrow(x: &[u8]) -> &[u8]
+    needs(@(x.len() === 2))
+{
+    transmute_slice_by(x, 3, each_slice(same<u8>())) //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}
+
+//~ if-run: a third element becomes accessible beyond the loan

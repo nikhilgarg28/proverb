@@ -1,0 +1,19 @@
+//~ question: Can four spare bytes become three spare pairs?
+//~ spec: recast.slots
+//~ rfc: 0258
+
+use foundation::corp::{Corp, Holding};
+use foundation::mem::{Loc, chunks, run_change, transmute_slots_by};
+use foundation::perm::Charter;
+
+fn recarve<S: Charter, K: Corp<Stake = S>, x: S, y: S>(
+    h: Holding<S, K, x>, a: Loc,
+) -> Holding<S, K, y>
+    needs(@(run_change<K, u8, [u8; 2]>(x, y, a, 4, 3, None, None)))
+{
+    transmute_slots_by(h, a, 4, 3, None, chunks<u8, 2>()) //~ error[P0312]: no fact in scope proves what this needs
+}
+
+fn main() {}
+
+//~ if-run: the new spare reservation extends outside the allocation

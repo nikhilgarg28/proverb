@@ -1,0 +1,14 @@
+//~ question: May a move keep both zero-sized tickets?
+//~ spec: recast.exact
+//~ rfc: 0258
+
+use foundation::mem::{prefix, transmute_by};
+
+#[derive(!Discard)]
+struct Ticket {}
+
+fn take(x: [Ticket; 2]) -> [Ticket; 2] {
+    transmute_by(x, prefix<Ticket, 2, 2>())
+}
+
+fn main() {}

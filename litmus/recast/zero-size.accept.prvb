@@ -1,0 +1,15 @@
+//~ question: Does a mutable slice retain its original zero-size count on return?
+//~ spec: recast.restore
+//~ rfc: 0258
+
+use foundation::mem::{Recast, exact, returns};
+use std::logical::{Snap, len};
+
+logic fn restore(x: Snap<[()]>, z: Snap<[()]>, back: Recast<[()], [()]>,
+    ok: @((back.when)(z)), eq: @(exact(back, z)),
+    count: @(len((back.map)(z, ok)) === len(x))
+) -> @(returns(back, z, x)) {
+    _
+}
+
+fn main() {}
