@@ -134,6 +134,7 @@ pub fn integer_for_target(
     .to_string();
     let sum = byte_sum(width, little_endian);
     let modulus = pow2(width);
+    let integer_types = integers(pointer_width);
     // whether the lines being read are for this type
     let mut keep = true;
     for line in template.lines() {
@@ -147,7 +148,16 @@ pub fn integer_for_target(
             "#summed" => Some(matches!(name, "u8" | "u16")),
             "#counter" => Some(!signed && (narrow || name == "usize")),
             "#end" => Some(true),
-            _ => None,
+            _ => {
+                let selector = word.strip_prefix('#')?;
+                let (selected, exclude) = selector
+                    .strip_prefix('!')
+                    .map_or((selector, false), |selected| (selected, true));
+                integer_types
+                    .iter()
+                    .any(|&(known, _, _)| known == selected)
+                    .then_some((name == selected) != exclude)
+            }
         });
         if let Some(fits) = words.collect::<Option<Vec<bool>>>()
             && !fits.is_empty()

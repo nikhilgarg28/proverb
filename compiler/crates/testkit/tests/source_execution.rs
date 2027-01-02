@@ -492,6 +492,11 @@ fn checked_capacity_products_reject_overflow() {
 }
 
 #[test]
+fn checked_u64_addition_returns_none_on_overflow() {
+    assert_source_returns_42(include_str!("source-runs/checked-add-u64.prvb"));
+}
+
+#[test]
 fn reusing_an_empty_vec_preserves_capacity_and_nan_payloads() {
     assert_source_returns_42(include_str!("source-runs/reuse-vec.prvb"));
 }
