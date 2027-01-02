@@ -51,11 +51,14 @@ pub const SNAPSHOT: &str = "%s";
 
 /// A condition that a field meets in every value of its struct: the field's
 /// number compared with the bound. `proof` proves it over the struct's
-/// parameters and its snapshot [`SNAPSHOT`].
+/// parameters and its snapshot [`SNAPSHOT`]. For a field whose declared type is a
+/// type parameter, `given` is the struct at an integer type for that parameter,
+/// and the condition counts only there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Condition {
     pub field: String,
+    pub given: Option<Ty>,
     #[serde(with = "compare")]
     pub compare: Compare,
     pub bound: NumBound,
@@ -229,6 +232,21 @@ impl Condition {
     }
 }
 
+impl StructDecl {
+    /// The type of the field that the condition `k` is on, where `k` counts.
+    pub fn number_type<'t>(&'t self, k: &'t Condition) -> Option<&'t Ty> {
+        let (_, t) = self.fields.iter().find(|(f, _)| *f == k.field)?;
+        let Some(given) = &k.given else {
+            return Some(t);
+        };
+        let (Ty::Param { name }, Ty::Named { args, .. }) = (t, given) else {
+            return None;
+        };
+        let at = (self.type_params.iter()).position(|p| *p.name == **name)?;
+        args.get(at)
+    }
+}
+
 /// Where a bound is among the numbers of a type.
 fn place(n: &BigInt, bytes: u32, signed: bool) -> Bound {
     let low = match signed {
@@ -250,7 +268,7 @@ fn place(n: &BigInt, bytes: u32, signed: bool) -> Bound {
 pub enum Read {
     /// There are none, so its type says it.
     Nothing,
-    /// A const parameter in one is not known.
+    /// A const parameter in one, or the type of the field, is not known.
     Open,
     /// These spare values, and no others.
     Spare(Option<Spare>),
@@ -260,14 +278,23 @@ pub enum Read {
 /// at the arguments `types`, leave it (`Kernel.conditionedField`).
 pub fn read(d: &StructDecl, types: &[(Name, Ty)], f: &str, t: &Ty, pointer_bits: u32) -> Read {
     let mut conditions = (d.conditions.iter()).filter(|k| k.field == f).peekable();
+    if conditions.peek().is_none() {
+        return Read::Nothing;
+    }
     let &Ty::Int {
         width,
         signed,
         size,
     } = t
     else {
-        return Read::Nothing;
+        return match t {
+            Ty::Param { .. } | Ty::Assoc { .. } => Read::Open,
+            _ => Read::Nothing,
+        };
     };
+    let mut conditions = conditions
+        .filter(|k| matches!(d.number_type(k), Some(own @ Ty::Int { .. }) if own == t || k.given.is_none()))
+        .peekable();
     if conditions.peek().is_none() {
         return Read::Nothing;
     }

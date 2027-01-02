@@ -1428,7 +1428,7 @@ impl Linker<'_, '_> {
                         ty: drop,
                     },
                 ];
-                for name in ["at", "bytes", "first", "last", "never"] {
+                for name in ["at", "bytes", "first", "last", "never", "integer"] {
                     fields.push(Field {
                         name: name.into(),
                         ty: self.runtime(&RTy::int(64, false))?,
@@ -1534,6 +1534,7 @@ impl Linker<'_, '_> {
                         ("first", spare),
                         ("last", spare),
                         ("never", spare),
+                        ("integer", spare),
                     ];
                     for (w, ty) in record {
                         fields.push(Field {
@@ -1645,13 +1646,19 @@ impl Linker<'_, '_> {
                         return Ok(Some(id));
                     }
                     let decl_fields = self.cx.struct_fields(&ty)?;
-                    let bounded = self.cx.bounded_numbers(&ty)?;
                     let (mut fields, mut numbers) = (vec![], vec![]);
                     for (f, ft) in &decl_fields {
                         let rt = self.cx.rty(ft)?;
+                        let bounds = self.cx.bounded_number(decl, &ty, f, ft);
                         if let Some(ty) = self.id(&rt)? {
-                            if let Some((_, s)) = bounded.iter().find(|(g, _)| g == f) {
-                                numbers.push((fields.len(), s.map(|s| (s.first, s.last))));
+                            match bounds {
+                                c::conditions::Read::Nothing => {}
+                                c::conditions::Read::Spare(s) => {
+                                    numbers.push((fields.len(), s.map(|s| (s.first, s.last))));
+                                }
+                                c::conditions::Read::Open => {
+                                    return Err(unsupported("an unsubstituted type parameter"));
+                                }
                             }
                             fields.push(Field {
                                 name: f.to_string(),

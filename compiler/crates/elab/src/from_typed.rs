@@ -4167,12 +4167,18 @@ fn elaborate_with_reads(
                 None => None,
             };
             let cell = s.cell.map(|t| tys.ty(st, d.node, t)).transpose()?;
-            let conditions = number_bounds::Reading {
+            let reading = |given| number_bounds::Reading {
                 d,
                 s,
                 fields: &fields,
+                given,
+            };
+            let mut conditions = reading(None).conditions(st);
+            for &(a, ty) in &s.at_integers {
+                let ty = tys.ty(st, d.node, ty)?;
+                let given = Some((&*s.type_params[a].name, ty));
+                conditions.extend(reading(given).conditions(st));
             }
-            .conditions(st);
             let s = c::StructDecl {
                 fixed_layout: s.fixed_layout,
                 coerce_field: s.coerce_field,

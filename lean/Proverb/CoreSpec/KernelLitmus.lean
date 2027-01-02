@@ -7060,6 +7060,17 @@ def conditionCases : List TraitCase :=
   let refused name d := sizeCase name (tagged number) (bytes 4) "core.check.spare" [] [d]
   let below := numberDecl 32 false [(.lt, .lit 1000)]
   let under := numberDecl 32 false [(.lt, .param "N")] (typeParams := N)
+  -- `struct Number<T> { n: T, ok: @(False) }`, whose proof shows anything at each type
+  let (u32, u64) : Ty × Ty := (.int 32 false false, .int 64 false false)
+  let at_ (T : Ty) : Condition :=
+    let x := (KTm.app (c "Int.ofNat") (intModel 32 false "n")).subst [("n", .field (v "%s") "n")]
+    let goal := (Condition.prop { field := "n", compare := .lt, bound := .lit 5, proof := star } x).getD (c "False")
+    { field := "n", given := some (number [T]), compare := .lt, bound := .lit 5
+      proof := apps (c "False.elim" [0]) [goal, .field (v "%s") "ok"] }
+  let case' name (T : Ty) (conditions : List Condition) (size : Nat) (expect : String) :=
+    sizeCase name (tagged (number [T])) (bytes size) expect [{ name := "T" }]
+      [{ name := "Number", typeParams := [{ name := "T" }], plain := true, proofs := ["ok"], conditions
+         fields := [("n", .param "T"), ("ok", .logical (.ty (c "False")) .plain)] }]
   [case "a number below a bound has spare values" below 4,
    case "a number that is not zero has one spare value" (numberDecl 64 false [(.ne, .lit 0)]) 8,
    case "a proof without a condition leaves nothing over" { below with conditions := [] } 8,
@@ -7083,7 +7094,16 @@ def conditionCases : List TraitCase :=
    refused "a condition on a field that is no integer"
      { below with conditions := below.conditions.map fun k => { k with field := "ok" } },
    refused "a condition on a field that is not there"
-     { below with conditions := below.conditions.map fun k => { k with field := "k" } }]
+     { below with conditions := below.conditions.map fun k => { k with field := "k" } },
+   case' "a number of a type parameter has the spare values of its own type" u32 [at_ u32] 4 "ok",
+   case' "a condition at another integer type does not count" u64 [at_ u32] 16 "ok",
+   case' "a number of a type that is not known leaves the layout unknown" (.param "T") [at_ u32] 4 "core.check.call",
+   case' "a condition at a type that is no integer" u32 [at_ .bool] 4 "core.check.spare",
+   case' "a condition at another struct" u32 [{ at_ u32 with given := some (.named "Wrap" [u32] [] []) }] 4
+     "core.check.spare",
+   case' "a condition with evidence that the type's bound doesn't ask for" u32
+     [{ at_ u32 with given := some (.named "Number" [u32] [] [.impl "flag_pair" [] [] []]) }] 4 "core.check.spare",
+   case' "a proof at a type parameter that shows nothing" u32 [{ at_ u32 with proof := star }] 4 "core.check.spare"]
 
 /-- Lengths and sizes in `fn main<const n: usize>(p: [u8; n])`: a length that
 `main`'s type names is `main`'s, and one of a declaration or an implementation

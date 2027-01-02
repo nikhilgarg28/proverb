@@ -447,7 +447,8 @@ def numBound : NumBound → String
 /-- `#[number(n < 5)]`: a proof of the struct bounds its field `n`. -/
 def condition (k : Condition) : String :=
   let o := match k.compare with | .lt => "<" | .le => "<=" | .gt => ">" | .ge => ">=" | .eq => "==" | .ne => "!="
-  "#[number(" ++ k.field ++ " " ++ o ++ " " ++ numBound k.bound ++ ")]\n"
+  let at_ := match k.given with | some t => ": " ++ ty t | none => ""
+  "#[number(" ++ k.field ++ at_ ++ " " ++ o ++ " " ++ numBound k.bound ++ ")]\n"
 
 def structDecl (s : Kernel.StructDecl) : String :=
   String.join (s.conditions.map condition) ++ (if s.plain then "#[plain]\n" else "") ++ (if s.linear then "#[linear]\n" else "")

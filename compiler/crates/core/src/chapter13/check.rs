@@ -8965,15 +8965,22 @@ fn conditions_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<(
     }
     let under = k.scoped(d.type_params.clone());
     let me = own_type(st, d);
-    let shape = under.shape_of_ty(st, &me);
+    let own = under.shape_of_ty(st, &me);
     for condition in &d.conditions {
         let fail = |detail: &str| {
             let detail = format!("{}: {detail}", condition.field);
             Err(CoreError::new(Rule::CheckSpare, detail).in_decl(&d.name))
         };
-        let field = d.fields.iter().find(|(f, _)| *f == condition.field);
-        let Some(Ty::Int { width, signed, .. }) = field.map(|(_, t)| under.norm_ty(st, t)) else {
+        let number = d.number_type(condition);
+        let Some(Ty::Int { width, signed, .. }) = number.map(|t| under.norm_ty(st, t)) else {
             return fail("a condition is on a field that is no integer");
+        };
+        let shape = match &condition.given {
+            None => own,
+            Some(given) if same_but_for(d, &me, given, &condition.field) => {
+                under.shape_of_ty(st, given)
+            }
+            Some(_) => return fail("a condition is at a type that is not the struct"),
         };
         let Some(s) = shape else {
             return fail("the struct has no snapshot type");
@@ -8995,6 +9002,28 @@ fn conditions_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<(
         }
     }
     Ok(())
+}
+
+/// Whether `given` is the struct `d` as it is at its own parameters, `me`, but for
+/// the one that is the type of the field `f`.
+fn same_but_for(d: &super::StructDecl, me: &Ty, given: &Ty, f: &str) -> bool {
+    let named = |t: &Ty| match t {
+        Ty::Named {
+            name,
+            args,
+            indices,
+            ..
+        } => Some((*name, args.clone(), indices.clone())),
+        _ => None,
+    };
+    let (Some((n, own, is)), Some((m, args, js))) = (named(me), named(given)) else {
+        return false;
+    };
+    let field = (d.fields.iter().find(|(g, _)| g == f)).map(|(_, t)| t);
+    n == m
+        && *is == *js
+        && own.len() == args.len()
+        && (own.iter().zip(args.iter())).all(|(p, a)| a == p || field == Some(p))
 }
 
 /// A struct at its own parameters.

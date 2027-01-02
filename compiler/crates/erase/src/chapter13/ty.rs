@@ -1429,31 +1429,22 @@ impl<'p> Cx<'p> {
         Ok(around)
     }
 
-    /// The fields of a struct whose numbers its proofs bound, with the spare
-    /// values that this leaves (`core.check.spare`).
-    pub(crate) fn bounded_numbers(
+    /// The spare values that the proofs of the struct `t`, declared as `d`, leave its
+    /// field `f`, where that has the type `ft` (`core.check.spare`).
+    pub(crate) fn bounded_number(
         &self,
+        d: &c::StructDecl,
         t: &Ty,
-    ) -> Result<Vec<(String, Option<proverb_target::layout::Spare>)>> {
-        use c::conditions::{Read, read};
-        let Ty::Named { name, args, .. } = t else {
-            return Ok(vec![]);
-        };
-        let Some(d) = declared(&self.p.structs, name).filter(|d| !d.conditions.is_empty()) else {
-            return Ok(vec![]);
+        f: &str,
+        ft: &Ty,
+    ) -> c::conditions::Read {
+        let Ty::Named { args, .. } = t else {
+            return c::conditions::Read::Nothing;
         };
         let types: Vec<_> = (d.type_params.iter().map(|p| p.name.as_str().into()))
             .zip(args.iter().cloned())
             .collect();
-        let mut out = vec![];
-        for (f, t) in self.struct_fields(t)? {
-            match read(d, &types, &f, &t, self.target.pointer_width.bits()) {
-                Read::Nothing => {}
-                Read::Spare(s) => out.push((f, s)),
-                Read::Open => return Err(unsupported("an unsubstituted const parameter")),
-            }
-        }
-        Ok(out)
+        c::conditions::read(d, &types, f, ft, self.target.pointer_width.bits())
     }
 
     /// The fields of a struct type, as closed core types, in declaration order.

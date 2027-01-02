@@ -20,7 +20,13 @@ pub(super) struct Reading<'a> {
     pub s: &'a t::StructDecl,
     /// Its fields in the core, in the same order.
     pub fields: &'a [(String, c::Ty)],
+    /// Where the struct is read at an integer type for one of its type
+    /// parameters: that parameter, and the struct at the type.
+    pub given: Option<(&'a str, c::Ty)>,
 }
+
+/// `Zeroable::zero_value`, which a bound may name.
+const ZERO: &str = "std::num::Zeroable::zero_value";
 
 /// A comparison of the field at a position with a bound.
 type Read = (usize, Compare, NumBound);
@@ -42,9 +48,97 @@ impl Reading<'_> {
             let proof = mk::var(st, SNAPSHOT);
             let proof = mk::field(st, proof, name);
             let read = &self.d.terms[p.0 as usize];
-            self.part(st, read, *r#type, proof, &mut out);
+            if let Some(prop) = self.at_given(st, read, *r#type) {
+                self.part(st, read, prop, proof, &mut out);
+            }
         }
         out
+    }
+
+    /// The type of the field at this position here, if it is an integer.
+    fn int(&self, field: usize) -> Option<(u32, bool)> {
+        let ty = match (&self.fields.get(field)?.1, &self.given) {
+            (c::Ty::Param { name }, Some((a, c::Ty::Named { args, .. }))) if **name == **a => {
+                let at = (self.s.type_params.iter()).position(|p| p.name == *a)?;
+                args.get(at)?
+            }
+            (ty, _) => ty,
+        };
+        match ty {
+            &c::Ty::Int { width, signed, .. } => Some((width, signed)),
+            _ => None,
+        }
+    }
+
+    /// `prop`, what `e` is in the core, at the integer type given. A comparison
+    /// with the type's zero is written with the number 0, which the one that
+    /// `zero_value` gives converts to. None if the parameter stands elsewhere.
+    fn at_given(&self, st: &mut Store, e: &t::Expr, prop: Tm) -> Option<Tm> {
+        use t::LogicOp::*;
+        let Some((a, _)) = &self.given else {
+            return Some(prop);
+        };
+        let model = format!("{a}::");
+        if !prop.any_var(st, &|x| x.starts_with(&model)) {
+            return Some(prop);
+        }
+        let t::ExprKind::LogicOp { op, args } = &e.kind else {
+            return None;
+        };
+        let not = |st: &mut Store, p| {
+            let no = mk::c(st, "False", &[]);
+            mk::pi(st, p, no)
+        };
+        match (op, &args[..]) {
+            (And, [x, y]) => {
+                let [p, q] = mk::args_of(st, prop, "And")?;
+                let (p, q) = (self.at_given(st, x, p)?, self.at_given(st, y, q)?);
+                let f = mk::c(st, "And", &[]);
+                Some(c::kernel::apps(st, f, [p, q]))
+            }
+            (Not, [x]) => {
+                // `prop` is `p -> False`, and only `p` is looked at
+                let p = self.at_given(st, x, prop)?;
+                Some(not(st, p))
+            }
+            (Eq | StrictEq | Ne | StrictNe, [x, y]) => {
+                let field = self.number(x).or_else(|| self.number(y))?;
+                let (width, signed) = self.int(field)?;
+                let side = |st: &mut Store, e: &t::Expr| {
+                    if self.number(e) == Some(field) {
+                        let x = mk::var(st, &self.fields[field].0);
+                        return Some(c::kernel::int_model_of(st, width, signed, x));
+                    }
+                    let zero = self.zero(e).then(|| mk::nat(st, 0u32))?;
+                    Some(match signed {
+                        true => {
+                            let f = mk::c(st, "Int.ofNat", &[]);
+                            c::kernel::apps(st, f, [zero])
+                        }
+                        false => zero,
+                    })
+                };
+                let (x, y) = (side(st, x)?, side(st, y)?);
+                let ty = mk::c(st, if signed { "Int" } else { "Nat" }, &[]);
+                let f = mk::c(st, "Eq", &[1]);
+                let same = c::kernel::apps(st, f, [ty, x, y]);
+                Some(match op {
+                    Eq | StrictEq => same,
+                    _ => not(st, same),
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `e` is the zero of the parameter that is an integer here.
+    fn zero(&self, e: &t::Expr) -> bool {
+        let t::ExprKind::Call { callee, .. } = &e.kind else {
+            return false;
+        };
+        let of = (callee.types.first()).map(|t| &self.d.tys[t.0 as usize]);
+        self.d.path_of(callee.item) == ZERO
+            && matches!((of, &self.given), (Some(t::Ty::Param(b)), Some((a, _))) if b == a)
     }
 
     /// The conditions that the proposition `e` lists: `prop` in the core,
@@ -67,6 +161,10 @@ impl Reading<'_> {
         let Some((field, compare, bound)) = self.comparison(e) else {
             return;
         };
+        // a field of an integer type is read once, with nothing given
+        if self.given.is_some() && matches!(self.fields[field].1, c::Ty::Int { .. }) {
+            return;
+        }
         out.extend(self.proved(st, field, compare, bound, prop, proof));
     }
 
@@ -105,7 +203,7 @@ impl Reading<'_> {
             t::ExprKind::Model(e) | t::ExprKind::ToInt(e) => self.number(e),
             t::ExprKind::Local(x) => {
                 let field = (x.0 as usize).checked_sub(self.s.indices.len())?;
-                matches!(self.fields.get(field)?.1, c::Ty::Int { .. }).then_some(field)
+                self.int(field).map(|_| field)
             }
             _ => None,
         }
@@ -142,6 +240,7 @@ impl Reading<'_> {
                     b: boxed(b)?,
                 }
             }
+            _ if self.zero(e) => NumBound::Lit { n: 0i128.into() },
             _ => return None,
         })
     }
@@ -158,9 +257,10 @@ impl Reading<'_> {
         proof: Tm,
     ) -> Option<Condition> {
         let (name, ty) = &self.fields[field];
-        let &c::Ty::Int { width, signed, .. } = ty else {
-            return None;
-        };
+        let (width, signed) = self.int(field)?;
+        let given = matches!(ty, c::Ty::Param { .. })
+            .then(|| self.given.as_ref().map(|(_, t)| t.clone()))
+            .flatten();
         let value = mk::var(st, name);
         let mut number = c::kernel::int_model_of(st, width, signed, value);
         if !signed {
@@ -169,6 +269,7 @@ impl Reading<'_> {
         }
         let mut found = Condition {
             field: name.clone(),
+            given,
             compare,
             bound,
             proof,

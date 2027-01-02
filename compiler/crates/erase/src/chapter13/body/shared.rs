@@ -785,8 +785,41 @@ pub(crate) const fn u64_const(n: u64) -> Operand {
 }
 
 /// How many words a record has in front of the records of type arguments: the
-/// size, the alignment, the drop entry and [`Spare::ALL`].
-pub(crate) const RECORD: usize = 8;
+/// size, the alignment, the drop entry, [`Spare::ALL`] and [`integer`].
+pub(crate) const RECORD: usize = 9;
+/// Where [`integer`] is among them.
+const INTEGER: usize = 8;
+
+/// Which integer type `t` is, from 1 to 12, or 0 for any other type: a struct may
+/// bound a number whose type is a type parameter (`core.check.spare`).
+pub(crate) fn integer(t: &Ty) -> u64 {
+    let Ty::Int {
+        width,
+        signed,
+        size,
+    } = t
+    else {
+        return 0;
+    };
+    let Some(i) = (INTEGERS.iter()).position(|w| *w == (!size).then_some(*width)) else {
+        return 0;
+    };
+    i as u64 + if *signed { 1 } else { 7 }
+}
+
+/// The widths of the integer types, in the order of their numbers, none for that
+/// of a pointer. The signed ones come first.
+const INTEGERS: [Option<u32>; 6] = [Some(8), Some(16), Some(32), Some(64), Some(128), None];
+
+/// The integer type with this number, where a pointer has `word` bits.
+fn integer_at(n: u64, word: u32) -> Ty {
+    let width = INTEGERS[(n - 1) as usize % 6];
+    Ty::Int {
+        width: width.unwrap_or(word),
+        signed: n <= 6,
+        size: width.is_none(),
+    }
+}
 
 pub(crate) fn byte_ptr() -> RTy {
     RTy::ptr(RTy::int(8, false))
@@ -1029,18 +1062,10 @@ impl Fx<'_, '_> {
             Ty::Tuple { elems, .. } => self.product_spares(elems, &[])?,
             Ty::Named { name, .. } if let Some(d) = declared(&self.cx.p.structs, name) => {
                 let fields = self.cx.struct_fields(t)?;
-                let bounded = self.cx.bounded_numbers(t)?;
-                // a proof of the struct bounds the number (`layout.spare.read`)
-                let numbers: Vec<_> = (fields.iter())
-                    .map(|(f, _)| {
-                        let (_, s) = bounded.iter().find(|(g, _)| g == f)?;
-                        Some(s.map_or(NO_SPARES, |s| {
-                            let words = [s.at as u64, s.bytes.into(), s.first as u64];
-                            let [at, bytes, first] = words.map(u64_const);
-                            [at, bytes, first, u64_const(s.last as u64), u64_const(0)]
-                        }))
-                    })
-                    .collect();
+                let mut numbers = vec![];
+                for (f, ft) in &fields {
+                    numbers.push(self.bounded_spares(t, d, f, ft)?);
+                }
                 let fields: Vec<Ty> = fields.into_iter().map(|f| f.1).collect();
                 let all = self.product_spares(&fields, &numbers)?;
                 match (&d.cell, all) {
@@ -1059,6 +1084,93 @@ impl Fx<'_, '_> {
             self.sh().spares.push((t.clone(), s.clone()));
         }
         Ok(s)
+    }
+
+    /// The spare values that the proofs of the struct `t` leave its field `f` of
+    /// type `ft` (`layout.spare.read`), or `None` where its type says them. Where
+    /// the type is known only at run time, the record says which integer it is.
+    fn bounded_spares(
+        &mut self,
+        t: &Ty,
+        d: &c::StructDecl,
+        f: &str,
+        ft: &Ty,
+    ) -> Result<Option<[Operand; 5]>> {
+        use c::conditions::Read;
+        let words = |s: proverb_target::layout::Spare| [s.first as u64, s.last as u64];
+        match self.cx.bounded_number(d, t, f, ft) {
+            Read::Nothing => return Ok(None),
+            Read::Spare(None) => return Ok(Some(NO_SPARES)),
+            Read::Spare(Some(s)) => {
+                let [first, last] = words(s).map(u64_const);
+                let bytes = u64_const(s.bytes.into());
+                return Ok(Some([u64_const(0), bytes, first, last, u64_const(0)]));
+            }
+            Read::Open => {}
+        }
+        // an integer has no spare values of its own
+        let [at, mut bytes, mut first, mut last, never] = self.spares(ft)?;
+        let word = self.cx.target.pointer_width.bits();
+        let mut rows = vec![];
+        for n in 1..=12 {
+            match self.cx.bounded_number(d, t, f, &integer_at(n, word)) {
+                Read::Open => return Err(unsupported("an unsubstituted const parameter")),
+                Read::Spare(Some(s)) => rows.push((n, words(s))),
+                _ => {}
+            }
+        }
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        let (size, _) = self.witness(ft)?;
+        let size = self.wide(size);
+        let integer = self.integer(ft)?;
+        // most often they are the same for each
+        let tests = match rows.len() == 12 && rows.iter().all(|r| r.1 == rows[0].1) {
+            true => vec![(Op::Ne, 0, rows[0].1)],
+            false => rows.into_iter().map(|(n, s)| (Op::Eq, n, s)).collect(),
+        };
+        for (op, n, words) in tests {
+            let c = self.temp(RTy::bool());
+            let test = Value::Prim(op, Overflow::Checked, integer.clone(), u64_const(n));
+            self.entry(Stmt::Assign(Place::local(c), test));
+            let c = Operand::Read(Place::local(c));
+            let u64t = RTy::int(64, false);
+            let [a, b] = words.map(u64_const);
+            bytes = self.select(c.clone(), size.clone(), bytes, u64t);
+            first = self.select(c.clone(), a, first, u64t);
+            last = self.select(c, b, last, u64t);
+        }
+        Ok(Some([at, bytes, first, last, never]))
+    }
+
+    /// Which integer type `t` is ([`integer`]).
+    fn integer(&mut self, t: &Ty) -> Result<Operand> {
+        let u64t = RTy::int(64, false);
+        Ok(match t {
+            Ty::Param { .. } if self.is_dyn(t) => {
+                let r = self.record(t)?;
+                let r = self.entry_record(r);
+                self.entry_read(r.field(INTEGER), u64t)
+            }
+            Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                ..
+            } if self.is_dyn(t) => {
+                let Some(Ty::Param { name: p }) = args.first() else {
+                    return Err(unsupported("an associated type of a generic type"));
+                };
+                let (table, at) = self.assoc_entry(p, r#trait, &args[1..], name)?;
+                let table = Place::local(table).deref();
+                self.entry_read(table.field(at + INTEGER), u64t)
+            }
+            Ty::Param { .. } | Ty::Assoc { .. } if self.shared.is_some() => {
+                return Err(unsupported("which integer type a type parameter is"));
+            }
+            _ => u64_const(integer(t)),
+        })
     }
 
     fn spares_of(&mut self, rt: RTy) -> [Operand; 5] {
@@ -3668,6 +3780,7 @@ impl Fx<'_, '_> {
             }
             let drop = self.record_drop_dyn(t)?;
             let spares = self.spares(t)?;
+            let integer = self.integer(t)?;
             let n = recs.len();
             let rec = self.temp(RTy::record(n));
             let at = |i| Place::local(rec).field(i);
@@ -3679,7 +3792,11 @@ impl Fx<'_, '_> {
                     self.entry(stmt);
                 }
             };
-            for (i, field) in [size, align, drop].into_iter().chain(spares).enumerate() {
+            let words = [size, align, drop]
+                .into_iter()
+                .chain(spares)
+                .chain([integer]);
+            for (i, field) in words.enumerate() {
                 assign(i, Value::Use(field));
             }
             if n > 0 {

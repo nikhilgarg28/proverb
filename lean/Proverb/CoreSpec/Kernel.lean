@@ -1497,9 +1497,12 @@ where
 
 /-- A condition that a field meets in every value of its struct
 (`core.check.spare`): the field's number compared with the bound. `proof`
-proves it over the struct's parameters and its snapshot `%s`. -/
+proves it over the struct's parameters and its snapshot `%s`. For a field
+whose declared type is a type parameter, `given` is the struct at an integer
+type for that parameter, and the condition counts only there. -/
 structure Condition where
   field : String
+  given : Option Ty := none
   compare : SpareValues.Compare
   bound : NumBound
   proof : KTm
@@ -2183,6 +2186,13 @@ def boundKey (P : Program) (a I : String) (args : List Ty) : String :=
 def Shape.asType : Shape → KTm
   | .scalar A | .proof A => A
   | s => .shapeTy s
+
+/-- The type of the field that the condition `k` is on, where `k` counts. -/
+def StructDecl.numberType (d : StructDecl) (k : Condition) : Option Ty := do
+  let t ← d.fields.lookup k.field
+  let some given := k.given | return t
+  let (.param a, .named _ args ..) := (t, given) | none
+  return (← (d.typeParams.zip args).find? (·.1.name == a)).2
 
 /-- The declaration with each field's mention of a field before it made
 the bound variable of that field (`Shape`), before any argument is put in
@@ -3454,12 +3464,17 @@ partial def isPhantomF (P : Program) : Nat → Ty → Bool
 
 /-- The bytes of an integer type and the spare values that the conditions on the field
 `f` of `d` leave it at the arguments `args` (`core.check.spare`): `none`
-where it has no conditions, and `some none` where a const parameter in one is not known. -/
+where it has no conditions, and `some none` where a const parameter in one, or the
+type of the field, is not known. -/
 partial def conditionedField (P : Program) (d : StructDecl) (args : List Ty) (f : String) (t : Ty) :
     Option (Option (Nat × Option SpareValues.Spare)) := do
   let conditions := d.conditions.filter (·.field == f)
   guard !conditions.isEmpty
-  let .int w signed size := normTy P t | none
+  let t := normTy P t
+  if t matches .param _ | .assoc .. then return none
+  let .int w signed size := t | none
+  let conditions := conditions.filter fun k => (d.numberType k).map (normTy P) == some t
+  guard !conditions.isEmpty
   let bytes := (if w == 0 || size then P.usize else w) / 8
   let known (a : String) : Option Nat :=
     match (d.typeParams.zip args).find? (·.1.name == a) with
@@ -9060,11 +9075,19 @@ def Program.check (P : Program) : Chk Unit := do
     for k in d.conditions do
       let fail := fun (detail : String) =>
         throw { decl := d.name, rule := "core.check.spare", detail := s!"{k.field}: {detail}" }
-      let some (.int w signed _) := (d.fields.lookup k.field).map (normTy P')
+      let some (.int w signed _) := (d.numberType k).map (normTy P')
         | fail "a condition is on a field that is no integer"
-      let some s := shapeOfTy P' fuel (.named d.name (d.typeParams.map (·.arg))
-          (d.indices.map (.var ·.1)) (boundsEv d.typeParams))
-        | fail "the struct has no snapshot type"
+      let own := d.typeParams.map (·.arg)
+      let indices := d.indices.map (.var ·.1)
+      -- the struct as it is but for the type of the field
+      let same := match k.given with
+        | none => true
+        | some (.named n args is _) => n == d.name && is == indices && args.length == own.length &&
+          (own.zip args).all fun (p, a) => a == p || d.fields.lookup k.field == some p
+        | some _ => false
+      unless same do fail "a condition is at a type that is not the struct"
+      let me := k.given.getD (.named d.name own indices (boundsEv d.typeParams))
+      let some s := shapeOfTy P' fuel me | fail "the struct has no snapshot type"
       let (domain, range) := intParts w signed
       let number := apps (c "PSigma.fst" [1, 0]) [embed domain, embed range, .field (.var "%s") k.field]
       let some goal := k.prop (if signed then number else .app (c "Int.ofNat") number)

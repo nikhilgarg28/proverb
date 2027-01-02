@@ -1253,7 +1253,8 @@ fn num_bound(b: &NumBound) -> String {
 }
 
 /// `#[number(n < 5)]`: a proof of the struct bounds its field `n`.
-fn condition(k: &Condition) -> String {
+fn condition(st: &Store, k: &Condition) -> String {
+    let at = (k.given.as_ref()).map_or(String::new(), |t| format!(": {}", ty(st, t)));
     let o = match k.compare {
         Compare::Lt => "<",
         Compare::Le => "<=",
@@ -1262,13 +1263,15 @@ fn condition(k: &Condition) -> String {
         Compare::Eq => "==",
         Compare::Ne => "!=",
     };
-    format!("#[number({} {o} {})]\n", k.field, num_bound(&k.bound))
+    format!("#[number({}{at} {o} {})]\n", k.field, num_bound(&k.bound))
 }
 
 fn struct_decl(st: &Store, s: &StructDecl) -> String {
     format!(
         "{}{}{}{}{}{}struct {}{} {{ {} }}\n",
-        s.conditions.iter().map(condition).collect::<String>(),
+        (s.conditions.iter())
+            .map(|k| condition(st, k))
+            .collect::<String>(),
         if s.plain { "#[plain]\n" } else { "" },
         if s.linear { "#[linear]\n" } else { "" },
         if s.copy { "#[copy]\n" } else { "" },

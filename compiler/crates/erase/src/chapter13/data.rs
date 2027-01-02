@@ -354,6 +354,7 @@ impl Recipe {
         }
         self.address(drop);
         self.item.init.extend(spare);
+        self.item.init.push(body::u64_const(body::integer(t)));
         Ok(())
     }
 }

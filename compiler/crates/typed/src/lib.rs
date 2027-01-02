@@ -493,6 +493,11 @@ pub struct StructDecl {
     pub type_params: Vec<TyParam>,
     pub indices: Vec<LogicalParam>,
     pub fields: Vec<FieldDecl>,
+    /// The struct itself at each integer type that meets the bounds of a type
+    /// parameter, for each that is the type of a field beside a proof field
+    /// (`core.check.spare`), with the position of that parameter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub at_integers: Vec<(usize, TyId)>,
     /// Declared `struct Name(..)` (RFC 0025): fields `0`, `1`, ..
     pub tuple: bool,
     /// One local per index, in order, then, where a field's type names

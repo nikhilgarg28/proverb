@@ -24,7 +24,7 @@ use super::{Cx, Instance, InstanceKey, Key, trait_decl, unsupported};
 use crate::ir::*;
 use crate::{IntegerValue, Result};
 use shared::shared_sig;
-pub(crate) use shared::{Constraints, RECORD, byte_ptr, thunk_abi, u64_const};
+pub(crate) use shared::{Constraints, RECORD, byte_ptr, integer, thunk_abi, u64_const};
 
 // Recognize a checked body by its entire runtime shape, never its name.
 // Keep the erased arguments and gives out of this test. They have already

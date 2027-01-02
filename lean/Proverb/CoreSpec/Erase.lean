@@ -92,7 +92,7 @@ inductive RTy where
   | table (trait : String)
   /-- A type record, a type argument's witness in the shared ABI: its size,
   its alignment, its drop `fn(*u8 record, *u8 value)`, what `IOperand.spareOf`
-  says of it and the records of `n` type arguments (issues/witness-table-dictionaries.md, R1). -/
+  says of it, which integer it is (`integerOf`) and the records of `n` type arguments (issues/witness-table-dictionaries.md, R1). -/
   | record (n : Nat)
   /-- What foreign code gets for a result of an enum such as `Option`
   (`foreign.result`): a tag of one byte, then the payloads. -/
@@ -829,8 +829,24 @@ inductive DynTag where
 def noSpares : List IOperand := List.replicate 5 (.integer 64 false 0)
 
 /-- How many words a record has in front of the records of type arguments: the
-size, the alignment, the drop entry and what `IOperand.spareOf` says. -/
-def recordWords : Nat := 8
+size, the alignment, the drop entry, what `IOperand.spareOf` says and
+`integerOf`. -/
+def recordWords : Nat := 9
+
+/-- The integer types, in the order of their numbers in a type record, which
+start at 1. `word` is the width of `usize`. -/
+def integerTypes (word : Nat) : List Kernel.Ty := [true, false].flatMap fun signed =>
+  [8, 16, 32, 64, 128].map (.int · signed false) ++ [.int word signed true]
+
+/-- Which integer type `t` is, or 0 for any other type: a struct may bound a
+number whose type is a type parameter (`core.check.spare`). -/
+def integerOf (t : Kernel.Ty) : Nat := match t with
+  | .int width signed size =>
+    let i := if size then some 5 else [8, 16, 32, 64, 128].idxOf? width
+    match i with
+    | some i => i + (if signed then 1 else 7)
+    | none => 0
+  | _ => 0
 
 /-- The layout of a dynamic type, as operands computed on entry. -/
 structure DynLayout where
@@ -1015,7 +1031,16 @@ def boundedNumber (t : Kernel.Ty) (f : String) (ft : Kernel.Ty) :
   match Kernel.conditionedField P d args f ft with
   | none => pure none
   | some (some (_, spare)) => pure (some spare)
-  | some none => .error (unsupported "an unsubstituted const parameter")
+  | some none => .error (unsupported "the spare values of a field whose type is open")
+
+/-- Whether the spare values of a struct's field are known only with its type
+arguments (`boundedNumber`). -/
+def openNumber (t : Kernel.Ty) (f : String) (ft : Kernel.Ty) : Bool :=
+  match t with
+  | .named n args _ _ => match P.structs.find? (·.name == n) with
+    | some d => (Kernel.conditionedField P d args f ft matches some none)
+    | none => false
+  | _ => false
 
 /-- Whether a place of this type is held as a descriptor, the address of its
 data and a length: a slice, text, or a struct around one of them (the
@@ -1851,7 +1876,7 @@ partial def itype : RTy → RM (Option IType)
         let word := wordIType (← get).word
         fields := fields ++ [(s!"{a}.size", word), (s!"{a}.align", word), (s!"{a}.drop", drop),
           (s!"{a}.at", .int 64 false), (s!"{a}.bytes", .int 64 false), (s!"{a}.first", .int 64 false),
-          (s!"{a}.last", .int 64 false), (s!"{a}.never", .int 64 false)]
+          (s!"{a}.last", .int 64 false), (s!"{a}.never", .int 64 false), (s!"{a}.integer", .int 64 false)]
       setStruct name (fields ++ [("implementation", .ptr (.int 8 false)), ("receiver", .ptr (.int 8 false))])
     pure (some (.struct name))
   | .const _ => throw (unsupported "a const argument where a type is needed")
@@ -1862,7 +1887,7 @@ partial def itype : RTy → RM (Option IType)
       let drop ← needed (← itype (.fnPtr [(.value, bytePtr), (.value, bytePtr)] (.tuple [])))
       let word := wordIType (← get).word
       let mut fields := [("size", word), ("align", word), ("drop", drop)] ++
-        ["at", "bytes", "first", "last", "never"].map (·, .int 64 false)
+        ["at", "bytes", "first", "last", "never", "integer"].map (·, .int 64 false)
       if n > 0 then fields := fields ++ [("args", ← needed (← itype (.array bytePtr n)))]
       setStruct name fields
     pure (some (.struct name))
@@ -2016,8 +2041,26 @@ def countWord : Nat := 12
 def heldWord : Nat := 13
 def resultWords : Nat := 14
 
-mutual
+/-- Which integer type `t` is (`integerOf`), read from its record where that is
+known only at run time. -/
+def integerWord (t : Kernel.Ty) : FxM IOperand := do
+  if !(← isDyn t) then
+    if t matches .param _ | .assoc .. then
+      throw (EraseError.of (unsupported "which integer type a type parameter is"))
+    return u64C (integerOf t)
+  match t with
+  | .param n => do
+    let some r := (← sh).records.lookup n
+      | throw (EraseError.of (unsupported "a type parameter of another function"))
+    let rp ← entryRecord P (.read ⟨r, []⟩)
+    entryRead ⟨rp, [.deref, .field 8]⟩ (.int 64 false)
+  | .assoc I name (.param p :: args) _ _ => do
+    let (table, off) ← assocEntry P p I name args
+    entryRead ⟨table, [.deref, .field (off + 8)]⟩ (.int 64 false)
+  | .assoc .. => throw (EraseError.of (unsupported "an associated type of a generic type"))
+  | _ => pure (u64C (integerOf t))
 
+mutual
 /-- What `IOperand.spareOf` says of a type. -/
 partial def spares (t : Kernel.Ty) : FxM (List IOperand) := do
   if !(← isDyn t) then
@@ -2044,10 +2087,7 @@ partial def spares (t : Kernel.Ty) : FxM (List IOperand) := do
       | some d => do
         let fields ← liftM (structFields P t)
         -- a proof of the struct bounds the number (`layout.spare.read`)
-        let known ← fields.mapM fun (f, ft) => do
-          return (← liftM (boundedNumber P t f ft)).map fun
-            | some s => [s.start, s.bytes, s.first, s.last, 0].map fun n => u64C (n % 2 ^ 64)
-            | none => noSpares
+        let known ← fields.mapM fun (f, ft) => boundedSpares t f ft
         let all ← productSpares (fields.map (·.2)) known
         -- what lies in a cell gives no spare values (`cell.bytes`)
         pure (if d.cell.isSome then noSpares.take 4 ++ all.drop 4 else all)
@@ -2055,6 +2095,39 @@ partial def spares (t : Kernel.Ty) : FxM (List IOperand) := do
     | _ => pure noSpares
   modifySh fun sh => { sh with spares := sh.spares ++ [(tyKey t, s)] }
   pure s
+
+/-- The spare values that the proofs of the struct `t` leave its field `f` of
+type `ft` (`layout.spare.read`), or `none` where its type says them. Where the
+type is known only at run time, its record says which integer it is. -/
+partial def boundedSpares (t : Kernel.Ty) (f : String) (ft : Kernel.Ty) :
+    FxM (Option (List IOperand)) := do
+  let words (s : SpareValues.Spare) := [s.first, s.last].map (· % 2 ^ 64)
+  if !openNumber P t f ft then
+    return (← liftM (boundedNumber P t f ft)).map fun
+      | some s => [u64C s.start, u64C s.bytes] ++ (words s).map u64C ++ [u64C 0]
+      | none => noSpares
+  -- an integer has no spare values of its own
+  let own ← spares ft
+  let mut rows := []
+  for (u, i) in (integerTypes P.usize).zipIdx do
+    if let some (some s) ← liftM (boundedNumber P t f u) then rows := rows ++ [(i + 1, words s)]
+  let some (_, first) := rows.head? | return none
+  let (size, _) ← witness ft
+  let size ← entryConvert P size 64
+  let integer ← integerWord P ft
+  -- most often they are the same for each
+  let tests := if rows.length == 12 && rows.all (·.2 == first) then [(.ne, 0, first)]
+    else rows.map fun (i, v) => (.eq, i, v)
+  let mut words := own
+  for (op, i, v) in tests do
+    let is ← temp .bool
+    entry (.assign ⟨is, []⟩ (.prim op .checked integer (u64C i)))
+    let c := IOperand.read ⟨is, []⟩
+    let mut next := []
+    for (new, old) in (size :: v.map u64C).zip (words.drop 1) do
+      next := next ++ [← selectE c new old (.int 64 false)]
+    words := words.take 1 ++ next ++ words.drop 4
+  pure (some words)
 
 /-- The same for a struct or a tuple of these fields, where `known` has what
 is known of a field beside its type. -/
@@ -2397,7 +2470,7 @@ partial def record (t : Kernel.Ty) : FxM IOperand := do
           let e := broughtEv P p ((es.lookup p.name).getD []) b
           recs := recs ++ [← entryTable P (boundAt P b (declParams P t) s es (← getThe Fx).scope) u e]
       let drop ← recordDropDyn P t
-      let spare ← spares P t
+      let spare := (← spares P t) ++ [← integerWord P t]
       let n := recs.length
       let rec ← temp (.record n)
       entry (.assign ⟨rec, [.field 0]⟩ (.use size))
@@ -4146,7 +4219,7 @@ partial def callRecord (t : Kernel.Ty) : LM IOperand := do
       emit (.assign ⟨x, []⟩ (.pointerCast table (← liftM (typeOf P bytePtr))))
       recs := recs ++ [.read ⟨x, []⟩]
   let drop ← liftM (recordDropDyn P t)
-  let spare ← atOpening (spares P t)
+  let spare := (← atOpening (spares P t)) ++ [← liftM (integerWord P t)]
   let rt := RTy.record recs.length
   let rec ← liftM (temp rt)
   for (value, i) in ([size, align, drop] ++ spare).zipIdx do
@@ -6566,10 +6639,11 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
       let .members b := k | do
         -- `RTy.record 0`
         let ty ← needed (← itype P (.record 0))
+        let integer := u64C (integerOf t)
         let (size, align, spare) := match ← itype P (← liftM (rty P t)) with
           | some it => (IOperand.sizeOf it, IOperand.alignOf it, (List.range 5).map (IOperand.spareOf it))
           | none => (usizeC word 0, usizeC word 1, noSpares)
-        pure (ty, .parts (([size, align, .function entries[0]!] ++ spare).map .value), [])
+        pure (ty, .parts (([size, align, .function entries[0]!] ++ spare ++ [integer]).map .value), [])
       let I := b.trait
       let ty ← needed (← itype P (.table I))
       let assocs := (← liftM (traitDecl P I)).assocs
@@ -6577,9 +6651,10 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
       let mut init := (entries.take members).map IOperand.function
       for (a, drop) in assocs.zip (entries.drop members) do
         let aty := normTy P (.assoc I a (t :: b.args) [] evs)
+        let integer := [u64C (integerOf aty)]
         match ← itype P (← liftM (rty P aty)) with
-        | some it => init := init ++ [.sizeOf it, .alignOf it, .function drop] ++ (List.range 5).map (IOperand.spareOf it)
-        | none => init := init ++ [usizeC word 0, usizeC word 1, .function drop] ++ noSpares
+        | some it => init := init ++ [.sizeOf it, .alignOf it, .function drop] ++ (List.range 5).map (IOperand.spareOf it) ++ integer
+        | none => init := init ++ [usizeC word 0, usizeC word 1, .function drop] ++ noSpares ++ integer
       -- What no entry needs leads back to the table itself.
       let of ← liftM (shownAt P t evs)
       for g in [Given.implementation, .receiver] do
