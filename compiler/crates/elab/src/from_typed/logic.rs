@@ -9069,10 +9069,10 @@ impl Types<'_> {
                     t::Ty::Slice(_) => Ok(at),
                     t::Ty::Array { elem, len } => {
                         let width = self.env.pointer_width;
-                        let ty = self.snapshot_type(e.node, *elem)?;
+                        let elements = self.elements(e.node, *elem)?;
                         let [n, fits] = const_terms(width, &core_len(len));
                         let hi = t_::usize_snap(width, n.clone(), fits);
-                        Ok(t_::whole_range(width, ty, n, at, hi))
+                        Ok(t_::whole_range(width, elements, n, at, hi))
                     }
                     _ => unsupported(e.node, "a range of this type"),
                 }
