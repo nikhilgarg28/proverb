@@ -200,6 +200,29 @@ class ExitFact:
         return result, result > 0
 
 
+@dataclass(frozen=True)
+class Tail:
+    shape: str
+    binding: str
+    goal = "r > 0"
+
+    def source(self):
+        right = {"tail": "other(n)", "missing_tail": "0u32",
+                 "different_tail": "identity(0u32)", "return_tail": "return n;"}[self.shape]
+        proof = " by h" if self.binding else ""
+        return (
+            "fn keep(n: u32) -> (r: u32) needs(@(n > 0)) gives(pos: @(r > 0)) { n }\n"
+            "fn other(n: u32) -> (r: u32) needs(@(n > 0)) gives(second: @(r > 0)) { n }\n"
+            "fn identity(n: u32) -> (r: u32) gives(@(r === n)) { n }\n"
+            "fn f(n: u32, c: bool) -> (r: u32) needs(@(n > 0)) gives(@(r > 0)) { "
+            f"let y{self.binding} = if c {{ keep(n) }} else {{ {right} }}; "
+            f"prove!(y > 0){proof}; y }}\n")
+
+    def run(self, n, c):
+        result = n if c or self.shape in ("tail", "return_tail") else 0
+        return result, result > 0
+
+
 def inputs(case):
     if isinstance(case, OrderCase):
         return ((n, m) for n, m in product(range(4), repeat=2)
@@ -250,6 +273,9 @@ def cases():
 
     for shape in ("both_edges", "one_edge", "written", "break_fact"):
         yield ExitFact(shape)
+    for shape, binding in product(("tail", "missing_tail", "different_tail", "return_tail"),
+                                  ("", " # h", " # {pos: h}")):
+        yield Tail(shape, binding)
 
 
 def programs():

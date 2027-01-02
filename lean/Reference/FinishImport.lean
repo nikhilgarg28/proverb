@@ -291,6 +291,12 @@ partial def atom (f : File) (n : Nat) : Except String Atom := do
       return (field,v)
     return .record name fields.toList
   | "Block" =>
+    if let #[st] := f.nodes n then
+      unless f.kind st == "ExprStmt" && !f.has st "Semi" do throw "expected block value"
+      let v ← node f st 0
+      if f.kind v == "WithPerms" && f.kind (← unparen f (← node f v 0)) != "CallExpr" then
+        throw "return entries outside function tail"
+      return ← atom f v
     let #[first,last] := f.nodes n | throw "expected assignment and result"
     unless f.kind first == "ExprStmt" && f.has first "Semi" &&
         f.kind last == "ExprStmt" && !f.has last "Semi" do throw "unsupported argument block"
@@ -406,6 +412,59 @@ private def returnTree (f : File) (n : Nat) : Except String Tree := do
       return .ret (← atom f value) (← inputs f proofs)
   return .ret (← atom f e)
 
+-- The temporary is initialized exactly on edges which supply a value.
+-- No proof binder enters the scope of a sibling expression.
+private partial def tailAssignment (f : File) (dst : String) (slots : Contract.Slots String)
+    (nodeId : Nat) : Except String Tree := do
+  let n ← unparen f nodeId
+  if f.kind n == "Block" then
+    let #[st] := f.nodes n | throw "branch with local statements outside tail fragment"
+    unless f.kind st == "ExprStmt" do throw "expected expression arm"
+    let v ← node f st 0
+    if f.has st "Semi" && f.kind v != "ReturnExpr" then throw "expected arm value"
+    return ← tailAssignment f dst slots v
+  if f.kind n == "ReturnExpr" then
+    let some v := (f.nodes n)[0]? | return .ret .unit
+    return ← returnTree f v
+  let value ← atom f n
+  let rhs ← match value with
+    | .passing callee ms xs args => do
+      unless ms.all (· == .val) && xs.all (fun a => a matches .localVar _ | .integer .. | .bool _) do
+        throw "complex branch arguments outside tail fragment"
+      pure (Atom.passing callee ms xs {args with tail := some (n,slots)})
+    | .localVar _ | .integer .. | .bool _ => pure value
+    | _ => throw "unsupported arm value"
+  return .assign dst rhs .done
+
+private def tailBinding (f : File) (st v : Nat) (x : String) (mutable : Bool)
+    (annotation : Option Ty) (next : Tree) : Except String Tree := do
+  let slots ← match f.child st "PermBinds" with
+    | some binds => outputs f binds
+    | none => pure .omitted
+  if slots.values.contains x then throw "overlapping output names"
+  let dst := "$tail." ++ toString st
+  let rest := Tree.bind x (.localVar dst) next mutable
+  let arm := tailAssignment f dst slots
+  let checkEntries := fun (arms : List Tree) => do
+    unless slots.values.isEmpty || arms.any (fun a => a matches .assign _ (.passing ..) ..) do
+      throw "no call supplying branch entries"
+  let body ← if f.kind v == "IfExpr" then do
+      let (c,wrap,l,some r) ← armParts f v | throw "expected else for conditional value"
+      let left ← arm l
+      let right ← arm r
+      checkEntries [left,right]
+      pure (wrap (.branch c left right rest))
+    else do
+      let root ← simplePath f (← node f v 0)
+      let arms ← ((f.nodes v).drop 1).toList.mapM fun a => do
+        unless f.kind a == "MatchArm" && !f.has a "If" do throw "unsupported match arm"
+        let pat ← enumPattern f (← node f a 0)
+        unless pat.names.isEmpty do throw "payload binders outside tail fragment"
+        return (pat,← arm (← node f a 1))
+      checkEntries (arms.map Prod.snd)
+      pure (Tree.matchEnum root arms rest)
+  return .pending dst annotation false body
+
 partial def block (f : File) (cs : Lengths) (r : Ty) (outer : Bool) (n : Nat) : Except String Tree :=
   statements f cs r outer (f.nodes n).toList
 where
@@ -447,6 +506,8 @@ where
         let annotation ← if annotated then some <$> (node f st 1 >>= ty f cs) else pure none
         if !f.has st "Eq" then return .pending x annotation (f.has pat "Mut") (← next ())
         let v ← ns.back?.require "missing initializer"
+        if f.kind v == "IfExpr" || f.kind v == "MatchExpr" then
+          return ← tailBinding f st v x (f.has pat "Mut") annotation (← next ())
         let a ← atom f v
         let a ← match f.child st "PermBinds" with
           | none => pure a

@@ -183,7 +183,26 @@ private def checkKept : Except String Unit := do
   let some (.reject "logic.kept.loop") := run (cycle (.transfer .leave) back)
     | throw "stale continue proof"
 
+private def checkTail : Except String Unit := do
+  let h := {keepHeader with params := ("c",.val,.bool)::keepHeader.params, gives := []}
+  let arm := fun order slots => Tree.assign "tmp"
+    (.passing "keep" [.val] [.localVar "x"] {tail := some (order,slots)}) .done
+  let run := fun (slots : Slots String) (right : Tree) =>
+    let finish := Tree.bind "y" (.localVar "tmp")
+      (.statement (.prove (.positive "y") (some "h")) (.ret (.localVar "y")))
+    resolved h (.pending "tmp" (some (.int 32 false)) false
+      (.branch "c" (arm 2 slots) right finish))
+  let slots := Slots.named [("pos","h")]
+  unless (run slots (arm 1 slots)).isNone do throw "tail binder shadowing or jump evidence"
+  unless (run slots (.ret (.localVar "x"))).isNone do throw "terminal arm supplied no value"
+  let some (.reject "fn.contract.tail.branches") := run slots (.assign "tmp" (.localVar "x") .done)
+    | throw "one edge supplied both proofs"
+  let bad := Slots.named [("missing","h")]
+  let some (.reject "fn.contract.explicit.named") := run bad (arm 1 bad)
+    | throw "bad tail label"
+
 def check : Except String Unit := do
+  checkTail
   checkKept
   checkReview
   checkUnreachable

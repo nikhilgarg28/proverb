@@ -40,6 +40,9 @@ def align {α} (names : List String) (slots : Slots α) : Except String (List (O
 structure Arguments where
   needs : Slots (Option String) := .omitted
   gives : Slots String := .omitted
+  -- Only a call in the value position of a branch may pass entries
+  -- through a join. Preserve written order even for a reversed guard.
+  tail : Option (Nat × Slots String) := none
   deriving BEq, Repr
 
 end Reference.Shared.Contract

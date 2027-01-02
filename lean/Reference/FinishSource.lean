@@ -136,7 +136,16 @@ theorem arrives (way : Direction) (ts : List (Transfer T L)) (e : Site × Flow T
   · rintro ⟨bs,m⟩
     exact ⟨_,List.mem_filter.mpr ⟨m,by simp⟩,rfl⟩
 
+structure TailEntries (L : Type) where
+  dst : String
+  order : Nat
+  slots : Contract.Slots String
+  labels : List String
+  result : String
+  proofs : List (String × L)
+
 structure Context (T L : Type) where
+  tailEntries : Option (TailEntries L) := none
   inLoop : Bool := false
   live : Bool := true
   transfers : List (Transfer T L) := []
@@ -1544,6 +1553,39 @@ private def carryExits [JoinOps T L] (p : String) (edges : At (Flow T L))
                      entry := out.entry.addLogic [(name,goal)]}
   return out
 
+-- spec: fn.contract.tail.branches
+-- Transfer the entire proof list or none of it. The first arriving
+-- branch in source order supplies the labels, independently of Core's
+-- variant order. Each jump passes the actual proof from its own call.
+private def carryTail [JoinOps T L] (K : Logic T L) (p : String) (edges : At (Option (TailEntries L)))
+    (j : JoinSummary T L) : Build (JoinSummary T L) := do
+  let offered := edges.filterMap fun (tag,t) => t.map (tag,·)
+  let (_,head)::rest := offered | return j
+  let first := rest.foldl (fun old e => if e.2.order < old.order then e.2 else old) head
+  let some result := j.listed.find? (fun v => v.place == first.dst && v.fields.isEmpty)
+    | return ← .blocked (src p "fn.contract.tail.branches") "unlisted branch value"
+  let types := fun (t : TailEntries L) =>
+    t.proofs.map fun (_,q) =>
+      JoinOps.renameSort (T := T) (fun x => if x == t.result then result.var else x) q
+  let goals := types first
+  unless offered.length == edges.length && offered.all (fun (_,t) =>
+      t.dst == first.dst && t.slots == first.slots && types t == goals) do
+    if !first.slots.values.isEmpty then return ← .reject (src p "fn.contract.tail.branches")
+    return j
+  let bindings ← contractSlots (src p) first.labels first.slots
+  unless first.slots.values.Nodup do return ← .reject (src p "fn.contract.scope")
+  let mut out := j
+  for ((goal,binder),i) in (goals.zip bindings).zipIdx do
+    let name := binder.getD ("$tailFact." ++ p ++ "." ++ toString i)
+    if out.entry.names.contains name then
+      return ← .blocked (src p "fn.contract.scope") "shadowed tail output"
+    let args ← offered.mapM fun (tag,t) => do
+      let some (proof,_) := t.proofs[i]? | return ← RuleSite.modelError .source p "tail arity"
+      return (tag,(out.edgeArgs.lookup tag).getD [] ++ [LArg.term (K.var proof)])
+    out := {out with params := out.params ++ [(name,goal)], edgeArgs := args,
+                     entry := out.entry.addLogic [(name,goal)]}
+  return out
+
 def joinEdges [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header) (p : String) (s a b : Context T L) :
     Build (JoinSummary T L × Context T L) := do
   let changes := fun (q : Context T L) =>
@@ -1555,6 +1597,8 @@ def joinEdges [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World
   let bindingEdges := [a,b].filterMap fun t => if t.live then some t.bindings else none
   let (j,bindings) ← carryKept K rules w p s edges bindingEdges j
   let j := carryExits p edges j
+  let j ← carryTail K p ([("true",a),("false",b)].filterMap fun (tag,t) =>
+    if t.live then some (tag,t.tailEntries) else none) j
   return (j,{s with flow := j.entry, joined := j.unavailable, writes := j.listed.map (fun v => (v.place,v.fields)) ++ s.writes,
                     bindings := bindings
                     transfers := a.transfers ++ b.transfers ++ s.transfers})
@@ -1641,6 +1685,7 @@ private def sourceEnum [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (
   let mut arrivals := []
   let mut written := []
   let mut histories := []
+  let mut tails := []
   let mut transfers := s.transfers
   for (variant,fields) in decl.variants do
     let some (pat,arm) := arms.find? (fun a => a.1.variant == variant)
@@ -1658,6 +1703,7 @@ private def sourceEnum [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (
     if out.live then
       arrivals := arrivals ++ [(variant,out.flow)]
       histories := histories ++ [out.bindings]
+      tails := tails ++ [(variant,out.tailEntries)]
       written := written ++ out.writes.take (out.writes.length - s.writes.length)
     transfers := transfers ++ out.transfers
   if arrivals.isEmpty then
@@ -1665,6 +1711,7 @@ private def sourceEnum [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (
   let join ← reconcile K rules w h p .ordinary s arrivals written
   let (join,bindings) ← carryKept K rules w p s arrivals histories join
   let join := carryExits p arrivals join
+  let join ← carryTail K p tails join
   let updated := {s with
     flow := join.entry
     transfers := transfers
@@ -1823,6 +1870,18 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
         {next with joined := s.joined.filter (· != x)}.setBinding x {s.binding x with assigned := .onEveryPath}
       else next
     let (rest,u) ← k next
+    if let .passing callee _ _ args := rhs then
+      if let some (order,slots) := args.tail then
+        let some sig := w.functions.lookup callee | return ← RuleSite.modelError .source p "tail callee"
+        let some (result,_) := v.after.logic.getLast? | return ← RuleSite.modelError .source p "tail result"
+        unless v.value == K.var result && sig.finalEquals.isEmpty do
+          return ← .blocked (src p "fn.contract.tail.branches") "non-scalar tail"
+        let proofs ← sig.gives.zipIdx.mapM fun (_,i) => do
+          let proof := "$post." ++ p ++ "." ++ toString i
+          let some goal := v.after.logic.lookup proof | return ← RuleSite.modelError .source p "tail proof"
+          return (proof,goal)
+        let entries : TailEntries L := ⟨x,order,slots,sig.gives.map Prod.fst,result,proofs⟩
+        return (.store steps rest,{u with tailEntries := some entries})
     return (.store steps rest,u)
   | .call f x k =>
     Build.stage (select K rules w s p (.localVar x)) fun a =>

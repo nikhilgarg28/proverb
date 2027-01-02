@@ -189,6 +189,8 @@ def inferIn (world : World) (ctx : List (String × SortOf)) : Term → Option So
     | _, _ => none
   | .clash p q => do
     match ← inferIn world ctx p, ← inferIn world ctx q with
+    | .equal a b, .ne c d =>
+      if a.index = c ∧ b.index = d then some .falseProp else none
     | .lt a b, .neg (.lt c d) =>
       if a = c ∧ b = d then some .falseProp else none
     | .arm (.var a) l, .arm (.var b) r =>
@@ -440,6 +442,8 @@ private def rewriteBound (ctx : Counter.Ctx) (x y : Term) : Option Term :=
 -- carries the offending comparison or equation for independent checking.
 private def contradictionProof (ctx : Counter.Ctx) : Option Term := do
   for (proof,q) in (ctx.map fun e => (Term.var e.1,e.2)) ++ branchFacts ctx do
+    if let .ne a b := q then
+      if let some eq := indexChain ctx a b then return .clash eq proof
     if let .neg (.lt a b) := q then
       if let some pos := rewriteBound ctx a b then return .clash pos proof
   let literals := ctx.flatMap fun e => match Counter.constraint e with

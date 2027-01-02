@@ -284,6 +284,19 @@ def Atom.renameArgs (name : String → String) : List Atom → List Atom
 termination_by structural children => children
 end
 
+-- Branch calls bind their outputs at the join. Freshen them together
+-- in the continuation, never in either arm or its call arguments.
+private def resolveTail (p : String) (env : Bindings) (arm : Tree) : Tree × Bindings :=
+  match arm with
+  | .assign dst (.passing f ms xs args) .done [] =>
+    match args.tail with
+    | none => (arm,[])
+    | some (order,slots) =>
+      let fresh := fun y => if (env.lookup y).isSome then "$tailProof." ++ p ++ "." ++ y else y
+      let args := {args with tail := some (order,slots.map fresh)}
+      (.assign dst (.passing f ms xs args) .done,slots.values.map fun x => (x,fresh x))
+  | _ => (arm,[])
+
 -- Resolve the initializer before introducing the new binder.
 def resolve (p : String) (layer : Layer (Bindings → Tree)) (env : Bindings) : Tree :=
   let name := fun x => (env.lookup x).getD x
@@ -323,13 +336,18 @@ def resolve (p : String) (layer : Layer (Bindings → Tree)) (env : Bindings) : 
   | .statement a k => .statement (use a) (k env)
   | .call f x k => .call f (name x) (k env)
   | .elements f x i j k => .elements f (name x) (name i) (name j) (k env)
-  | .branch c a b k => .branch (name c) (a env) (b env) (k env)
+  | .branch c a b k =>
+    let (l,ls) := resolveTail p env (a env)
+    let (r,rs) := resolveTail p env (b env)
+    .branch (name c) l r (k ((if ls.isEmpty then rs else ls) ++ env))
   | .tailIf c a b => .tailIf (name c) (a env) (b env)
   | .matchEnum root arms k =>
     let cases := arms.map fun (pat,body) =>
       let renamed := fun x => if (env.lookup x).isSome then "$local." ++ p ++ "." ++ pat.variant ++ "." ++ x else x
       ((pat.renamed renamed),body (pat.names.map (fun x => (x,renamed x)) ++ env))
-    .matchEnum (name root) cases (k env)
+    let tails := cases.map fun (pat,body) => (pat,resolveTail p env body)
+    let bs := tails.findSome? fun (_,_,bs) => if bs.isEmpty then none else some bs
+    .matchEnum (name root) (tails.map fun (pat,t,_) => (pat,t)) (k (bs.getD [] ++ env))
   | .valueIf c a b d k => .valueIf (name c) (use a) (use b) d (k env)
 
 def atType (p rule : String) := Node.at .typing p rule
