@@ -137,6 +137,17 @@ pub(super) fn of_a_type(body: &Stmt, is_type: impl Fn(&str) -> bool) -> Option<S
     found
 }
 
+/// The names of the types that the body's `open`s bring.
+pub(super) fn opened_types(body: &Stmt) -> Vec<String> {
+    let mut found = vec![];
+    statement(body, &mut |x, opened| {
+        if opened {
+            found.push(x.to_owned());
+        }
+    });
+    found
+}
+
 /// `stmtNames`, with whether each name is of a type that an `open` brings.
 fn statement(mut s: &Stmt, names: &mut dyn FnMut(&str, bool)) {
     loop {
