@@ -1,0 +1,23 @@
+use std::logical::{List, Nat, Snap};
+#[derive(Logical)]
+enum Byte { Data(Nat), Pad }
+logic fn covers(x: List<Byte>, y: List<Byte>) -> Prop {
+    match y {
+        List::Nil => true,
+        List::Cons(q, ys) => match x {
+            List::Nil => false,
+            List::Cons(p, xs) => (q === Byte::Pad || p === q) && covers(xs, ys),
+        },
+    }
+}
+trait Bytes { logic fn bytes(x: Snap<Self>) -> List<Byte>; }
+#[derive(Logical)]
+struct Recast<X, Y> { when: X -> Prop, map: X -> Y }
+logic fn sound<A: Bytes, B: Bytes>(c: Recast<Snap<A>, Snap<B>>) -> Prop {
+    forall |x: Snap<A>| (c.when)(x) ==> covers(A::bytes(x), B::bytes((c.map)(x)))
+}
+logic fn id<A>() -> Recast<Snap<A>, Snap<A>> { Recast { when: |x: Snap<A>| true, map: |x: Snap<A>| x } }
+logic fn then<X: Logical, Y: Logical, Z: Logical>(c: Recast<X, Y>, d: Recast<Y, Z>) -> Recast<X, Z> {
+    Recast { when: |x: X| (c.when)(x) && (d.when)((c.map)(x)), map: |x: X| (d.map)((c.map)(x)) }
+}
+fn main() -> i32 { 0 }

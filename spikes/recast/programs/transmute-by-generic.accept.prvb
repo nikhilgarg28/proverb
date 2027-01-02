@@ -1,0 +1,13 @@
+use foundation::mem::{reinterprets, reinterpret};
+#[derive(Logical)]
+struct Recast<X, Y> { when: X -> Prop, map: X -> Y }
+logic fn sound<A, B>(c: Recast<Snap<A>, Snap<B>>) -> Prop { forall |x: Snap<A>| (c.when)(x) ==> reinterprets<A, B>(x, (c.map)(x)) }
+fn transmute_by<A, B>(x: A, c: Recast<Snap<A>, Snap<B>>) -> (y: B)
+    needs(s: @(sound<A, B>(c)), w: @((c.when)(snap!(x))))
+    gives(@(snap!(y) === (c.map)(snap!(x))))
+{
+    let u: @(unfold!(sound<A, B>(c))) = s;
+    let h: @(reinterprets<A, B>(snap!(x), (c.map)(snap!(x)))) = u(snap!(x))(w);
+    reinterpret(x, (c.map)(snap!(x)))
+}
+fn main() -> i32 { 0 }

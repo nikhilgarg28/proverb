@@ -1,0 +1,2 @@
+logic fn small() -> Snap<u8> -> Prop { |v: Snap<u8>| v < 2 }
+fn main() -> u32 { 0 }

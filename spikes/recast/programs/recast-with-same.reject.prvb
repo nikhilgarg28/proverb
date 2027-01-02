@@ -1,0 +1,3 @@
+#[derive(Logical)]
+struct Conv<X, Y> { rel: X -> Y -> Prop, map: X -> Y, same: @(forall |x: X| rel(x)(map(x))) }
+fn main() -> i32 { 0 }

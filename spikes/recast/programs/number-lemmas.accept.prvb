@@ -1,0 +1,4 @@
+use std::logical::Nat;
+logic fn low(a: Nat, b: Nat, h: @(a < 256)) -> @((a + 256 * b) % 256 === a) { _ }
+logic fn high(a: Nat, b: Nat, h: @(a < 256)) -> @((a + 256 * b) / 256 === b) { _ }
+fn main() -> i32 { 0 }

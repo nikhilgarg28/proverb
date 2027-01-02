@@ -1,0 +1,5 @@
+use foundation::mem::{reinterprets, reinterpret};
+fn by<X, Y>(x: X, map: Snap<X> -> Snap<Y>, same: @(forall |v: Snap<X>| reinterprets<X, Y>(v, map(v)))) -> (y: Y)
+    gives(@(snap!(y) === map(snap!(x))))
+{ let s: @(reinterprets<X, Y>(snap!(x), map(snap!(x)))) = same(snap!(x)); reinterpret(x, map(snap!(x))) }
+fn main() -> i32 { 0 }

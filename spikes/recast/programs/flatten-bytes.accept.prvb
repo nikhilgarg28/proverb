@@ -1,0 +1,51 @@
+use std::logical::{List, Nat};
+use std::proof::Goal;
+#[derive(Logical)]
+enum Byte { Data(Nat), Pad }
+logic fn covers(x: List<Byte>, y: List<Byte>) -> Prop {
+    match y {
+        List::Nil => true,
+        List::Cons(q, ys) => match x {
+            List::Nil => false,
+            List::Cons(p, xs) => (q === Byte::Pad || p === q) && covers(xs, ys),
+        },
+    }
+}
+logic fn cat<X: Logical>(x: List<X>, y: List<X>) -> List<X> {
+    match x { List::Nil => y, List::Cons(p, xs) => List::Cons(p, cat(xs, y)) }
+}
+// the bytes of an array: those of its elements in a row
+logic fn row<X: Logical>(f: X -> List<Byte>, v: List<X>) -> List<Byte> {
+    match v { List::Nil => List::Nil, List::Cons(x, xs) => cat(f(x), row(f, xs)) }
+}
+logic fn joined<X: Logical>(v: List<List<X>>) -> List<X> {
+    match v { List::Nil => List::Nil, List::Cons(x, xs) => cat(x, joined(xs)) }
+}
+logic fn cat_assoc<X: Logical>(a: List<X>, b: List<X>, c: List<X>) -> @(cat(cat(a, b), c) === cat(a, cat(b, c))) {
+    match a {
+        List::Nil => prove!(_) by |g: Goal| g.simplify(names!(cat)).check(),
+        List::Cons(_p, xs) => { let t = cat_assoc(xs, b, c); prove!(_) by |g: Goal| g.simplify(names!(cat)).search(names!()) },
+    }
+}
+logic fn row_cat<X: Logical>(f: X -> List<Byte>, a: List<X>, b: List<X>) -> @(row(f, cat(a, b)) === cat(row(f, a), row(f, b))) {
+    match a {
+        List::Nil => prove!(_) by |g: Goal| g.simplify(names!(cat, row)).check(),
+        List::Cons(p, xs) => {
+            let t = row_cat(f, xs, b);
+            let u = cat_assoc(f(p), row(f, xs), row(f, b));
+            prove!(_) by |g: Goal| g.simplify(names!(cat, row)).search(names!())
+        },
+    }
+}
+// flatten: the bytes of a nested array are those of the flat one
+logic fn flatten_same<X: Logical>(f: X -> List<Byte>, v: List<List<X>>) -> @(row(f, joined(v)) === row(|w: List<X>| row(f, w), v)) {
+    match v {
+        List::Nil => prove!(_) by |g: Goal| g.simplify(names!(joined, row)).check(),
+        List::Cons(w, ws) => {
+            let t = flatten_same(f, ws);
+            let u = row_cat(f, w, joined(ws));
+            prove!(_) by |g: Goal| g.simplify(names!(joined, row)).search(names!())
+        },
+    }
+}
+fn main() -> i32 { 0 }

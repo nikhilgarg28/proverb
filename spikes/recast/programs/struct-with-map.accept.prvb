@@ -1,0 +1,6 @@
+#[derive(Logical)]
+struct Conv<X, Y> { map: X -> Y }
+logic fn then<X: Logical, Y: Logical, Z: Logical>(c: Conv<X, Y>, d: Conv<Y, Z>) -> Conv<X, Z> {
+    Conv { map: |x: X| (d.map)((c.map)(x)) }
+}
+fn main() -> i32 { 0 }

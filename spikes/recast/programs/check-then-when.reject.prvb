@@ -1,0 +1,7 @@
+#[derive(Logical)]
+struct Recast<X, Y> { when: X -> Prop, map: X -> Y }
+#[repr(C)] #[derive(Copy)] struct W { n: u8 }
+open logic fn small() -> Recast<Snap<u8>, Snap<W>> { Recast { when: |v: Snap<u8>| v === snap!(0u8), map: |v: Snap<u8>| W { n: v } } }
+fn conv(x: u8, c: Recast<Snap<u8>, Snap<W>>) -> (y: u32) needs(_w: @((c.when)(snap!(x)))) { 42 }
+fn pick(x: u8) -> u32 { if x == 0 { conv(x, small()) } else { 1 } }
+fn main() -> u32 { pick(0) }

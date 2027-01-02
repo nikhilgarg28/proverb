@@ -1,0 +1,18 @@
+use foundation::mem::{reinterprets, reinterpret};
+#[repr(C)] #[derive(Copy)] struct Local { a: u32, b: u32 }
+#[repr(C)] #[derive(Copy)] struct Wire { x: u32, y: u32 }
+#[derive(Logical)]
+struct Recast<X, Y> { when: X -> Prop, map: X -> Y }
+fn transmute_by<A, B>(x: A, c: Recast<Snap<A>, Snap<B>>) -> (y: B)
+    needs(s: @(forall |v: Snap<A>| (c.when)(v) ==> reinterprets<A, B>(v, (c.map)(v))), w: @((c.when)(snap!(x))))
+    gives(@(snap!(y) === (c.map)(snap!(x))))
+{
+    let h: @(reinterprets<A, B>(snap!(x), (c.map)(snap!(x)))) = s(snap!(x))(w);
+    reinterpret(x, (c.map)(snap!(x)))
+}
+logic fn mk(v: Snap<Local>) -> Snap<Wire> { Wire { x: v.a, y: v.b } }
+logic fn wire() -> Recast<Snap<Local>, Snap<Wire>> { Recast { when: |_v: Snap<Local>| true, map: |v: Snap<Local>| Wire { x: v.a, y: v.b } } }
+fn main() -> i32 {
+    let w: Wire = transmute_by(Local { a: 40, b: 2 }, Recast { when: |_v: Snap<Local>| true, map: |v: Snap<Local>| mk(v) });
+    (w.x + w.y) as i32
+}

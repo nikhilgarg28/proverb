@@ -1,0 +1,4 @@
+use foundation::mem::reinterpret;
+#[repr(C)] #[derive(Copy)] struct Local { a: u32 }
+#[repr(transparent)] #[derive(Copy)] struct Wire { x: u32 }
+fn main() -> u32 { let w: Wire = reinterpret(Local { a: 42 }, snap!(Wire { x: 42 })); w.x }
