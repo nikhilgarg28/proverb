@@ -1,0 +1,21 @@
+{
+  "question": "On x86-64, may code before a label use the name of an entry of its `needs`?",
+  "spec": [
+    "asm.label",
+    "asm.label.facts"
+  ],
+  "rfc": "0097",
+  "issue": "issues/asm-code.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use foundation::arch::x86_64::{cmp, jb, mov};\nfn cap(x: u64) -> (r: u64) gives(@(r < 10)) {\n    asm x86_64 [rax = x] {\n        cmp(rax, 10);\n        jb('end) # (_, _, low);\n        mov(&mut rax, 0);\n    'end: needs(@(matches!(rax, Set(_))), low: @(rax.get() < 10))\n        rax.get()\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`low` is not in scope"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
+  }
+}

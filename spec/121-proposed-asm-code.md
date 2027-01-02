@@ -750,14 +750,17 @@ at run time. Only an instruction has a parameter of it.
 
 r[asm.label]
 A *label*, `'next:`, names the place where it stands. It may have a contract, `'next: needs(..)`, a
-list of propositions that is a signature for `unfold!` (`logic.unfold.scope`). It emits nothing.
+list of propositions that is a signature for `unfold!` (`logic.unfold.scope`). An entry may have a
+name, `'next: needs(left: @(i < xs.len()))`. It names that proof after the label, as an entry of a
+function's `needs` does in its body, and not before the label or at the jumps. A label emits nothing.
 Control goes on into it from the line above, where that line can finish, and arrives by the jumps
 that name it. Each of these is a *way in*.
 
 The labels of a block are distinct. They are in scope in all of it,
 before and after, and nowhere else: a block does not see the labels around it. A label that no path
-from the start reaches is an error (`ops.reachable`), and so is one that nothing names. A jump that
-`cfg` leaves out names nothing, so a label that only such a jump names has the same `#[cfg]`.
+from the start reaches is an error (`ops.reachable`). One that nothing names is reported as an
+unused name is, with a warning, unless its name begins with `_` or a jump to it stands in what `cfg`
+leaves out.
 
 That a program ends is not proved, as it is not for a loop.
 

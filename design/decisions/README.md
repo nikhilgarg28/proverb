@@ -163,6 +163,7 @@ when it is out of date.
 | [Decision 6: common facts at joins by structural equality; filling pass writes explicit parameters](join-facts-by-structural-equality.md) | 2026-12-15 | ch14 | D91 |
 | [**Keep Lean simple, no performance work; it is the oracle**](keep-lean-simple-oracle.md) | 2026-12-12 05:30Z | Lean | D59 |
 | [Agent, on Nikhil's deferral: the key of a `using` block may leave it as a part of a dependent tuple, whose type does not name it; what is held at the key does not](key-leaves-block-in-a-tuple.md) | 2026-12-23 | `fn.result.logical`, `ops.using.key` | — |
+| [Labels in asm code and in ordinary code are alike but for the jumps they allow: an unused one is a warning, and a contract on one is optional](labels-are-alike.md) | 2026-12-25 03:48Z | `asm.label`; `ops.loop.label` (RFC 0097, proposed) | — |
 | [Language subset end to end first; then every change as a vertical slice parser → Core; `str` in Core; `Seq` a plain std type](language-subset-end-to-end-first.md) | 2026-12-09 | plan | D10 |
 | [The large search is one of the steps, and the order in which it tries things is not promised across compiler versions](large-search-is-a-step-with-no-promised-order.md) | 2026-12-23 06:48Z | `logic.strategy.search` (RFC 0101, S6) | — |
 | [Every stage has a full Lean model and an independent differential test; no internal terms in errors (CI banned words); per-declaration parallelism](lean-model-and-differential-test-per-stage.md) | 2026-12-09 | all | D11 |

@@ -275,3 +275,9 @@ closure captures could be read two ways. Both are closed, with two more examples
 The RFC no longer raises the limits of `linear` to 96 facts and unknowns and 4096 rows. The thread on
 proof search ran the 102 programs written for this RFC on today's compiler, and none reaches the
 limits of RFC 0122.
+
+On 2026-12-25, after RFC 0121 had landed, the owner asked for labels in asm code and in ordinary code
+to be alike but for the jumps that they allow, and agreed to the answer. Two rules of `asm.label`
+change. An unused label is a warning and no longer an error, as an unused name is. An entry of a
+label's `needs` may have a name, for use after the label. So `label-unused` and
+`label-without-its-jump` are accepted now. RFC 0097 has the labels of ordinary code.
