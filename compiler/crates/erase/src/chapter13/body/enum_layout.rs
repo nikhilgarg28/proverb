@@ -11,7 +11,7 @@ use super::shared::u64_const;
 use super::*;
 
 /// The words of a part: the size, the alignment, and [`Spare::ALL`].
-pub(super) const PART: usize = 7;
+pub(super) const PART: usize = crate::ENUM_PART;
 /// Each word of the result. The first are a part, which is the enum.
 pub(super) mod result {
     /// The offset of the number that says which variant it is.
@@ -26,12 +26,12 @@ pub(super) mod result {
     pub const FROM: usize = 11;
     pub const COUNT: usize = 12;
     pub const HELD: usize = 13;
-    pub const WORDS: usize = 14;
+    pub const WORDS: usize = crate::ENUM_RESULT;
 }
 /// The words in front of the fields of a variant: how many there are, its size,
 /// its alignment, where it starts, and its number, in 16 bytes, with the number of
 /// bytes to store.
-pub(super) const HEADER: usize = 7;
+pub(super) const HEADER: usize = crate::ENUM_HEADER;
 /// Where the number is in the header.
 pub(super) const NUMBER: usize = 4;
 pub(super) const NUMBER_BYTES: usize = 6;

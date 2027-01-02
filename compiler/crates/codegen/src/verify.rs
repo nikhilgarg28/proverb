@@ -536,6 +536,27 @@ impl Verify<'_> {
                 }
                 self.ty(self.p.usize_type())
             }
+            Operand::EnumOf(t, i) => {
+                // all its words: of the enum, of each variant, of each field
+                let words = match self.p.types.get(t.0) {
+                    Some(Type::Enum(e))
+                        if !self.p.enums[*e].untagged && self.p.tag_bits(*e).is_none() =>
+                    {
+                        use proverb_erase::{ENUM_HEADER, ENUM_PART, ENUM_RESULT};
+                        let variants = self.p.enums[*e].variants.iter();
+                        let each = variants.map(|v| ENUM_HEADER + ENUM_PART * v.fields.len());
+                        ENUM_RESULT + each.sum::<usize>()
+                    }
+                    _ => 0,
+                };
+                if i >= words {
+                    return Err(format!("no word {i} of an enum of type {}", t.0));
+                }
+                self.ty(Type::Integer {
+                    bits: 64,
+                    signed: false,
+                })
+            }
             Operand::SpareOf(t, _) => {
                 if t.0 >= self.p.types.len() {
                     return Err(format!("unknown type {}", t.0));

@@ -238,6 +238,10 @@ fn data_imports_can_be_requested_before_linking() {
                     witnesses.insert(item.name.clone());
                     assert!(!imports.is_empty());
                 }
+                DataRef::Enum(_) => {
+                    assert!(matches!(data.identity().unwrap(), DataKey::Enum(_)));
+                    assert!(imports.is_empty());
+                }
                 DataRef::Static(_) => unreachable!(),
             }
             for (offset, value) in item.init.iter().enumerate() {
@@ -665,7 +669,8 @@ fn assert_same_but_for_uncalled(name: &str, all: &Program, called: &Program, roo
                         }
                         (Operand::SizeOf(a), Operand::SizeOf(b))
                         | (Operand::AlignOf(a), Operand::AlignOf(b))
-                        | (Operand::SpareOf(a, _), Operand::SpareOf(b, _)) => {
+                        | (Operand::SpareOf(a, _), Operand::SpareOf(b, _))
+                        | (Operand::EnumOf(a, _), Operand::EnumOf(b, _)) => {
                             assert_eq!(type_name(all, *a), type_name(called, *b), "{name}");
                         }
                         (a, b) => assert_eq!(a, b, "{name}"),

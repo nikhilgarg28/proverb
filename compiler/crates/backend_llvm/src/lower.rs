@@ -480,6 +480,16 @@ impl Lower<'_> {
                 }),
                 v: self.layouts[t.0].spare(part).to_string(),
             },
+            Operand::EnumOf(t, i) => {
+                let order = self.p.target.unwrap_or_default().endian;
+                Val {
+                    ty: self.type_id(Type::Integer {
+                        bits: 64,
+                        signed: false,
+                    }),
+                    v: self.layouts[t.0].enum_word(i, order).to_string(),
+                }
+            }
             Operand::Unit => Val {
                 ty: self.type_id(Type::Unit),
                 v: "null".into(),

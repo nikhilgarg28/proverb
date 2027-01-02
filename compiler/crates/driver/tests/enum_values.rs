@@ -139,7 +139,9 @@ fn variant(e: usize, v: usize, fields: &[String]) -> String {
 
 /// Random generic enums. A generic function reads the variant, takes the value
 /// apart and makes it again, wraps it in an `Option`, and writes a payload
-/// through `&mut`. The caller, which knows the types, sees the same.
+/// through `&mut`. The caller, which knows the types, tells it the layouts of the
+/// enums in its signature, and sees the same. An `Option` in a struct is laid out
+/// by the generic function itself.
 fn random_enums(seed: u64, count: usize) -> String {
     let r = &mut Random(seed);
     let mut out = String::from(
@@ -204,6 +206,10 @@ enum E{e}<T, U> {{ {declared} }}
 fn read{e}<T, U>(x: &E{e}<T, U>) -> usize {{ match &*x {{ {read} }} }}
 fn again{e}<T: Copy, U: Copy>(x: E{e}<T, U>) -> E{e}<T, U> {{ match x {{ {again} }} }}
 fn wrap{e}<T: Copy, U: Copy>(x: E{e}<T, U>, none: bool) -> Option<E{e}<T, U>> {{ if none {{ None }} else {{ Some(x) }} }}
+#[derive(Copy)]
+struct S{e}<T, U> {{ x: Option<E{e}<T, U>> }}
+fn held{e}<T: Copy, U: Copy>(x: E{e}<T, U>, none: bool) -> S{e}<T, U> {{ S{e} {{ x: wrap{e}(x, none) }} }}
+fn back{e}<T: Copy, U: Copy>(s: S{e}<T, U>) -> usize {{ match s.x {{ Some(x) => {{ let y = again{e}(x); read{e}(&y) }}, None => 99 }} }}
 fn set{e}<T: Copy, U: Copy>(x: &mut E{e}<T, U>, new: T) {{ match &mut *x {{ {set} }} }}"
         )
         .unwrap();
@@ -250,9 +256,13 @@ fn set{e}<T: Copy, U: Copy>(x: &mut E{e}<T, U>, new: T) {{ match &mut *x {{ {set
                     "    let mut x: {t} = {made};
     let y = again{e}(x);
 {}    let Some(z) = wrap{e}(x, false) else {{ return 6; }};
-{}    if let Some(_) = wrap{e}(x, true) {{ return 7; }}\n",
+{}    if let Some(_) = wrap{e}(x, true) {{ return 7; }}
+    let Some(w) = held{e}(x, false).x else {{ return 8; }};
+{}    if back{e}(held{e}(x, false)) != {v} || back{e}(held{e}(x, true)) != 99 {{ return 9; }}
+    if back{e}(S{e} {{ x: Some(x) }}) != {v} {{ return 10; }}\n",
                     same("y", &values),
                     same("z", &values),
+                    same("w", &values),
                 )
                 .unwrap();
                 if let Some(new) = args[0].value(r, &[]) {

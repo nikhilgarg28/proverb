@@ -162,6 +162,7 @@ impl<'p> Emit<'p> {
                 layout_word(self.p, o, t)
             }
             Operand::SpareOf(t, part) => spare_word(self.layouts, t, part),
+            Operand::EnumOf(t, i) => enum_word(self.p, self.layouts, t, i),
             Operand::Function(id) => c_function(self.p, id),
             Operand::ForeignFn(id) => {
                 format!("((pv_foreign){})", foreign::foreign_name(self.p, id))
@@ -1200,6 +1201,16 @@ pub(super) fn constant(o: &Operand) -> String {
 /// A part of the spare values of a type, as a constant.
 pub(crate) fn spare_word(layouts: &[Layout], t: TypeId, part: Spare) -> String {
     format!("UINT64_C({})", layouts[t.0].spare(part))
+}
+
+pub(crate) fn enum_word(
+    p: &proverb_erase::Program,
+    layouts: &[Layout],
+    t: TypeId,
+    i: usize,
+) -> String {
+    let order = p.target.unwrap_or_default().endian;
+    format!("UINT64_C({})", layouts[t.0].enum_word(i, order))
 }
 
 /// `SizeOf(t)` or `AlignOf(t)` as a `usize` of the program's target. A

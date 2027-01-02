@@ -582,6 +582,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                     signed: false,
                 },
             ),
+            Operand::EnumOf(..) => return stuck("a form of code shared between types"),
             Operand::Read(_) => unreachable!("a read is not a constant"),
         })
     }

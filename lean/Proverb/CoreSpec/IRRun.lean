@@ -315,6 +315,9 @@ def operand (P : IProgram) (fr : Frame) : IOperand → M (Image × IType)
     let some off := (← lay P t).fields[i]? | stuck "no such record field"
     pure (scalar P (.int off) (ptrBytes P), usize P)
   | .alignOf t => do pure (scalar P (.int (← lay P t).align) (ptrBytes P), usize P)
+  | .enumOf t i => do
+    let some n := ((← lay P t).enumWords P.bigEndian)[i]? | stuck "no such word of an enum"
+    pure (scalar P (.int n) 8, .int 64 false)
   | .spareOf t i => do pure (scalar P (.int ((← lay P t).spares[i]?.getD 0)) 8, .int 64 false)
 
 def cell (P : IProgram) (fr : Frame) (o : IOperand) : M Cell := do

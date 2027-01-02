@@ -436,6 +436,10 @@ inductive IOperand where
   bytes it has, the first and the last that a value has there, and 1 for a type
   without values. -/
   | spareOf (t : IType) (part : Nat)
+  /-- A word of what shared code is told of an enum without a declared tag
+  (`CoreSpec.Layout.enumWords`), a `u64`. They lie as in the table of
+  `lowerEnumLayout`. -/
+  | enumOf (t : IType) (word : Nat)
   deriving Inhabited
 
 /-- What a static holds when the program starts. Bytes it does not name are
@@ -608,6 +612,10 @@ structure Path where
   proj : List Proj := []
   deriving Inhabited
 
+/-- The element `i` of the array at a place. -/
+def IPlace.element (p : IPlace) (i : Nat) : IPlace :=
+  { p with path := p.path ++ [.element (.literal i)] }
+
 def Path.then (p : Path) (s : Proj) : Path := { p with proj := p.proj ++ [s] }
 
 inductive Bind where
@@ -670,13 +678,15 @@ inductive Kind where
   deriving BEq, Inhabited
 
 /-- A static a lowered function refers to by the key the linker makes it
-from: a trait's member table, or a type record, at a concrete type. A
+from: a trait's member table, a type record, or what a shared body is told of
+an enum, at a concrete type. A
 member table is of a trait at its arguments (`Join<u32>` at `u32`): the
 implementation its entries run is the one at the receiver and those
 arguments (`core.check.trait`). -/
 inductive Table where
   | members (b : Kernel.Bound)
   | record
+  | enum
   deriving BEq, Inhabited
 
 /-- `t`, and the implementations that tell it apart from the types of its
@@ -693,6 +703,7 @@ def Table.staticName (P : Kernel.Program) (k : Table) (t : Kernel.Ty) (es : List
   pure <| match k with
     | .members b => s!"{Print.bound b} table for {of}"
     | .record => s!"record for {of}"
+    | .enum => s!"layout of {of}"
 
 /-- The type arguments that an entry which serves many tables finds through
 its own (`Kind.entry`): those of the implementation, for a function of its
@@ -804,9 +815,9 @@ inductive DynTag where
   | none
   /-- By a declared tag at offset 0, of so many bits and these values. -/
   | declared (bits : Nat) (values : List Nat)
-  /-- As the words of this local say (`enumLayout`). `starts` are those of the
+  /-- As the words at this place say (`enumLayout`). `starts` are those of the
   variants' headers. -/
-  | computed (table : Nat) (offset bytes : IOperand) (starts : List Nat)
+  | computed (table : IPlace) (offset bytes : IOperand) (starts : List Nat)
   deriving Inhabited
 
 /-- Of a type without spare values that has values. -/
@@ -841,6 +852,9 @@ structure Shared where
   built : List (String × IOperand) := []
   /-- The member-table pointer of each bound: (type parameter, trait, type arguments). -/
   tables : List ((String × String × List Kernel.Ty) × Nat)
+  /-- The enums that the caller told the words of, each with a pointer to
+  them, by `tyKey`. -/
+  enums : List (String × Nat) := []
   /-- Where a dynamic result is written. -/
   out : Option (Nat × Kernel.Ty)
   /-- The slot stack's top on entry. -/
@@ -2023,24 +2037,18 @@ partial def productSpares (ts : List Kernel.Ty) : FxM (List IOperand) := do
 computes them (`enumLayout`). -/
 partial def computed (variants : List (List Kernel.Ty)) : FxM DynLayout := do
   let mut words := List.replicate resultWords (u64C 0)
-  let mut starts := []
-  let mut places : List (List (Option Nat)) := []
   for ts in variants do
-    let h := words.length
-    starts := starts ++ [h]
     let mut parts := []
-    let mut fields := []
     for t in ts do
       if !(← hasForm P t) then
-        fields := fields ++ [none]
+        -- as large as a field without bytes, in its own place
+        parts := parts ++ [u64C 0, u64C 1] ++ noSpares
         continue
-      fields := fields ++ [some (h + headerWords + parts.length)]
       let (size, align) ← witness t
       let size ← entryConvert P size 64
       let align ← entryConvert P align 64
       parts := parts ++ [size, align] ++ (← spares t)
     words := words ++ [u64C (parts.length / partWords), u64C 0, u64C 1, u64C 0, u64C 0, u64C 0, u64C 0] ++ parts
-    places := places ++ [fields]
   let rt : RTy := .array (.int 64 false) words.length
   let table ← temp rt
   entry (.assign ⟨table, []⟩ (.array words))
@@ -2048,11 +2056,23 @@ partial def computed (variants : List (List Kernel.Ty)) : FxM DynLayout := do
   let callee ← enumLayoutCallee
   let unit ← temp (.tuple [])
   entry (.assign ⟨unit, []⟩ (.call callee [.value (u64C variants.length), .value address]))
-  let word (i : Nat) : IOperand := .read ⟨table, [.element (.literal i)]⟩
+  told ⟨table, []⟩ variants
+
+/-- The layout of an enum with these variants, whose words are at `table`. -/
+partial def told (table : IPlace) (types : List (List Kernel.Ty)) : FxM DynLayout := do
+  let word (i : Nat) : IOperand := .read (table.element i)
   let narrow (i : Nat) : FxM IOperand := do entryConvert P (word i) (← get).word
-  let variants ← places.mapM fun fields => fields.mapM fun
-    | some i => some <$> narrow i
-    | none => pure none
+  let mut starts := []
+  let mut variants := []
+  let mut next := resultWords
+  for ts in types do
+    starts := starts ++ [next]
+    next := next + headerWords
+    let mut fields := []
+    for t in ts do
+      fields := fields ++ [← if ← hasForm P t then some <$> narrow next else pure none]
+      next := next + partWords
+    variants := variants ++ [fields]
   let size ← narrow 0
   let align ← narrow 1
   let offset ← narrow atWord
@@ -2153,7 +2173,11 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
         | some d =>
           match d.tag with
           | some (.int w ..) => cUnion types (some (w, d.tagValues))
-          | _ => if d.union then cUnion types none else computed types
+          | _ =>
+            if d.union then cUnion types none else
+            match (← sh).enums.lookup (tyKey t) with
+            | some l => told ⟨l, [.deref]⟩ types
+            | none => computed types
         | none => computed types
       else throw (EraseError.of (unsupported "a value of this generic type in a shared body"))
     | _ => throw (EraseError.of (unsupported "a value of this generic type in a shared body"))
@@ -2504,7 +2528,7 @@ def dynTag (l : Nat) (ly : DynLayout) : LM Nat := do
     pure v
   | .computed table offset bytes _ => do
     let u64t : RTy := .int 64 false
-    let word (i : Nat) : IOperand := .read ⟨table, [.element (.literal i)]⟩
+    let word (i : Nat) : IOperand := .read (table.element i)
     let n ← liftM (temp (.array u64t 2))
     emit (.assign ⟨n, []⟩ (.array [u64C 0, u64C 0]))
     let to ← byteAddressOf P ⟨n, []⟩ (.array u64t 2)
@@ -2533,7 +2557,7 @@ def writeTag (l : Nat) (ly : DynLayout) (v : Nat) : LM Unit := do
     let tag ← offsetL l (← liftM (wordC 0)) (.int bits false)
     emit (.assign ⟨tag, [.deref]⟩ (.use (ly.tagValue v)))
   | .computed table offset _ starts => do
-    let word (i : Nat) : IPlace := ⟨table, [.element (.literal (starts[v]! + i))]⟩
+    let word (i : Nat) : IPlace := table.element (starts[v]! + i)
     let from_ ← byteAddressOf P (word numberWord) (.int 64 false)
     let to ← offsetL l offset (.int 8 false)
     let mut bytes : IOperand := .read (word numberBytesWord)
@@ -2843,6 +2867,39 @@ def sharedSig (g : String) : Option (FnSig KTm KTy) := do
   let sig ← runtimeSig P g
   let (params, ret) := closeSig P sig [] sig.typeParams
   return { sig with params, ret }
+
+/-- Whether the layout of this type is that of an enum without a declared tag. -/
+def laysOut (t : Kernel.Ty) : Bool :=
+  match t with
+  | .named n _ _ _ => (P.enums.find? (·.name == n)).any fun d => !d.union && d.tag.isNone
+  | _ => false
+
+/-- The enums in `t` that a shared body gets words of, after those in `out`:
+`t` itself, and those in a tuple, in an array and in such an enum. Any other is
+laid out when the body starts. -/
+partial def passedEnums (t : Kernel.Ty) (out : List Kernel.Ty := []) : List Kernel.Ty :=
+  match t with
+  | .tuple ts .. => ts.foldl (fun out t => passedEnums t out) out
+  | .array t _ | .slice t => passedEnums t out
+  | .named _ args _ _ =>
+    if !(mentionsParam t && laysOut P t) then out else
+    let out := if out.any (tyKey · == tyKey t) then out else out ++ [t]
+    args.foldl (fun out t => passedEnums t out) out
+  | _ => out
+
+/-- The enums among the types of the parameters and the result of a shared
+function whose layout depends on a type parameter. The caller passes what it
+knows of each. -/
+def sharedEnums (sig : FnSig KTm KTy) : List Kernel.Ty :=
+  let ret := match sig.ret with
+    | .owned t => [t]
+    | .places cs => cs.map (·.2)
+  (sig.params.map (·.2.2) ++ ret).foldl (fun out t => passedEnums P t out) []
+
+/-- The type of the words of an enum. -/
+def enumWordsRty (t : Kernel.Ty) : Except String RTy := do
+  let each := (← enumVariants P t).map fun (_, ts) => headerWords + partWords * ts.length
+  pure (.array (.int 64 false) (each.foldl (· + ·) resultWords))
 
 def bindTypes (params : List Kernel.TyParam) (args : List Kernel.Ty) :
     Except String (List (String × Kernel.Ty)) :=
@@ -4056,6 +4113,20 @@ partial def callRecord (t : Kernel.Ty) : LM IOperand := do
   if !recs.isEmpty then emit (.assign ⟨rec, [.field recordWords]⟩ (.array recs))
   byteAddress P (← addressOf ⟨rec, []⟩ rt)
 
+/-- The address of the words of the enum `t`, for a shared body. -/
+def enumArg (t : Kernel.Ty) : LM IOperand := do
+  let words ← liftE (enumWordsRty P t)
+  if !mentionsParam t then return ← staticTable P .enum t words
+  let fx ← getThe Fx
+  if let some l := fx.shared.bind (·.enums.lookup (tyKey t)) then return .read ⟨l, []⟩
+  let address : FxM IOperand := do
+    let .computed table .. := (← layout P t).tag
+      | throw (EraseError.of (unsupported "an enum with a declared tag"))
+    let to ← temp (.ptr words)
+    entry (.assign ⟨to, []⟩ (.address table))
+    pure (.read ⟨to, []⟩)
+  if fx.shared.isSome && fx.opened.isEmpty then liftM address else atOpening address
+
 /-- The arguments of a call of `sig`'s shared body at `types`: their
 records, their bounds' member tables, then the arguments by the declared
 types. Also `sig`'s result closed at `types`. -/
@@ -4072,6 +4143,8 @@ def sharedFnArgs (sig : FnSig KTm KTy) (types : List Kernel.Ty) (as : List (Arg 
     for b in boundRefs P p do
       let e := broughtEv P p ((byParam.lookup p.name).getD []) b
       out := out.push (← tableOf P (boundAt P b sig.typeParams s byParam scope) t e)
+  for t in sharedEnums P sig do
+    out := out.push (← enumArg P (normTy { P with scope } (P.substTyEv s [] byParam sig.typeParams t)))
   if params.length != as.length then
     throwE (unsupported "a call with the wrong number of arguments")
   -- The shared body's ABI follows the declared types: a parameter of
@@ -5478,6 +5551,11 @@ def lowerShared (shares : String → List Kernel.Ty → List Kernel.Ev → Bool)
         let l ← newLocal s!"{p.name}.{b.trait}" (.ptr (.table b.trait))
         params := params ++ [(l, IMode.value)]
         tables := tables ++ [((p.name, b.trait, b.args), l)]
+    let mut enums := []
+    for (t, i) in (sharedEnums P sig).zipIdx do
+      let l ← newLocal s!"enum{i}" (.ptr (← liftM (enumWordsRty P t)))
+      params := params ++ [(l, IMode.value)]
+      enums := enums ++ [(tyKey t, l)]
     let mut dynParams := []
     for (x, m, t) in sig.params do
       if mentionsParam t then
@@ -5496,7 +5574,7 @@ def lowerShared (shares : String → List Kernel.Ty → List Kernel.Ev → Bool)
       -- An accessor: a pointer per place, a byte pointer where generic.
       | .places cs => do pure (none, ← liftM (sharedPlacesRty P cs))
     let mark ← newLocal "mark" (← wordR)
-    modify fun fx => { fx with shared := some { params := [], records, tables, out, mark, result } }
+    modify fun fx => { fx with shared := some { params := [], records, tables, enums, out, mark, result } }
     entry (.assign ⟨mark, []⟩ .slotMark)
     for (name, r) in records do
       loadWitness P name r
@@ -6359,6 +6437,9 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
         if tables.any (·.1 == name) then continue
         let b ← match k with
           | .members b => pure b
+          | .enum =>
+            tables := tables.push (name, k, t, evs, [], [])
+            continue
           | .record =>
             let inst ← recordDropInst P t rt
             if !(queue.any (·.key == inst.key)) then queue := queue.push inst
@@ -6421,6 +6502,26 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
     statics := statics ++ [(d.name, ty, init)]
   for (name, k, t, evs, entries, blocks) in tables do
     let conv : RM (IType × IInit × List (String × List String)) := do
+      if k == .enum then
+        let rt ← liftM (rty P t)
+        let runtime (u : Kernel.Ty) : RM Bool := do pure (rt.isRuntime && (← liftM (rty P u)).isRuntime)
+        let word ← match ← itype P rt with
+          | some it => pure (IOperand.enumOf it)
+          | none => pure fun _ => u64C 0
+        -- where the next words of the type itself are, which has no fields
+        -- without a runtime form
+        let mut next := resultWords
+        let mut words := (List.range resultWords).map word
+        for (_, ts) in ← liftM (enumVariants P t) do
+          words := words ++ (List.range headerWords).map (word <| next + ·)
+          next := next + headerWords
+          for u in ts do
+            if ← runtime u then
+              words := words ++ (List.range partWords).map (word <| next + ·)
+              next := next + partWords
+            else words := words ++ List.replicate partWords (u64C 0)
+        unless rt.isRuntime do words := words.set 1 (u64C 1)
+        return (.array (.int 64 false) words.length, .parts (words.map .value), [])
       let .members b := k | do
         -- `RTy.record 0`
         let ty ← needed (← itype P (.record 0))
@@ -6504,6 +6605,7 @@ def IOperand.json : IOperand → Json
   | .alignOf t => tagged "alignOf" t.json
   | .offsetOf t i => tagged "offsetOf" (arr [t.json, toJson i])
   | .address x => tagged "address" (toJson x)
+  | .enumOf t i => tagged "enumOf" (arr [t.json, toJson i])
   | .spareOf t i => tagged "spareOf" (arr [t.json, toJson (["at", "bytes", "first", "last", "never"][i]?)])
 
 /-- The scalars of an initializer and the variants it picks, each in order:

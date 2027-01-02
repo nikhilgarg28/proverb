@@ -469,6 +469,40 @@ pub(super) fn source(cx: &Cx<'_>, s: &RuntimeStatic<'_>) -> Result<Recipe> {
     Ok(out)
 }
 
+/// The words that a shared body reads of the enum `t`, where `$layout.enum` puts
+/// them for a type that is known only when the body runs (`Erase.enumWords`).
+fn enum_words(cx: &Cx<'_>, t: &Ty, name: String) -> Result<Recipe> {
+    use crate::{ENUM_HEADER, ENUM_PART, ENUM_RESULT};
+    let (rt, variants) = (cx.rty(t)?, cx.enum_variants(t)?);
+    let known = rt.is_runtime();
+    // where the next words of the type itself are, which has no fields without
+    // a runtime form
+    let mut at = 0;
+    let mut init = vec![];
+    let mut take = |n: usize, is: bool| {
+        init.extend((at..at + n).map(|i| match is {
+            true => Operand::EnumOf(TypeId(1), i),
+            false => body::u64_const(0),
+        }));
+        at += if is { n } else { 0 };
+    };
+    take(ENUM_RESULT, known);
+    for (_, fields) in &variants {
+        take(ENUM_HEADER, known);
+        for u in fields {
+            take(ENUM_PART, known && cx.rty(u)?.is_runtime());
+        }
+    }
+    if !known {
+        init[1] = body::u64_const(1);
+    }
+    let words = RTy::array(RTy::int(64, false), init.len() as u64);
+    let mut out = Recipe::new(name, words);
+    out.types.extend(known.then_some(rt));
+    out.item.init = init;
+    Ok(out)
+}
+
 /// The static of `table` at the concrete type `t`, `evidence` the type's
 /// evidence for a member table's trait (`core.check.evidence`): its thunks
 /// call the functions the implementation it names gives.
@@ -479,10 +513,14 @@ pub(super) fn table(
     evidence: &[c::Ev],
     at: &ClosedType,
 ) -> Result<Recipe> {
-    let Table::Members(bound) = table else {
-        let mut out = Recipe::new(format!("record for {at}"), RTy::record(0));
-        out.record(cx, t)?;
-        return Ok(out);
+    let bound = match table {
+        Table::Members(bound) => bound,
+        Table::Record => {
+            let mut out = Recipe::new(format!("record for {at}"), RTy::record(0));
+            out.record(cx, t)?;
+            return Ok(out);
+        }
+        Table::Enum => return enum_words(cx, t, format!("layout of {at}")),
     };
     let family = &bound.r#trait;
     let label = c::print::bound(cx.st, bound);

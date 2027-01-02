@@ -81,6 +81,28 @@ def Layout.spares (l : Layout) : List Nat :=
   let s := l.parts.spare.getD { bytes := 0, first := 0, last := 0 }
   [s.start, s.bytes, s.first % 2 ^ 64, s.last % 2 ^ 64, if l.parts.never then 1 else 0]
 
+/-- The words that shared code reads of an enum without a declared tag, where the
+table of `lowerEnumLayout` has them: what the whole is, then for each variant its
+number, and for each of its fields the offset. -/
+def Layout.enumWords (big : Bool) (l : Layout) : List Nat :=
+  let tag := l.tag.getD {}
+  let numbers := tag.values.zipIdx.filterMap fun (n, i) => n.map (·, i)
+  -- the numbers that are in use are in a row
+  let (number, from_, count) := match numbers.head?, numbers.getLast? with
+    | some (n, i), some (_, last) => if tag.bytes == 0 then (0, 0, 0) else (n, i, last - i + 1)
+    | _, _ => (0, 0, 0)
+  let mask := 2 ^ (8 * min tag.bytes 8) - 1
+  let result := [l.size, l.align] ++ l.spares ++
+    [tag.offset, tag.bytes, mask, number % 2 ^ 64, from_, count, tag.held.getD tag.values.length]
+  let variant := fun (n, offsets) =>
+    let number := match n with
+      | some n =>
+        let (low, high) := (n % 2 ^ 64, n / 2 ^ 64)
+        (if big then [high, low] else [low, high]) ++ [tag.bytes]
+      | none => [0, 0, 0]
+    [0, 0, 0, 0] ++ number ++ offsets.flatMap fun at_ => [at_, 0, 0, 0, 0, 0, 0]
+  result ++ (tag.values.zip l.variants).flatMap variant
+
 mutual
 
 /-- Fields in order, each at the next multiple of its alignment. -/

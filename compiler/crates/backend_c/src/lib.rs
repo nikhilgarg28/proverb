@@ -702,6 +702,7 @@ fn generate(
                     emit::layout_word(p, o, t)
                 }
                 Operand::SpareOf(t, part) => emit::spare_word(&layouts, t, part),
+                Operand::EnumOf(t, i) => emit::enum_word(p, &layouts, t, i),
                 _ => unreachable!("verified static initializer"),
             })
         };

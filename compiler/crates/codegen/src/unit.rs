@@ -274,6 +274,7 @@ enum ImageWord {
     Align(u32),
     Offset(u32),
     Spare(u64),
+    Enum(u64),
     Literal(Operand),
 }
 
@@ -313,6 +314,10 @@ impl ImageData {
                     Operand::OffsetOf(t, i) => ImageWord::Offset(layout(*t).fields[*i]),
                     Operand::AlignOf(t) => ImageWord::Align(layout(*t).align),
                     Operand::SpareOf(t, part) => ImageWord::Spare(layout(*t).spare(*part)),
+                    Operand::EnumOf(t, i) => {
+                        let order = self.program().target.unwrap_or_default().endian;
+                        ImageWord::Enum(layout(*t).enum_word(*i, order))
+                    }
                     other => ImageWord::Literal(other.clone()),
                 })
                 .collect(),
@@ -807,9 +812,10 @@ fn eligible_data(
     eligible_type(data.ty, p, layouts)?;
     for word in &data.init {
         match word {
-            Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::SpareOf(t, _) => {
-                eligible_type(*t, p, layouts)?
-            }
+            Operand::SizeOf(t)
+            | Operand::AlignOf(t)
+            | Operand::SpareOf(t, _)
+            | Operand::EnumOf(t, _) => eligible_type(*t, p, layouts)?,
             Operand::Function(f) if p.functions[*f].linkage.is_internal() => {}
             // A static without storage has no address in an image.
             Operand::Address(id) => {
@@ -844,7 +850,8 @@ fn eligible_body(
             Operand::SizeOf(t)
             | Operand::AlignOf(t)
             | Operand::OffsetOf(t, _)
-            | Operand::SpareOf(t, _) => eligible_type(*t, p, layouts)?,
+            | Operand::SpareOf(t, _)
+            | Operand::EnumOf(t, _) => eligible_type(*t, p, layouts)?,
             Operand::Function(id) => p.functions[*id].linkage.is_internal().then_some(())?,
             // C calls it by a symbol of the whole program
             Operand::ForeignFn(_) => return None,
@@ -1002,6 +1009,7 @@ fn implicit(o: &Operand) -> Option<Implicit> {
         | Operand::Char(_)
         | Operand::Bool(_)
         | Operand::SpareOf(..)
+        | Operand::EnumOf(..)
         | Operand::Unit => None,
     }
 }

@@ -762,7 +762,17 @@ pub enum Operand {
     /// What is known of the spare values of a concrete type
     /// (`layout.spare`).
     SpareOf(TypeId, Spare),
+    /// A word of what shared code is told of an enum without a declared tag, a
+    /// `u64`. They lie as in the table of `chapter13::body::enum_layout`, where
+    /// each field of a variant has [`ENUM_PART`] words.
+    EnumOf(TypeId, usize),
 }
+
+/// The words in front of the variants in that table ([`Operand::EnumOf`]).
+pub const ENUM_RESULT: usize = 14;
+/// The words in front of the fields of a variant.
+pub const ENUM_HEADER: usize = 7;
+pub const ENUM_PART: usize = 7;
 
 /// A part of the spare values of a type (`layout.spare`), a `u64`: a number in
 /// each value of it is from `First` to `Last`, where 0 follows the largest number.
@@ -1040,7 +1050,7 @@ macro_rules! globals {
                     Operand::ForeignFn(id) => visit(GlobalRef::ForeignFn(id)),
                     Operand::Address(id) => visit(GlobalRef::Static(id)),
                     Operand::Read(p) => place(p, visit),
-                    Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::OffsetOf(t, _) | Operand::SpareOf(t, _) => {
+                    Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::OffsetOf(t, _) | Operand::SpareOf(t, _) | Operand::EnumOf(t, _) => {
                         visit(GlobalRef::Type(t))
                     }
                     Operand::U32(_) | Operand::Integer { .. } | Operand::Bool(_)

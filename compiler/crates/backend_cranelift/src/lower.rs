@@ -688,6 +688,17 @@ impl Lower<'_, '_> {
                     self.b.ins().iconst(types::I64, n.cast_signed())
                 },
             },
+            Operand::EnumOf(t, i) => {
+                let order = self.shared.p.target.unwrap_or_default().endian;
+                let n = self.shared.layouts[t.0].enum_word(i, order);
+                Value {
+                    ty: self.type_id(Type::Integer {
+                        bits: 64,
+                        signed: false,
+                    }),
+                    value: self.b.ins().iconst(types::I64, n.cast_signed()),
+                }
+            }
             Operand::Unit => Value {
                 ty: self.type_id(Type::Unit),
                 value: self.b.ins().iconst(types::I64, 0),

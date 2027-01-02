@@ -82,7 +82,8 @@ pub(super) fn admit(
                                     Operand::SizeOf(t)
                                     | Operand::OffsetOf(t, _)
                                     | Operand::AlignOf(t)
-                                    | Operand::SpareOf(t, _) => {
+                                    | Operand::SpareOf(t, _)
+                                    | Operand::EnumOf(t, _) => {
                                         reach.types.insert(t.0);
                                     }
                                     Operand::ForeignFn(_) if supplied.is_some() => {
@@ -220,6 +221,7 @@ fn address(p: &Program, f: &Function, o: &Operand) -> bool {
         | Operand::OffsetOf(..)
         | Operand::AlignOf(_)
         | Operand::SpareOf(..)
+        | Operand::EnumOf(..)
         | Operand::U32(_)
         | Operand::Integer { .. }
         | Operand::Bool(_)

@@ -785,7 +785,8 @@ impl InstanceKey {
 }
 
 /// A static the lowered function refers to by the key the linker makes it
-/// from: a trait's member table, or a type record, at a concrete type.
+/// from: a trait's member table, a type record, or what a shared body is told of
+/// an enum, at a concrete type.
 ///
 /// A member table is of a trait at its arguments (`Join<u32>` at `u32`): the
 /// implementation its entries run is the one at the receiver and those
@@ -794,6 +795,7 @@ impl InstanceKey {
 pub(crate) enum Table {
     Members(Arc<c::Bound>),
     Record,
+    Enum,
 }
 
 /// What the name of the function that foreign code calls has behind the name

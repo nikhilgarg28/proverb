@@ -3399,6 +3399,9 @@ pub(crate) struct RuntimeSig {
 /// may name its type parameters.
 pub(crate) struct SharedSig {
     pub type_params: Vec<c::TyParam>,
+    /// The enums among the types of the parameters and the result whose layout
+    /// depends on a type parameter. The caller passes what it knows of each.
+    pub enums: Vec<Ty>,
     pub params: Vec<(String, (CMode, Ty))>,
     pub ret: FnResult,
     pub intrinsic: Option<c::Intrinsic>,

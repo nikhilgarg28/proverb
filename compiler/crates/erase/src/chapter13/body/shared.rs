@@ -4,7 +4,9 @@
 //! A type is *dynamic* when it mentions a type parameter of the shared body.
 //! The shared ABI of a generic function takes, before its own parameters, a
 //! size and an alignment (`u64`) per type parameter and a member-table
-//! pointer per bound, in declaration order; a parameter of dynamic type, by
+//! pointer per bound, in declaration order, then a pointer to the words of each
+//! enum in its signature whose layout depends on a type parameter
+//! ([`super::enum_layout`]); a parameter of dynamic type, by
 //! value or by reference, comes as a byte pointer, and a dynamic result goes
 //! through a byte pointer passed last, the function returning `()`.
 //!
@@ -57,12 +59,57 @@ pub(super) fn shared_sig(
         }
     }
     let closed = close_sig_in(cx, &sig, &Subst::new(), &type_params);
+    let mut enums = vec![];
+    for (_, (_, t)) in &closed.params {
+        passed_enums(cx, t, &mut enums);
+    }
+    match &closed.ret {
+        FnResult::Owned { ty } => passed_enums(cx, ty, &mut enums),
+        FnResult::Places { components } => {
+            for (_, t) in components {
+                passed_enums(cx, t, &mut enums);
+            }
+        }
+    }
     Ok(SharedSig {
         type_params,
+        enums,
         params: closed.params,
         ret: closed.ret,
         intrinsic: closed.intrinsic,
     })
+}
+
+/// Whether the layout of this type is that of an enum without a declared tag.
+fn lays_out(cx: &Cx<'_>, t: &Ty) -> bool {
+    matches!(t, Ty::Named { name, .. }
+        if declared(&cx.p.enums, name).is_some_and(|d| !d.union && d.tag.is_none()))
+}
+
+/// The enums in `t` that a shared body gets words of: `t` itself, and those in
+/// a tuple, in an array and in such an enum. Any other is laid out when the body
+/// starts.
+fn passed_enums(cx: &Cx<'_>, t: &Ty, out: &mut Vec<Ty>) {
+    match t {
+        Ty::Tuple { elems, .. } => elems.iter().for_each(|t| passed_enums(cx, t, out)),
+        Ty::Array { elem, .. } | Ty::Slice { elem } => passed_enums(cx, elem, out),
+        Ty::Named { args, .. } if mentions_param(t) && lays_out(cx, t) => {
+            if !out.contains(t) {
+                out.push(t.clone());
+            }
+            args.iter().for_each(|t| passed_enums(cx, t, out));
+        }
+        _ => {}
+    }
+}
+
+/// The type of the words of an enum.
+fn enum_words_rty(cx: &Cx<'_>, t: &Ty) -> Result<RTy> {
+    use super::enum_layout::{HEADER, PART, result};
+    let variants = cx.enum_variants(t)?;
+    let each = variants.iter().map(|(_, ts)| HEADER + PART * ts.len());
+    let words = result::WORDS + each.sum::<usize>();
+    Ok(RTy::array(RTy::int(64, false), words as u64))
 }
 
 /// What a call of the shared ABI passes.
@@ -653,6 +700,8 @@ pub(super) struct Shared {
     /// parameter, as byte pointers.
     built: Vec<(Ty, Operand)>,
     tables: Vec<TableSlot>,
+    /// The enums that the caller told the words of, each with a pointer to them.
+    enums: Vec<(Ty, LocalId)>,
     /// Where a dynamic result is written.
     out: Option<(LocalId, Ty)>,
     /// The slot stack's top on entry.
@@ -688,10 +737,10 @@ enum Tag {
     None,
     /// By a declared tag at offset 0, of this many bits and these values.
     Declared { bits: u32, values: Vec<u64> },
-    /// As the words of this local say ([`super::enum_layout`]). `starts` are
+    /// As the words at this place say ([`super::enum_layout`]). `starts` are
     /// those of the variants' headers.
     Computed {
-        table: LocalId,
+        table: Place,
         at: Operand,
         bytes: Operand,
         starts: Vec<usize>,
@@ -1026,25 +1075,22 @@ impl Fx<'_, '_> {
         use super::enum_layout::{HEADER, PART, result as r};
         let (zero, one) = (u64_const(0), u64_const(1));
         let mut words = vec![zero.clone(); r::WORDS];
-        let (mut starts, mut places) = (vec![], vec![]);
         for ts in variants {
             let h = words.len();
-            starts.push(h);
             words.extend(vec![zero.clone(); HEADER]);
-            let mut fields = vec![];
             for t in ts {
                 if !self.has_form(t)? {
-                    fields.push(None);
+                    // as large as a field without bytes, in its own place
+                    words.extend([zero.clone(), one.clone()]);
+                    words.extend(NO_SPARES);
                     continue;
                 }
-                fields.push(Some(words.len()));
                 let (size, align) = self.witness(t)?;
                 words.extend([self.wide(size), self.wide(align)]);
                 words.extend(self.spares(t)?);
             }
             words[h] = u64_const(((words.len() - h - HEADER) / PART) as u64);
             words[h + 2] = one.clone();
-            places.push(fields);
         }
         let array = RTy::array(RTy::int(64, false), words.len() as u64);
         let table = self.temp(array);
@@ -1056,11 +1102,26 @@ impl Fx<'_, '_> {
         let n = u64_const(variants.len() as u64);
         let args = vec![Arg::Value(n), Arg::Value(address)];
         self.entry(Stmt::Assign(Place::local(unit), Value::Call(callee, args)));
-        let word = |i: usize| Operand::Read(Place::local(table).element(Index::Literal(i as u64)));
-        let mut all = vec![];
-        for fields in places {
-            let at = fields.into_iter().map(|f| f.map(|i| self.narrow(word(i))));
-            all.push(at.collect());
+        self.told(Place::local(table), variants)
+    }
+
+    /// The layout of an enum with these variants, whose words are at `table`.
+    fn told(&mut self, table: Place, variants: &[Vec<Ty>]) -> Result<Layout> {
+        use super::enum_layout::{HEADER, PART, result as r};
+        let word = |i: usize| Operand::Read(table.clone().element(Index::Literal(i as u64)));
+        let (mut starts, mut all, mut next) = (vec![], vec![], r::WORDS);
+        for ts in variants {
+            starts.push(next);
+            next += HEADER;
+            let mut at = vec![];
+            for t in ts {
+                at.push(match self.has_form(t)? {
+                    true => Some(self.narrow(word(next))),
+                    false => None,
+                });
+                next += PART;
+            }
+            all.push(at);
         }
         Ok(Layout {
             size: self.narrow(word(0)),
@@ -1069,12 +1130,41 @@ impl Fx<'_, '_> {
             variants: all,
             spares: [2, 3, 4, 5, 6].map(word),
             tag: Tag::Computed {
-                table,
                 at: self.narrow(word(r::AT)),
                 bytes: self.narrow(word(r::BYTES)),
+                table,
                 starts,
             },
         })
+    }
+
+    /// The address of the words of each of these enums of a callee, at its type
+    /// arguments.
+    fn enum_args(&mut self, sig: &SharedSig, s: &Subst, es: &EvSubst) -> Result<Vec<Operand>> {
+        let scope = self.scope.clone();
+        let close = |cx: &Cx<'_>, t| cx.close_ev(t, s, es, &sig.type_params, &scope);
+        let types: Vec<Ty> = sig.enums.iter().map(|t| close(self.cx, t)).collect();
+        let address = |t: &Ty| {
+            let words = enum_words_rty(self.cx, t)?;
+            if !mentions_param(t) {
+                return Ok(self.static_table(Table::Enum, t, words, None).0);
+            }
+            let given = self.shared.as_ref().map_or(&[][..], |s| &s.enums);
+            if let Some((_, l)) = given.iter().find(|(u, _)| u == t) {
+                return Ok(Operand::Read(Place::local(*l)));
+            }
+            let layout = self.layout(t)?;
+            let Tag::Computed { table, .. } = &layout.tag else {
+                unreachable!("an enum without a declared tag")
+            };
+            let to = self.temp(RTy::ptr(words));
+            self.entry(Stmt::Assign(
+                Place::local(to),
+                Value::Address(table.clone()),
+            ));
+            Ok(Operand::Read(Place::local(to)))
+        };
+        types.iter().map(address).collect()
     }
 
     /// A `usize` as a `u64`, and the other way, on entry.
@@ -1335,7 +1425,11 @@ impl Fx<'_, '_> {
                     let values = decl.tag_values.clone();
                     self.c_union(&types, bits.map(|bits| (bits, values)))?
                 } else {
-                    self.computed(&types)?
+                    let given = self.shared.as_ref().map_or(&[][..], |s| &s.enums);
+                    match given.iter().find(|(u, _)| u == t) {
+                        Some((_, l)) => self.told(Place::local(*l).deref(), &types)?,
+                        None => self.computed(&types)?,
+                    }
                 }
             }
             _ => return Err(unsupported("a value of this generic type in a shared body")),
@@ -2751,6 +2845,9 @@ impl Fx<'_, '_> {
                 out.push(table);
             }
         }
+        for words in self.enum_args(sig, &s, &es)? {
+            out.push(words);
+        }
         if closed.params.len() != args.len() {
             return Err(unsupported("a call with the wrong number of arguments"));
         }
@@ -3100,7 +3197,7 @@ impl Fx<'_, '_> {
         let (table, at, bytes) = match &layout.tag {
             Tag::Computed {
                 table, at, bytes, ..
-            } => (*table, at, bytes),
+            } => (table, at, bytes),
             tag => {
                 let Tag::Declared { bits, .. } = tag else {
                     unreachable!("a case of an enum")
@@ -3113,7 +3210,7 @@ impl Fx<'_, '_> {
                 return v;
             }
         };
-        let word = |i: usize| Operand::Read(Place::local(table).element(Index::Literal(i as u64)));
+        let word = |i: usize| Operand::Read(table.clone().element(Index::Literal(i as u64)));
         let big = self.big_endian();
         let pair = RTy::array(u64t, 2);
         let n = self.temp(pair);
@@ -3184,7 +3281,11 @@ impl Fx<'_, '_> {
                 table, at, starts, ..
             } => {
                 let u64t = RTy::int(64, false);
-                let word = |i| Place::local(*table).element(Index::Literal((starts[v] + i) as u64));
+                let word = |i| {
+                    table
+                        .clone()
+                        .element(Index::Literal((starts[v] + i) as u64))
+                };
                 let from = self.address_of(word(NUMBER), u64t);
                 let from = self.byte_address(from);
                 let to = self.offset(l, at.clone(), RTy::int(8, false));
@@ -3306,6 +3407,18 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             });
         }
     }
+    let mut enums = vec![];
+    for (i, t) in sig.enums.iter().enumerate() {
+        let words = RTy::ptr(enum_words_rty(cx, t)?);
+        let l = fx.new_local(&format!("enum{i}"), words);
+        params.push(Param {
+            local: l,
+            mode: Mode::Value,
+            limits: None,
+            apart: true,
+        });
+        enums.push((t.clone(), l));
+    }
     let mut dyn_params = vec![];
     for (x, (mode, t)) in &sig.params {
         if mentions_param(t) {
@@ -3342,6 +3455,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         records: records.clone(),
         built: vec![],
         tables,
+        enums,
         out,
         mark,
         prologue: vec![],
@@ -4449,6 +4563,7 @@ impl Fx<'_, '_> {
             records,
             built: vec![],
             tables,
+            enums: vec![],
             out: None,
             mark,
             prologue: vec![],
@@ -4655,6 +4770,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
         records: FxMap::default(),
         built: vec![],
         tables: vec![],
+        enums: vec![],
         out: None,
         mark,
         prologue: vec![],

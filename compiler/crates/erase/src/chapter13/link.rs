@@ -358,6 +358,7 @@ impl Drawing {
     fn new(cx: &Cx<'_>, (table, t, evidence): &TableAt, receiver: &ClosedType) -> Result<Self> {
         let key = match table {
             Table::Record => super::DataKey::Record(receiver.clone()),
+            Table::Enum => super::DataKey::Enum(receiver.clone()),
             Table::Members(b) => super::DataKey::members(cx.st, receiver.clone(), b)?,
         };
         Ok(Self {
@@ -1089,7 +1090,8 @@ impl<'a, 'p> Linker<'a, 'p> {
                 if let Operand::SizeOf(t)
                 | Operand::AlignOf(t)
                 | Operand::OffsetOf(t, _)
-                | Operand::SpareOf(t, _) = word
+                | Operand::SpareOf(t, _)
+                | Operand::EnumOf(t, _) = word
                 {
                     *t = types[t.0];
                 }

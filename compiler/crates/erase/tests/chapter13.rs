@@ -650,15 +650,15 @@ fn live_edits_recheck_and_relower_only_the_changed_leaf() {
 
     // A changed declaration order can change the linked function numbers.
     // Do not carry those numbers or a prior interface into the new revision.
-    // The two instances kept are the glue that drops nothing and what computes
-    // the layouts of enums, which stand for no declaration and read none.
+    // The one instance kept is the glue that drops nothing, which stands
+    // for no declaration and reads none.
     let mut reordered = p.clone();
     reordered.fns.make_mut().reverse();
     let reordered = session
         .update(&mut st, &reordered, target, AlwaysShare, 2)
         .unwrap();
     assert_eq!(reordered.retained_checks, 0);
-    assert_eq!(reordered.retained_instances, 2);
+    assert_eq!(reordered.retained_instances, 1);
     assert!(!Arc::ptr_eq(reordered.ir(), &original_shared));
     reordered
         .ir()

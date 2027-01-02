@@ -99,6 +99,67 @@ impl Layout {
         }) as u64
     }
 
+    /// A word of an enum without a declared tag, as `EnumOf` gives it.
+    pub fn enum_word(&self, i: usize, order: Endian) -> u64 {
+        use proverb_erase::{ENUM_HEADER, ENUM_PART, ENUM_RESULT};
+        let tag = self.tag.as_ref().expect("an enum with a tag of its own");
+        if i < ENUM_RESULT {
+            // the numbers that are in use are in a row
+            let first = tag.values.iter().position(Option::is_some);
+            let (from, number, count) = match first {
+                Some(from) if tag.bytes > 0 => {
+                    let last = tag.values.iter().rposition(Option::is_some);
+                    let count = last.expect("a number") - from + 1;
+                    (from, tag.value(from).expect("a number"), count)
+                }
+                _ => (0, 0, 0),
+            };
+            let spare = |part| self.spare(part);
+            return match i {
+                0 => self.size.into(),
+                1 => self.align.into(),
+                2..7 => spare(Spare::ALL[i - 2]),
+                // where the whole number starts
+                7 => match tag.high() {
+                    Some(high) => tag.at.min(high).into(),
+                    None => tag.at.into(),
+                },
+                8 => tag.bytes.into(),
+                9 => match tag.bytes {
+                    bytes @ ..8 => (1 << (8 * bytes)) - 1,
+                    _ => u64::MAX,
+                },
+                10 => number,
+                11 => from as u64,
+                12 => count as u64,
+                _ => tag.held.unwrap_or(tag.values.len()) as u64,
+            };
+        }
+        let mut i = i - ENUM_RESULT;
+        for (v, fields) in self.variants.iter().enumerate() {
+            if i < ENUM_HEADER {
+                let Some(n) = tag.values[v] else { return 0 };
+                let (low, high) = (n as u64, (n >> 64) as u64);
+                return match (i, order) {
+                    (4, Endian::Little) | (5, Endian::Big) => low,
+                    (4 | 5, _) => high,
+                    (6, _) => tag.bytes.into(),
+                    _ => 0,
+                };
+            }
+            i -= ENUM_HEADER;
+            if i < ENUM_PART * fields.len() {
+                // only the offset is asked for
+                return match i % ENUM_PART {
+                    0 => fields[i / ENUM_PART].into(),
+                    _ => 0,
+                };
+            }
+            i -= ENUM_PART * fields.len();
+        }
+        unreachable!("a word after the last variant")
+    }
+
     /// A layout by the rule, unless it is over the largest size.
     fn new(l: rule::Layout) -> Result<Self> {
         let (size, align) = (bounded(l.size())?, bounded(l.align())?);
