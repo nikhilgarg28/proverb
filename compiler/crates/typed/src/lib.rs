@@ -108,6 +108,9 @@ pub enum DeclKind {
     Static {
         ty: TyId,
         mutable: bool,
+        /// its type holds a cell (`static.shared`)
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        shared: bool,
         init: Expr,
     },
     Struct(StructDecl),
