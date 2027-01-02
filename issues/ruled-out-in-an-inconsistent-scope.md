@@ -35,7 +35,7 @@ unrelated contradiction, which cannot establish `r` under RFC 0202.
 
 [Review of the compiler change](https://github.com/nikhilgarg28/proverb/pull/1079#issuecomment-8229629819)
 reported the difference. The compiler keeps the existing verdict pending
-Nikhil’s decision.
+the owner's decision.
 
 ### 2027-01-02, RFC 0255
 
