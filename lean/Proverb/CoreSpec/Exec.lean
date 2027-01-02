@@ -1374,6 +1374,8 @@ def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LAr
     M Tm LT Unit := do
   let σ ← listedWhole K D O S sig.listed {}
   jumpArgs K O S σ as sig.params
+  need (jumpScoped K S sig)
+    (err "core.check.join" "the type of a parameter or a local of the join point mentions a name bound only on the way to it")
   listedAgree K D O S sig.listed sig.base
   let d ← differing sig.listed S sig.base
   let moved := (S.locals.filter fun e => e.2.content == .moved).map Prod.fst

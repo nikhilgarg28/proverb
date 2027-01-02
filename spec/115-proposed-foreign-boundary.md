@@ -225,7 +225,7 @@ can end every `Foreign` of this `T`, whichever function made it.
 
 ```proverb
 impl<T> Foreign<T> {
-    pub logic fn value(self) -> ModelOf<T>;
+    pub logic fn value(self: ModelOf<Self>) -> ModelOf<T>;
     pub fn get(&self) -> (e: &T) gives(@(e === self.value()));
     pub fn get_mut(&mut self) -> (e: &mut T)
         gives(@(e === self.value()), @(final!(self).value() === final!(e)));

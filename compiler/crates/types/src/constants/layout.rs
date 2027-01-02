@@ -188,7 +188,11 @@ impl<'r> Eval<'_, 'r> {
         }
         let kind = self.reader.item(id).kind;
         if kind == ItemKind::Struct {
-            let layout = self.product(self.fields(id, args))?;
+            let mut layout = self.product(self.fields(id, args))?;
+            // what lies in a cell gives no spare values (`cell.bytes`)
+            if self.reader.unrecorded().world.lang_item("cell.content") == Some(id) {
+                layout.pointer = false;
+            }
             return match self.declared_align(id, args) {
                 None => Ok(layout),
                 Some(align) => {

@@ -1,0 +1,17 @@
+{
+  "question": "Can an unmet bound today separate two headers?",
+  "spec": [
+    "gen.impl.no-blanket",
+    "gen.impl.coherence"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Iter {}\ntrait IntoIter {}\nstruct Bag<T> { x: T }\nimpl<I: Iter> IntoIter for I {}\nimpl<T> IntoIter for Bag<T> {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "overlapping implementations"
+  }
+}

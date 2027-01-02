@@ -1,0 +1,12 @@
+{
+  "question": "Can a strict step lead back to the first trait?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait A {}\ntrait B {}\nstruct W<T> { x: T }\nimpl<T: A> B for T {}\nimpl<T: B> A for W<T> {}\n"
+  }
+}

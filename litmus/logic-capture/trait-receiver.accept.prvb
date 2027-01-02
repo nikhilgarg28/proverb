@@ -1,0 +1,11 @@
+//~ question: May a trait for arbitrary types declare a model receiver?
+//~ spec: logic.fn.signature
+//~ rfc: 0246
+
+use std::logical::ModelOf;
+
+trait Read {
+    logic fn read(self: ModelOf<Self>) -> Nat;
+}
+
+fn main() {}

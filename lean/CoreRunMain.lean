@@ -1,5 +1,6 @@
 import Proverb.CoreSpec.Run
 import Proverb.CoreSpec.IRRun
+import Proverb.CoreSpec.TreeRun
 import Proverb.CoreSpec.Export
 
 /-!
@@ -14,7 +15,12 @@ Each line also carries `erased`: how the run of the program's erased IR
 its function's shared body, and `erasedThreshold` with the generic
 functions whose bodies have at most `n` statements specialized, `n` being
 the second argument.
-`cargo xtask diff-run --core` compares the two, and both with the
+`tree` is how the run of the same erased IR on values that are trees
+(`CoreSpec.TreeRun`, the reference of the compiler's own evaluator) ends,
+`treeUsed` the steps that run took and the most bytes and nested calls it
+had in progress, and `treeTight` how it ends under each
+of the tight bounds `TreeRun.tight`.
+`cargo xtask diff-run --core` compares them, and all with the
 compiled programs.
 -/
 open Lean Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Run
@@ -41,6 +47,7 @@ def main (args : List String) : IO UInt32 := do
   let prelude : Exported ← readJson (dir ++ "/prelude.json")
   let mut paths := (← System.FilePath.readDir dir).map (·.path)
     |>.filter (·.toString.endsWith ".accept.json") |>.qsort (·.toString < ·.toString)
+  let probe := TreeRun.result (TreeRun.run TreeRun.aggregate)
   for path in paths do
     let f : Fixture ← readJson path
     let P := (f.program.after prelude).program env
@@ -49,8 +56,16 @@ def main (args : List String) : IO UInt32 := do
     let erase := fun policy => match Erase.link P policy with
       | .ok ir => render (IRRun.run ir)
       | .error e => s!"not erased: {e.message}"
+    let (specialized, tree, whole, used, tight, prepared) := match Erase.link P .alwaysSpecialize with
+      | .ok ir =>
+        let (out, used) := TreeRun.runCounted ir
+        (render (IRRun.run ir), TreeRun.render out, TreeRun.result out, [used.steps, used.bytes, used.depth],
+          TreeRun.tight.map (fun b => TreeRun.render (TreeRun.run ir b)),
+          TreeRun.render (TreeRun.runEntry ir "main" [] (prepared := true)).1)
+      | .error e => (s!"not erased: {e.message}", s!"not erased: {e.message}", none, [], [], "")
     let line := Json.mkObj [("name", f.name), ("outcome", render (run P "main")),
-      ("erased", erase .alwaysSpecialize), ("erasedShared", erase .alwaysShare),
+      ("erased", specialized), ("erasedShared", erase .alwaysShare),
+      ("treePrepared", toJson prepared), ("treeProbe", toJson probe), ("tree", tree), ("treeResult", toJson whole), ("treeUsed", toJson used), ("treeTight", toJson tight),
       ("erasedThreshold", erase (.threshold n))]
     IO.println line.compress
   return 0

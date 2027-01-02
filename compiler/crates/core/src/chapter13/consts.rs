@@ -246,7 +246,7 @@ impl<'p> Consts<'p> {
             },
             Ty::Tuple { elems, .. } => all(elems),
             Ty::Assoc { r#trait, args, .. } => match args.split_first() {
-                Some((me, args)) => self.ty(scope, me) && self.applied(scope, r#trait, args),
+                Some((me, args)) => self.ty(scope, me) && self.trait_args(scope, r#trait, args),
                 None => true,
             },
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
@@ -255,7 +255,7 @@ impl<'p> Consts<'p> {
             Ty::Any { binders, body, .. } => {
                 let mut bounds = binders.iter().flat_map(|b| &b.0);
                 bounds.all(|super::AnyBound(i, args, fixed)| {
-                    self.applied(scope, i, args) && fixed.iter().all(|(_, t)| self.ty(scope, t))
+                    self.trait_args(scope, i, args) && fixed.iter().all(|(_, t)| self.ty(scope, t))
                 }) && self.ty(scope, body)
             }
             _ => true,
@@ -270,20 +270,22 @@ impl<'p> Consts<'p> {
         })
     }
 
-    /// The arguments `args` of the trait `name` after the receiver: numbers
-    /// for its const parameters and types for the others.
-    fn applied(&self, scope: &[TyParam], name: &str, args: &[Ty]) -> bool {
-        let of_their_kind = declared(&self.program.traits, name).is_none_or(|t| {
-            // a trait without `param_decls` has type parameters only
-            let r#const = |j: usize| t.param_decls.get(j).is_some_and(|q| q.r#const);
-            let mut args = args.iter().enumerate();
-            args.all(|(j, a)| r#const(j) == matches!(a, Ty::Const { .. }))
-        });
-        of_their_kind && self.args(scope, args)
+    /// Trait arguments have positions just as nominal arguments do.
+    fn trait_args(&self, scope: &[TyParam], key: &str, args: &[Ty]) -> bool {
+        if args.is_empty() {
+            return true;
+        }
+        let has = args.iter().any(|t| matches!(t, Ty::Const { .. }));
+        let Some(t) = declared(&self.program.traits, key) else {
+            return !has && self.args(scope, args);
+        };
+        (!has || t.param_decls.len() == args.len())
+            && kinds_match(&t.param_decls, args)
+            && self.args(scope, args)
     }
 
     fn bound(&self, scope: &[TyParam], b: &Bound) -> bool {
-        self.applied(scope, &b.r#trait, &b.args)
+        self.trait_args(scope, &b.r#trait, &b.args)
             && b.bindings.iter().all(|(_, t)| self.ty(scope, t))
     }
 
@@ -356,11 +358,12 @@ impl<'p> Consts<'p> {
                     .members
                     .first()
                     .map_or(i.r#trait.as_str(), |(_, f)| f.as_str());
-                let types = std::iter::once(&i.ty).chain(i.assoc_tys.iter().map(|(_, t)| t));
-                self.declaration(decl, &i.type_params, types)?;
-                if !self.applied(&i.type_params, &i.r#trait, &i.args) {
-                    return Err(misplaced().in_decl(decl));
+                if !self.trait_args(&i.type_params, &i.r#trait, &i.args) {
+                    return Err(bad("a trait argument has the wrong kind").in_decl(decl));
                 }
+                let head = std::iter::once(&i.ty);
+                let types = head.chain(i.assoc_tys.iter().map(|(_, t)| t));
+                self.declaration(decl, &i.type_params, types)?;
             }
             _ => {}
         }
