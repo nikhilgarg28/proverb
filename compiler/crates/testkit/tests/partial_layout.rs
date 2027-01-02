@@ -179,7 +179,7 @@ fn a_bound_or_handwritten_impl_does_not_supply_layout() {
     let target = Target::host();
     let lib = proverb_sysroot::ensure(target, &mut |s| eprintln!("{s}")).unwrap();
     let source = r#"
-use std::partial::Partible;
+use std::partial::{Partible, internal_images};
 use foundation::mem::{layout_size, layout_align, reinterprets};
 
 #[repr(C)]
@@ -201,7 +201,7 @@ impl Partible for Manual {
         size: @(layout_size<Manual>() === layout_size<Self>()),
         align: @(layout_align<Manual>() === layout_align<Self>()),
     ) {
-        let _ # (_id) = std::partial::internal_images<Manual, Manual, Manual>(
+        let _ # (_id) = internal_images<Manual, Manual, Manual>(
             |v: Snap<Manual>| v, |v: Snap<Manual>| v);
         let sz: @(layout_size<Manual>() === layout_size<Self>()) = _;
         let al: @(layout_align<Manual>() === layout_align<Self>()) = _;

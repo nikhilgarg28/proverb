@@ -78,11 +78,44 @@ fn f() -> Pair {
     let mut p = Pair::uninit();
     p.x.write(1);
     p.y.write(2);
-    p.y.take();
+    let _ = p.y.take();
     finish(p)
 }
 "#,
         "P0312",
         "finish(p)",
+    );
+}
+
+#[test]
+fn finish_exposes_the_written_field() {
+    let source = include_str!("../../../../litmus/partial/finish.accept.prvb");
+    let w = workspace::Workspace::new();
+    w.write("main.prvb", source);
+    let out = w.run(&["check", "main.prvb"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    runs::refused(
+        &source.replace("p.x.write(4)", "p.x.write(5)"),
+        "P0312",
+        "finish(p)",
+    );
+}
+
+#[test]
+fn finish_with_a_destructor() {
+    let w = workspace::Workspace::new();
+    w.write(
+        "main.prvb",
+        include_str!("../../../../litmus/partial/drop.accept.prvb"),
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
     );
 }
