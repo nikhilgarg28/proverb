@@ -1,53 +1,46 @@
 name: lean-full
-
-# The two comparisons that are too long for every pull request: the kernel's
-# test, and the type checker against its Lean reference on every program.
-# On main after a push, and every 30 minutes, if its commit was not checked
-# yet. GitHub may delay or drop scheduled runs, so the push is what starts
-# them; pushes during a run share the one that follows it.
-#
-# For a pull request that changes the kernel or the Lean model, run it on the
-# branch by hand: `gh workflow run lean-full --ref <branch>`, or "Run
-# workflow" on the Actions page.
-
 on:
-  push:
-    branches: [main]
   schedule:
-    - cron: '*/30 * * * *'
+    - cron: '22,52 * * * *'
   workflow_dispatch:
+    inputs:
+      group:
+        description: Full comparison, kernel only, or type comparison only
+        type: choice
+        default: all
+        options: [all, kernel, types]
+      revision:
+        description: Commit SHA to check out (defaults to the dispatch ref)
+        type: string
 
-# One run at a time for a branch. A run is never cancelled by a newer one;
-# of the runs that wait, GitHub keeps only the newest.
 concurrency:
-  group: lean-full-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
   due:
-    runs-on: ubuntu-24.04
-    outputs:
-      run: ${{ steps.due.outputs.run }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check for a commit that was not checked
-        id: due
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/lean_full.py due >> "$GITHUB_OUTPUT"
+    if: github.event_name == 'schedule'
+    uses: ./.github/workflows/main-schedule.yml
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    with:
+      workflow: lean-full.yml
+      work-job: report
 
   kernel:
     needs: due
-    if: needs.due.outputs.run == 'true'
+    if: always() && !cancelled() && (needs.due.outputs.run == 'true' || (github.event_name == 'workflow_dispatch' && (inputs.group == 'all' || inputs.group == 'kernel')))
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.revision }}
           fetch-depth: 0
       - uses: ./.github/actions/model-setup
         with:
@@ -59,7 +52,7 @@ jobs:
 
   types:
     needs: due
-    if: needs.due.outputs.run == 'true'
+    if: always() && !cancelled() && (needs.due.outputs.run == 'true' || (github.event_name == 'workflow_dispatch' && (inputs.group == 'all' || inputs.group == 'types')))
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     strategy:
@@ -69,6 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.revision }}
           fetch-depth: 0
       - uses: ./.github/actions/model-setup
         with:
@@ -82,7 +76,10 @@ jobs:
   # One issue while main fails, with the commits since the last run that passed.
   report:
     needs: [due, kernel, types]
-    if: always() && needs.due.outputs.run == 'true' && github.ref == 'refs/heads/main'
+    if: >-
+      always() && !cancelled() && github.ref == 'refs/heads/main' &&
+      (needs.due.outputs.run == 'true' ||
+      (github.event_name == 'workflow_dispatch' && inputs.group == 'all' && inputs.revision == ''))
     runs-on: ubuntu-24.04
     permissions:
       contents: read

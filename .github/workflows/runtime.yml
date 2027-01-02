@@ -1,45 +1,43 @@
 name: runtime benchmarks
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, closed]
-  push:
-    branches: [main]
+  schedule:
+    - cron: '12,42 * * * *'
   workflow_dispatch:
+    inputs:
+      revision:
+        description: Commit SHA to check out (defaults to the dispatch ref)
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
-# As in ci.yml: a newer push to a pull request's branch, or closing or
-# merging it, supersedes the run in progress. One on main is never cancelled.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
-
 jobs:
+  due:
+    if: github.event_name == 'schedule'
+    uses: ./.github/workflows/main-schedule.yml
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    with:
+      workflow: runtime.yml
+      work-job: correctness / correctness
+
   correctness:
-    if: github.event.action != 'closed'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install the Rust version that rust-toolchain.toml names
-        run: rustup toolchain install --no-self-update
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: compiler
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Select LLVM 23
-        run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
-      - name: Test benchmark tooling and negative controls
-        run: python3 -m unittest discover -s perf/runtime -p 'test_*.py'
-      - name: Build compiler
-        working-directory: compiler
-        run: cargo build -p proverb-driver
-      - name: Validate every benchmark configuration
-        run: python3 perf/runtime/run.py --proverb compiler/target/debug/proverb --validate-only
+    needs: due
+    if: always() && !cancelled() && (github.event_name == 'workflow_dispatch' || needs.due.outputs.run == 'true')
+    uses: ./.github/workflows/runtime-correctness.yml
+    with:
+      revision: ${{ inputs.revision }}
+      save-cache: ${{ github.ref == 'refs/heads/main' && inputs.revision == '' }}
 
   record:
     # Never run pull-request code on a persistent self-hosted machine or publish it.
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.revision == ''
     needs: correctness
     runs-on: ${{ fromJSON(vars.RUNTIME_BENCH_RUNNER || '"ubuntu-24.04"') }}
     permissions:

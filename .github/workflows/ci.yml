@@ -1,432 +1,78 @@
 name: ci
 on:
   pull_request:
-    types: [opened, synchronize, reopened, closed]
-  push:
-    branches: [main]
-  # started by the restack workflow on a pull request's branch it has moved
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, closed, labeled, unlabeled]
+  schedule:
+    - cron: '7,37 * * * *'
   workflow_dispatch:
+    inputs:
+      group:
+        description: Jobs to run (full validation by default)
+        type: choice
+        default: all
+        options:
+          - all
+          - scope
+          - repository
+          - incremental
+          - reproducible-linux-c
+          - arm-linux
+          - model
+          - model-proofs
+          - model-types
+          - compile-time
+      revision:
+        description: Commit SHA to check out (defaults to the dispatch ref)
+        type: string
+      restacked-pr:
+        description: Ready PR number for a restack dispatch
+        type: string
 
-# A newer push to a pull request's branch, or a restack of it, supersedes
-# the run in progress there. So does closing or merging the pull request,
-# whose own run then skips every job. A run in progress on main is never
-# cancelled. The event is tested too because `github.ref` is main in the
-# run of a merge.
+# A draft/closed event cancels testing without calling the validation workflow.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.event.pull_request.number && format('pr/{0}', github.event.pull_request.number) || (inputs.restacked-pr != '' && format('pr/{0}', inputs.restacked-pr)) || (github.event_name == 'schedule' && 'scheduled-main') || format('manual/{0}/{1}', github.ref, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || inputs.restacked-pr != '' }}
+
+permissions:
+  contents: read
+  pull-requests: read
 
 jobs:
-  # Whether the range is design-only and leaves CI alone (see
-  # .github/scripts/README.md). The compiler, the model and the corpus they
-  # run are then the base's, already checked on main, so the jobs that only
-  # test them are skipped.
-  scope:
-    if: github.event.action != 'closed'
-    runs-on: ubuntu-24.04
-    outputs:
-      skip_implementation: ${{ steps.validation.outputs.skip_implementation }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Select regression corpus
-        id: validation
-        env:
-          BASE_REVISION: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
-        run: python3 .github/scripts/validation_scope.py --base "$BASE_REVISION" --destination "$RUNNER_TEMP/proverb-validation"
+  validate:
+    if: >-
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+      github.event.action != 'closed' && github.event.action != 'converted_to_draft') ||
+      (github.event_name == 'workflow_dispatch' && inputs.restacked-pr != '')
+    uses: ./.github/workflows/validation.yml
+    with:
+      mode: pr
+      base: ${{ format('origin/{0}', github.base_ref || 'main') }}
+      restacked-pr: ${{ inputs.restacked-pr }}
 
-  incremental:
-    needs: scope
-    if: needs.scope.outputs.skip_implementation != 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    env:
-      PROVERB_SYSROOT: ${{ github.workspace }}/compiler/target/incremental-sysroot
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: compiler
-          shared-key: incremental-jitter
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Test live revisions, persistent caches and Jitter execution
-        working-directory: compiler
-        run: |
-          ulimit -c 0
-          cargo test --release --locked -p proverb-driver --test build_commands -- \
-            chapter13_live_ chapter13_kv_ chapter13_jitter_ chapter13_linear_plans_ warm_source_ --test-threads=2
-      - name: Test Jitter
-        working-directory: jitter
-        run: cargo test --release --locked -p jitter
-      - name: Test Gravel recovery and independent publication
-        working-directory: jitter
-        run: cargo test --release --locked -p jitter-store --features gravel
-      - name: Keep static symbol tables out of the release executable hash
-        run: |
-          sections=$(readelf --wide --sections compiler/target/release/proverb)
-          if grep -q ' SYMTAB ' <<< "$sections"; then
-            echo "The release driver still carries a static symbol table" >&2
-            exit 1
-          fi
-      - name: Check incremental work budgets and fresh equivalence
-        run: python3 perf/incremental.py compiler/target/release/proverb
-
-  repository:
-    if: github.event.action != 'closed'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Install the Rust version that rust-toolchain.toml names
-        run: rustup toolchain install --no-self-update
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: compiler
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Check validation scope selection
-        run: python3 .github/scripts/test_validation_scope.py
-      - name: Check how stacked branches move onto main
-        run: python3 .github/scripts/test_restack.py
-      - name: Check when the full Lean run is due
-        run: python3 .github/scripts/test_lean_full.py
-      - name: Select regression corpus
-        id: validation
-        env:
-          BASE_REVISION: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
-        run: python3 .github/scripts/validation_scope.py --base "$BASE_REVISION" --destination "$RUNNER_TEMP/proverb-validation"
-      - name: Format
-        working-directory: compiler
-        run: cargo fmt --all --check
-      - name: Lint
-        working-directory: compiler
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Select LLVM 23 (the model-proofs job runs LLVM 19)
-        if: steps.validation.outputs.skip_implementation != 'true'
-        run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
-      - uses: taiki-e/install-action@v2
-        if: steps.validation.outputs.skip_implementation != 'true'
-        with:
-          tool: cargo-nextest
-      # Every test binary side by side (compiler/.config/nextest.toml). The
-      # workspace has no doctests, so this runs every test `cargo test` does.
-      - name: Test
-        if: steps.validation.outputs.skip_implementation != 'true'
-        working-directory: ${{ steps.validation.outputs.root }}/compiler
-        # Test programs that abort must not be core-dumped: the runner pipes
-        # dumps to a crash reporter, and dumping a sanitized program (its
-        # shadow memory) can outlast a run's 10 s deadline.
-        run: |
-          echo "core dumps were: $(cat /proc/sys/kernel/core_pattern), limit $(ulimit -c)"
-          sudo sysctl -q -w kernel.core_pattern=core
-          ulimit -c 0
-          # The full library replay runs separately below, exactly once.
-          cargo nextest run --workspace --profile ci -E 'not (package(proverb-elab) & test(=filled_library_and_source_clients_replay_without_search))'
-      - name: Standard library unit tests
-        if: steps.validation.outputs.skip_implementation != 'true'
-        working-directory: ${{ steps.validation.outputs.root }}/compiler
-        run: cargo run -p proverb-driver --bin proverb -- test --std -- --require-match
-      - name: Replay filled standard library and source clients without proof search
-        if: steps.validation.outputs.skip_implementation != 'true'
-        working-directory: ${{ steps.validation.outputs.root }}/compiler
-        run: >-
-          cargo nextest run --workspace --profile ci --no-tests=fail
-          -E 'package(proverb-elab) & test(=filled_library_and_source_clients_replay_without_search)'
-      - name: Replay serialized filled Core without proof search
-        if: steps.validation.outputs.skip_implementation != 'true'
-        working-directory: ${{ steps.validation.outputs.root }}/compiler
-        run: >-
-          cargo nextest run --workspace --profile ci --no-tests=fail
-          -E 'package(proverb-core) & test(=filled_erased_step_replays_in_a_new_store_without_search)'
-      - name: Repository checks
-        working-directory: compiler
-        run: cargo xtask check
-      - name: Check Lean rule inventory
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-          BASE: ${{ github.event_name != 'push' && format('origin/{0}', github.base_ref || 'main') || '' }}
-        run: |
-          python3 lean/test_rule_inventory.py
-          python3 lean/rule_inventory.py ${BASE:+--base "$BASE"}
-      - name: Pull request guards
-        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
-        working-directory: compiler
-        env:
-          ALLOW_EXPECTATION_CHANGES: ${{ contains(github.event.pull_request.labels.*.name, 'expectation-change') }}
-          LANDING_STEP: ${{ contains(github.event.pull_request.labels.*.name, 'landing-step') }}
-        run: |
-          args=()
-          if [ "$ALLOW_EXPECTATION_CHANGES" = true ]; then args+=(--allow-expectation-changes); fi
-          if [ "$LANDING_STEP" = true ]; then args+=(--allow-design-and-build); fi
-          cargo xtask pr-check --base origin/${{ github.base_ref || 'main' }} "${args[@]}"
-
-  reproducible-linux-c:
-    needs: scope
-    if: needs.scope.outputs.skip_implementation != 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install the Rust version that rust-toolchain.toml names
-        run: rustup toolchain install --no-self-update
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: compiler
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build Proverb
-        working-directory: compiler
-        run: cargo build --locked --package proverb-driver
-      - name: Compare cold Linux C executables
-        run: python3 .github/scripts/reproduce_linux_c.py compiler/target/debug/proverb
-      - name: Run website examples
-        run: |
-          export PATH="$PWD/compiler/target/debug:$PATH"
-          proverb check website/content/identity.prvb
-          status=0
-          proverb run --manifest-path website/content/maximum/Proverb.toml --backend c || status=$?
-          if [ "$status" -ne 42 ]; then
-            echo "Tour program returned $status, expected 42"
-            exit 1
-          fi
-          proverb test --manifest-path website/content/maximum/Proverb.toml
-      - name: Run an example package's tests, compiled into memory and to an executable
-        run: |
-          export PATH="$PWD/compiler/target/debug:$PATH"
-          proverb test --jit --manifest-path examples/iterators/Proverb.toml
-          proverb test --aot --manifest-path examples/iterators/Proverb.toml
-
-  # What depends on the processor: machine code, C calls, atomics, and the
-  # programs that the driver builds. The other tests give the same answers on
-  # every host, and `repository` runs them.
-  arm-linux:
-    needs: scope
-    if: needs.scope.outputs.skip_implementation != 'true'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install the Rust version that rust-toolchain.toml names
-        run: rustup toolchain install --no-self-update
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: compiler
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Select LLVM 23
-        run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
-      - name: Test the backends and the driver
-        working-directory: compiler
-        run: |
-          sudo sysctl -q -w kernel.core_pattern=core
-          ulimit -c 0
-          cargo nextest run --locked --profile ci -p proverb-codegen -p proverb-target \
-            -p proverb-backend-c -p proverb-backend-cranelift -p proverb-backend-llvm \
-            -p proverb-testkit -p proverb-driver
-      - name: Standard library unit tests
-        working-directory: compiler
-        run: cargo run --locked -p proverb-driver --bin proverb -- test --std -- --require-match
-      - name: Test Jitter
-        working-directory: jitter
-        run: cargo test --locked -p jitter
-
-  # Everything that is compared with the Lean model, in four jobs side by side.
-  model:
-    needs: scope
-    if: needs.scope.outputs.skip_implementation != 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Check validation scope selection
-        run: python3 .github/scripts/test_validation_scope.py
-      - uses: ./.github/actions/model-setup
-        id: validation
-        with:
-          base: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
-          rust: 'false'
-      # Compiled, built in parallel and cached by lake; listed in lakefile.toml.
-      # The kernel's test is built here and run by `lean-full`, on main.
-      - name: The model's tests
-        working-directory: ${{ steps.validation.outputs.root }}/lean
-        run: python3 run-tests.py --skip test-core-spec-kernel
-      - name: Compare layouts on four targets with Lean and Clang
-        working-directory: ${{ steps.validation.outputs.root }}
-        run: |
-          (cd lean && lake build Proverb.CoreSpec.Layout)
-          export LEAN_PATH="$PWD/lean/.lake/build/lib/lean"
-          cd compiler
-          PROVERB_LAYOUT_ORACLES=1 cargo test -p proverb-codegen --test layout_abi
-      - name: Compare byte readers with the Lean model
-        working-directory: ${{ steps.validation.outputs.root }}
-        run: |
-          (cd lean && lake build Proverb.Machine.ByteScalars)
-          export LEAN_PATH="$PWD/lean/.lake/build/lib/lean"
-          cd compiler
-          PROVERB_BYTE_ORACLE=1 cargo test -p proverb-driver --test byte_readers
-      - name: Check big-endian numbers and records on s390x
-        working-directory: ${{ steps.validation.outputs.root }}/compiler
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y qemu-user gcc-s390x-linux-gnu libc6-dev-s390x-cross
-          cargo test -p proverb-driver --test byte_order -- --ignored
-      - name: Exported programs are up to date
-        working-directory: ${{ steps.validation.outputs.root }}/lean
-        run: |
-          lake build export
-          rm -rf ../litmus-chapter13
-          ./.lake/build/bin/export chapter13 ../litmus-chapter13
-          changes=$(git status --porcelain -- ../litmus-chapter13)
-          if [[ -n "$changes" ]]; then
-            printf '%s\n' "$changes"
-            exit 1
-          fi
-      # The other jobs' programs too, so that they start from this cache.
-      - name: Build the rest of the model for the cache
-        if: github.ref == 'refs/heads/main' && steps.validation.outputs.lean-hit != 'true'
-        working-directory: lean
-        run: lake build proof-kernel term-store proof-library frame-check reference core-instances core-erase core-run
-      - name: Save the Lean toolchain and build
-        if: always() && github.ref == 'refs/heads/main' && steps.validation.outputs.lean-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ~/.elan
-            lean/.lake
-          key: ${{ steps.validation.outputs.lean-key }}
-
-  model-proofs:
-    needs: scope
-    if: needs.scope.outputs.skip_implementation != 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/model-setup
-        id: validation
-        with:
-          base: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
-      - name: Explicit proof terms, and the proofs of std and the examples, against Lean's kernel
-        working-directory: ${{ steps.validation.outputs.root }}
-        run: |
-          (cd lean && lake build proof-kernel term-store proof-library frame-check)
-          cd compiler
-          cargo xtask diff-proof --fuzz 2000
-          cargo xtask diff-store --fuzz 2000
-          cargo xtask diff-frames --fuzz 4000
-          cargo xtask diff-library
-          cargo xtask diff-programs
-      - name: Shared fragment agreement on generated programs
-        working-directory: ${{ steps.validation.outputs.root }}
-        run: |
-          if [ -f lean/shared-agreement.py ]; then
-            cargo build --manifest-path compiler/Cargo.toml --locked -p proverb-driver -p xtask
-            python3 lean/shared-agreement.py --seed 1004 --cases 2000 --certificates 10
-            python3 lean/owned-runs.py --ci
-            for suite in eighth construction places; do
-              python3 lean/shared-verdict.py --fixtures --only "/$suite/" --expect "lean/Reference/finish/$suite/verdicts.tsv"
-            done
-          fi
-      - name: Install LLVM 19 (the repository job runs LLVM 23)
-        run: sudo apt-get update && sudo apt-get install -y libllvm19
-      - name: Chapter 13 instances and erasure, and C (sanitized), Cranelift and LLVM execution, against the model
-        working-directory: ${{ steps.validation.outputs.root }}
-        run: |
-          (cd lean && lake build core-instances core-erase core-run)
-          cd compiler
-          cargo xtask lean-compare instances
-          cargo xtask lean-compare erase
-          cargo xtask diff-run
-      - name: Random chapter 13 programs, run by the model and by every backend, and planted checker mistakes
-        working-directory: ${{ steps.validation.outputs.root }}
-        run: |
-          (cd lean && lake build export core-run)
-          cd compiler
-          cargo xtask diff-run --fuzz 200
-      - name: Nested views against both interpreters, with GCC and Clang sanitizers
-        working-directory: ${{ steps.validation.outputs.root }}
-        run: |
-          out=$(mktemp -d)
-          (cd lean && .lake/build/bin/export views 0 64 "$out")
-          cd compiler
-          CC=gcc cargo xtask diff-run --corpus "$out"
-          CC=clang cargo xtask diff-run --corpus "$out"
-
-  model-types:
-    needs: scope
-    if: needs.scope.outputs.skip_implementation != 'true'
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        pointer-bits: [32, 64]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/model-setup
-        id: validation
-        with:
-          base: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
-      # Only the programs that the range adds or changes. `lean-full` compares
-      # all of them, on main.
-      - name: The compiler's type checking against its Lean reference
-        working-directory: ${{ steps.validation.outputs.root }}
-        env:
-          BASE_REVISION: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
-        run: |
-          git -C "$GITHUB_WORKSPACE" diff --name-only --diff-filter=d "$BASE_REVISION...HEAD" > "$RUNNER_TEMP/changed"
-          (cd lean && lake build reference)
-          cd compiler
-          cargo xtask lean-compare types --pointer-bits ${{ matrix.pointer-bits }} --changed "$RUNNER_TEMP/changed"
-      - name: The compiler's lexer, parser and name resolution against their Lean references
-        if: matrix.pointer-bits == 32
-        working-directory: ${{ steps.validation.outputs.root }}/compiler
-        run: |
-          cargo xtask lean-compare parse
-          cargo xtask lean-compare configuration
-          cargo xtask lean-compare resolve
-      - name: Compare manifest module rules and dependency exposure with Lean
-        if: matrix.pointer-bits == 64
-        working-directory: ${{ steps.validation.outputs.root }}/compiler
-        run: cargo test -p proverb-driver --test organization -- --ignored
-
-  compile-time:
+  due:
+    if: github.event_name == 'schedule'
+    uses: ./.github/workflows/main-schedule.yml
     permissions:
+      actions: read
+      checks: read
       contents: read
-      pull-requests: read
-    needs: scope
-    if: needs.scope.outputs.skip_implementation != 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'compile-time-change')))
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Install the Rust version that rust-toolchain.toml names
-        run: rustup toolchain install --no-self-update
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: compiler
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Read compile-time approval for a restacked PR
-        if: github.event_name == 'workflow_dispatch'
-        id: approval
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
-            -f "head=$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" -f base=main -f state=open \
-            | python3 .github/scripts/compile_time_policy.py >> "$GITHUB_OUTPUT"
-      - name: Install valgrind
-        if: steps.approval.outputs.approved != 'true'
-        run: sudo apt-get update && sudo apt-get install -y valgrind
-      - name: Instructions executed by the core checker, against the base
-        if: steps.approval.outputs.approved != 'true'
-        working-directory: compiler
-        run: cargo xtask bench-gate --base origin/${{ github.base_ref || 'main' }}
+    with:
+      workflow: ci.yml
+      work-job: main / repository
+
+  main:
+    needs: due
+    if: needs.due.outputs.run == 'true'
+    uses: ./.github/workflows/validation.yml
+    with:
+      mode: main
+      base: ${{ needs.due.outputs.base }}
+
+  manual:
+    if: github.event_name == 'workflow_dispatch' && inputs.restacked-pr == ''
+    uses: ./.github/workflows/validation.yml
+    with:
+      mode: manual
+      group: ${{ inputs.group }}
+      revision: ${{ inputs.revision }}
+      base: origin/main

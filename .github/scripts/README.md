@@ -25,11 +25,40 @@ a validation root. `restack.sh` moves dependent branches after their base PRs
 land; it does not merge them. `test_restack.py` tries it on small repositories
 in the `repository` job.
 
-`compile_time_policy.py` lets a restack `workflow_dispatch` honor the current
-open PR's `compile-time-change` label, just as a pull-request event does. It
-requires the same repository, branch, commit and main base; absent approval
-runs the gate and a failed API read fails the job. Tests reject missing labels,
-stale commits, other branches/repositories and closed PRs.
+### When validation runs
+
+[`ci`](../workflows/ci.yml) calls the compiler, runtime benchmark correctness
+and website checks for ready PRs. Draft, close and convert-to-draft events
+can cancel an older run for the same PR. They use no validation runner. The
+`validate / merge-ready` check requires applicable jobs to pass and accepts
+skips only for the approved design scope or compile-time label. Use this
+single check in main's ruleset after verifying its name on a ready PR.
+Require it for existing ready PRs only after they have run the new check.
+
+Main validation, runtime recording, the website, and Lean each check for a new
+main revision every 30 minutes. They are staggered and serialized separately.
+An idle tick uses only a small history check. The compiler compares the
+scheduled revision against the previous scheduled revision, keeping the
+batch's changed fixtures. Cache writes still come from main and the PR
+instruction gate still compares with the PR base. The first scheduled CI
+run covers the available history.
+
+Run `gh workflow run ci.yml --ref <branch> -f group=scope` for a lightweight
+scope check. Omit `group` to run the compiler suite, or select a job in the
+dispatch form. Add `-f revision=<sha>` to check out a specific commit.
+`runtime.yml`, `website.yml` and `lean-full.yml` also accept a revision.
+Lean offers `kernel` and `types` groups. GitHub loads the workflow from the
+dispatch ref, and the selected tests and helpers run from the checked-out
+revision. Manual test runs do not produce the required PR check.
+
+`restack.sh` moves dependent branches after their base PRs land. Its workflow
+checks for merged PRs every 30 minutes, independently of validation. A push
+with the restack token does not start ordinary PR CI, so restack dispatches
+the full PR validation for each moved ready PR. It leaves drafts to their
+ready-for-review event. If dispatch fails, retry with
+`gh workflow run ci.yml --ref <branch> -f restacked-pr=<number>`.
+`compile_time_policy.py` verifies the matching live ready PR and passes its
+labels, title and body to the same guards used for a regular PR run.
 
 The comparisons with the Lean model run in four jobs side by side: `model`
 has the model's own tests, `model-proofs` proof terms and execution, and
@@ -37,10 +66,9 @@ has the model's own tests, `model-proofs` proof terms and execution, and
 They start from [`actions/model-setup`](../actions/model-setup/action.yml)
 and share one Lean and one Rust cache, which only main saves.
 
-Two comparisons take hours, so `ci` does not run them in full, on pull
-requests or on pushes. [`lean-full`](../workflows/lean-full.yml) does, on main,
-one run at a time: pushes during a run share the one that follows it. It also
-looks every 30 minutes, and opens an issue if the comparisons fail.
+Two comparisons take hours. [`lean-full`](../workflows/lean-full.yml) checks
+them on main every 30 minutes, one run at a time. It opens an issue if the
+comparisons fail.
 In a pull request `model` builds the kernel's test without running it, and
 `model-types` checks types only for the programs that the range adds or
 changes. A change to the kernel, the Lean model or the type checker can break
