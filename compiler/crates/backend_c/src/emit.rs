@@ -263,7 +263,7 @@ impl Emit<'_> {
                     // Initialize storage without naming an absent member.
                     format!("(pv_e{id}){{0}}")
                 } else {
-                    format!("(pv_e{id}){{.payload.v{v} = {{{fs}}}}}")
+                    format!("(pv_e{id}){{.payload = {{.v{v} = {{{fs}}}}}}}")
                 }
             }
             Value::Enum(id, v, fields) => {
@@ -283,7 +283,7 @@ impl Emit<'_> {
                         .map(|(i, o)| format!(".f{i} = {}", self.operand(o)))
                         .collect::<Vec<_>>()
                         .join(", ");
-                    format!("(pv_e{id}){{.tag = UINT32_C({v}), .payload.v{v} = {{{fs}}}}}")
+                    format!("(pv_e{id}){{.tag = UINT32_C({v}), .payload = {{.v{v} = {{{fs}}}}}}}")
                 }
             }
             Value::Address(p) => {
@@ -637,6 +637,6 @@ pub(crate) fn layout_word(p: &proverb_erase::Program, o: &Operand, t: TypeId) ->
     } else if size {
         format!("((uint{bits}_t)sizeof({}))", c_type(t))
     } else {
-        format!("((uint{bits}_t)_Alignof({}))", c_type(t))
+        format!("((uint{bits}_t)PV_ALIGNOF({}))", c_type(t))
     }
 }

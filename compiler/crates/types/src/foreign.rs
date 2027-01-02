@@ -71,6 +71,17 @@ impl<'a> Values<'a> {
             _ => Err("this type has no admitted extern value representation".into()),
         }
     }
+    /// Spike: a slice of plain integers crosses as a pointer and a length.
+    fn cached_param(&self, mode: Mode, t: Ty) -> Result<(), String> {
+        if mode == Mode::Val {
+            return self.cached_value(t);
+        }
+        let interner = &self.sigs.interner;
+        match interner.global_kind(t) {
+            Kind::Slice(e) if matches!(interner.global_kind(e), Kind::Int(_)) => Ok(()),
+            _ => Err("only slices of integers may be passed by reference".into()),
+        }
+    }
     fn value(&mut self, t: Ty) -> Result<(), String> {
         match self.sigs.interner.global_kind(t) {
             Kind::Int(_) | Kind::Float(_) | Kind::Bool => Ok(()),
@@ -192,14 +203,8 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
                 .map_err(|why| (keyword.span(), format!("receiver: {why}")))?;
         }
         for a in &f.params {
-            if a.mode != Mode::Val {
-                return Err((
-                    a.span,
-                    format!("parameter `{}` must be passed by value", a.name),
-                ));
-            }
             values
-                .cached_value(a.ty)
+                .cached_param(a.mode, a.ty)
                 .map_err(|why| (a.span, format!("parameter `{}`: {why}", a.name)))?;
         }
         let unit = matches!(sigs.interner.global_kind(f.ret), Kind::Tuple(l) if sigs.interner.global_list(l).is_empty());
