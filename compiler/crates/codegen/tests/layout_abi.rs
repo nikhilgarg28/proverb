@@ -286,7 +286,7 @@ fn random_aggregate_layouts() {
                         types.push(nominal);
                         structs.push(StructDecl {
                             cell: None,
-                            fixed_layout: false,
+                            fixed_layout: true,
                             coerce_field: None,
                             name: n.clone(),
                             c_abi: false,
@@ -334,7 +334,7 @@ fn random_aggregate_layouts() {
                             has_erased_fields: shape == WithEmpty,
                             align,
                             shared_writes: false,
-                            fixed: false,
+                            fixed: true,
                             numbers: vec![],
                             foreign: false,
                             fields: erased,
@@ -383,7 +383,7 @@ fn random_aggregate_layouts() {
                         types.push(nominal);
                         enums.push(EnumDecl {
                             storage: None,
-                            fixed_layout: false,
+                            fixed_layout: true,
                             name: n.clone(),
                             union,
                             tag: tag.map(|width| Ty::Int {
@@ -419,7 +419,7 @@ fn random_aggregate_layouts() {
                             name: n,
                             linkage: Linkage::Internal,
                             untagged: union,
-                            fixed: false,
+                            fixed: true,
                             tag,
                             tag_values,
                             variants: parts

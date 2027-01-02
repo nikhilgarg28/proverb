@@ -1907,7 +1907,7 @@ partial def itype : RTy → RM (Option IType)
   | t@(.table I) => do
     let name := t.show
     if !((← get).structs.any (·.1 == name)) then
-      modify fun r => { r with structs := r.structs ++ [(name, [])] }
+      modify fun r => { r with structs := r.structs ++ [(name, [])], fixed := r.fixed ++ [name] }
       let mut fields := []
       for ((_, sig), i) in (← liftM (runtimeMembers P I)).zipIdx do
         fields := fields ++ [(toString i, ← needed (← itype (← liftM (thunkAbi P I sig))))]
@@ -1923,7 +1923,7 @@ partial def itype : RTy → RM (Option IType)
   | t@(.record n) => do
     let name := t.show
     if !((← get).structs.any (·.1 == name)) then
-      modify fun r => { r with structs := r.structs ++ [(name, [])] }
+      modify fun r => { r with structs := r.structs ++ [(name, [])], fixed := r.fixed ++ [name] }
       let drop ← needed (← itype (.fnPtr [(.value, bytePtr), (.value, bytePtr)] (.tuple [])))
       let word := wordIType (← get).word
       let mut fields := [("size", word), ("align", word), ("drop", drop)] ++
@@ -2061,10 +2061,26 @@ def partWords : Nat := 7
 
 /-- The words in front of the fields of a variant: how many there are, its size,
 its alignment, where it starts, and from `numberWord` on its number, in 16 bytes,
-with the number of bytes to store. -/
+with the number of bytes to store. The third word comes with the alignment that a
+struct declares, or 1. -/
 def headerWords : Nat := 7
 def numberWord : Nat := 4
 def numberBytesWord : Nat := 6
+/-- The word of the header that comes with 1 for a struct whose fields lie in the
+order in which they are declared. -/
+def declaredWord : Nat := numberWord
+/-- The word of a field that says whether its type has no values. Afterwards it
+holds where the field lies, plus 1, or 0 while it has no place. -/
+def placeWord : Nat := 6
+
+/-- What the layout of a struct or a tuple goes by: its fields, the positions of
+those with a runtime form, whether they lie as they are declared (`layout.repr`),
+and the alignment that it declares. -/
+structure Product where
+  fields : List Kernel.Ty
+  some_ : List Nat
+  fixed : Bool
+  align : Option Nat
 
 /-- Each word of the result. The first are a part, which is the enum. -/
 def atWord : Nat := 7
@@ -2100,6 +2116,17 @@ def integerWord (t : Kernel.Ty) : FxM IOperand := do
   | .assoc .. => throw (EraseError.of (unsupported "an associated type of a generic type"))
   | _ => pure (u64C (integerOf t))
 
+/-- The struct or the tuple `t`. -/
+def product (t : Kernel.Ty) : FxM Product := do
+  let (fields, fixed) ← match t with
+    | .tuple elems .. => pure (elems, false)
+    | .named n .. => do
+      let fields ← liftM (structFields P t)
+      pure (fields.map (·.2), P.structs.any fun d => d.name == n && d.fixedLayout)
+    | _ => throw (EraseError.of (unsupported "neither a struct nor a tuple"))
+  let some_ ← fields.zipIdx.filterM fun (t, _) => hasForm P t
+  pure { fields, some_ := some_.map (·.2), fixed, align := P.declaredAlign t }
+
 mutual
 /-- What `IOperand.spareOf` says of a type. -/
 partial def spares (t : Kernel.Ty) : FxM (List IOperand) := do
@@ -2121,14 +2148,11 @@ partial def spares (t : Kernel.Ty) : FxM (List IOperand) := do
     -- the address comes first
     | .ptr _ | .static _ | .fnPtr .. | .externFn .. => sparesOf P bytePtr
     | .array elem (.lit (_ + 1)) => spares elem
-    | .tuple elems .. => productSpares elems
+    | .tuple .. => productSpares t
     | .named n _ _ _ =>
       match P.structs.find? (·.name == n) with
       | some d => do
-        let fields ← liftM (structFields P t)
-        -- a proof of the struct bounds the number (`layout.spare.read`)
-        let known ← fields.mapM fun (f, ft) => boundedSpares t f ft
-        let all ← productSpares (fields.map (·.2)) known
+        let all ← productSpares t
         -- what lies in a cell gives no spare values (`cell.bytes`)
         pure (if d.cell.isSome then noSpares.take 4 ++ all.drop 4 else all)
       | none => (·.spares) <$> layout t
@@ -2169,23 +2193,38 @@ partial def boundedSpares (t : Kernel.Ty) (f : String) (ft : Kernel.Ty) :
     words := words.take 1 ++ next ++ words.drop 4
   pure (some words)
 
-/-- The same for a struct or a tuple of these fields, where `known` has what
-is known of a field beside its type. -/
-partial def productSpares (ts : List Kernel.Ty) (known : List (Option (List IOperand)) := []) :
-    FxM (List IOperand) := do
-  let all := ts.zipIdx.map fun (t, i) => (t, known[i]?.join)
-  let some_ ← all.filterM fun (t, _) => hasForm P t
-  match some_ with
+/-- The spare values of each field of `t` where its type doesn't say them: a proof
+of the struct bounds the number (`layout.spare.read`). -/
+partial def knownSpares (t : Kernel.Ty) : FxM (List (Option (List IOperand))) := do
+  let .named .. := t | return []
+  (← liftM (structFields P t)).mapM fun (f, ft) => boundedSpares t f ft
+
+/-- The spare values of the fields of a struct or a tuple. -/
+partial def productSpares (t : Kernel.Ty) : FxM (List IOperand) := do
+  let p ← product P t
+  match p.some_ with
   | [] => pure noSpares
-  | [(_, some s)] => pure s
-  | [(t, none)] => spares t
-  | _ => (·.spares) <$> computed [some_.map (·.1)] (some_.map (·.2))
+  | [i] => do
+    match (← knownSpares t)[i]?.join with
+    | some s => pure s
+    | none => spares p.fields[i]!
+  | _ => do
+    if !p.fixed then return (← layout t).spares
+    let known ← knownSpares t
+    pure (← ordered p known).spares
+
+/-- The layout of a struct or a tuple, by the same function. -/
+partial def ordered (p : Product) (known : List (Option (List IOperand))) : FxM DynLayout := do
+  let l ← computed [p.fields] known p.fixed (p.align.getD 1)
+  pure { size := l.size, align := l.align, fields := l.variants.head?.getD [], spares := l.spares }
 
 /-- The layout of an enum with these variants, by the one function that
 computes them (`enumLayout`). `known` has the spare values of the fields of
-the first one, where their types don't say them. -/
-partial def computed (variants : List (List Kernel.Ty)) (known : List (Option (List IOperand)) := []) :
-    FxM DynLayout := do
+the first one, where their types don't say them. A struct is its only variant,
+which may have its fields as declared (`fixed`) and an alignment of its own. -/
+partial def computed (variants : List (List Kernel.Ty)) (known : List (Option (List IOperand)) := [])
+    (fixed : Bool := false) (align : Nat := 1) : FxM DynLayout := do
+  let declared := if fixed then 1 else 0
   let mut words := List.replicate resultWords (u64C 0)
   for (ts, v) in variants.zipIdx do
     let mut parts := []
@@ -2194,15 +2233,15 @@ partial def computed (variants : List (List Kernel.Ty)) (known : List (Option (L
         -- as large as a field without bytes, in its own place
         parts := parts ++ [u64C 0, u64C 1] ++ noSpares
         continue
-      let (size, align) ← witness t
+      let (size, own) ← witness t
       let size ← entryConvert P size 64
-      let align ← entryConvert P align 64
+      let own ← entryConvert P own 64
       let given := if v == 0 then known[i]?.join else none
       let spare ← match given with
         | some s => pure s
         | none => spares t
-      parts := parts ++ [size, align] ++ spare
-    words := words ++ [u64C (parts.length / partWords), u64C 0, u64C 1, u64C 0, u64C 0, u64C 0, u64C 0] ++ parts
+      parts := parts ++ [size, own] ++ spare
+    words := words ++ [u64C (parts.length / partWords), u64C 0, u64C align, u64C 0, u64C declared, u64C 0, u64C 0] ++ parts
   let rt : RTy := .array (.int 64 false) words.length
   let table ← temp rt
   entry (.assign ⟨table, []⟩ (.array words))
@@ -2280,6 +2319,23 @@ partial def witness (t : Kernel.Ty) : FxM (IOperand × IOperand) := do
   let it ← typeOf P rt
   pure (.sizeOf it, .alignOf it)
 
+/-- The layout of a struct or a tuple. Only the one function knows the order of
+several fields. -/
+partial def productLayout (t : Kernel.Ty) : FxM DynLayout := do
+  let p ← product P t
+  if p.some_.length > 1 && !p.fixed then
+    let known ← knownSpares t
+    return ← ordered p known
+  let l ← tupleLayout p.fields
+  match p.align with
+  | none => pure l
+  | some n => do
+    -- A struct without bytes is not aligned (`layout.repr.align`).
+    let empty ← temp .bool
+    entry (.assign ⟨empty, []⟩ (.prim .eq .checked l.size (← wordC 0)))
+    let align ← selectE (.read ⟨empty, []⟩) l.align (← maxE l.align (← wordC n)) (← wordR)
+    pure { l with size := ← alignUp l.size align, align }
+
 /-- Fields in order, each at the next multiple of its alignment. -/
 partial def tupleLayout (ts : List Kernel.Ty) : FxM DynLayout := do
   let mut size ← wordC 0
@@ -2308,19 +2364,9 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
     | .ptr _ | .static _ => do
       let it ← typeOf P bytePtr
       pure { size := .sizeOf it, align := .alignOf it }
-    | .tuple elems .. => tupleLayout elems
+    | .tuple .. => productLayout t
     | .named n _ _ _ =>
-      if P.structs.any (·.name == n) then do
-        let fs ← liftM (structFields P t)
-        let l ← tupleLayout (fs.map (·.2))
-        match P.declaredAlign t with
-        | none => pure l
-        | some n => do
-          -- A struct without bytes is not aligned (`layout.repr.align`).
-          let empty ← temp .bool
-          entry (.assign ⟨empty, []⟩ (.prim .eq .checked l.size (← wordC 0)))
-          let align ← selectE (.read ⟨empty, []⟩) l.align (← maxE l.align (← wordC n)) (← wordR)
-          pure { l with size := ← alignUp l.size align, align }
+      if P.structs.any (·.name == n) then productLayout t
       else if P.enums.any (·.name == n) then do
         let types := (← liftM (enumVariants P t)).map (·.2)
         match P.enums.find? (·.name == n) with
@@ -6204,7 +6250,7 @@ One function of the program (`body/enum_layout.rs`), by the rule of
 `Proverb.SpareValues`. It gets the number of variants and a table of `u64` words:
 room for the result, then for each variant its header and `partWords` words for
 each field. It writes the result, the header and, in the first word of a field,
-its offset. -/
+its offset. A struct is its only variant. -/
 namespace EnumLayout
 
 /-- An expression of `u64`, or of `bool` for a comparison. -/
@@ -6312,14 +6358,11 @@ def variants (n : Nat) (body : Nat → Nat → CM Unit) : CM Unit := do
     body v h
     set P h (add (add h (.num headerWords)) (mul (at_ h 0) (.num partWords)))
 
-/-- Place the fields of a variant from `stop` on, which becomes their end.
-`body` gets the position and the offset of each field. -/
-def place (h stop : Nat) (body : Nat → Nat → CM Unit) : CM Unit :=
+/-- `body` for the position of each field of the variant whose header is at `h`. -/
+def fields (h : Nat) (body : Nat → CM Unit) : CM Unit :=
   each P (at_ h 0) fun i => do
     let f ← new P (add (add h (.num headerWords)) (mul i (.num partWords)))
-    let here ← new P (up stop (at_ f 1))
-    set P stop (add here (at_ f 0))
-    body f here
+    body f
 
 def raise (x : Nat) (e : E) : CM Unit := do
   let e ← new P e
@@ -6346,16 +6389,28 @@ def count (s : Spares) : CM Nat := do
   let m ← mask P s.bytes
   new P (and (sub (sub s.first s.last) (.num 1)) m)
 
+/-- How many values are spare, as two words to compare one after the other: a
+number of 16 bytes has more than any other. -/
+def rank (s : Spares) : CM (List Nat) := do
+  let wide ← new P (.num 0)
+  when' P (eq s.bytes (.num 16)) (set P wide (.num 1))
+  pure [wide, ← count P s]
+
+/-- Whether the first of these words that differ is less in `a`, as 1 or 0. -/
+def less (a b : List Nat) : CM Nat := do
+  let less ← new P (.num 0)
+  let same ← new P (.num 1)
+  for (x, y) in a.zip b do
+    when' P (eq same (.num 1)) do
+      when' P (lt x y) (set P less (.num 1))
+      either P (eq x y) (pure ()) (set P same (.num 0))
+  pure less
+
 /-- Whether `a` has more spare values than `b`, as 1 or 0. -/
 def more (a b : Spares) : CM Nat := do
-  let x ← count P a
-  let y ← count P b
-  let more ← new P (.num 0)
-  when' P (lt y x) (set P more (.num 1))
-  -- a number of 16 bytes has more than any other
-  when' P (eq a.bytes (.num 16)) (when' P (lt b.bytes (.num 16)) (set P more (.num 1)))
-  when' P (eq b.bytes (.num 16)) (when' P (lt a.bytes (.num 16)) (set P more (.num 0)))
-  pure more
+  let x ← rank P a
+  let y ← rank P b
+  less P y x
 
 def newSpares (start bytes first last : E) : CM Spares := do
   pure { start := ← new P start, bytes := ← new P bytes, first := ← new P first, last := ← new P last }
@@ -6400,6 +6455,134 @@ def take (s : Spares) (n : Nat) : CM (Nat × Spares) := do
     set P left.last s.last
   pure (number, left)
 
+/-- The spare values of the field at `f`, where `here` is its own place. -/
+def ofField (f : Nat) (here : E) : CM Spares :=
+  newSpares P (add here (at_ f 2)) (at_ f 3) (at_ f 4) (at_ f 5)
+
+/-- The first field of the variant at `h` without a place, in the order with the
+spare values near the end if `last` is 1 and near the start otherwise. -/
+def next (h start declared top some_ : Nat) (big : List Nat) (last : Nat) : CM Nat := do
+  let zero : E := .num 0
+  let one : E := .num 1
+  let next ← new P zero
+  -- what the order goes by, the least first
+  let best ← (List.range 4).mapM fun _ => new P zero
+  fields P h fun f => do
+    when' P (eq (at_ f placeWord) zero) do
+      let of ← ofField P f zero
+      let ranked ← rank P of
+      let (wide, count) := (ranked[0]!, ranked[1]!)
+      -- the largest power of two that divides its size, or its alignment
+      let grain ← new P (and (at_ f 0) (sub zero (at_ f 0)))
+      when' P (eq grain zero) (set P grain (at_ f 1))
+      let side ← new P of.start
+      either P (eq last zero)
+        (when' P (eq some_ one) (when' P (lt top grain) (set P grain top)))
+        (do
+          -- more bytes after them come first
+          when' P (lt zero of.bytes) (set P side (sub (sub (add of.start of.bytes) (at_ f 0)) one))
+          let fewer ← less P ranked big
+          when' P (eq fewer zero) (set P grain (at_ f 1)))
+      -- after a tag the small ones come first
+      either P (eq start zero)
+        (do
+          set P grain (sub zero grain)
+          when' P (eq last zero) do
+            set P wide (sub one wide)
+            set P count (sub (.num (2 ^ 64 - 1)) count))
+        (set P side zero)
+      let key := [grain, wide, count, side]
+      let less ← less P key best
+      when' P (eq declared one) (set P less zero)
+      when' P (eq next zero) (set P less one)
+      when' P (eq less one) do
+        set P next f
+        for (to, src) in best.zip key do
+          set P to src
+  pure next
+
+/-- Where the fields of a variant lie: their end, the alignment, the spare values
+of the field with the most, and the alignment of the first field with bytes, or 0. -/
+structure Arranged where
+  stop : Nat
+  align : Nat
+  most : Spares
+  lead : Nat
+
+/-- Place the fields of the variant at `h` after `start` bytes, which are a tag or
+none (`layout.order`). There are two orders, which put the spare values near the
+start and near the end, and the second one is taken where it leaves more bytes on
+one side of them. Each round takes one order: the first, then the second if it may
+be better, then the first again if it was not. -/
+def arrange (h start declared : Nat) : CM Arranged := do
+  let zero : E := .num 0
+  let one : E := .num 1
+  let align ← new P (at_ h 2)
+  raise P align start
+  -- the largest alignment and the most spare values of a field
+  let top ← new P one
+  let big := [← new P zero, ← new P zero]
+  fields P h fun f => do
+    raise P top (at_ f 1)
+    let of ← ofField P f zero
+    let ranked ← rank P of
+    let more ← less P big ranked
+    when' P (eq more one) do
+      for (to, src) in big.zip ranked do
+        set P to src
+  raise P align top
+  let none_ ← new P zero
+  let some_ ← less P [none_, none_] big
+
+  let stop ← new P zero
+  let most ← newSpares P zero zero zero zero
+  let lead ← new P zero
+  let head ← new P zero
+  let last ← new P zero
+  let again ← new P one
+  each P (.num 3) fun round => do
+    when' P (eq again one) do
+      set P again zero
+      set P stop start
+      set P lead zero
+      set P most.bytes zero
+      let best := [← new P zero, ← new P zero]
+      fields P h fun f => store P (add f (.num placeWord)) zero
+      fields P h fun _ => do
+        let next ← next P h start declared top some_ big last
+        let here ← new P (up stop (at_ next 1))
+        store P (add next (.num placeWord)) (add here one)
+        set P stop (add here (at_ next 0))
+        when' P (eq lead zero) (when' P (lt zero (at_ next 0)) (set P lead (at_ next 1)))
+        -- of several with the most, the first or the last one
+        let of ← ofField P next here
+        let ranked ← rank P of
+        let takes ← less P best ranked
+        when' P (eq last one) do
+          let fewer ← less P ranked best
+          when' P (eq fewer zero) (set P takes one)
+        when' P (eq of.bytes zero) (set P takes zero)
+        when' P (eq takes one) do
+          for (to, src) in best.zip ranked do
+            set P to src
+          copy P most of
+      when' P (eq round one) do
+        when' P (le most.start head) do
+          set P last zero
+          set P again one
+      when' P (eq round zero) do
+        when' P (lt zero most.bytes) do
+          let tail ← new P (sub (up stop align) (add most.start most.bytes))
+          set P head most.start
+          when' P (lt zero head) do
+            when' P (lt zero tail) do
+              raise P head tail
+              set P last one
+              set P again one
+  -- one without bytes has no alignment of its own (`layout.repr.align`)
+  when' P (eq stop zero) (set P align top)
+  pure { stop, align, most, lead }
+
 /-- The whole function (`SpareValues.enum`). `integers` are the sizes of the
 integers that are aligned to them. -/
 def layout (n : Nat) (integers : List Nat) : CM Unit := do
@@ -6410,8 +6593,6 @@ def layout (n : Nat) (integers : List Nat) : CM Unit := do
   let size ← new P zero
   let spare ← newSpares P zero zero zero zero
   let align ← new P one
-  -- the smallest alignment of a variant's first field with bytes
-  let lead ← new P (.num (2 ^ 64 - 1))
   -- the first and the last variant that can have values
   let low ← new P zero
   let high ← new P zero
@@ -6422,111 +6603,119 @@ def layout (n : Nat) (integers : List Nat) : CM Unit := do
   let first2 ← new P zero
   let last1 ← new P zero
   let last2 ← new P zero
-  variants P n fun v h => do
-    let stop ← new P zero
-    let most ← newSpares P zero zero zero zero
-    let al ← new P one
-    let first ← new P zero
-    let lacks ← new P zero
-    place P h stop fun f here => do
-      let of ← newSpares P (add here (at_ f 2)) (at_ f 3) (at_ f 4) (at_ f 5)
-      let more ← more P of most
-      when' P (eq more one) (copy P most of)
-      raise P al (at_ f 1)
-      raise P lacks (at_ f 6)
-      when' P (eq first zero) (when' P (lt zero (at_ f 0)) (set P first (at_ f 1)))
-    let whole ← new P (up stop al)
-    store P (add h one) whole
-    store P (add h (.num 2)) al
-    when' P (le size whole) do
-      set P held v
-      set P size whole
-      copy P spare most
-    raise P align al
-    when' P (lt zero first) (when' P (lt first lead) (set P lead first))
-    let is ← new P one
-    either P (eq lacks zero)
-      (do
-        when' P (eq never one) (set P low v)
-        set P high v
-        set P never zero)
-      (when' P (eq stop zero) (set P is zero))
-    when' P (eq is one) do
-      when' P (eq there zero) (set P first1 v)
-      when' P (eq there one) (set P first2 v)
-      set P last2 last1
-      set P last1 v
-      set P there (add there one)
-
-  -- where no variant starts at its own place
+  -- with a number of its own: its bytes, the end of the variants, and the smallest
+  -- alignment of a variant's first field with bytes
   let start ← new P zero
+  let stop ← new P zero
+  let lead ← new P (.num (2 ^ 64 - 1))
+  -- where no variant starts at its own place
   let inside ← new P zero
   let bytes ← new P zero
   let first ← new P zero
   let src ← new P zero
   let number ← new P zero
   let here ← new P zero
-  let only ← new P first1
-  when' P (lt one there) do
-    -- with a number of its own
-    set P start one
-    when' P (le (.num 256) high) (set P start (.num 2))
-    when' P (le (.num 65536) high) (set P start (.num 4))
-    let stop ← new P zero
-    variants P n fun _ h => do
-      let all ← new P start
-      place P h all fun _ _ => pure ()
-      raise P stop all
-    let al ← new P align
-    raise P al start
-    let wide ← new P start
-    for bytes in integers do
-      when' P (eq lead (.num bytes)) (raise P wide lead)
-    let own ← newSpares P zero wide low high
-    let whole ← new P (up stop al)
+  let only ← new P zero
 
-    -- or in the spare values of the largest variant
-    let of ← new P first1
-    when' P (eq of held) (set P of first2)
-    let to ← new P last1
-    when' P (eq to held) (set P to last2)
-    let others ← new P (add (sub to of) one)
-    let within ← new P (up size align)
-    let free ← count P spare
-    when' P (le others free) do
-      set P inside one
+  -- the fields are placed without a tag, then after one, and then without one
+  -- again if that is the layout
+  let go ← new P one
+  each P (.num 3) fun phase => do
+    when' P (eq go one) do
+      let before ← new P zero
+      when' P (eq phase one) (set P before start)
       variants P n fun v h => do
-        let moved ← new P zero
-        either P (eq v held) (pure ()) do
-          when' P (lt spare.start (at_ h 1)) do
-            set P moved (up (add spare.start spare.bytes) (at_ h 2))
-            when' P (lt within (add moved (at_ h 1))) (set P inside zero)
-        store P (add h (.num 3)) moved
-      let (taken, left) ← take P spare others
-      let more ← more P left own
-      when' P (lt whole within) (set P inside zero)
-      when' P (eq whole within) (when' P (eq more zero) (set P inside zero))
-      when' P (eq inside one) do
-        set P here spare.start
-        set P bytes spare.bytes
-        set P first taken
-        set P src of
-        set P number others
-        set P only held
-        set P size within
-        copy P spare left
-    when' P (eq inside zero) do
-      set P bytes wide
-      set P number n
-      set P only n
-      set P size whole
-      set P align al
-      copy P spare own
+        let lacks ← new P zero
+        let declared ← new P zero
+        when' P (eq phase zero) do
+          fields P h fun f => raise P lacks (at_ f placeWord)
+          set P declared (at_ h declaredWord)
+        let all ← arrange P h before declared
+        when' P (eq phase one) do
+          raise P stop all.stop
+          when' P (lt zero all.lead) (when' P (lt all.lead lead) (set P lead all.lead))
+        when' P (eq phase zero) do
+          let whole ← new P (up all.stop all.align)
+          store P (add h one) whole
+          store P (add h (.num 2)) all.align
+          store P (add h (.num 3)) zero
+          when' P (le size whole) do
+            set P held v
+            set P size whole
+            copy P spare all.most
+          raise P align all.align
+          let is ← new P one
+          either P (eq lacks zero)
+            (do
+              when' P (eq never one) (set P low v)
+              set P high v
+              set P never zero)
+            (when' P (eq all.stop zero) (set P is zero))
+          when' P (eq is one) do
+            when' P (eq there zero) (set P first1 v)
+            when' P (eq there one) (set P first2 v)
+            set P last2 last1
+            set P last1 v
+            set P there (add there one)
+      set P go zero
+      when' P (eq phase zero) do
+        set P only first1
+        when' P (lt one there) do
+          set P go one
+          set P start one
+          when' P (le (.num 256) high) (set P start (.num 2))
+          when' P (le (.num 65536) high) (set P start (.num 4))
+      when' P (eq phase one) do
+        let al ← new P align
+        raise P al start
+        let wide ← new P start
+        for bytes in integers do
+          when' P (eq lead (.num bytes)) (raise P wide lead)
+        let own ← newSpares P zero wide low high
+        let whole ← new P (up stop al)
+
+        -- or in the spare values of the largest variant
+        let of ← new P first1
+        when' P (eq of held) (set P of first2)
+        let to ← new P last1
+        when' P (eq to held) (set P to last2)
+        let others ← new P (add (sub to of) one)
+        let within ← new P (up size align)
+        let free ← count P spare
+        when' P (le others free) do
+          set P inside one
+          variants P n fun v h => do
+            either P (eq v held) (pure ()) do
+              when' P (lt spare.start (at_ h 1)) do
+                let moved ← new P (up (add spare.start spare.bytes) (at_ h 2))
+                store P (add h (.num 3)) moved
+                when' P (lt within (add moved (at_ h 1))) (set P inside zero)
+          let (taken, left) ← take P spare others
+          let more ← more P left own
+          when' P (lt whole within) (set P inside zero)
+          when' P (eq whole within) (when' P (eq more zero) (set P inside zero))
+          when' P (eq inside one) do
+            set P go one
+            set P here spare.start
+            set P bytes spare.bytes
+            set P first taken
+            set P src of
+            set P number others
+            set P only held
+            set P size within
+            copy P spare left
+        when' P (eq inside zero) do
+          set P bytes wide
+          set P number n
+          set P only n
+          set P size whole
+          set P align al
+          copy P spare own
 
   variants P n fun v h => do
-    when' P (eq inside zero) (store P (add h (.num 3)) start)
-    let stop ← new P (at_ h 3)
-    place P h stop fun f here => store P f here
+    let moved ← new P zero
+    when' P (eq inside one) (set P moved (at_ h 3))
+    fields P h fun f => store P f (sub (add (at_ f placeWord) moved) one)
     let x ← new P (sub (add first v) src)
     let sign ← new P (sub zero (.op .shr x (.num 63)))
     for (half, i) in (if P.bigEndian then [sign, x] else [x, sign]).zipIdx do

@@ -740,6 +740,16 @@ struct Layout {
     tag: Tag,
 }
 
+/// What the layout of a struct or a tuple goes by.
+struct Product {
+    fields: Vec<Ty>,
+    /// The fields that have a runtime form.
+    some: Vec<usize>,
+    /// Whether the fields lie as they are declared (`layout.repr`).
+    fixed: bool,
+    align: Option<u64>,
+}
+
 /// How an enum says which variant it is.
 enum Tag {
     /// A type that isn't an enum, or a union.
@@ -1068,15 +1078,9 @@ impl Fx<'_, '_> {
                 self.spares_of(byte_ptr())
             }
             Ty::Array { elem, len } if number(len)? > 0 => self.spares(elem)?,
-            Ty::Tuple { elems, .. } => self.product_spares(elems, &[])?,
+            Ty::Tuple { .. } => self.product_spares(t)?,
             Ty::Named { name, .. } if let Some(d) = declared(&self.cx.p.structs, name) => {
-                let fields = self.cx.struct_fields(t)?;
-                let mut numbers = vec![];
-                for (f, ft) in &fields {
-                    numbers.push(self.bounded_spares(t, d, f, ft)?);
-                }
-                let fields: Vec<Ty> = fields.into_iter().map(|f| f.1).collect();
-                let all = self.product_spares(&fields, &numbers)?;
+                let all = self.product_spares(t)?;
                 match (&d.cell, all) {
                     (None, all) => all,
                     // what lies in a cell gives no spare values (`cell.bytes`)
@@ -1187,33 +1191,87 @@ impl Fx<'_, '_> {
         Spare::ALL.map(|part| Operand::SpareOf(id, part))
     }
 
-    /// The same for a struct or a tuple of these fields, where `known` has what
-    /// is known of a field beside its type.
-    fn product_spares(
-        &mut self,
-        ts: &[Ty],
-        known: &[Option<[Operand; 5]>],
-    ) -> Result<[Operand; 5]> {
-        let (mut some, mut given) = (vec![], vec![]);
-        for (i, t) in ts.iter().enumerate() {
+    /// The fields of the struct or the tuple `t`.
+    fn product(&mut self, t: &Ty) -> Result<Product> {
+        let (fields, decl) = match t {
+            Ty::Tuple { elems, .. } => (elems.to_vec(), None),
+            Ty::Named { name, .. } => {
+                let fields = self.cx.struct_fields(t)?;
+                let fields = fields.into_iter().map(|f| f.1).collect();
+                (fields, declared(&self.cx.p.structs, name))
+            }
+            _ => unreachable!("a struct or a tuple"),
+        };
+        let mut some = vec![];
+        for (i, t) in fields.iter().enumerate() {
             if self.has_form(t)? {
-                some.push(t.clone());
-                given.push(known.get(i).cloned().flatten());
+                some.push(i);
             }
         }
-        Ok(match (&some[..], &given[..]) {
-            ([], _) => NO_SPARES,
-            ([_], [Some(s)]) => s.clone(),
-            ([t], _) => self.spares(t)?,
-            _ => self.computed(&[some], &given)?.spares,
+        Ok(Product {
+            fields,
+            some,
+            fixed: decl.is_some_and(|d| d.fixed_layout),
+            align: self.cx.declared_align(t),
+        })
+    }
+
+    /// The spare values of each field of `t` where its type doesn't say them.
+    fn known(&mut self, t: &Ty) -> Result<Vec<Option<[Operand; 5]>>> {
+        let Ty::Named { name, .. } = t else {
+            return Ok(vec![]);
+        };
+        let d = declared(&self.cx.p.structs, name).expect("a struct");
+        let fields = self.cx.struct_fields(t)?;
+        (fields.iter())
+            .map(|(f, ft)| self.bounded_spares(t, d, f, ft))
+            .collect()
+    }
+
+    /// The spare values of the fields of a struct or a tuple.
+    fn product_spares(&mut self, t: &Ty) -> Result<[Operand; 5]> {
+        let product = self.product(t)?;
+        Ok(match product.some[..] {
+            [] => NO_SPARES,
+            [i] => {
+                let known = self.known(t)?;
+                match known.into_iter().nth(i).flatten() {
+                    Some(s) => s,
+                    None => self.spares(&product.fields[i])?,
+                }
+            }
+            _ if product.fixed => {
+                let known = self.known(t)?;
+                self.ordered(product, &known)?.spares
+            }
+            _ => self.layout(t)?.spares.clone(),
+        })
+    }
+
+    /// The layout of a struct or a tuple, by the same function.
+    fn ordered(&mut self, p: Product, known: &[Option<[Operand; 5]>]) -> Result<Layout> {
+        let l = self.computed(&[p.fields], known, p.fixed, p.align.unwrap_or(1))?;
+        Ok(Layout {
+            fields: l.variants.into_iter().next().unwrap_or_default(),
+            variants: vec![],
+            tag: Tag::None,
+            ..l
         })
     }
 
     /// The layout of an enum with these variants, by the one function that
     /// computes them ([`super::enum_layout`]). `known` has the spare values of the
-    /// fields of the first one, where their types don't say them.
-    fn computed(&mut self, variants: &[Vec<Ty>], known: &[Option<[Operand; 5]>]) -> Result<Layout> {
-        use super::enum_layout::{HEADER, PART, result as r};
+    /// fields of the first one, where their types don't say them. A struct is its
+    /// only variant, which may have its fields as declared (`fixed`) and an
+    /// alignment of its own.
+    fn computed(
+        &mut self,
+        variants: &[Vec<Ty>],
+        known: &[Option<[Operand; 5]>],
+        fixed: bool,
+        align: u64,
+    ) -> Result<Layout> {
+        use super::enum_layout::{DECLARED, HEADER, PART, result as r};
         let (zero, one) = (u64_const(0), u64_const(1));
         let mut words = vec![zero.clone(); r::WORDS];
         for (v, ts) in variants.iter().enumerate() {
@@ -1234,7 +1292,8 @@ impl Fx<'_, '_> {
                 });
             }
             words[h] = u64_const(((words.len() - h - HEADER) / PART) as u64);
-            words[h + 2] = one.clone();
+            words[h + 2] = u64_const(align);
+            words[h + DECLARED] = u64_const(fixed.into());
         }
         let array = RTy::array(RTy::int(64, false), words.len() as u64);
         let table = self.temp(array);
@@ -1409,6 +1468,21 @@ impl Fx<'_, '_> {
         Ok((table, at))
     }
 
+    /// The layout of a struct or a tuple. Only the one function knows the order
+    /// of several fields.
+    fn product_layout(&mut self, t: &Ty) -> Result<Layout> {
+        let p = self.product(t)?;
+        if p.some.len() > 1 && !p.fixed {
+            let known = self.known(t)?;
+            return self.ordered(p, &known);
+        }
+        let l = self.tuple_layout(&p.fields)?;
+        Ok(match p.align {
+            Some(n) => self.raised(l, n),
+            None => l,
+        })
+    }
+
     /// Fields in order, each at the next multiple of its alignment.
     fn tuple_layout(&mut self, ts: &[Ty]) -> Result<Layout> {
         let mut size = self.cx.usize_const(0);
@@ -1541,7 +1615,7 @@ impl Fx<'_, '_> {
                 };
                 Layout::of(size, align)
             }
-            Ty::Tuple { elems, .. } => self.tuple_layout(elems)?,
+            Ty::Tuple { .. } => self.product_layout(t)?,
             Ty::Array { elem, len } => {
                 let (stride, align) = self.witness(elem)?;
                 let count = self.cx.usize_const(number(len)?);
@@ -1549,12 +1623,7 @@ impl Fx<'_, '_> {
                 Layout::of(size, align)
             }
             Ty::Named { name, .. } if declared(&self.cx.p.structs, name).is_some() => {
-                let fields: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
-                let l = self.tuple_layout(&fields)?;
-                match self.cx.declared_align(t) {
-                    Some(n) => self.raised(l, n),
-                    None => l,
-                }
+                self.product_layout(t)?
             }
             Ty::Named { name, .. } if declared(&self.cx.p.enums, name).is_some() => {
                 let types: Vec<Vec<Ty>> =
@@ -1572,7 +1641,7 @@ impl Fx<'_, '_> {
                     let given = self.shared.as_ref().map_or(&[][..], |s| &s.enums);
                     match given.iter().find(|(u, _)| u == t) {
                         Some((_, l)) => self.told(Place::local(*l).deref(), &types)?,
-                        None => self.computed(&types, &[])?,
+                        None => self.computed(&types, &[], false, 1)?,
                     }
                 }
             }
