@@ -27,9 +27,9 @@ private def inner : Val → Bool
   | .made 18 #[.made 0 #[], .made 0 #[]] => true
   | _ => false
 
-#guard match expand p "quad" [q] [.code] { steps := 23, bytes := 0, depth := 2 } with
+#guard match expand p "quad" [q] [.code] { steps := 23, bytes := 4 * 64, depth := 2 } with
   | .ok (.returned (.made 18 #[a, b]), used) =>
-    inner a && inner b && used.steps == 23 && used.bytes == 0 && used.depth == 2
+    inner a && inner b && used.steps == 23 && used.bytes == 4 * 64 && used.depth == 2
   | _ => false
 #guard match expand p "twice" [q] [.code] with
   | .ok (.returned v, used) => inner v && used.steps == 7 && used.depth == 1
@@ -72,7 +72,7 @@ private def observe (execute : Bool) (budget : Budget := {}) :=
 #guard match observe true { steps := 3 } with
   | .ok ((.over .steps, _), #[]) => true
   | _ => false
-#guard match expandObserved [2] p "quad" [q] [.code] { steps := 23, bytes := 0, depth := 2 } with
+#guard match expandObserved [2] p "quad" [q] [.code] { steps := 23, bytes := 4 * 64, depth := 2 } with
   | .ok ((.returned _, u), #[v,_]) => inner v && u.steps == 23 && u.depth == 2
   | _ => false
 
@@ -95,14 +95,14 @@ private def literal (ty : IType) (arg : Input) (budget : Budget := {}) :=
   let program := { p with functions := [f, {f with name := "make", body := none}] }
   expand program "literal" [⟨1, 17, 1⟩] [arg] budget
 
-#guard match literal .bool (.flag false) { bytes := 16 } with
+#guard match literal .bool (.flag false) { bytes := 2 * 64 } with
   | .ok (.returned (.made 18 #[.bool false]), u) =>
-    u.steps == 4 && u.bytes == 16 && u.depth == 1
+    u.steps == 4 && u.bytes == 2 * 64 && u.depth == 1
   | _ => false
 #guard match literal .u32 (.u32 (2^32 - 1)) with
   | .ok (.returned (.made 18 #[.int n]), _) => n == 2^32 - 1
   | _ => false
-#guard match literal .bool (.flag true) { bytes := 15 } with
+#guard match literal .bool (.flag true) { bytes := 2 * 64 - 1 } with
   | .ok (.over .bytes, _) => true
   | _ => false
 #guard match literal .u32 (.u32 (2^32)) with
@@ -136,7 +136,7 @@ private def foldFields : IProgram :=
                   op "pair" [0,3] .unit, op "tail" [1] .unit] }
 
 private def foldRun (n steps : Nat) (get : ArrayOp := .get 0 1) :=
-  expand foldFields "main" [⟨3,9,2⟩] [.code, .fields n] { steps, bytes := 16, depth := 1 }
+  expand foldFields "main" [⟨3,9,2⟩] [.code, .fields n] { steps, bytes := 6 * 64, depth := 1 }
     [(1,.rev), (2,get), (4,.tail)]
 
 private def result (tag first : Nat) : Nat → Val → Bool
@@ -146,10 +146,10 @@ private def result (tag first : Nat) : Nat → Val → Bool
   | _, _ => false
 
 private def foldCorrect (n : Nat) : Bool :=
-  let steps := 5 + 10*n + 2*n*n
+  let steps := 6 + 11*n + 2*n*n
   match foldRun n steps, foldRun n (steps - 1) with
   | .ok (.returned v, u), .ok (.over .steps, _) =>
-    u.steps == steps && u.bytes == 16 && u.depth == 1 && result (n+2+9) 2 n v
+    u.steps == steps && u.bytes == 6 * 64 && u.depth == 1 && result (n+2+9) 2 n v
   | _, _ => false
 
 #guard [0,1,2,4,8].all foldCorrect
@@ -208,7 +208,7 @@ private def variadic (n : Nat) (op : ArrayOp := .len) :=
 #guard [0,1,7,100].all fun n =>
   match variadic n with
   | .ok (.returned (.made t #[.made 0 #[], .int i]), u) =>
-    t == n+1+7 && i == Int.ofNat n && u.steps == 7+n && u.bytes == 8 && u.depth == 1
+    t == n+1+7 && i == Int.ofNat n && u.steps == 7+n && u.bytes == 4 * 64 && u.depth == 1
   | _ => false
 #guard match variadic (2^32-1) with
   | .error "invalid input range" => true
@@ -231,12 +231,12 @@ private def names : IProgram :=
   { p with functions := [entry, stub "text" 0, stub "new" 1, stub "triple" 3] }
 
 private def fresh (steps : Nat) :=
-  expand names "main" [⟨3, 0, 3⟩] [] { steps, bytes := 0, depth := 1 }
+  expand names "main" [⟨3, 0, 3⟩] [] { steps, bytes := 4 * 64, depth := 1 }
     [] [(1, .literal "x"), (2, .variableOf)]
 
 #guard match fresh 12 with
   | .ok (.returned (.made 0 #[.binder a "x", .binder b "x", .binder c "x"]), u) =>
-    a != b && a == c && u.steps == 12 && u.bytes == 0 && u.depth == 1
+    a != b && a == c && u.steps == 12 && u.bytes == 4 * 64 && u.depth == 1
   | _ => false
 #guard match fresh 11 with
   | .ok (.over .steps, _) => true
