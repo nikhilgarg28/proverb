@@ -10659,3 +10659,10 @@ pub logic fn checked_record(
 ) -> @(yes <==> (length_ok && (representable ==> fields))) {
     _
 }
+
+// There need not be any snapshot of T to use as a seed.
+pub logic fn empty_array<T: ?Discard + ?Send, const N: usize>(
+    zero: @(N === 0),
+) -> Snap<[T; N]> {
+    array_of<T, N>(List::Nil, sym(zero))
+}
