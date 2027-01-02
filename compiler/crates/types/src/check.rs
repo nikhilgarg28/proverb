@@ -8223,6 +8223,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// why one did not leave.
     fn passed_on(&mut self, e: Node<'r>, stays: &mut Option<Stays<'r>>) -> Vec<Passed<'r>> {
         let e = outermost_call(e);
+        // Reading an accessor's place with `*f(...)` ends the access
+        // inside the branch. The call explains why its entries stay there.
+        if self.same_place(e)
+            && let Some(base) = first_expr(e)
+        {
+            return self.given_by_call(outermost_call(base), stays);
+        }
         let branches: Vec<Node<'r>> = match e.kind() {
             K::Block => {
                 let last = e.children().filter(|c| !c.is_token()).last();

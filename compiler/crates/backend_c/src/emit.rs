@@ -709,6 +709,9 @@ impl<'p> Emit<'p> {
                     _ => None,
                 };
                 let source = match (copied, s) {
+                    // A zero-sized enum has neither a tag nor payload bytes.
+                    // Its place may have no C declaration at all.
+                    _ if layouts[ty.0].size == 0 => String::new(),
                     (Some(value), _) => {
                         // without a number to read, only a bound field uses it
                         let unused = if bits == 0 { " PV_UNUSED" } else { "" };
