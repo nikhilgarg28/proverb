@@ -5014,6 +5014,15 @@ def pointerNameCases : List TraitCase :=
               (.callPtr (.copy (loc "p")) [.val (.const (.bool false)), .val (.move (loc "f"))])
             (.destruct (loc "s") (.bind "h" (.field (loc "s") "is")
               (.ret (.copy (.field (loc "s") "v")) [.term (v "h")])))))))) }
+  -- The two signatures bind the same names. The pointer can specialize
+  -- the logical k at the address site, but cannot bind the callee's final b.
+  let address (name index expect : String) : TraitCase :=
+    let callee : Sig := { generic := [("k", .ty boolTy)], params := [("b", .mut, .bool)]
+                          ret := .owned (at_ index) }
+    { name, expect, structs := [decl], impls := [], bodies := []
+      fns := [("same", callee)]
+      sig := { callee with ret := .owned (.fnPtr [.mut] [.bool] (at_ index)) }
+      body := .ret (.fnAddr "same" [] [v "k"]) [] }
   [ { name := "a function whose result type names its parameter, called", structs := [decl], sig := sig
       impls := [], fns := [("same", same "b")], bodies := [("same", build "b")], expect := "ok"
       body := .var "s" (at_ "b") (.assign (loc "s") (.call { callee := .fn "same" } [.val (.copy (loc "b"))] [] [] [])
@@ -5022,14 +5031,9 @@ def pointerNameCases : List TraitCase :=
     { name := "the address of a function whose result type names its parameter, spelled as one of the caller's"
       structs := [decl], sig := sig, impls := [], fns := [("same", same "b")], bodies := [("same", build "b")]
       body := result "b", expect := "core.check.fn-address" },
-    -- Both signatures have a mutable b. The result of same names its
-    -- own final value, which a pointer cannot bind to the caller's.
-    { name := "the address of a function whose result names the final value of a mutable parameter"
-      structs := [decl], impls := [], bodies := []
-      fns := [("same", { params := [("b", .mut, .bool)], ret := .owned (at_ (finalName "b")) })]
-      sig := { params := [("b", .mut, .bool)]
-               ret := .owned (.fnPtr [.mut] [.bool] (at_ (finalName "b"))) }
-      body := .ret (.fnAddr "same" [] []) [], expect := "core.check.fn-address" },
+    address "the address of a function whose result names its logical parameter" "k" "ok",
+    address "the address of a function whose result names the final value of a mutable parameter"
+      (finalName "b") "core.check.fn-address",
     { name := "the address of a function whose parameter's type names another parameter"
       structs := [decl], sig := { params := [("b", .val, .bool)], ret := .owned .bool }
       impls := [], fns := [("take", take)], bodies := [("take", .ret (.copy (loc "b")) [])]
