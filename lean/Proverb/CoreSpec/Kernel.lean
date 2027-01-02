@@ -8134,7 +8134,9 @@ def Program.implsOk (P : Program) : Chk Unit := do
       unless levelsOk headScope i.indices t.lead head do
         throw (err "core.level.check" "the implementation has an argument of the wrong level")
       for (n, U) in i.assocTys do
-        unless assocLevelOk headScope i.indices t n U do
+        let own := ((i.assocBinders.lookup n).getD []).zip
+          ((headScope.assocIndexTys t n i.ty i.args i.selfEv).map fun A => KTy.ty (modelImage headScope A))
+        unless assocLevelOk headScope (i.indices ++ own) t n U do
           throw (err "core.level.check" "the associated type has the wrong level")
       unless i.typeParams.all fun q =>
           (head.flatMap (if q.const then constParamsOf else tyParamsIn vars)).contains q.name ||
@@ -8903,6 +8905,14 @@ def Program.check (P : Program) : Chk Unit := do
   for t in P.traits do
     for (m, sig) in t.members do
       once s!"{t.name}::{m}" (t.lead.map (·.name) ++ t.indices.map (·.1)) sig
+  -- The definition of an associated type takes the implementation's arguments
+  -- and its own by name too, and so does a bound on one the trait's.
+  for (decl, outer, own) in
+      P.traits.map (fun t => (t.name, t.lead.map (·.name) ++ t.indices.map (·.1), t.assocParams.map fun e => e.2.map (·.1))) ++
+      P.impls.map (fun i => (i.trait, i.typeParams.map (·.name) ++ i.indices.map (·.1), i.assocBinders.map (·.2))) do
+    for xs in [] :: own do
+      unless (outer ++ xs).Nodup do
+        throw { decl, rule := "core.syntax.decls", detail := "the declaration binds a name twice" }
   -- Reject cycles by name before following bounds whose arguments may grow.
   for t in P.traits do
     for S in t.supers do

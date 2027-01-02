@@ -6664,6 +6664,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             fail!(Rule::CheckTrait, "no trait {}", i.r#trait)
         };
         {
+            impl_binds_once(i)?;
             impl_scoped(k, st, i)?;
             let under=k.scoped(i.type_params.clone());
             k.declaration_levels(st,&i.name,&i.type_params,&i.indices,std::iter::once(&i.ty).chain(&i.args).chain(i.assoc_tys.iter().map(|(_,t)|t)))?;
@@ -6671,7 +6672,16 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             let head:Vec<_>=std::iter::once(i.ty.clone()).chain(i.args.iter().cloned()).collect();
             need!(under.levels_ok(st,&i.indices,&lead,&head), Rule::LevelCheck,"the implementation has an argument of the wrong level");
             for (n,u) in &i.assoc_tys {
-                need!(under.assoc_level_ok(st,&i.indices,t,n,u),Rule::LevelCheck,"the associated type has the wrong level");
+                let mut l = i.indices.clone();
+                if let Some((_, xs)) = i.assoc_binders.iter().find(|e| e.0 == *n) {
+                    let own = super::kernel::self_ev(st, i);
+                    let over = under.impls().assoc_index_tys(st, t, n, &i.ty, &i.args, Some(&own));
+                    for (x, a) in xs.iter().zip(over) {
+                        let r#type = under.model_image(st, &a);
+                        l.push((x.to_string(), LogicalTy::Ty { r#type }));
+                    }
+                }
+                need!(under.assoc_level_ok(st,&l,t,n,u),Rule::LevelCheck,"the associated type has the wrong level");
             }
         }
         let vars: Vec<Name> = i
@@ -9442,11 +9452,38 @@ fn binds_once(outer: &[&str], sig: &FnSig) -> Chk<()> {
     }
 }
 
+/// The definition of an associated type takes the implementation's arguments
+/// and its own by name, and so does a bound on one the trait's.
+fn own_bind_once<'a>(
+    decl: &str,
+    outer: &[&'a str],
+    own: impl Iterator<Item = Vec<&'a str>>,
+) -> Chk<()> {
+    for xs in std::iter::once(vec![]).chain(own) {
+        let names: Vec<&str> = outer.iter().copied().chain(xs).collect();
+        if (names.iter().enumerate()).any(|(i, x)| names[..i].contains(x)) {
+            let twice = "the declaration binds a name twice";
+            return Err(CoreError::new(Rule::SyntaxDecls, twice).in_decl(decl));
+        }
+    }
+    Ok(())
+}
+
+fn impl_binds_once(i: &super::Impl) -> Chk<()> {
+    let outer: Vec<&str> = (i.type_params.iter().map(|q| &*q.name))
+        .chain(i.indices.iter().map(|(x, _)| x.as_str()))
+        .collect();
+    let own = (i.assoc_binders.iter()).map(|(_, xs)| xs.iter().map(|x| x.as_str()).collect());
+    own_bind_once(&i.r#trait, &outer, own)
+}
+
 fn members_bind_once(t: &super::TraitDecl) -> Chk<()> {
     let outer: Vec<&str> = (["Self"].into_iter())
         .chain(t.params.iter().map(|x| &**x))
         .chain(t.indices.iter().map(|(x, _)| x.as_str()))
         .collect();
+    let own = (t.assoc_params.iter()).map(|(_, ps)| ps.iter().map(|(x, _)| x.as_str()).collect());
+    own_bind_once(&t.name, &outer, own)?;
     t.members.iter().try_for_each(|(m, sig)| {
         binds_once(&outer, sig).map_err(|e| e.in_decl(&format!("{}::{m}", t.name)))
     })

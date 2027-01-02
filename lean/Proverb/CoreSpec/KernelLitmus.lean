@@ -5262,6 +5262,36 @@ def declarationScopeCases : List TraitCase :=
         name := "family_own", ty := .named "Own" [] [v "k"] [], trait := "Family", indices := [("k", nat)], witness := T
         assocTys := [("A", tag (v "n"))], assocBinders := [("A", ["n"])]
         assocEvidence := [("A", [.impl "tagged_tag" [] [at_] []])] }] }
+  let ownTy (k : KTm) : Ty := .named "Own" [] [k] []
+  let ownDecl : StructDecl := { name := "Own", indices := [("k", .ty boolTy)], fields := [("b", .bool)] }
+  -- `impl<k: bool> Family for Own<k> { type A<own: bool> = Pf<own>; }`, where `Family` asks for `A<n>: Tagged<n>`, and a
+  -- function that takes an `Own<true>::A<at_>`, which has a proof of `at_ == true`, and is given a `Pf<true>`
+  let family (name : String) (own : String) (at_ : KTm) (expect : String) : TraitCase :=
+    let proves (x : Ty) (k : KTm) (generic : List (String × KTy)) : Sig :=
+      { generic, params := [("x", .val, x)], ret := .owned .bool, gives := [("pf", claim k)] }
+    let A : Ty := .assoc "Family" "A" [.param "T"] [at_] [.bound (.param "T") 0 []]
+    { name, expect, structs := [pfDecl, ownDecl]
+      traits := [
+        { name := "Tagged", interface := .lam (.sort 1) boolTy, indices := [("k", .ty boolTy)]
+          members := [("prove", proves (.param "Self") (v "k") [])] },
+        { name := "Family", interface := .lam (.sort 1) (.lam (.pi boolTy (.sort 1)) boolTy), assocs := ["A"]
+          assocParams := [("A", [("n", .logical (.ty boolTy) .plain)])], assocBounds := [("A", { trait := "Tagged", indices := [v "n"] })] }]
+      impls := [flagImpl,
+        { name := "tagged_pf", ty := pf (v "k"), trait := "Tagged", indices := [("k", .ty boolTy)], witness := T
+          traitIndices := [v "k"], members := [("prove", "pf_prove")] },
+        { name := "family_own", ty := ownTy (v "k"), trait := "Family", indices := [("k", .ty boolTy)], witness := T
+          assocTys := [("A", pf (v own))], assocBinders := [("A", [own])], assocEvidence := [("A", [.impl "tagged_pf" [] [v own] []])] }]
+      fns := [get, ("pf_prove", proves (pf (v "k")) (v "k") [("k", .ty boolTy)]),
+        ("g", { proves A at_ [] with typeParams := [{ name := "T", bounds := ["Family"] }] })]
+      bodies := [getBody, ("pf_prove", finish "x"),
+        ("g", .var "r" .bool (.assign (loc "r")
+          (.call { callee := .member "Tagged" [A] "prove" [at_], evidence := [.bound A 0 []] } [.val (.move (loc "x"))] [] ["q"] [])
+          (.ret (.copy (loc "r")) [.term (v "q")])))]
+      sig := { ret := .owned .bool, gives := [("pf", claim at_)] }
+      body := .var "x" (pf T) (.assign (loc "x") (.struct (pf T) [("b", .const (.bool true))] [("pf", refl boolTy T)])
+        (.var "r" .bool (.assign (loc "r")
+          (.call { callee := .fn "g", types := [ownTy T], evidence := [.impl "family_own" [] [T] []] } [.val (.move (loc "x"))] [] ["q"] [])
+          (.ret (.copy (loc "r")) [.term (v "q")])))) }
   [ { name := "a field names a variable of one function, and another function has another", expect := scope
       structs := [pfDecl, holder (pf (v "Z"))], sig := falseSig, fns := [get, ("close", { ret := .owned hold })]
       bodies := [getBody, ("close", close (.struct hold [("t", .move (loc "x"))] []))]
@@ -5311,7 +5341,16 @@ def declarationScopeCases : List TraitCase :=
     { plain "the evidence in a field's type names an undeclared type" with
       structs := [holder (.ptr (.assoc "Flag" "Out" [pair] [] [.impl "flag_wrap" [.param "U"] [] []]))] },
     { plain "a trait value type's logical binder names itself" with
-      structs := [holder (.ptr (.any [] [.ty (eq (c "Nat") (v (anyLogical 0 0)) (.nat 0))] .bool))] } ]
+      structs := [holder (.ptr (.any [] [.ty (eq (c "Nat") (v (anyLogical 0 0)) (.nat 0))] .bool))] },
+    family "an associated type's own parameter has the name of its implementation's" "k" F scope,
+    family "an associated type names its own parameter in a field's type" "n" T "ok",
+    family "an associated type at a parameter that its value doesn't have" "n" F "core.check.call",
+    { plain "an implementation binds a logical parameter twice" with
+      structs := [ownDecl], impls := [flagImpl, { name := "loose_own", ty := ownTy (v "k"), trait := "Loose", indices := [("k", .ty boolTy), ("k", .ty boolTy)], witness := T }]
+      traits := [loose { name := "", interface := star }] },
+    { plain "an associated type's own parameter has the name of its trait's" with
+      traits := [{ name := "Family", interface := .lam (.sort 1) (.lam (.pi boolTy (.sort 1)) boolTy), indices := [("n", .ty boolTy)]
+                   assocs := ["A"], assocParams := [("A", [("n", .logical (.ty boolTy) .plain)])] }] } ]
 
 /-- An exclusive scope (`core.check.enter.exclusive`): `enter` and `exit`
 take the place by `&mut`. Until the exit nothing else reaches the place,
