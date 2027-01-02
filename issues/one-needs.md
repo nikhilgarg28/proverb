@@ -1,8 +1,9 @@
 # One `Needs` with a lifetime
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** moving std from `Needs` and `NeedsMut` to one type
+- **Status:** closed
+- **Closed by:** Nikhil accepted RFC 0245 on 2027-01-02.
+- **Blocks:** nothing
 - **Rules:** `perm.borrows`, `perm.borrows.entry`, `perm.borrows.again`, `perm.borrows.merged`, `gen.trait.perm.one`, `fn.closure.needs.one`, `values.drop.needs`, `gen.trait.perm.modes`, `perm.merged`
 
 ## Question
@@ -27,7 +28,8 @@ same day, with (a) recommended. None is decided.
 
 ### 2027-01-01, Nikhil on choice 1
 
-"I'm okay with using needs more than once assuming there's nothing unsound about it? Why does rust not allow it." So (a) is agreed on the condition that it is sound. By hand, lending each part again is what Rust accepts as `f((&*t.0, &mut *t.1))`. The review of the draft is to confirm
+Nikhil decided that a call may borrow the group again, for arguments and
+entries alike, provided this is sound (option a). By hand, lending each part again is what Rust accepts as `f((&*t.0, &mut *t.1))`. The review of the draft is to confirm
 it for the two cases that Rust's tuples don't have, a side of a `Merged` and a group that isn't known. Rust has [a project goal](https://goals.rust-lang.org/2026/reborrow-traits.html) to do it for a program's own types.
 
 ### 2027-01-01, review of the draft by a fresh reader
@@ -43,4 +45,12 @@ meanings, and the bound `Copy` would have needed a change to the core for adapte
 
 ### 2027-01-01, Nikhil on choice 2
 
-"Sure", to keeping it refused for now: a part that reads what another part changes lists it with `&mut`. So (a) is agreed for choices 1 and 2. Choice 3 is open.
+Nikhil decided that if one side of a `Merged` changes a permission, the
+other side must also ask for it with `&mut` to read it (option a). Choice 3
+remained open.
+
+### 2027-01-02, PR #1318
+
+Nikhil decided to build one `Needs<'a>` after references are types
+(choice 3, option a) and accepted [RFC 0245](../design/rfcs/0245-one-needs.md).
+The migration of std and the existing examples follows RFC 0227.

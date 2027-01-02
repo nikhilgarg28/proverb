@@ -1,6 +1,6 @@
 # RFC 0245: One `Needs` with a lifetime
 
-- **Status:** draft
+- **Status:** accepted
 - **Issue:** issues/one-needs.md
 - **Supersedes:** none
 
@@ -9,20 +9,21 @@
 A trait that lets each implementation choose its permissions states them in one type:
 
 ```proverb-loose
-// today (RFC 0049)
+// RFC 0049
 type Needs = Heap;
 type NeedsMut = Suspend;
 fn next(&mut self) -> Option<Line> needs(&Self::Needs, &mut Self::NeedsMut);
 
-// proposed
+// RFC 0245
 type Needs<'a> = (&'a Heap, &'a mut Suspend);
 fn next(&mut self) -> Option<Line> needs(Self::Needs<'_>);
 ```
 
 Nikhil asked for it on 2027-01-01, because references are types once [RFC 0227](0227-references-with-lifetimes.md) is built.
-It would reverse one decision, that [borrowed permissions are stated in two types](../decisions/borrowed-permissions-are-stated-in-two-types.md).
-The core and the trust model don't change. No program runs faster or slower for it. Accepting it authorizes the
-build after references are types, so that std changes once, and the changes of examples under Interactions.
+It reverses the decision that [borrowed permissions are stated in two types](../decisions/borrowed-permissions-are-stated-in-two-types.md).
+The core and the trust model don't change. Nikhil accepted the RFC on 2027-01-02,
+including the changes to examples under Interactions. The build follows
+RFC 0227 so that std changes once.
 
 It is mostly a simpler spelling. It adds one thing to the language: a tuple of references that is given to a call is lent again, and not moved.
 Nothing of it is built, and the examples are paper examples.
@@ -146,7 +147,7 @@ entries, I would leave it.
 
 ## Rules
 
-The proposed text is [chapter 245](../../spec/245-proposed-one-needs.md).
+The rules are in [chapter 245](../../spec/245-proposed-one-needs.md).
 
 | Rule | Examples |
 |---|---|
@@ -158,7 +159,7 @@ The proposed text is [chapter 245](../../spec/245-proposed-one-needs.md).
 | `fn.closure.needs.one` | `litmus-packages/one-needs/closure-by-value.reject.json`, `litmus-packages/one-needs/closure-in-two-modes.accept.json` |
 | `values.drop.needs` | `litmus-packages/one-needs/derive-lists-once.accept.json`, `litmus-packages/one-needs/derive-over-a-parameter.accept.json`, `litmus-packages/one-needs/drop-in-two-modes.accept.json`, `litmus-packages/one-needs/drop-need-not-held.reject.json`, `litmus-packages/one-needs/drop-without-parts-is-discard.accept.json` |
 
-None of the examples has been run. They wait for a parser with `'a`.
+These examples specify the required outcomes. None has been run against an implementation of RFC 0245.
 
 ## What has been run
 
@@ -198,12 +199,18 @@ that, as `Pin::as_mut` does.
 
 ## Unresolved questions
 
-The choices are in [the issue](../../issues/one-needs.md):
+None. Nikhil chose option (a) for all three [questions](../../issues/one-needs.md).
+Calls borrow groups again for both arguments and entries. A permission
+that one side of a `Merged` changes cannot serve a shared borrow on the
+other side. Traits move to one `Needs<'a>` after references are types.
 
-1. Is a group borrowed again at each call, for arguments and entries alike? Recommended: yes. It blocks `perm.borrows.again`.
-2. Does the core get a rule now for one part that reads what another changes? Recommended: no, later if needed. It blocks nothing.
-3. Is the whole worth it, by the counts above? Recommended: yes, after references are types.
+The author chose the name `Borrows` and kept `Deref` and `Index` on
+`needs(&Self::Needs)` so one permission can serve several steps of an
+expression.
 
-I chose the name `Borrows`, and that `Deref` and `Index` stay as they are, without asking.
+## Implementation
 
-The build, each step checked by its examples: the bound and the split of associated types; entries and parameters; borrowing again; closures and the derive; then std in one pull request, whose core is compared with the one before.
+Check each step against its examples. Start with the bound and the split
+of associated types, then entries and parameters, borrowing again, and
+finally closures and derived `Drop`. Migrate std in one pull request and
+compare its core with the core before the migration.

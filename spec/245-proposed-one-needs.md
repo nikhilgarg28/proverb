@@ -1,11 +1,9 @@
-# 245. Proposed: one `Needs` with a lifetime (RFC 0245)
+# 245. One `Needs` with a lifetime (RFC 0245)
 
-**Every rule in this chapter is proposed by
-[RFC 0245](../design/rfcs/0245-one-needs.md), which the owner has not
-decided. None is implemented.** Until the owner accepts it, the chapters that the
-table at the end names keep their text. The choices are on
-[one-needs](../issues/one-needs.md). The chapter builds on references as types
-([chapter 227](227-proposed-references.md)).
+Nikhil accepted [RFC 0245](../design/rfcs/0245-one-needs.md) on 2027-01-02.
+This chapter builds on [references as types](227-proposed-references.md).
+Until it is implemented, the chapters listed in the table at the end keep
+their text. The [decision issue](../issues/one-needs.md) records the choices.
 
 ## Groups of borrows
 
@@ -197,7 +195,7 @@ reference is a value in the core, and the two parameters have no lifetime to mak
 
 ## Applying the patch
 
-| Existing rule | Change on acceptance |
+| Existing rule | Change under RFC 0245 |
 |---|---|
 | `gen.trait.perm.modes` (chapter 49) | Replaced by `gen.trait.perm.one`. Its last two paragraphs stay, about two parts that borrow one permission in two modes, and about a closure passed for a closure type. |
 | `syntax.generics` (chapter 30), `refs.lifetime` (chapter 227) | A binding in a bound may be `Name<'_> = type`, and `'_` may stand in a `where` clause. Both mean every lifetime. |
