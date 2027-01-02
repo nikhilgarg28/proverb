@@ -326,6 +326,106 @@ fn publish_only_checked_changes() {
 }
 
 #[test]
+fn bindings_and_signed_literals() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture(
+        root,
+        "bindings",
+        &[(
+            "lib.prvb",
+            r#"
+fn inner(x: u32) -> u32 { x }
+pub extern fn same(inner: u32) -> u32 { crate::inner(inner) }
+pub extern fn flip(mut x: u32) -> u32 { x = !x; x }
+pub extern fn either(x: bool, y: bool) -> bool { x || y }
+pub extern fn negative() -> i32 { -42i32 }
+pub extern fn minimum() -> i32 { -2147483648i32 }
+
+#[test]
+fn exercise() needs(Abort) {
+    assert(same(12) == 12);
+    assert(flip(0) == 4294967295u32);
+    assert(either(false, true));
+    assert(!either(false, false));
+    assert(negative() == -42i32);
+    assert(minimum() == -2147483648i32);
+}
+"#,
+        )],
+    );
+    run(&mut command(root, "bindings"), true);
+    let out = root.join("bindings-out");
+    cargo(&out, &["test", "--workspace", "--locked"], true);
+    let rust = fs::read_to_string(out.join("bindings/src/lib.rs")).unwrap();
+    for fragment in [
+        "crate::inner(inner)",
+        "flip(mut x: u32)",
+        "x || y",
+        "-42i32",
+        "-2147483648i32",
+    ] {
+        assert!(rust.contains(fragment), "missing {fragment:?} in {rust}");
+    }
+}
+
+#[test]
+fn logical_imports_and_test_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture(
+        root,
+        "scopes",
+        &[
+            (
+                "facts.prvb",
+                r#"pub logic fn positive(n: Nat) -> Prop { 0 < n }
+pub logic fn zero(n: Nat) -> Prop { n === 0 }
+pub fn identity(x: u32) -> u32 { x }
+"#,
+            ),
+            (
+                "lib.prvb",
+                r#"pub mod facts;
+use crate::facts::positive; // proof only
+use crate::facts::{
+    zero, // inside the import
+    identity as keep,
+};
+pub fn get(x: u32) -> u32 needs(@(positive(x))) { keep(x) }
+pub fn other(x: u32) -> u32 needs(@(zero(x))) { x }
+
+mod testing { pub fn value() -> u32 { 42 } }
+fn value() -> u32 { 42 }
+#[test] fn check() needs(Abort) {
+    let value = 42u32;
+    assert(crate::value() == value);
+    assert(testing::value() == value);
+}
+"#,
+            ),
+        ],
+    );
+    run(&mut command(root, "scopes"), true);
+    let out = root.join("scopes-out");
+    cargo(&out, &["test", "--workspace", "--locked"], true);
+    let rust = fs::read_to_string(out.join("scopes/src/lib.rs")).unwrap();
+    assert!(
+        !rust.contains("facts::positive") && !rust.contains("facts::zero"),
+        "{rust}"
+    );
+    for fragment in [
+        "// proof only",
+        "// inside the import",
+        "identity as keep",
+        "keep(x)",
+        "crate::value() == value",
+    ] {
+        assert!(rust.contains(fragment), "missing {fragment:?} in {rust}");
+    }
+}
+
+#[test]
 fn source_anchors_and_imports() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
