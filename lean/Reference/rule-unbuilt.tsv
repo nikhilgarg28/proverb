@@ -18,7 +18,6 @@ core.check.join.release	0227	The build comes in steps, and none has finished thi
 core.check.run	0243	
 core.check.static.made	0243	
 core.syntax.static.made	0243	
-corp.trait	0247	Conversion as a way for a claim to change.
 elab.accessor-extent	0227	The build comes in steps, and none has finished this rule.
 elab.loop.writes	0227	The build comes in steps, and none has finished this rule.
 fn.accessor	0227	The build comes in steps, and none has finished this rule.
