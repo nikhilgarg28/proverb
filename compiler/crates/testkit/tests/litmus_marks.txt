@@ -994,6 +994,7 @@ ops-union/union-in-another-field-with-more.reject.prvb:11 P0312: reported
 ops-union/union-nested-written.reject.prvb:11 P0312: reported
 ops-union/union-read-in-place-then-written.reject.prvb:11 P0312: reported
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
+ops-union/unknown-slot.reject.prvb:6 P0312: reported
 ops-using/deed-gone-at-break.reject.prvb:37 P0316: reported
 ops-using/deed-gone-at-return.reject.prvb:36 P0316: reported
 ops-using/deed-gone-at-try.reject.prvb:37 P0316: reported
@@ -1013,30 +1014,33 @@ ops-using/using-enter-called.reject.prvb:7 P0229: reported
 ops-using/using-key-escapes.reject.prvb:8 P0234: not yet: this type
 ops-using/using-place-held.reject.prvb:6 P0307: not yet: this type
 ops-using/using-semicolon-discard.reject.prvb:5 P0311: reported
-partial/array-of-structs.reject.prvb:15 P0312: wrong: reports P0100
-partial/derive-on-enum.reject.prvb:7 P0225: wrong: reports P0100
-partial/derive-with-drop.reject.prvb:7 P0225: wrong: reports P0100
-partial/derive-with-proof.reject.prvb:7 P0225: wrong: reports P0100
-partial/drop.reject.prvb:15 P0311: wrong: reports P0100
+partial/array-of-structs.reject.prvb:15 P0312: stopped: P0100 on line 5
+partial/derive-dependent-field.reject.prvb:9 P0225: reported
+partial/derive-on-enum.reject.prvb:7 P0225: reported
+partial/derive-with-drop.reject.prvb:7 P0225: reported
+partial/derive-with-permission.reject.prvb:8 P0225: reported
+partial/derive-with-phantom.reject.prvb:10 P0225: reported
+partial/derive-with-proof.reject.prvb:7 P0225: reported
+partial/drop.reject.prvb:15 P0311: wrong: reports P0312
 partial/finish-array.reject.prvb:11 P0312: wrong: reports P0203
-partial/finish.reject.prvb:13 P0312: wrong: reports P0100
-partial/generic.reject.prvb:9 P0312: wrong: reports P0100
-partial/lookalike.reject.prvb:13 P0200: wrong: reports P0100
-partial/nested.reject.prvb:14 P0203: wrong: reported on line 13
-partial/no-implementation.reject.prvb:10 P0225: wrong: reports P0100
-partial/open-borrowed.reject.prvb:13 P0200: stopped: P0103 on line 5
-partial/private-field.reject.prvb:7 P0225: wrong: reports P0100
-partial/repeat.reject.prvb:10 P0225: wrong: reports P0100
-partial/slot-discard.reject.prvb:18 P0225: stopped: P0103 on line 5
-partial/slot-in-slot.reject.prvb:10 P0312: stopped: P0103 on line 5
-partial/slot-linear.reject.prvb:10 P0311: wrong: reports P0100
+partial/finish.reject.prvb:13 P0312: stopped: P0100 on line 5
+partial/generic.reject.prvb:9 P0312: stopped: P0100 on line 5
+partial/lookalike.reject.prvb:13 P0200: stopped: P0100 on line 5
+partial/nested.reject.prvb:14 P0203: reported
+partial/no-implementation.reject.prvb:10 P0225: stopped: P0100 on line 5
+partial/open-borrowed.reject.prvb:13 P0200: reported
+partial/private-field.reject.prvb:7 P0225: reported
+partial/repeat.reject.prvb:10 P0225: reported
+partial/slot-discard.reject.prvb:18 P0225: reported
+partial/slot-in-slot.reject.prvb:10 P0312: reported
+partial/slot-linear.reject.prvb:10 P0311: wrong: reports P0312
 partial/slot-size.reject.prvb:8 P0312: reported
-partial/slot-written-twice.reject.prvb:10 P0312: stopped: P0103 on line 5
-partial/slot.reject.prvb:9 P0312: stopped: P0103 on line 5
+partial/slot-written-twice.reject.prvb:10 P0312: reported
+partial/slot.reject.prvb:9 P0312: reported
 partial/spare-left.reject.prvb:14 P0312: stopped: P0203 on line 8
 partial/spare-not-ended.reject.prvb:8 P0311: wrong: reports P0203
 partial/spare.reject.prvb:13 P0312: stopped: P0203 on line 8
-partial/tuple.reject.prvb:8 P0225: wrong: reports P0100
+partial/tuple.reject.prvb:8 P0225: stopped: P0100 on line 5
 perm-charter/charter-assets-carrier-variant-2.reject.prvb:7 P0200: reported
 perm-charter/charter-calls-before-erasure-variant-2.reject.prvb:59 P0224: wrong: reports P0310
 perm-charter/charter-calls-before-erasure-variant-3.reject.prvb:58 P0200: reported
@@ -1348,7 +1352,7 @@ type-numeric/tuple-accessor.reject.prvb:7 P0307: reported
 type-numeric/tuple-arity.reject.prvb:6 P0206: reported
 type-numeric/unsigned-negation.reject.prvb:5 P0206: reported
 type-numeric/zero-counts.reject.prvb:5 P0312: reported
-types-array/repeat-none-linear-dropped.reject.prvb:5 P0311: stopped: P0225 on line 6
+types-array/repeat-none-linear-dropped.reject.prvb:5 P0311: reported
 types-array/repeat-variable-that-is-none.reject.prvb:9 P0225: reported
 types-array/repeat-variant-with-a-permission.reject.prvb:11 P0225: reported
 types-array/repeat-variant-with-a-value.reject.prvb:8 P0225: reported

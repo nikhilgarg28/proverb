@@ -4254,6 +4254,34 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     s1,
                 ))
             }
+            RVal::RepeatedVariant { ty, v, n } => {
+                need!(
+                    *ty != Ty::Bool,
+                    Rule::CheckArrayVariant,
+                    "a bool is a constant"
+                );
+                let Some(us) = self.payload_of(ty, v) else {
+                    fail!(Rule::CheckArrayVariant, "no variant {v}")
+                };
+                // a field that is erased could be a permission, of which
+                // there is one
+                need!(
+                    us.is_empty(),
+                    Rule::CheckArrayVariant,
+                    "the variant {v} has fields"
+                );
+                let e = k.enum_at(self.st, ty);
+                let one = k.variant(self.st, e, v, vec![]);
+                let value = k.repeated(self.st, ty, &one, n);
+                Ok((
+                    Ty::Array {
+                        elem: Box::new(ty.clone()),
+                        len: n.clone(),
+                    },
+                    value,
+                    s,
+                ))
+            }
             RVal::Len { p } => {
                 let (rp, t, c) = self.place(&s, p)?;
                 let Content::Whole(w) = c else {
@@ -10379,6 +10407,12 @@ fn declaration_checks(
         let (structs, enums, statics, erased) = library.map_or((0, 0, 0, 0), |l| l.types());
         let functions = library.map_or(0, |l| l.functions());
         for d in p.structs.iter().skip(structs) {
+            if !super::protection::link_ok(st, p, d) {
+                return Err(
+                    CoreError::new(Rule::SyntaxDecls, "invalid partial struct layout")
+                        .in_decl(&d.name),
+                );
+            }
             struct_levels(k, st, d)?;
         }
         for d in p.enums.iter().skip(enums) {

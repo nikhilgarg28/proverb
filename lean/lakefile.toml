@@ -235,3 +235,7 @@ root = "RepresentationTests"
 [[lean_exe]]
 name = "test-type-levels"
 root = "TypeLevelTests"
+
+[[lean_exe]]
+name = "test-partial-layout"
+root = "PartialLayoutTests"

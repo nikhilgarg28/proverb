@@ -1,0 +1,58 @@
+//~ exit 42
+use std::partial::Slot;
+
+use std::perm::{Abort, Globals, Heap};
+
+static mut DROPS: u32 = 0;
+
+pub struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = Globals;
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
+        if let Some(mut cell) = DROPS.acquire() {
+            cell.get_mut() = cell.get().wrapping_add(1);
+            DROPS.release(cell);
+        }
+    }
+}
+
+fn read_count() -> u32 needs(&Globals) {
+    let Some(cell) = DROPS.acquire() else { return 0 };
+    let n = cell.get().wrapping_add(0);
+    DROPS.release(cell);
+    n
+}
+
+fn stop(stop_early: bool) needs(&Globals) {
+    let mut first: Slot<Guard> = Slot::Uninit;
+    let mut second: Slot<Guard> = Slot::Uninit;
+    first.write(Guard { n: 1 });
+    if stop_early { return; }
+    second.write(Guard { n: 2 });
+}
+
+fn overwrite() needs(&Globals) {
+    let mut s = Slot::Init(Guard { n: 3 });
+    s = Slot::Uninit;
+}
+
+fn main() -> u32 needs(Heap, Abort, globals: Globals) {
+    stop(true) # (&globals);
+    let a = read_count() # (&globals);
+    if a != 1 { return 1; }
+    stop(false) # (&globals);
+    let b = read_count() # (&globals);
+    if b != 3 { return 2; }
+    overwrite() # (&globals);
+    let c = read_count() # (&globals);
+    if c != 4 { return 3; }
+    42
+}

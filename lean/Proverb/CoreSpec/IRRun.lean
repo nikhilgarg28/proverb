@@ -761,7 +761,7 @@ def allocStatics (P : IProgram) : M Unit := do
 /-- The scalars of a value of type `t`, in order: what `core-run` prints. -/
 partial def cells (P : IProgram) (t : IType) (img : Image) : M (List Cell) := do
   match t with
-  | .unit => pure []
+  | .unit | .array _ 0 => pure []
   | .struct n => do
     let some fs := P.structs.lookup n | stuck s!"no struct {n}"
     let ly ← lay P t

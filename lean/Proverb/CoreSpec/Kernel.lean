@@ -1432,6 +1432,8 @@ structure OwnModel where
 /-- A struct. A field's type may mention the type parameters and the
 indices by name. -/
 structure StructDecl where
+  /-- The declaration whose field order this partial form takes. -/
+  partialOf : Option String := none
   fixedLayout : Bool := false
   cAbi : Bool := false
   name : String
@@ -1505,6 +1507,13 @@ question about size, cleanup, `Send` or ownership goes over these, and one
 about its snapshot over the fields alone. -/
 def StructDecl.parts (d : StructDecl) : List Ty :=
   d.fields.map (·.2) ++ d.cell.toList
+
+/-- Both orders are declaration order until layout.order is built. -/
+def StructDecl.orderSource (d : StructDecl) : String := d.partialOf.getD d.name
+
+def StructDecl.inLayoutOrder (d : StructDecl) (fs : List α) : List α :=
+  let _source := d.orderSource
+  fs
 
 /-- The name that a cell's content has at run time, where it is a field. -/
 def cellContent : String := "content"
@@ -3423,7 +3432,7 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
         -- One field preserves its pointer marker. Two or more identical
         -- fields have an array's stride, size limit and empty layout.
         -- A trait binding must keep the same shape after substitution.
-        let declared := runtime (d.parts)
+        let declared := runtime (d.inLayoutOrder d.parts)
         let parts := declared.map fun t => go (depth - 1) (P.partTyAt d.typeParams args es t)
         let fields := match parts with
           | [x] => x
@@ -3979,7 +3988,7 @@ def offsetTerm (P : Program) (T : Ty) (field : String) : Option KTm := do
   let d ← P.structs.find? (·.name == n)
   let max : KTm := .nat P.maxSize
   let mut p := apps (c "Layout.placed") [.nat 0, .nat 0, c "Bool.false"]
-  for (f, t) in d.fields do
+  for (f, t) in d.inLayoutOrder d.fields do
     if t matches .logical .. then continue
     let l := layoutTerm P (P.partTyAt d.typeParams args es t)
     if f == field then
@@ -4129,7 +4138,10 @@ cell hides. -/
 def storedOf (P : Program) (T : Ty) : Option (List (String × Ty)) :=
   match cellOf P T with
   | some content => some [(cellContent, content)]
-  | none => fieldsOf P T
+  | none => do
+    let fs ← fieldsOf P T
+    let .named n .. := T | return fs
+    return ((P.structs.find? (·.name == n)).map (·.inLayoutOrder fs)).getD fs
 
 /-- `T`, if `S` is the union `Slot<T>` (`mem.slot`): a variant without a
 payload, then one with a `T`. -/
@@ -6186,13 +6198,62 @@ def select (i : Nat) : List Field → Option (List (Nat × Ty))
     | .data | .pure => return rest
     | .intact => return (i,t) :: rest
 
+/-- A link is checked at admission. Compare the arguments including evidence
+before using it, both for a nested field and at the call. -/
+def linked (P : Program) (a b : Ty) : Bool :=
+  match a,b with
+  | .named n ts is es, .named m us js ds =>
+    ts == us && is == js && es == ds &&
+      (P.structs.find? (·.name == m)).any (·.partialOf == some n)
+  | _,_ => false
+
+def slotField (P : Program) (a b : Ty) : Bool :=
+  match b with
+  | .named "std::heap::Slot" [t] [] [] =>
+    a == t && P.enums.any fun e =>
+      e.name == "std::heap::Slot" && e.union && !e.phantom && e.tag.isNone &&
+      match e.typeParams, e.variants with
+      | [p], [("Uninit", []), ("Init", [.param x])] => !p.const && p.name == x
+      | _, _ => false
+  | _ => false
+
+def partialField (P : Program) : Nat → Ty → Ty → Bool
+  | 0, _, _ => false
+  | n+1, a, b => match a,b with
+    | .array t i, .array u j => decide (i = j) && partialField P n t u
+    | _, _ => slotField P a b || linked P a b
+
+def acyclic (P : Program) : Nat → StructDecl → Bool
+  | 0, _ => false
+  | n+1, d => match d.partialOf with
+    | none => true
+    | some s => (P.structs.find? (·.name == s)).any (acyclic P n)
+
+def linkOk (P : Program) (d : StructDecl) : Bool := Id.run do
+  let some s := d.partialOf | return true
+  let some a := P.structs.find? (·.name == s) | return false
+  unless acyclic P P.structs.length d do return false
+  unless a.typeParams == d.typeParams && a.indices == d.indices &&
+      a.proofIndices == d.proofIndices && a.align == d.align &&
+      a.fixedLayout == d.fixedLayout && a.coerceField == d.coerceField &&
+      a.cAbi == d.cAbi && a.fields.length == d.fields.length do return false
+  for r in [a,d] do
+    if r.cell.isSome || r.foreign || r.phantom || !r.proofs.isEmpty then return false
+  for ((f,t),(g,u)) in a.fields.zip d.fields do
+    if f != g || (t matches .logical .. | .any _ _ (.logical ..)) || !partialField P 64 t u then return false
+    if let .named name .. := t then
+      if P.structs.any (fun r => r.name == name && r.phantom) then return false
+    if a.fields.any (fun (x,_) => t.mentions "" (·.anyVar (· == x)) (·.anyVar (· == x))) then
+      return false
+  return true
+
 /-- No caller supplied bit can open a nominal barrier. The fixed-layout
 record rule also excludes sealed declarations outside their own scope.
 An unknown representation is only eligible as an intact slot. A cell is never
 taken apart: its content is no field, and may change behind a `&`
 (`cell.bytes`). As a part of another record it stays whole. -/
-def opens (d : StructDecl) : Bool :=
-  d.cell.isNone && d.fixedLayout && !d.cAbi && d.plain && !d.linear && d.drop.isNone && !d.phantom
+def opens (d : StructDecl) (pair : Bool := false) : Bool :=
+  d.cell.isNone && (d.fixedLayout || pair) && !d.cAbi && d.plain && !d.linear && d.drop.isNone && !d.phantom
 
 /-- Independently check the ordinary Core classification before a
 field can be omitted. Opaque and unknown types never need this test. -/
@@ -6201,10 +6262,10 @@ def checkedLeaf (P : Program) (t : Ty) : Bool :=
   | .data | .pure => isCopy P t && isPlain P t
   | _ => true
 
-def record (P : Program) (m : Option String) (t : Ty) : Option (List (Nat × Ty)) := do
+def record (P : Program) (m : Option String) (t peer : Ty) : Option (List (Nat × Ty)) := do
   let .named name .. := t | none
   let d ← P.structs.find? (·.name == name)
-  if opens d && !isSealedFrom P t m then
+  if opens d (linked P t peer || linked P peer t) && !isSealedFrom P t m then
     let fs ← fieldsOf P t
     if fs.all (fun f => checkedLeaf P f.2) then select 0 fs else none
   else none
@@ -6581,13 +6642,14 @@ def getterResult : KTm → KTm
 leaf. Keep every occurrence selected by the record classifier.
 A unit field has no children. -/
 def exposed (K : Logic KTm KTy) (P : Program) (m : Option String) (T : Ty)
-    (v : KTm) : Option (List (Ty × KTm)) := do
+    (v : KTm) (peer : Ty) : Option (List (Ty × KTm)) := do
   if fixedLeaf T then return [(T,v)]
-  let _ ← record P m T
+  let _ ← record P m T peer
+  let pair := linked P T peer || linked P peer T
   let fs ← fieldsOf P T
   let v := getterResult v
   return fs.filterMap fun (n,t) =>
-    if treatment t == .pure then none else some (t,K.part v (.field n))
+    if !pair && treatment t == .pure then none else some (t,K.part v (.field n))
 
 /-- The name in a hand-written Core program could belong to another
 definition. Only a sealed proposition can have an image introduction.
@@ -6762,7 +6824,7 @@ def imagePremise (K : Logic KTm KTy) (P : Program) (m : Option String)
   if let some both := via facts args then
     return both
   -- Identity is uniform in the layout, even at a private type.
-  if A == B && (x == y || !(A matches .named ..) || (exposed K P m A x).isNone) then
+  if A == B && (x == y || !(A matches .named ..) || (exposed K P m A x A).isNone) then
     return eq (image P A) x y
   if let some (t,u) := (match A,B with
       | .array t _, .array u _ | .slice t, .slice u => some (t,u)
@@ -6779,8 +6841,8 @@ def imagePremise (K : Logic KTm KTy) (P : Program) (m : Option String)
     let indexed := MatchParts.eachIndex count (.pi (natLt (.bound 1) (limit.lift 2 0)) child)
     let point := andProp (eq (c "Nat") limit count) indexed
     return MatchParts.all (layouts ++ [point])
-  let left ← exposed K P m A x
-  let right ← exposed K P m B y
+  let left ← exposed K P m A x B
+  let right ← exposed K P m B y A
   if left.length == right.length then
     guard (layoutShape P 64 A && layoutShape P 64 B)
     let align : Ty → Option Len := fun t => do
@@ -6792,8 +6854,8 @@ def imagePremise (K : Logic KTm KTy) (P : Program) (m : Option String)
     guard (align A == align B || same A B)
     let goals ← (left.zip right).mapM fun ((t,v),(u,w)) => do
       if t == u then return [eq (image P t) v w]
-      return (← equalLayouts P t u) ++
-        [MatchParts.relation P "foundation::mem::reinterprets" t u [v,w]]
+      let layouts ← if linked P A B || linked P B A then some [] else equalLayouts P t u
+      return layouts ++ [MatchParts.relation P "foundation::mem::reinterprets" t u [v,w]]
     return MatchParts.all goals.flatten
   guard (fitsAt P 64 A && fitsAt P 64 B)
   let layout ← (Storage.bytesOf P A).toOption
@@ -7448,6 +7510,7 @@ def rvalTys (argsOf : String → List Ty → List Ty) : RVal KTm KTy → List Ty
   | .variant T _ os _ | .array T os => T :: os.flatMap (operandTys argsOf)
   | .tuple os T _ => T.toList ++ os.flatMap (operandTys argsOf)
   | .repeated o n => .const n :: operandTys argsOf o
+  | .repeatedVariant T _ n => [T, .const n]
   | .anyMk T Cs _ _ o => T :: Cs ++ operandTys argsOf o
   | .transport o T _ => T :: operandTys argsOf o
   | .term _ | .len _ => []
@@ -8795,6 +8858,9 @@ def Program.check (P : Program) : Chk Unit := do
       throw { decl := d.name, rule := "core.level.check", detail := "a static must have ordinary type" }
   P.foundedOk
   P.finiteOk
+  for d in P.structs do
+    unless Protection.linkOk P d do
+      throw { decl := d.name, rule := "core.syntax.decls", detail := "invalid partial struct layout" }
   P.boundOk
   P.instancesOk
   -- A Copy type has no cleanup: no `Drop` of its own, not `!Discard` (`types.class.copy`).

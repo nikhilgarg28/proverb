@@ -1218,6 +1218,29 @@ fn repeated_trait_dispatch_is_independent_of_bound_order() {
 }
 
 #[test]
+fn an_unwritten_slot_cannot_be_read() {
+    let dir = Workspace::new();
+    dir.write(
+        "read.prvb",
+        "use std::heap::Slot;
+fn read(s: &Slot<u32>) -> u32 {
+    match s {
+        Slot::Init(v) => v,
+        Slot::Uninit => unreachable(_),
+    }
+}
+",
+    );
+    let out = dir.run(&["check", "read.prvb"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        stderr.contains("P0312") && !stderr.contains("P0907"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn conditional_fallback_drops_after_else() {
     let workspace = Workspace::new();
     workspace.write(

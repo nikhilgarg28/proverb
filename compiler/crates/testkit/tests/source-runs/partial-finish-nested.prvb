@@ -1,0 +1,22 @@
+//~ exit 42
+use std::partial::Partible;
+
+#[derive(Partible)]
+struct Point<T> { x: T, y: T }
+
+#[derive(Partible)]
+struct Line { start: Point<u32>, end: Point<u32> }
+
+fn mk() -> (g: Line) gives(@(g.start.y === 17), @(g.end.x === 25)) {
+    let mut p = Line::uninit();
+    p.end.x.write(25);
+    p.start.x.write(4);
+    p.end.y.write(2);
+    p.start.y.write(17);
+    p.finish()
+}
+
+fn main() -> u32 {
+    let g = mk();
+    g.start.y.wrapping_add(g.end.x)
+}

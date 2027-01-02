@@ -192,10 +192,10 @@ def translate (C : Books S) (src : SourceFields P S) {ty : Ty} {fs : List Field}
     exact (assemble_fields C src 0 fs).1
 
 theorem emitted_complete (C : Books S) (src : SourceFields P S)
-    {ty : Ty} {fs : List Field} {m : Option String} {plan : List (Nat × Ty)}
+    {ty : Ty} {fs : List Field} {m : Option String} {peer : Ty} {plan : List (Nat × Ty)}
     (fields : fieldsOf P ty = some fs)
     (raw : S.Vs.V) (neutral : S.Vs.copyable (S.Vs.ghost raw))
-    (ok : record P m ty = some plan) :
+    (ok : record P m ty peer = some plan) :
     let V := fieldMachine S C
     V.gst (V.Vs.ghost (raw, assemble src 0 fs)) =
       big (issued (fieldAt C src) plan) Occurrence.stakes ∧
@@ -207,8 +207,8 @@ theorem emitted_complete (C : Books S) (src : SourceFields P S)
 /-- The owner does not choose which fields to send to the compiler.
 A successful query supplies the complete list and its accounting law
 for every possible assignment of typed field values. -/
-theorem certified_fields (C : Books S) {ty : Ty} {m : Option String} {plan : List (Nat × Ty)}
-    (ok : record P m ty = some plan) :
+theorem certified_fields (C : Books S) {ty : Ty} {m : Option String} {peer : Ty} {plan : List (Nat × Ty)}
+    (ok : record P m ty peer = some plan) :
     ∃ fs, fieldsOf P ty = some fs ∧
       ∀ (src : SourceFields P S) (raw : S.Vs.V), S.Vs.copyable (S.Vs.ghost raw) →
       let V := fieldMachine S C
@@ -216,7 +216,7 @@ theorem certified_fields (C : Books S) {ty : Ty} {m : Option String} {plan : Lis
         big (issued (fieldAt C src) plan) Occurrence.stakes ∧
       (assemble src 0 fs).flatMap ComponentGhost.marks =
         (issued (fieldAt C src) plan).flatMap Occurrence.duties := by
-  obtain ⟨_,_,_,_,_,_,_,fs,h,_⟩ := record_complete (fun _ _ => ([] : List Mark)) P m ty plan ok
+  obtain ⟨_,_,_,_,_,_,_,fs,h,_⟩ := record_complete (fun _ _ => ([] : List Mark)) P m ty peer plan ok
   exact ⟨fs,h, fun src raw neutral => emitted_complete C src h raw neutral ok⟩
 
 /-- After an ordinary destruct and before a fresh constructor, compare

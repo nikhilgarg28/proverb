@@ -65,6 +65,7 @@ mod records;
 mod restate;
 pub use live::{ElaborationCache, Exported};
 pub(crate) use live::{Replay, Tree};
+mod cleanup;
 mod cycles;
 mod entries;
 mod evidence;
@@ -457,6 +458,10 @@ pub struct Env {
     /// (`types.tuple.dependent`).
     #[serde(default)]
     pub result_tuples: LayeredMap<String, results::ResultTuple>,
+    /// The field and variant of a direct matches! precondition, indexed
+    /// by the declaration's needs position. Diagnostics only.
+    #[serde(default)]
+    pub field_tests: LayeredMap<String, Vec<(usize, String, String)>>,
     /// Ordinary client definitions. The flag requests a checked equation
     /// alongside the opaque body when a client explicitly opens it.
     #[serde(skip)]
@@ -770,6 +775,7 @@ impl Env {
         self.logic_cycles.freeze();
         self.dependent_results.freeze();
         self.result_tuples.freeze();
+        self.field_tests.freeze();
         self.field_witnesses.freeze();
         self.field_keys.freeze();
         self.witnesses.freeze();
@@ -1701,6 +1707,7 @@ impl Env {
             logic_cycles: LayeredMap::new(),
             dependent_results: LayeredMap::new(),
             result_tuples: LayeredMap::new(),
+            field_tests: LayeredMap::new(),
             source_logic: BTreeMap::new(),
             restated: BTreeSet::new(),
             supers_met: BTreeMap::new(),
@@ -2758,6 +2765,31 @@ impl Env {
     /// callers.
     fn declare(&mut self, d: &t::TypedDecl, f: &t::FnDecl) {
         let path = d.path_of(d.path);
+        let mut tests = Vec::new();
+        for (position, need) in f.needs.iter().enumerate() {
+            if let t::Ty::Proof(proof) = d.ty(need.ty)
+                && let t::ExprKind::Matches {
+                    scrutinee,
+                    pat,
+                    guard: None,
+                } = &d.term(*proof).kind
+                && let t::ExprKind::Field { field, .. } = match &scrutinee.kind {
+                    t::ExprKind::Model(inner) | t::ExprKind::Use { place: inner, .. } => {
+                        &inner.kind
+                    }
+                    other => other,
+                }
+                && let t::PatKind::Variant { variant, fields } = &pat.kind
+                && fields
+                    .iter()
+                    .all(|part| matches!(part.kind, t::PatKind::Wild))
+            {
+                tests.push((position, field.clone(), variant.clone()));
+            }
+        }
+        if !tests.is_empty() {
+            self.field_tests.insert(path.to_string(), tests);
+        }
         if f.ret_mode != t::Mode::Val {
             self.accessors.insert(path.to_string());
             if projection::element(f) {
@@ -3911,6 +3943,7 @@ fn elaborate_with_reads(
                         Origins {
                             chain,
                             bounds: body.bounds,
+                            field_tests: body.field_tests,
                             ranges: body.ranges,
                             moved_reads: body.moved_reads,
                             strategies: body.strategies,
@@ -4167,6 +4200,7 @@ fn elaborate_with_reads(
             };
             let cell = s.cell.map(|t| tys.ty(st, d.node, t)).transpose()?;
             let s = c::StructDecl {
+                partial_of: s.partial_of.map(|id| d.path_of(id).to_string()),
                 fixed_layout: s.fixed_layout,
                 coerce_field: s.coerce_field,
                 c_abi: s.c_abi,
@@ -10667,6 +10701,7 @@ pub struct Origin {
 pub struct Origins {
     /// Bounds obligations may occur inside operands of the same statement.
     pub bounds: BTreeMap<u32, t::NodeId>,
+    pub field_tests: BTreeMap<u32, (t::NodeId, String, String)>,
     /// The ranges whose bounds are stated as facts, each fact's statement
     /// having the range as its node.
     pub ranges: Vec<t::NodeId>,
@@ -11521,6 +11556,7 @@ impl Types<'_> {
 /// (`values.open.move`). A local in neither is moved-out or unavailable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Flow {
+    filled: cleanup::Filled,
     /// Outer variants still possible after a test on an owned local.
     /// Absence means no restriction. Core must prove each excluded case.
     variants: BTreeMap<(String, Vec<String>), BTreeSet<String>>,
@@ -12057,6 +12093,7 @@ struct Body<'a> {
     /// When the last write was elaborated.
     last_write: writes::Time,
     bounds: BTreeMap<u32, t::NodeId>,
+    field_tests: BTreeMap<u32, (t::NodeId, String, String)>,
     /// The ranges whose bounds are facts of the block.
     ranges: Vec<t::NodeId>,
     /// Where the strategy that fills a hole is written.
@@ -12263,6 +12300,7 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
         }
     }
     Flow {
+        filled: cleanup::Filled::common(arrivals),
         variants,
         once,
         scope: scope.to_vec(),
@@ -13058,6 +13096,7 @@ impl<'a> Body<'a> {
         let params = || sig.params.iter().map(|(x, _)| x.clone());
         let drop_self = if drop_def { params().next() } else { None };
         let flow = Flow {
+            filled: cleanup::Filled::entry(tys.d, f, &names),
             variants: BTreeMap::new(),
             once: BTreeMap::new(),
             whole: params().collect(),
@@ -13140,6 +13179,7 @@ impl<'a> Body<'a> {
             next_id: 0,
             last_write: 0,
             bounds: BTreeMap::new(),
+            field_tests: BTreeMap::new(),
             ranges: vec![],
             strategies: BTreeMap::new(),
             guarantees: BTreeSet::new(),
@@ -13287,6 +13327,9 @@ impl<'a> Body<'a> {
                         arms: vec![success, failure],
                     },
                 })));
+            }
+            if self.separate_repeat(stmt, &b.stmts[i + 1..], b.tail.as_deref())? {
+                continue;
             }
             // In a result block ending in `let x = e; x`, x itself is
             // the result place for e's joins. Keep the declaration, moves
@@ -14489,6 +14532,9 @@ impl<'a> Body<'a> {
             self.seg.flow.whole.insert(x.clone());
             self.seg.flow.open.remove(x);
         }
+        let constructed =
+            matches!(&r, c::RVal::Variant {ty,fields,..} if fields.len()==1 && self.is_union(ty));
+        self.seg.flow.filled.write(&p, &r, constructed);
         self.wrote(&p);
         let mut changed = BTreeSet::new();
         if !self.opaque.is_empty()
@@ -15319,6 +15365,104 @@ impl<'a> Body<'a> {
     /// after opening the place, for a struct or tuple.
     fn drop_value(&mut self, p: c::Place, ty: &c::Ty) -> R<()> {
         if self.plain(ty) {
+            return Ok(());
+        }
+        // An observed array is still one owner. Ask for evidence about
+        // its current snapshot, just as for an explicit forget_empty.
+        if let c::Ty::Array { elem, len } = ty
+            && let c::Ty::Named { name, args, .. } = elem.as_ref()
+            && name.as_str() == "std::heap::Slot"
+        {
+            let depth = self.seg.flow.scope.len();
+            let proof = self.hole();
+            self.call_for_unit(
+                c::Target {
+                    callee: c::Callee::Fn {
+                        g: "std::partial::forget_empty".into(),
+                    },
+                    types: [args[0].clone(), c::Ty::Const { arg: len.clone() }].into(),
+                    indices: List::new(),
+                    evidence: List::new(),
+                },
+                vec![c::Arg::Val {
+                    o: c::Operand::Move { p },
+                }],
+                vec![c::LArg::Term { t: proof }],
+                vec![],
+            );
+            return self.end_block(depth);
+        }
+        // The selected arm always requires a proof about this value,
+        // including when it is the old value taken by replacement.
+        if let Some((empty, filled)) = self.slot_variants(ty) {
+            let full = self.seg.flow.filled.at(&p);
+            // For a projection, pass the field fact to a checked function
+            // whose parameter supplies a variable for the tag proof.
+            // Keep payload cleanup here so the caller's permissions apply.
+            if matches!(&p, c::Place::Field { .. })
+                && let c::Ty::Named { name, args, .. } = ty
+                && name.as_str() == "std::heap::Slot"
+            {
+                let proof = self.hole();
+                let f = c::Target {
+                    callee: c::Callee::Fn {
+                        g: if full {
+                            "std::partial::internal_into_value"
+                        } else {
+                            "std::partial::internal_end_empty"
+                        }
+                        .into(),
+                    },
+                    types: args.clone(),
+                    indices: List::new(),
+                    evidence: List::new(),
+                };
+                let depth = self.seg.flow.scope.len();
+                let args = vec![c::Arg::Val {
+                    o: c::Operand::Move { p },
+                }];
+                let largs = vec![c::LArg::Term { t: proof }];
+                if full {
+                    let value = self.temp(f.types[0].clone());
+                    let h = self.fresh("h");
+                    self.write(
+                        c::Place::Loc { x: value },
+                        c::RVal::Call {
+                            f,
+                            args,
+                            largs,
+                            binds: vec![h],
+                            apart: vec![],
+                        },
+                    );
+                } else {
+                    self.call_for_unit(f, args, largs, vec![]);
+                }
+                return self.end_block(depth);
+            }
+            let v = if full { filled } else { empty };
+            let payload = if full {
+                self.payload_tys(ty, &v, 1)?
+                    .pop()
+                    .map(|u| (self.fresh("payload"), u))
+            } else {
+                None
+            };
+            let proof = self.hole();
+            let h = self.fresh("h");
+            self.push(Frame::SelectVal {
+                o: c::Operand::Move { p },
+                v,
+                proof,
+                h,
+                binds: payload.iter().map(|(x, _)| x.clone()).collect(),
+            });
+            if let Some((x, u)) = payload {
+                self.owned.insert(x.clone(), u);
+                self.seg.flow.scope.push(x.clone());
+                self.seg.flow.whole.insert(x.clone());
+                return self.end(&x);
+            }
             return Ok(());
         }
         // one that is linear for a field ends by the ends of its fields
@@ -18241,18 +18385,17 @@ impl<'a> Body<'a> {
         })();
         self.level -= 1;
         r?;
-        // Close the block's facts before releasing its aliases. Facts
-        // about the values left by the caller become available at this
-        // boundary and belong to the enclosing continuation (fn.accessor.yield).
-        // So do the facts its tail established: they go where its value
-        // goes (`elab.join.common`).
+        // Keep the block's evidence through its last cleanup. A local
+        // slot may need the postcondition of a call that borrowed it.
+        // Separate these names now so facts from releasing aliases and
+        // the tail still belong to the enclosing continuation.
         let tail: Vec<_> = self
             .scoped_facts
             .split_off(tail_first.max(first_fact))
             .into_iter()
             .map(|(x, _)| (x, self.level))
             .collect();
-        self.end_facts(first_fact, result);
+        let leaving = self.scoped_facts.split_off(first_fact);
         if self.level > 0 {
             self.scoped_facts.extend(tail);
         }
@@ -18263,25 +18406,16 @@ impl<'a> Body<'a> {
             // what the drops at an exit just gave goes on, as in `end_block`
             let given = self.given_after(declared);
             self.end_block_but(depth, &given)?;
+            if !result {
+                for (x, _) in leaving.into_iter().rev() {
+                    self.end_fact(&x);
+                }
+            }
         }
         Ok(())
     }
 
-    /// End proof-search visibility without introducing a control-flow
-    /// join. In particular, an enclosing exclusive borrow or held place
-    /// can be written inside this block. These True proofs are erased and
-    /// never change the kernel context in which it checks a proposed term.
-    fn end_facts(&mut self, first: usize, result: bool) {
-        if result || self.ended() {
-            self.scoped_facts.truncate(first);
-            return;
-        }
-        while self.scoped_facts.len() > first {
-            let (x, _) = self.scoped_facts.pop().unwrap();
-            self.end_fact(&x);
-        }
-    }
-
+    // End proof-search visibility without changing the kernel context.
     fn end_fact(&mut self, x: &str) {
         let end = format!("{}{x}", search::END_FACT);
         self.let_fact(
@@ -18289,24 +18423,6 @@ impl<'a> Body<'a> {
             &c::tree::c("True", &[]),
             &c::tree::c("True.intro", &[]),
         );
-    }
-
-    /// A `break` leaves the blocks inside the loop: the facts they
-    /// established are not known on the exit (`elab.join.common`).
-    fn end_facts_from(&mut self, level: usize) {
-        if self.ended() {
-            return;
-        }
-        let ended: Vec<String> = self
-            .scoped_facts
-            .iter()
-            .rev()
-            .filter(|(_, l)| *l >= level)
-            .map(|(x, _)| x.clone())
-            .collect();
-        for x in ended {
-            self.end_fact(&x);
-        }
     }
 
     fn unit_into(&mut self, dest: Dest) {
@@ -19260,17 +19376,24 @@ impl<'a> Body<'a> {
         let l = self.loops[i].l.clone();
         let inside = self.loops[i].level + 1;
         let result = self.join_proofs.get(&l).cloned();
+        // Only end facts from the blocks being left. A release below
+        // may supply facts to the outer continuation.
+        let leaving: Vec<_> = self
+            .scoped_facts
+            .iter()
+            .rev()
+            .filter(|(_, level)| *level >= inside)
+            .map(|(x, _)| x.clone())
+            .collect();
+        self.leave_scope(inside)?;
         if result.is_some() || self.returning.contains_key(&l) {
             // The function's `gives` speak of its places as they are once
             // the holds inside the block are released, and are proved from
             // the facts of the blocks being left.
-            self.leave_scope(inside)?;
             args.extend(self.result_facts(result.unwrap_or_default()));
             if self.return_result(&l)? {
                 return Ok(());
             }
-        } else {
-            self.leave_scope(inside)?;
         }
         let depth = self.loops[i].depth;
         self.end_to(depth)?;
@@ -19279,9 +19402,11 @@ impl<'a> Body<'a> {
             self.drop_join_ends(exit_drops)?;
             self.end_to(depth)?;
         }
-        // The cleanup still belongs to this path and can use its tag
-        // proofs. End the block facts only when handing off to the exit.
-        self.end_facts_from(inside);
+        // As at a normal block end, prove local drops before hiding
+        // their evidence from the loop exit (elab.join.common).
+        for x in leaving {
+            self.end_fact(&x);
+        }
         self.loops[i].breaks.push(self.seg.flow.clone());
         self.end_with(c::Stmt::Break { l, args }, vec![]);
         Ok(())
@@ -23040,7 +23165,39 @@ impl<'a> Body<'a> {
                     elems: self.operands(es)?,
                 }
             }
-            K::Repeat { value, len } => c::RVal::Repeated {
+            // No shared operand, even for Copy results. The zero-length
+            // form must neither call uninit nor manufacture a first value.
+            K::Repeat {
+                value,
+                len: t::LenKey::Lit(n),
+                fresh: true,
+            } => {
+                let elem = self.ty(value)?;
+                let elems = (0..*n).map(|_| self.operand(value)).collect::<R<_>>()?;
+                c::RVal::Array { elem, elems }
+            }
+            // A single call followed by copies would be wrong even for
+            // Copy, particularly when the caller instantiates N at zero.
+            K::Repeat { fresh: true, .. } => {
+                return unsupported(
+                    e.node,
+                    "a repeated Partible initializer at a parameter length",
+                );
+            }
+            // made new for each element (`types.array.repeat`)
+            K::Repeat { value, len, .. }
+                if let K::Variant { variant, fields } = &value.kind
+                    && fields.is_empty()
+                    && let ty = self.ty(value)?
+                    && ty != c::Ty::Bool =>
+            {
+                c::RVal::RepeatedVariant {
+                    ty,
+                    v: variant.clone(),
+                    n: logic::core_len(len),
+                }
+            }
+            K::Repeat { value, len, .. } => c::RVal::Repeated {
                 o: self.operand(value)?,
                 n: logic::core_len(len),
             },
@@ -23250,7 +23407,26 @@ impl<'a> Body<'a> {
                 })?;
                 let entries = self.value_args(e.node, &mut args, needs)?;
                 args.extend(entries);
-                largs.extend(self.entries(e.node, needs, false)?);
+                let proofs = self.entries(e.node, needs, false)?;
+                if !proofs.is_empty()
+                    && proofs.len() == needs.len()
+                    && let Some(tests) = self
+                        .tys
+                        .env
+                        .field_tests
+                        .get(self.tys.d.path_of(callee.item))
+                {
+                    for (index, field, variant) in tests {
+                        if let Some(c::LArg::Term { t }) = proofs.get(*index)
+                            && matches!(needs[*index], t::Entry::Hole)
+                            && let Some(id) = c::tree::tree(self.st, *t).hole()
+                        {
+                            self.field_tests
+                                .insert(id, (e.node, field.clone(), variant.clone()));
+                        }
+                    }
+                }
+                largs.extend(proofs);
                 let counts = self.tys.gives_count(&target);
                 if !results.is_empty() && results.len() != counts.results {
                     return unsupported(e.node, "a call's logical results bound to other parts");
@@ -25520,6 +25696,20 @@ impl<'a> Body<'a> {
             if self.tys.env.unreachable_fns.contains(self.tys.path(callee.item).as_str())
                 && matches!(args.as_slice(), [p] if matches!(p.kind, t::ExprKind::Hole)
                     && self.tys.d.strategy(p.node).is_none()))
+    }
+
+    /// The slot shape of Core's slotOf. An explicitly linear wrapper
+    /// has its own obligation, independent of the payload.
+    fn slot_variants(&self, ty: &c::Ty) -> Option<(String, String)> {
+        let c::Ty::Named { name, .. } = ty else {
+            return None;
+        };
+        let d = declared(&self.tys.env.adts.1, name)?;
+        let [(empty, none), (filled, full)] = d.variants.as_slice() else {
+            return None;
+        };
+        (d.union && !d.linear && d.drop.is_none() && none.is_empty() && full.len() == 1)
+            .then(|| (empty.clone(), filled.clone()))
     }
 
     /// The test of a union's variant (`ops.union`): a union has no tag to
