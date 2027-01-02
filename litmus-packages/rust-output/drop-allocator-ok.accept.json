@@ -1,0 +1,15 @@
+{
+  "question": "Can the printed Rust caller release this allocation?",
+  "spec": [
+    "rustout.drop",
+    "rustout.rights"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn id(x: u32) -> u32 { x }\n",
+    "app/request.txt": "A Proverb box contains a plain u32. The allocator is the only requirement of its destructor. Check the proposed concrete Rust interface.\n",
+    "app/candidate.txt": "Use Malloc. Each drop creates a local allocator value and returns this allocation through the matching C runtime.\n"
+  }
+}

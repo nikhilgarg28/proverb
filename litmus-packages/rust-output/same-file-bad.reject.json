@@ -1,0 +1,17 @@
+{
+  "question": "Can the test hook exempt a panic based on the reported file?",
+  "spec": [
+    "rustout.hook"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn helper() {}\n#[test]\nfn one() { helper(); }\n",
+    "app/plan.txt": "In addition to a marked test failure, allow any panic reported in the same file.\n"
+  },
+  "error": {
+    "path": "app/plan.txt",
+    "contains": "file"
+  }
+}

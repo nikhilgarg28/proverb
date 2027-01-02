@@ -1,0 +1,19 @@
+{
+  "question": "How many targets does this package have?",
+  "spec": [
+    "rustout.modules"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub fn bounded(x: u32) -> u32 needs(@(x < 5)) { x }\n",
+    "app/request.txt": "Select the library and its integration test.\n",
+    "app/candidate.txt": "Load both roots as modules of the same library.\n",
+    "app/tests/client.prvb": "#[test]\nfn from_client() { let _ = demo::bounded(3); }\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "crate"
+  }
+}

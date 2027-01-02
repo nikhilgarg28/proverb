@@ -88,14 +88,21 @@ declared one, as [types.snapshot.size](108-proposed-recursive-types-in-proofs.md
 says.
 
 r[logic.fn.total.nested]
-In [logic.fn.total](05-logic.md), a recursive call is structural when its
-argument, at one parameter that is the same for every recursive call, is
-a variable bound by a `match` on that parameter, at any depth of nested
-patterns, at a field of a constructor of the parameter's type whose
-declared type, before instantiation, is that type itself. A variable
-reached through a nested container or a tuple is not. Every other
-recursive call needs `#[decreases(e)]`. A recursive call that is neither
-is P0312.
+For [logic.fn.total](05-logic.md), there must be one ordering of the
+parameters that works for all recursive calls. At each call, skip the
+parameters passed unchanged in that order. There must be a first
+parameter passed a different argument. That argument must be a
+structurally smaller part of the parameter. Later arguments may be
+anything of the required types. The order of the matches in the body
+does not matter.
+
+An unchanged argument is the parameter itself. A smaller part is a
+variable bound by matching the parameter and following one or more
+direct recursive fields, in a nested pattern or successive matches.
+At each step the field’s declared type before instantiation must be the
+constructor’s own type. A path through a container or tuple does not
+count. If no order works, the function needs `#[decreases(e)]`.
+Without either justification the error is P0312. [RFC 0257](../design/rfcs/0257-structural-order.md)
 
 r[core.decl.inductive]
 Each logical struct and enum of a program is an inductive declaration of
