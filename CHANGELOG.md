@@ -5,6 +5,13 @@ only the current rules; the history lives here.
 
 ## 2027-01-02
 
+### A strategy for each number in a range (RFC 0256, accepted)
+
+`prove!(_) by unroll` proves a fact about every `i < 3` by proving it for
+0, 1 and 2. Both bounds have to evaluate to numbers. `_` doesn't do this,
+and its error suggests `unroll`. An array of slots that was filled by
+separate writes is finished with `a.finish() # (prove!(_) by unroll)`.
+
 ### Readable Rust output (RFC 0248, accepted)
 
 Proverb previously emitted source only for C. A checked package can now

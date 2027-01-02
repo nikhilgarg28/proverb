@@ -1,0 +1,7 @@
+//~ question: Does an empty range need no facts?
+//~ spec: logic.strategy.unroll
+//~ rfc: 0256
+
+logic fn none(p: Nat -> Prop) -> @(forall |i: Nat| 3 <= i && i < 3 ==> p(i)) {
+    prove!(_) by unroll
+}

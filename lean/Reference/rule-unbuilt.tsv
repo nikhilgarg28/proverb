@@ -65,6 +65,8 @@ logic.fn.total	0257
 logic.fn.total.nested	0257	
 logic.hole.fact	0255	
 logic.hole.ruled-out	0255	
+logic.strategy.unroll	0256	
+logic.strategy.unroll.hint	0256	
 logic.unfold.defaults	0229	The build comes in steps, and none has finished this rule.
 logic.version	0227	The build comes in steps, and none has finished this rule.
 mod.check	0243	Track computed values and array lengths across module edits.

@@ -1,0 +1,9 @@
+//~ question: Does a number without a fact stop the proof?
+//~ spec: logic.strategy.unroll
+//~ rfc: 0256
+
+fn small(t: [u32; 3])
+    needs(@(t[0] < 100), @(t[2] < 100))
+{
+    let each: @(forall |i: Nat| i < 3 ==> t[i] < 100) = prove!(_) by unroll; //~ error[P0312]: `t[1] < 100` has no proof
+}

@@ -1,0 +1,9 @@
+//~ question: Does a hole try each number by itself?
+//~ spec: logic.strategy.unroll.hint
+//~ rfc: 0256
+
+fn small(t: [u32; 3])
+    needs(@(t[0] < 100), @(t[1] < 100), @(t[2] < 100))
+{
+    let each: @(forall |i: Nat| i < 3 ==> t[i] < 100) = _; //~ error[P0312]: a hole doesn't; the help suggests `by unroll`
+}
