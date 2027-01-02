@@ -64,6 +64,10 @@ pub struct Generic {
     /// `T: Literal` (`types.class.literal`)
     #[serde(default)]
     pub literal: bool,
+    /// `T: Phantom`: a value of it has no runtime representation
+    /// (`types.class.phantom`)
+    #[serde(default)]
+    pub phantom: bool,
     pub bound_nodes: Vec<u32>,
     /// The default written after `=` (`gen.param.default`), a node of the
     /// declaring file.
@@ -263,6 +267,9 @@ pub struct AssociatedSig {
     pub send: bool,
     /// The declaration supplies an erased type in its checked logical witness.
     pub logical: bool,
+    /// declared `Phantom` (`types.class.phantom`)
+    #[serde(default)]
+    pub phantom: bool,
     /// The member's own logical parameters, `type Bound<p: Prop>`.
     #[serde(default)]
     pub indices: Vec<LogicalIndex>,
@@ -2941,6 +2948,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             let mut discard = true;
             let mut send = true;
             let mut logical = false;
+            let mut phantom = false;
             let nodes = member
                 .child(K::Bounds)
                 .into_iter()
@@ -2960,6 +2968,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     Some("Discard") if bound.child(K::Question).is_some() => discard = false,
                     Some("Send") if bound.child(K::Question).is_some() => send = false,
                     Some("Logical") => logical = true,
+                    Some("Phantom") => phantom = true,
                     _ => {}
                 }
             }
@@ -3035,6 +3044,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 discard,
                 send,
                 logical,
+                phantom,
                 indexed: member.child(K::Generics).is_some() || member.child(K::Params).is_some(),
                 bounds,
                 value,
@@ -3955,6 +3965,7 @@ fn generic_of(reader: &Reader<'_>, file: FileId, p: Node<'_>, name: Node<'_>) ->
             copy: false,
             logical: false,
             literal: false,
+            phantom: false,
             bound_nodes: written.iter().map(|b| b.index()).collect(),
             default: generic_default(p).map(|d| d.index()),
             in_contract: false,
@@ -3994,6 +4005,8 @@ fn generic_of(reader: &Reader<'_>, file: FileId, p: Node<'_>, name: Node<'_>) ->
                             generic.logical = true;
                         } else if std == "Literal" {
                             generic.literal = true;
+                        } else if std == "Phantom" && !question {
+                            generic.phantom = true;
                         } else if std == "Closed" {
                             generic.closed = true;
                         }
@@ -4062,6 +4075,7 @@ fn where_classes(
             }
             (Some((_, g)), "Discard") => g.maybe_linear = false,
             (Some((_, g)), "Send") => g.maybe_local = false,
+            (Some((_, g)), "Phantom") => g.phantom = true,
             _ => {}
         }
     }
@@ -4163,6 +4177,7 @@ pub(crate) fn self_generic(local: bool) -> Generic {
         copy: false,
         logical: false,
         literal: false,
+        phantom: false,
         bound_nodes: Vec::new(),
         default: None,
         in_contract: false,
@@ -5773,6 +5788,7 @@ fn interface(
         copy: false,
         logical: trait_logical(reader, id, &mut Vec::new()),
         literal: false,
+        phantom: false,
         bound_nodes: vec![],
         default: None,
         in_contract: false,
@@ -7022,6 +7038,62 @@ fn logical_tys<S: Store>(
         .collect()
 }
 
+/// The compiler-known class that the bound `b` asks for.
+fn class_of(reader: &Reader<'_>, file: FileId, b: Node<'_>) -> Option<&'static str> {
+    let last = b.child(K::PathType).and_then(last_segment)?;
+    std_name(reader.def(file, last.index())).map(|(name, _, _)| name)
+}
+
+/// A `where` clause may ask for no class of an associated type but `Copy`
+/// (`types.class.phantom`): the trait says it where it declares the type.
+pub(crate) fn projected_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let fns = (sigs.pending_ids().into_iter()).map(|i| (sigs.fns[i].file, sigs.fns[i].node));
+    let impls =
+        (sigs.pending_impls().into_iter()).map(|i| (sigs.impls[i].file, sigs.impls[i].node));
+    let items = sigs.pending_adts().into_iter().chain(sigs.pending_traits());
+    let items = items.map(|id| (reader.item(id).file, reader.item(id).node));
+    let mut out = Vec::new();
+    for (file, node) in fns.chain(impls).chain(items) {
+        for pred in where_predicates(reader.node(file, node)) {
+            let associated = pred.child(K::QualifiedType).is_some()
+                || pred.child(K::PathType).is_some_and(|p| {
+                    last_segment(p)
+                        .is_some_and(|l| reader.def(file, l.index()) == Some(Def::Member))
+                });
+            if !associated {
+                continue;
+            }
+            let bounds = pred.child(K::Bounds).into_iter().flat_map(|b| b.children());
+            for bound in bounds {
+                if bound.kind() != K::Bound || bound.child(K::Question).is_some() {
+                    continue;
+                }
+                let Some(name @ ("Discard" | "Send" | "Phantom")) = class_of(reader, file, bound)
+                else {
+                    continue;
+                };
+                let help = if name == "Phantom" {
+                    "write the bound where the trait declares the type, `type Name: Phantom;`"
+                        .into()
+                } else {
+                    format!("the type has it if its trait declares it without `?{name}`")
+                };
+                out.push((
+                    file,
+                    Diagnostic::new(
+                        codes::GENERIC_REQUIREMENT,
+                        format!("a `where` clause cannot ask for `{name}` of an associated type"),
+                        bound.span(),
+                        "only `Copy` can be asked for here",
+                    )
+                    .help(help),
+                ));
+            }
+        }
+    }
+    out
+}
+
 /// The predicates of `decl`'s `where` clause.
 fn where_predicates(decl: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     decl.child(K::WhereClause)
@@ -7365,19 +7437,16 @@ fn function(
         .chain([n])
         .flat_map(where_predicates)
     {
-        if let Some(receiver) = pred.children().find(|c| is_type_node(c.kind()))
-            && pred
-                .child(K::Bounds)
-                .into_iter()
-                .flat_map(|b| b.children())
-                .filter(|b| b.kind() == K::Bound)
-                .any(|b| {
-                    b.child(K::PathType)
-                        .and_then(last_segment)
-                        .and_then(|seg| std_name(lower.reader.def(file, seg.index())))
-                        .is_some_and(|(name, _, _)| name == "Copy")
-                })
-        {
+        let Some(receiver) = pred.children().find(|c| is_type_node(c.kind())) else {
+            continue;
+        };
+        let copy = pred
+            .child(K::Bounds)
+            .into_iter()
+            .flat_map(|b| b.children())
+            .filter(|b| b.kind() == K::Bound)
+            .any(|b| class_of(lower.reader, file, b) == Some("Copy"));
+        if copy {
             let ty = lower.ty(receiver);
             if matches!(lower.interner.kind(ty), Kind::Associated(..)) {
                 projected_copy.push(ty);

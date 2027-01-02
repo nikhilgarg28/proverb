@@ -27,6 +27,8 @@ pub struct Classes {
     pub discard: bool,
     /// Its values can be written out in full (`types.class.literal`).
     pub literal: bool,
+    /// It has no runtime representation (`types.class.phantom`).
+    pub phantom: bool,
     /// Dropping it runs nothing (`values.drop.union`).
     pub plain: bool,
 }
@@ -615,13 +617,19 @@ impl<'p> Environment<'p> {
             copy: true,
             discard: true,
             literal: true,
+            phantom: false,
             plain: true,
+        };
+        // a value of the logic: copied freely, and not there at run time
+        const LOGICAL: Classes = Classes {
+            phantom: true,
+            ..PLAIN
         };
         // the model of a value is copied as a proof is, whichever it is
         if let Ty::Assoc(id, ..) = t
             && self.interface(*id)?.model
         {
-            return Ok(PLAIN);
+            return Ok(LOGICAL);
         }
         self.query(Query::Classes(t.clone()), |this| {
             let ty = this.normalize(t)?;
@@ -632,33 +640,39 @@ impl<'p> Environment<'p> {
                         copy: p.asked.copy,
                         discard: p.asked.discard,
                         literal: p.asked.literal,
+                        phantom: p.asked.phantom || p.asked.logical,
                         plain: p.asked.copy,
                     }
                 }
-                Ty::Assoc(id, ..) if this.interface(*id)?.model => PLAIN,
+                Ty::Assoc(id, ..) if this.interface(*id)?.model => LOGICAL,
                 Ty::Assoc(id, _, _, _, member, _) => {
                     let a = this.associated(*id, *member)?;
                     Classes {
                         copy: a.asked.copy,
                         discard: a.asked.discard,
                         literal: a.asked.literal,
+                        phantom: a.asked.phantom || a.asked.logical,
                         plain: a.asked.copy,
                     }
                 }
                 Ty::Atom(crate::Kind::Any(..)) => {
                     return Err("trait value classes depend on the payload".into());
                 }
+                Ty::Atom(k) if k.logical() || matches!(k, crate::Kind::Never) => LOGICAL,
                 Ty::Atom(_) | Ty::Static(_) => PLAIN,
-                Ty::Ptr(_) | Ty::FnPtr(..) | Ty::ExternFn(..) | Ty::Apply(Data::Arrow, ..) => {
-                    Classes {
-                        literal: false,
-                        ..PLAIN
-                    }
-                }
+                Ty::Apply(Data::Arrow, ..) => Classes {
+                    literal: false,
+                    ..LOGICAL
+                },
+                Ty::Ptr(_) | Ty::FnPtr(..) | Ty::ExternFn(..) => Classes {
+                    literal: false,
+                    ..PLAIN
+                },
                 Ty::Array(u, _) => this.classes(u)?,
                 // no value of it is copied out of its place
                 Ty::Slice(u) => Classes {
                     copy: false,
+                    phantom: false,
                     ..this.classes(u)?
                 },
                 Ty::Apply(Data::Any(_), parts, _) => this.classes(&parts[0])?,
@@ -666,15 +680,17 @@ impl<'p> Environment<'p> {
                     copy: flags & crate::ty::HIDDEN_COPY != 0,
                     plain: flags & crate::ty::HIDDEN_COPY != 0,
                     literal: false,
+                    phantom: false,
                     discard: flags & crate::ty::HIDDEN_LINEAR == 0,
                 },
                 Ty::Apply(Data::Tuple, parts, _) => {
-                    let mut c = PLAIN;
+                    let mut c = LOGICAL;
                     for t in parts {
                         let part = this.classes(t)?;
                         c.copy &= part.copy;
                         c.discard &= part.discard;
                         c.literal &= part.literal;
+                        c.phantom &= part.phantom;
                         c.plain &= part.plain;
                     }
                     c
@@ -686,6 +702,7 @@ impl<'p> Environment<'p> {
                         copy: d.copy,
                         discard: d.discard,
                         literal: d.literal,
+                        phantom: d.phantom,
                         plain: d.discard && d.drops.is_none(),
                     };
                     if let Some(own) = &d.drops {
@@ -820,11 +837,12 @@ impl<'p> Environment<'p> {
             Some(Class::Discard) => Err("Discard is required".into()),
             Some(Class::Send) => Err("Send is required".into()),
             Some(Class::Literal) => Err("Literal is required".into()),
+            Some(Class::Phantom) => Err("Phantom is required".into()),
         }
     }
     /// The first of the asked classes that `t` is not known to have.
     pub fn missing_class(&mut self, asked: Asked, t: &Ty) -> Result<Option<Class>> {
-        if asked.copy || asked.discard || asked.literal {
+        if asked.copy || asked.discard || asked.literal || asked.phantom {
             let has = self.classes(t)?;
             if asked.copy && !has.copy {
                 return Ok(Some(Class::Copy));
@@ -834,6 +852,9 @@ impl<'p> Environment<'p> {
             }
             if asked.literal && !has.literal {
                 return Ok(Some(Class::Literal));
+            }
+            if asked.phantom && !has.phantom {
+                return Ok(Some(Class::Phantom));
             }
         }
         Ok((asked.send && !self.send(t)?).then_some(Class::Send))

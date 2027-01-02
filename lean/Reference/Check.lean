@@ -446,8 +446,10 @@ partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
       match args with
       | receiver :: rest =>
         let goal : TraitApplication := {key, receiver, arguments := rest.toArray}
-        let own (i : TraitInstance) : Bool := i.file == s.file && i.node < s.node &&
-          s.node < w.files[i.file]!.src.elems[i.node]!.next
+        -- the implementation that the function is part of, whose body may
+        -- lie in the other half of its module (`mod.spec.complete`)
+        let own (i : TraitInstance) : Bool :=
+          s.implementedTrait.isSome && s.traitContext == some i.application
         -- `impl DerefMut for T` requires `impl Deref for T` at its parameters
         let required (i : TraitInstance) : Bool := rest.isEmpty && w.instances.any fun o =>
           own o && o.application.receiver == receiver &&
@@ -1257,12 +1259,15 @@ def operator (f : SFile) (n : Nat) : String := Id.run do
       seen := true
   return out
 
-/-- Whether only `using` calls the function `name` of the trait `key`: those
-of the scope traits and of `Period` (`ops.using.only`, `ops.using.period.only`). -/
+/-- Whether the function `name` of the trait `key` is not called by name: only
+`using` calls those of the scope traits and of `Period` (`ops.using.only`,
+`ops.using.period.only`), and the end of a value's scope the one of `Drop`
+(`values.drop.contract`). -/
 def onlyUsing (w : World) (key : String) (name : String) : Bool :=
   let among (items : List String) := items.any (isLang w (.item key))
   (["enter", "exit"].contains name && among ["scope", "scope_mut", "during", "during_mut"]) ||
-    (["begin", "end"].contains name && among ["period"])
+    (["begin", "end"].contains name && among ["period"]) ||
+    (name == "drop" && among ["drop"])
 
 def blockLike : List String := ["IfExpr", "MatchExpr", "WhileExpr", "LoopExpr", "ForExpr", "UsingExpr", "TryBlockExpr", "AsmExpr", "Block"]
 
@@ -6536,6 +6541,10 @@ partial def selectedCall (n recv : Nat) (rt of : Ty) (choice : MethodChoice)
     report "P0203" tok
     return .error
   if ← illegalRuntimeCall n sig then return .unknown
+  if (sig.traitOwner.or sig.implementedTrait).any (onlyUsing w · sig.name) then
+    report "P0229" tok
+    unknownArgs n
+    return .unknown
   let vs ← callTypes n sig
   if let some bound := choice.bound then
     for (v,t) in vs.toList.zip (bound.receiver :: bound.arguments.toList) do
@@ -10726,13 +10735,44 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     let sc : TyScope := {file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext}
     for (code, pos) in defaultErrors w sc (s.generics.size - own) s.bounds s.traitOwner.isSome do
       out := out.modify s.file fun r => {r with errors := r.errors.push (code, w.files[s.file]!.src.line pos)}
-  -- an implementation's associated value has the classes its trait
+  -- a `where` clause asks for no class of an associated type but `Copy`:
+  -- its trait does, where it declares the type (`types.class.phantom`)
+  for (fi, sc, node) in
+      (w.fns.map fun s => (s.file, ({file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext} : TyScope), s.node)) ++
+      (w.instances.map fun i => (i.file, Founded.instanceScope i, i.node)) ++
+      (w.adts.toList.toArray.map fun (_, a) => (a.file, ({file := a.file, generics := a.generics, selfTy := none} : TyScope), a.node)) ++
+      (w.kinds.toList.toArray.filterMap fun (k, kind) =>
+        if kind != "TraitItem" then none else (Founded.traitScope w k).map fun (fi, decl, sc) => (fi, sc, decl)) do
+    let f := w.files[fi]!.src
+    for p in ((f.child node "WhereClause").map f.nodes).getD #[] do
+      let some r := (f.nodes p).find? (fun c => isType (f.kind c)) | continue
+      let .assoc .. := readTy w sc r | continue
+      for b in ((f.child p "Bounds").map f.nodes).getD #[] do
+        if ["Discard", "Send", "Phantom"].any (Queries.namesClass w fi #[b]) then
+          out := out.modify fi fun r => {r with errors := r.errors.push ("P0225", f.line b)}
+  -- an implementation's associated type has the classes its trait
   -- declares for it (`gen.assoc.discard`)
   for i in w.instances do
     let some (tfi, tdecl) := w.locate i.application.key | continue
     let ttf := w.files[tfi]!
-    let some titems := ttf.src.child tdecl "ItemList" | continue
     let f := w.files[i.file]!.src
+    -- so has each type that it gives for a parameter of the trait
+    let own : TyScope := {file := i.file, generics := i.generics, selfTy := some i.application.receiver}
+    for (g, ty) in (genericsOf w tfi tdecl).zip i.application.arguments do
+      if g.kind != .type || hasLogicalIndices w ty then continue
+      let phantom := Queries.namesClass w tfi g.boundNodes "Phantom" &&
+        Queries.phantomType w (Queries.phantomParams w own) ty == some false
+      let asked : Queries.Asked := {
+        copy := Queries.namesClass w tfi g.boundNodes "Copy"
+        discard := !Queries.waives w tfi g.boundNodes "Discard"
+        send := !Queries.waives w tfi g.boundNodes "Send"}
+      let missing := match Queries.checkRequirements w own (boundsOf w own) [(ty, asked)] #[]
+          <|> Queries.checkRequirements w own (boundsOf w own) [(ty, asked)] #[] (definedClasses := false) with
+        | .ok (some (.copy _)) | .ok (some (.discard _)) | .ok (some (.send _)) => true
+        | _ => false
+      if phantom || missing then
+        out := out.modify i.file fun r => {r with errors := r.errors.push ("P0225", f.line i.node)}
+    let some titems := ttf.src.child tdecl "ItemList" | continue
     let some items := f.child i.node "ItemList" | continue
     for m in f.nodes items do
       if f.kind m != "TypeItem" then continue
@@ -10754,9 +10794,14 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         | some (.builtin _ "Send") | some (.planned _ "Send") =>
           if ttf.src.has b "Question" then send := false
         | _ => pure ()
-      if !copy && !discard && !send then continue
       let sc : TyScope := {file := i.file, generics := i.generics, selfTy := some i.application.receiver}
       let ty := readTy w sc v
+      -- declared `Phantom`: its value has no runtime representation
+      if Queries.namesClass w tfi (((ttf.src.child d "Bounds").map ttf.src.nodes).getD #[]) "Phantom" &&
+          Queries.phantomType w (Queries.phantomParams w sc) ty == some false then
+        out := out.modify i.file fun r => {r with errors := r.errors.push ("P0225", f.line v)}
+        continue
+      if !copy && !discard && !send then continue
       -- a value with logical type indices, as `Alive(k)`, is not
       -- represented here, as a function's signature with one is not
       if hasLogicalIndices w ty then

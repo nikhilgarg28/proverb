@@ -1,3 +1,50 @@
+error[P0200]: expected `<Guards<p, v, T> as Protocol<u32>>::Deposit`, found `Lies<_>`
+  --> std/sync/lock.prvb:44:9
+   |
+40 |     fn rest<word: Snap<u32>>() -> (d: <Self as Protocol<u32>>::Deposit)
+   |                                   ------------------------------------- the function returns `<Guards<p, v, T> as Protocol<u32>>::Deposit`
+...
+44 |         Lies::Away
+   |         ^^^^^^^^^^ this is `Lies<_>`
+
+error[P0203]: no declared bound of `<Guards<p, v, T> as Protocol<u32>>::Deposit` supplies the method `unwrap`
+  --> std/sync/lock.prvb:61:16
+   |
+61 |         Some(d.unwrap() # (lies(free)))
+   |                ^^^^^^ method is unavailable
+   |
+   = generic bodies use only their declared trait evidence
+help: add the trait bound that declares this method
+
+error[P0203]: no declared bound of `<Guards<p, v, T> as Protocol<u32>>::Deposit` supplies the method `unwrap`
+  --> std/sync/lock.prvb:93:27
+   |
+93 |             let right = d.unwrap() # (lies(free));
+   |                           ^^^^^^ method is unavailable
+   |
+   = generic bodies use only their declared trait evidence
+help: add the trait bound that declares this method
+
+error[P0200]: expected `<Guards<p, v, T> as Protocol<u32>>::Deposit`, found `Lies<Inside<p, v, T>>`
+   --> std/sync/lock.prvb:132:47
+    |
+132 |     let old = word.put(&claim, 0, Release {}, Lies::Here(inside));
+    |                                               ^^^^^^^^^^^^^^^^^^ this is `Lies<Inside<p, v, T>>`
+   ::: std/cell_impl.prvb:190:12
+    |
+190 |         d: <P as Protocol<T>>::Deposit,
+    |            --------------------------- the parameter `d` is `<Guards<p, v, T> as Protocol<u32>>::Deposit`
+
+error[P0200]: expected `<Guards<p, v, T> as Protocol<u32>>::Deposit`, found `Lies<Inside<p, v, T>>`
+   --> std/sync/mutex_impl.prvb:44:48
+    |
+ 44 |         let claim = own.share<Guards<p, v, T>>(Lies::Here(Inside { ring: list, value: right }));
+    |                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this is `Lies<Inside<p, v, T>>`
+   ::: std/cell.prvb:186:39
+    |
+186 |     fn share<P: Protocol<T>>(self, d: <P as Protocol<T>>::Deposit) -> AtomicRight<i, P>
+    |                                       --------------------------- the parameter `d` is `<Guards<p, v, T> as Protocol<u32>>::Deposit`
+
 error[P0200]: expected `T`, found `<[T] as Index<usize>>::Output`
     --> std/vec_impl.prvb:4606:9
      |

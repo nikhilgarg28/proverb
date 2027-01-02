@@ -1465,7 +1465,15 @@ impl Lower<'_, '_> {
     }
     /// Return whether control can reach the following statement.
     fn stmt(&mut self, id: StmtId) -> Result<bool> {
-        match &self.f.statements[id.0] {
+        let on_words;
+        let s = match &self.f.statements[id.0] {
+            s @ (Stmt::Atomic { .. } | Stmt::CompareExchange { .. }) => {
+                on_words = self.shared.p.on_words(self.f, s);
+                &on_words
+            }
+            s => s,
+        };
+        match s {
             Stmt::Free(o) => {
                 let free = self.shared.free.as_ref().expect("declared for a release");
                 let p = self.operand(o).value;

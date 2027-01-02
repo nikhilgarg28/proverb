@@ -69,8 +69,10 @@ pub(super) fn opened(
 pub(super) fn body(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm, left: &mut usize) -> Tm {
     replace(st, t, &|_, _| false, &mut |st, t, _| {
         let (head, args) = mk::spine(st, t);
-        let name = mk::as_const(st, head).filter(|name| k.is_open(name))?;
-        let name = name.to_owned();
+        let name = mk::as_const(st, head)?.to_owned();
+        if !k.is_open(&name) {
+            return member(k, st, t, &name, left);
+        }
         let (_, levels, _) = super::term::spine(st, head)?;
         let value = k.body(st, &name)?;
         let mut value = c::instantiate_levels(st, value, &levels)?;
@@ -87,4 +89,24 @@ pub(super) fn body(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm, left: &mut 
         *left = left.checked_sub(1)?;
         Some(body(k, st, value, left))
     })
+}
+
+/// `t`, where it calls a trait's member through the evidence of an
+/// implementation that is written out, as the implementation's own `open`
+/// fn, opened too. The body of a generic `open` fn has such a call once its
+/// parameters are known.
+fn member(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    t: Tm,
+    name: &str,
+    left: &mut usize,
+) -> Option<Tm> {
+    if !name.contains(".interface") {
+        return None;
+    }
+    let call = super::linear::projected(k, st, t)?;
+    let (head, _) = mk::spine(st, call);
+    mk::as_const(st, head).filter(|name| k.is_open(name))?;
+    Some(body(k, st, call, left))
 }

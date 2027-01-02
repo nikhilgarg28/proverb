@@ -1,0 +1,50 @@
+//~ question: Can two scopes of one head borrow the same permission?
+//~ spec: ops.using.needs, gen.scope.tuple
+
+use std::lifetime::Scope;
+use std::logical::ModelOf;
+
+pub struct Announced {
+    n: u32,
+}
+
+impl Scope for Announced {
+    type Key = Nat;
+
+    type Inside<k: Nat> = u32;
+
+    type Held<k: Nat> = ();
+
+    type Needs = Heap;
+
+    type NeedsMut = Suspend;
+
+    type Holds = ();
+
+    logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop {
+        x === s.n
+    }
+
+    fn enter(&self) -> (k: Nat, x: u32)
+        needs(&Needs, &mut NeedsMut, &mut Holds)
+        gives((), @(x === self.n))
+    {
+        (0, self.n)
+    }
+
+    fn exit<k: Nat>(&self) needs(_h: (), &Needs, &mut NeedsMut, &mut Holds) {}
+}
+
+fn f(a: &Announced, b: &Announced) -> u32 needs(&Heap, &mut Suspend) {
+    using (a, b) as (x, _y) {
+        x
+    }
+}
+
+fn g(t: &(Announced, Announced)) -> u32 needs(&Heap, &mut Suspend) {
+    using t as (x, _y) {
+        x
+    }
+}
+
+fn main() {}

@@ -1,0 +1,222 @@
+// What atomic steps read and write (`std.cell.atomic`).
+
+use foundation::corp::atomic::{AcqRel, Acquire, Bits, Relaxed, Release, SeqCst, StepOrder};
+use foundation::mem::Ptr;
+use std::lifetime::{Lifetime, Ref};
+use std::logical::Snap;
+use std::sync::atom::known::Known;
+
+#[path = "known.prvb"]
+mod known;
+
+// The types with atomic steps: integers, `bool`, and what leads to something
+// else, such as a `Ptr`, a `Ref` or an `Option` of one.
+pub trait Atom: Known {
+    // `Plain` or `Link`.
+    type Kind;
+}
+
+// The kind of an integer or a `bool`, which is its bits and nothing else.
+pub struct Plain {}
+
+// The kind of what leads to something else. That was written before, perhaps
+// by another thread, so a step that reads a link also has to acquire those
+// writes, and one that writes a link has to release them.
+pub struct Link {}
+
+// The orders with which a step may read a value of the kind `K`.
+pub trait Reads<K>: StepOrder {}
+
+impl<K> Reads<K> for Acquire {}
+
+impl<K> Reads<K> for AcqRel {}
+
+impl<K> Reads<K> for SeqCst {}
+
+impl Reads<Plain> for Relaxed {}
+
+impl Reads<Plain> for Release {}
+
+// The orders with which a step may write a value of the kind `K`.
+pub trait Writes<K>: StepOrder {}
+
+impl<K> Writes<K> for Release {}
+
+impl<K> Writes<K> for AcqRel {}
+
+impl<K> Writes<K> for SeqCst {}
+
+impl Writes<Plain> for Relaxed {}
+
+impl Writes<Plain> for Acquire {}
+
+// The types with a `compare_exchange`. It compares bytes, and this is what
+// different bytes say.
+pub trait Compare: Atom {
+    open logic fn differ(a: Snap<Self>, b: Snap<Self>) -> Prop;
+}
+
+impl Known for u8 {}
+
+impl Atom for u8 {
+    type Kind = Plain;
+}
+
+impl Compare for u8 {
+    open logic fn differ(a: Snap<u8>, b: Snap<u8>) -> Prop {
+        <u8 as Bits>::word(a) !== <u8 as Bits>::word(b)
+    }
+}
+
+impl Known for u16 {}
+
+impl Atom for u16 {
+    type Kind = Plain;
+}
+
+impl Compare for u16 {
+    open logic fn differ(a: Snap<u16>, b: Snap<u16>) -> Prop {
+        <u16 as Bits>::word(a) !== <u16 as Bits>::word(b)
+    }
+}
+
+impl Known for u32 {}
+
+impl Atom for u32 {
+    type Kind = Plain;
+}
+
+impl Compare for u32 {
+    open logic fn differ(a: Snap<u32>, b: Snap<u32>) -> Prop {
+        <u32 as Bits>::word(a) !== <u32 as Bits>::word(b)
+    }
+}
+
+impl Known for u64 {}
+
+impl Atom for u64 {
+    type Kind = Plain;
+}
+
+impl Compare for u64 {
+    open logic fn differ(a: Snap<u64>, b: Snap<u64>) -> Prop {
+        <u64 as Bits>::word(a) !== <u64 as Bits>::word(b)
+    }
+}
+
+impl Known for usize {}
+
+impl Atom for usize {
+    type Kind = Plain;
+}
+
+impl Compare for usize {
+    open logic fn differ(a: Snap<usize>, b: Snap<usize>) -> Prop {
+        <usize as Bits>::word(a) !== <usize as Bits>::word(b)
+    }
+}
+
+impl Known for i8 {}
+
+impl Atom for i8 {
+    type Kind = Plain;
+}
+
+impl Compare for i8 {
+    open logic fn differ(a: Snap<i8>, b: Snap<i8>) -> Prop {
+        <i8 as Bits>::word(a) !== <i8 as Bits>::word(b)
+    }
+}
+
+impl Known for i16 {}
+
+impl Atom for i16 {
+    type Kind = Plain;
+}
+
+impl Compare for i16 {
+    open logic fn differ(a: Snap<i16>, b: Snap<i16>) -> Prop {
+        <i16 as Bits>::word(a) !== <i16 as Bits>::word(b)
+    }
+}
+
+impl Known for i32 {}
+
+impl Atom for i32 {
+    type Kind = Plain;
+}
+
+impl Compare for i32 {
+    open logic fn differ(a: Snap<i32>, b: Snap<i32>) -> Prop {
+        <i32 as Bits>::word(a) !== <i32 as Bits>::word(b)
+    }
+}
+
+impl Known for i64 {}
+
+impl Atom for i64 {
+    type Kind = Plain;
+}
+
+impl Compare for i64 {
+    open logic fn differ(a: Snap<i64>, b: Snap<i64>) -> Prop {
+        <i64 as Bits>::word(a) !== <i64 as Bits>::word(b)
+    }
+}
+
+impl Known for isize {}
+
+impl Atom for isize {
+    type Kind = Plain;
+}
+
+impl Compare for isize {
+    open logic fn differ(a: Snap<isize>, b: Snap<isize>) -> Prop {
+        <isize as Bits>::word(a) !== <isize as Bits>::word(b)
+    }
+}
+
+impl Known for bool {}
+
+impl Atom for bool {
+    type Kind = Plain;
+}
+
+impl Compare for bool {
+    open logic fn differ(a: Snap<bool>, b: Snap<bool>) -> Prop {
+        <bool as Bits>::word(a) !== <bool as Bits>::word(b)
+    }
+}
+
+// A pointer to a block that is gone may have the address of one to a new
+// block, so equal bytes say nothing of what it leads to.
+impl<U: ?Discard> Known for Ptr<U> {}
+
+impl<U: ?Discard> Atom for Ptr<U> {
+    type Kind = Link;
+}
+
+impl<U: ?Discard> Compare for Ptr<U> {
+    open logic fn differ(a: Snap<Ptr<U>>, b: Snap<Ptr<U>>) -> Prop {
+        a !== b
+    }
+}
+
+impl<k: Lifetime, U: ?Discard> Known for Ref<k, U> {}
+
+impl<k: Lifetime, U: ?Discard> Atom for Ref<k, U> {
+    type Kind = Link;
+}
+
+// What may also be missing: an `Option` of one of these is one pointer.
+trait Leads: Known {}
+
+impl<U: ?Discard> Leads for Ptr<U> {}
+
+impl<k: Lifetime, U: ?Discard> Leads for Ref<k, U> {}
+
+impl<P: Leads> Known for Option<P> {}
+
+impl<P: Leads> Atom for Option<P> {
+    type Kind = Link;
+}

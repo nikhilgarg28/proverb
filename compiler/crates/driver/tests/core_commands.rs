@@ -14,7 +14,10 @@ fn export(w: &Workspace, source: &str) -> Value {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    serde_json::from_slice(&out.stdout).unwrap()
+    let mut de = serde_json::Deserializer::from_slice(&out.stdout);
+    // one level or more for each statement
+    de.disable_recursion_limit();
+    serde::Deserialize::deserialize(&mut de).unwrap()
 }
 use std::process::Command;
 

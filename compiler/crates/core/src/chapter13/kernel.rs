@@ -3062,7 +3062,7 @@ pub struct Classes<'a> {
     pub structs: &'a LayeredVec<StructDecl>,
     pub enums: &'a LayeredVec<EnumDecl>,
     /// Which associated types are declared `Copy` (`gen.assoc.copy`).
-    pub traits: &'a dyn CopyAssocs,
+    pub traits: &'a dyn ClassAssocs,
     pub scope: &'a [TyParam],
     pub norm: &'a dyn Fn(&Ty) -> Ty,
     pub part: Part<'a>,
@@ -3072,24 +3072,45 @@ pub struct Classes<'a> {
 /// types and evidence (`Kernel.Program.partTyAt`).
 pub type Part<'a> = &'a dyn Fn(&[TyParam], &[(Name, Ty)], &[super::Ev], &Ty) -> Ty;
 
-/// Which associated types their trait declares `Copy`: Core's trait
-/// declarations, or elaboration's table of them by trait name.
-pub trait CopyAssocs {
+/// Which associated types their trait declares `Copy` or `Phantom`: Core's
+/// trait declarations, or elaboration's tables of them by trait name.
+pub trait ClassAssocs {
     /// The associated type `name` of the trait `r#trait` is declared `Copy`.
     fn copy_assoc(&self, r#trait: &str, name: &str) -> bool;
+    /// It is declared `Phantom`.
+    fn phantom_assoc(&self, r#trait: &str, name: &str) -> bool;
 }
 
-impl CopyAssocs for LayeredVec<super::TraitDecl> {
+impl ClassAssocs for LayeredVec<super::TraitDecl> {
     fn copy_assoc(&self, r#trait: &str, name: &str) -> bool {
         self.iter()
             .find(|tr| tr.name == r#trait)
             .is_some_and(|tr| tr.copy_assocs.iter().any(|a| a == name))
     }
+
+    fn phantom_assoc(&self, r#trait: &str, name: &str) -> bool {
+        self.iter()
+            .find(|tr| tr.name == r#trait)
+            .is_some_and(|tr| tr.phantom_assocs.iter().any(|a| a == name))
+    }
 }
 
-impl CopyAssocs for crate::layered::LayeredMap<String, Vec<String>> {
+/// The associated types declared of each class, by their trait's name.
+pub struct ClassTables<'a> {
+    pub copy: &'a crate::layered::LayeredMap<String, Vec<String>>,
+    pub phantom: &'a crate::layered::LayeredMap<String, Vec<String>>,
+}
+
+impl ClassAssocs for ClassTables<'_> {
     fn copy_assoc(&self, r#trait: &str, name: &str) -> bool {
-        self.get(r#trait)
+        self.copy
+            .get(r#trait)
+            .is_some_and(|ns| ns.iter().any(|a| a == name))
+    }
+
+    fn phantom_assoc(&self, r#trait: &str, name: &str) -> bool {
+        self.phantom
+            .get(r#trait)
             .is_some_and(|ns| ns.iter().any(|a| a == name))
     }
 }
@@ -3118,8 +3139,9 @@ impl Classes<'_> {
 
     /// *Phantom* (`types.class.phantom`): no runtime representation. The
     /// unit, `!`, a logical type, a tuple or an array of Phantom types, a
-    /// type parameter bounded `Phantom`, or a struct or enum declared
-    /// `Phantom` whose fields or payloads, at its arguments, are Phantom.
+    /// type parameter bounded `Phantom`, an associated type declared
+    /// `Phantom`, or a struct, enum or union declared `Phantom` whose fields
+    /// or payloads, at its arguments, are Phantom.
     pub fn phantom(&self, t: &Ty) -> bool {
         phantom_fuel(self, 64, t)
     }
@@ -3132,9 +3154,10 @@ impl Classes<'_> {
     fn declared_phantom(&self, name: &str) -> bool {
         match declared(self.structs, name) {
             Some(d) => d.phantom,
-            // a tag at run time, or a union's, is no Phantom value
+            // An enum's tag at run time is no Phantom value. Which variant
+            // a union holds is known to proofs alone.
             None => declared(self.enums, name)
-                .is_some_and(|d| d.phantom && !d.union && d.variants.len() <= 1),
+                .is_some_and(|d| d.phantom && (d.union || d.variants.len() <= 1)),
         }
     }
 
@@ -3230,6 +3253,7 @@ fn phantom_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
         Ty::Tuple { elems, .. } => elems.iter().all(phantom),
         Ty::Array { elem, .. } => phantom(&elem),
         Ty::Param { name } => c.param_phantom(&name),
+        Ty::Assoc { r#trait, name, .. } => c.traits.phantom_assoc(&r#trait, &name),
         Ty::Any { .. } => t.is_logical(),
         Ty::Named {
             name,

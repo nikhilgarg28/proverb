@@ -13750,6 +13750,14 @@ fn an_exclusive_scope_is_entered_once_at_a_time() {
     }
 }
 
+#[test]
+fn scope_permissions_survive_every_exit_across_backends() {
+    returns_42_everywhere(
+        "using_permissions",
+        include_str!("../../testkit/tests/source-runs/using-permissions.prvb"),
+    );
+}
+
 /// A generic function enters any scope, in a body shared between types (dev)
 /// and in a specialized one (release).
 #[test]
@@ -13769,33 +13777,42 @@ impl Scope for Small {
     type Key = Nat;
     type Inside<k: Nat> = u32;
     type Held<k: Nat> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
     logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.v }
-    fn enter(&self) -> (k: Nat, x: u32) gives((), @(x === self.v)) { (0, self.v) }
-    fn exit<k: Nat>(&self) needs(_h: ()) {}
+    fn enter(&self) -> (k: Nat, x: u32) needs(&Needs, &mut NeedsMut, &mut Holds) gives((), @(x === self.v)) { (0, self.v) }
+    fn exit<k: Nat>(&self) needs(_h: (), &Needs, &mut NeedsMut, &mut Holds) {}
 }
 impl Scope for Wide {
     type Key = ();
     type Inside<k: ()> = u64;
     type Held<k: ()> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
     logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<u64>) -> Prop { x === s.v }
-    fn enter(&self) -> (k: (), x: u64) gives((), @(x === self.v)) { ((), self.v) }
-    fn exit<k: ()>(&self) needs(_h: ()) {}
+    fn enter(&self) -> (k: (), x: u64) needs(&Needs, &mut NeedsMut, &mut Holds) gives((), @(x === self.v)) { ((), self.v) }
+    fn exit<k: ()>(&self) needs(_h: (), &Needs, &mut NeedsMut, &mut Holds) {}
 }
 impl ScopeMut for Count {
     type Key = ();
     type Inside<k: ()> = u32;
     type Held<k: ()> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
     logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.now }
-    fn enter(&mut self) -> (k: (), x: u32) gives((), @(x === self.now)) { ((), self.now) }
-    fn exit<k: ()>(&mut self) needs(_h: ()) { self.now = self.now.wrapping_add(1u32); }
+    fn enter(&mut self) -> (k: (), x: u32) needs(&Needs, &mut NeedsMut, &mut Holds) gives((), @(x === self.now)) { ((), self.now) }
+    fn exit<k: ()>(&mut self) needs(_h: (), &Needs, &mut NeedsMut, &mut Holds) { self.now = self.now.wrapping_add(1u32); }
 }
-fn within<S: Scope>(s: &S, n: u32) -> u32 { using s as _x { n } }
-fn within_mut<S: ScopeMut>(s: &mut S, n: u32) -> u32 { using s as _x { n } }
-fn twice<S: Scope>(s: &S) -> u32 {
+fn within<S: Scope>(s: &S, n: u32) -> u32 needs(&S::Needs, &mut S::NeedsMut, &mut S::Holds) { using s as _x { n } }
+fn within_mut<S: ScopeMut>(s: &mut S, n: u32) -> u32 needs(&S::Needs, &mut S::NeedsMut, &mut S::Holds) { using s as _x { n } }
+fn twice<S: Scope<Needs = (), NeedsMut = (), Holds = ()>>(s: &S) -> u32 {
     using s as _x { using s as _y { within(&s, 2u32) } }
 }
-fn pair<A: Scope, B: Scope>(p: &(A, B)) -> u32 { within(&p, 1u32) }
-fn nested<A: Scope>(p: &(A, (A, A))) -> u32 { within(&p, 1u32) }
+fn pair<A: Scope, B: Scope>(p: &(A, B)) -> u32 needs(&A::Needs, &mut A::NeedsMut, &mut A::Holds, &B::Needs, &mut B::NeedsMut, &mut B::Holds) { within(&p, 1u32) }
+fn nested<A: Scope<Needs = (), NeedsMut = (), Holds = ()>>(p: &(A, (A, A))) -> u32 { within(&p, 1u32) }
 fn main() -> u32 {
     let x = Small { v: 5u32 };
     let y = Wide { v: 7u64 };
@@ -13858,8 +13875,11 @@ impl ScopeMut for Gate {
     type Key = Visit;
     type Inside<v: Visit> = u32;
     type Held<v: Visit> = Pass<v>;
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
     logic fn entered<v: Visit>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.visits }
-    fn enter(&mut self) -> (v: Visit, x: u32) gives(Pass<v>, @(x === self.visits)) {
+    fn enter(&mut self) -> (v: Visit, x: u32) needs(&Needs, &mut NeedsMut, &mut Holds) gives(Pass<v>, @(x === self.visits)) {
         let was = self.visits;
         self.inside = self.inside.wrapping_add(1u32);
         self.visits = was.wrapping_add(1u32);
@@ -13867,7 +13887,7 @@ impl ScopeMut for Gate {
         let pass: Pass<v> = Pass { _s: () };
         (v, was) # (pass, _)
     }
-    fn exit<v: Visit>(&mut self) needs(pass: Pass<v>) {
+    fn exit<v: Visit>(&mut self) needs(pass: Pass<v>, &Needs, &mut NeedsMut, &mut Holds) {
         let Pass { _s } = pass;
         self.inside = self.inside.wrapping_sub(1u32);
     }
@@ -13881,9 +13901,12 @@ impl Scope for Cell {
     type Key = Nat;
     type Inside<k: Nat> = u32;
     type Held<k: Nat> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
     logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.v }
-    fn enter(&self) -> (k: Nat, x: u32) gives((), @(x === self.v)) { (0, self.v) }
-    fn exit<k: Nat>(&self) needs(h: ()) { }
+    fn enter(&self) -> (k: Nat, x: u32) needs(&Needs, &mut NeedsMut, &mut Holds) gives((), @(x === self.v)) { (0, self.v) }
+    fn exit<k: Nat>(&self) needs(h: (), &Needs, &mut NeedsMut, &mut Holds) { }
 }
 "#,
     );
@@ -13892,8 +13915,8 @@ impl Scope for Cell {
         r#"
 use gate::{admit, Cell, Gate};
 use std::lifetime::{Scope, ScopeMut};
-fn within<S: Scope>(s: &S, n: u32) -> u32 { using s as _x { n } }
-fn within_mut<S: ScopeMut>(s: &mut S, n: u32) -> u32 { using s as _x { n } }
+fn within<S: Scope>(s: &S, n: u32) -> u32 needs(&S::Needs, &mut S::NeedsMut, &mut S::Holds) { using s as _x { n } }
+fn within_mut<S: ScopeMut>(s: &mut S, n: u32) -> u32 needs(&S::Needs, &mut S::NeedsMut, &mut S::Holds) { using s as _x { n } }
 fn both(t: &(Cell, Cell)) -> (r: u32) gives(@(r === t.1.v)) { using t as (_a, b) { b } }
 fn early(g: &mut Gate, stop: bool) -> u32 {
     using g as x { if stop { return x; } }
@@ -14777,6 +14800,15 @@ fn using_period_packages_reach_their_verdicts() {
         "a-period-of-its-own.accept.json",
     ];
     assert_eq!(packages_reach_their_verdicts("using-period", &pending), 13);
+}
+
+/// RFC 0231: a lock taken once a condition on its value holds.
+#[test]
+fn lock_when_packages_reach_their_verdicts() {
+    // It is refused where it says, at a line whose text the JSON of the error
+    // doesn't repeat; testkit's `std-refusals/mutex.prvb` has the same.
+    let pending = ["lock-block-knows-nothing.reject.json"];
+    assert_eq!(packages_reach_their_verdicts("lock-when", &pending), 11);
 }
 
 /// The examples of arrays lent whole (RFC 0106), each checked the same way.
@@ -19063,4 +19095,34 @@ fn chapter13_live_const_fn_mark_invalidates_the_caller() {
     }
     drop(request);
     assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+/// RFC 0231, with threads that fill and empty a line of bounded length, each
+/// waiting with a closure: a lost wake would leave them asleep.
+#[test]
+fn threads_wait_for_conditions_of_a_lock() {
+    returns_42_everywhere(
+        "bounded_line",
+        include_str!("../../elab/tests/lock-when-bounded-line.prvb"),
+    );
+}
+
+/// RFC 0231, with threads that wait for different conditions, so that freeing
+/// the lock passes over the first, and one that uses `try_lock`.
+#[test]
+fn freeing_a_lock_wakes_the_one_whose_condition_holds() {
+    returns_42_everywhere(
+        "turns",
+        include_str!("../../elab/tests/lock-when-turns.prvb"),
+    );
+}
+
+/// RFC 0231, with conditions on structs whose fields decide how their model
+/// is read: a `Vec`, and nodes that contain themselves.
+#[test]
+fn a_condition_reads_a_struct_with_a_vec_or_with_nodes() {
+    returns_42_everywhere(
+        "on_structs",
+        include_str!("../../elab/tests/lock-when-on-structs.prvb"),
+    );
 }

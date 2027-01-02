@@ -11,13 +11,16 @@ impl ScopeMut for Depth {
     type Key = ();
     type Inside<k: ()> = u32;
     type Held<k: ()> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
     logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.now }
-    fn enter(&mut self) -> (k: (), x: u32) gives((), @(x === self.now)) {
+    fn enter(&mut self) -> (k: (), x: u32) needs(&Needs, &mut NeedsMut, &mut Holds) gives((), @(x === self.now)) {
         let was = self.now;
         self.now = was.wrapping_add(1u32);
         ((), was)
     }
-    fn exit<k: ()>(&mut self) needs(_h: ()) { self.now = self.now.wrapping_sub(1u32); }
+    fn exit<k: ()>(&mut self) needs(_h: (), &Needs, &mut NeedsMut, &mut Holds) { self.now = self.now.wrapping_sub(1u32); }
 }
 
 fn visit(d: &mut Depth) -> u32 {

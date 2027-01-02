@@ -1,0 +1,232 @@
+// The lock of a `Mutex` (`std.cell.lock`): a word, and the cell that it guards.
+// The word is 0 while the lock is free, 1 while someone has it, and 2 while
+// someone has it and others may be asleep.
+
+use foundation::logical::Snap;
+use std::cell::{AtomicRight, CellId, Lies, PrimitiveCell, Protocol, Rests, Right, step_load, there};
+use std::marker::Phantom;
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::sync::ring::{Ring, add, again, choose, meets, met, remove, waiting};
+use std::sync::{Acquire, Condition, Relaxed, Release};
+use std::task::{sleep_at, wake_first};
+
+// What lies with a free lock: the right to its value, the cell `v`, and to the
+// pointer to those that wait for a condition, the cell `p`.
+#[derive(Phantom)]
+pub struct Inside<p: CellId, v: CellId, T: ?Discard> {
+    pub ring: Right<p, Ring<T>>,
+    pub value: Right<v, T>,
+}
+
+// The rule of the word: with 0 lies what is inside.
+pub struct Guards<p: CellId, v: CellId, T: ?Discard> {
+    _of: Snap<T>,
+}
+
+impl<p: CellId, v: CellId, T: ?Discard> Protocol<u32> for Guards<p, v, T> {
+    type Deposit = Lies<Inside<p, v, T>>;
+
+    open logic fn brings(word: Snap<u32>, d: Lies<Inside<p, v, T>>) -> Prop {
+        word === 0 ==> there(d)
+    }
+}
+
+impl<p: CellId, v: CellId, T: ?Discard> Rests<u32> for Guards<p, v, T> {
+    open logic fn resting(word: Snap<u32>) -> Prop {
+        word !== 0
+    }
+
+    #[attr(Erase)]
+    fn rest<word: Snap<u32>>() -> (d: <Self as Protocol<u32>>::Deposit)
+        needs(@(word !== 0))
+        gives(@(word === 0 ==> there(d)))
+    {
+        Lies::Away
+    }
+}
+
+// Takes the lock if it is free. It never writes over a 2, so whoever has the
+// lock goes on knowing that others may be asleep.
+pub fn try_take<w: CellId, p: CellId, v: CellId, T: ?Discard>(
+    word: &PrimitiveCell<u32>,
+    claim: &AtomicRight<w, Guards<p, v, T>>,
+) -> Option<Inside<p, v, T>>
+    needs(@(snap!(word).id() === w))
+{
+    let (done, _old, d) # (_, h) = word.take_if(&claim, 0, 1, Acquire {}, Relaxed {});
+    if done {
+        let yes: @(snap!(done) === true) = _;
+        let lies: @(snap!(0u32) === 0 ==> there(d)) = h(yes);
+        let free: @(snap!(0u32) === 0) = _;
+        Some(d.unwrap() # (lies(free)))
+    } else {
+        None
+    }
+}
+
+// Waits for the lock and takes it.
+pub fn take<w: CellId, p: CellId, v: CellId, T: ?Discard>(
+    word: &PrimitiveCell<u32>,
+    claim: &AtomicRight<w, Guards<p, v, T>>,
+) -> Inside<p, v, T>
+    needs(@(snap!(word).id() === w), &mut Suspend, &Deadlock)
+{
+    match try_take(&word, &claim) {
+        Some(right) => right,
+        None => take_later(&word, &claim),
+    }
+}
+
+// Sleeps until the lock is free. Others may be asleep too, so it leaves a 2
+// also when it gets the lock.
+fn take_later<w: CellId, p: CellId, v: CellId, T: ?Discard>(
+    word: &PrimitiveCell<u32>,
+    claim: &AtomicRight<w, Guards<p, v, T>>,
+) -> Inside<p, v, T>
+    needs(@(snap!(word).id() === w), &mut Suspend, &Deadlock)
+{
+    loop {
+        let (old, d) # h = word.take(&claim, 2, Acquire {});
+        if old == 0 {
+            let lies: @(snap!(old) === 0 ==> there(d)) = h;
+            let free: @(snap!(old) === 0) = _;
+            let right = d.unwrap() # (lies(free));
+            break right;
+        }
+        sleep_at(word.address(), 2, &claim);
+    }
+}
+
+// Frees the lock, and wakes one of those that sleep. First it asks the
+// conditions of those that wait for one, and chooses the first that holds.
+pub fn free<w: CellId, p: CellId, v: CellId, T: ?Discard>(
+    word: &PrimitiveCell<u32>,
+    ring: &PrimitiveCell<Ring<T>>,
+    value: &PrimitiveCell<T>,
+    claim: &AtomicRight<w, Guards<p, v, T>>,
+    inside: Inside<p, v, T>,
+)
+    needs(
+        @(snap!(word).id() === w),
+        is_p: @(snap!(ring).id() === p),
+        is_v: @(snap!(value).id() === v),
+    )
+{
+    let next = choose(&ring.get(&inside.ring) # (is_p), &value.get(&inside.value) # (is_v));
+    let () = leave(&word, &claim, inside);
+    if let Some(next) = next {
+        wake_first(next);
+    }
+}
+
+// Frees the lock without asking, for one that didn't change the value. After
+// the step on the word others may end the lock, so only its address is used.
+pub fn leave<w: CellId, p: CellId, v: CellId, T: ?Discard>(
+    word: &PrimitiveCell<u32>,
+    claim: &AtomicRight<w, Guards<p, v, T>>,
+    inside: Inside<p, v, T>,
+)
+    needs(@(snap!(word).id() === w))
+{
+    let at = word.address();
+    let old = word.put(&claim, 0, Release {}, Lies::Here(inside));
+    if old == 2 {
+        wake_first(at);
+    }
+}
+
+// Whether `c` holds of the value.
+fn ask<v: CellId, T: ?Discard, C: Condition<T>>(
+    value: &PrimitiveCell<T>,
+    right: &Right<v, T>,
+    c: &C,
+) -> (yes: bool)
+    needs(is_v: @(snap!(value).id() === v))
+    gives(@(yes === true ==> meets<T, C>(c, right.value)))
+{
+    let now = &value.get(&right) # (is_v);
+    let at: @(snap!(now) === right.value) = _;
+    let yes # said = c.holds(&now);
+    let fits: @(yes === true ==> meets<T, C>(c, right.value)) =
+        |h: @(yes === true)| met<T, C>(c, right.value, snap!(now), at, _);
+    yes # (fits)
+}
+
+// Waits until the lock is free and `c` holds of the value, and takes the lock.
+pub fn take_when<w: CellId, p: CellId, v: CellId, T: ?Discard, C: Condition<T>>(
+    word: &PrimitiveCell<u32>,
+    ring: &PrimitiveCell<Ring<T>>,
+    value: &PrimitiveCell<T>,
+    claim: &AtomicRight<w, Guards<p, v, T>>,
+    c: &C,
+) -> (r: Inside<p, v, T>)
+    needs(
+        is_w: @(snap!(word).id() === w),
+        is_p: @(snap!(ring).id() === p),
+        is_v: @(snap!(value).id() === v),
+        &mut Suspend,
+        &Deadlock,
+    )
+    gives(@(meets<T, C>(c, r.value.value)))
+{
+    let inside = take(&word, &claim) # (is_w, _, _);
+    let yes # says = ask<v, T, C>(&value, &inside.value, &c) # (is_v);
+    if yes {
+        return inside # (says(_));
+    }
+    using c.lend() as lent {
+        let r # fact = wait_in_ring(&word, &ring, &value, &claim, lent, inside)
+            # (is_w, is_p, is_v, _, _, _);
+        let same: @(meets<T, C>(c, r.value.value)) = _;
+        return r # (same);
+    }
+}
+
+// Sleeps in the ring until whoever frees the lock finds that `c` holds. The
+// entry is on this stack, and leaves the ring before this returns.
+fn wait_in_ring<w: CellId, p: CellId, v: CellId, k: Lifetime, T: ?Discard, C: Condition<T>>(
+    word: &PrimitiveCell<u32>,
+    ring: &PrimitiveCell<Ring<T>>,
+    value: &PrimitiveCell<T>,
+    claim: &AtomicRight<w, Guards<p, v, T>>,
+    c: Ref<k, C>,
+    inside: Inside<p, v, T>,
+) -> (r: Inside<p, v, T>)
+    needs(
+        is_w: @(snap!(word).id() === w),
+        is_p: @(snap!(ring).id() === p),
+        is_v: @(snap!(value).id() === v),
+        &mut Suspend,
+        &Deadlock,
+        &Alive<k>,
+    )
+    gives(@(meets<T, C>(c, r.value.value)))
+{
+    let (_i, woken, right) = PrimitiveCell::new(0u32);
+    let own = right.into_atomic();
+    let (_j, entry, _kept) = PrimitiveCell::new(waiting<k, C, T>(woken.address(), c));
+    // Both keep their place until the entry is out of the ring.
+    using entry.lend() as _held {
+        using woken.lend() as _word {
+            let me = entry.address();
+            let mut inside = inside;
+            add(&mut ring.get_mut(&mut inside.ring) # (is_p), me);
+            loop {
+                let () = leave(&word, &claim, inside) # (is_w);
+                while step_load(woken.address(), Acquire {}, &own) == 0 {
+                    sleep_at(woken.address(), 0, &own);
+                }
+                inside = take(&word, &claim) # (is_w, _, _);
+                let yes # says = ask<v, T, C>(&value, &inside.value, &c.deref()) # (is_v);
+                if yes {
+                    let holds = says(_);
+                    let fact: @(meets<T, C>(c, inside.value.value)) = _;
+                    let Inside { ring: mut to, value: held } = inside;
+                    remove(&mut ring.get_mut(&mut to) # (is_p), me);
+                    return Inside { ring: to, value: held } # (fact);
+                }
+                again(me);
+            }
+        }
+    }
+}

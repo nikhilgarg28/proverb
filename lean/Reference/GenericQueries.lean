@@ -192,7 +192,7 @@ private def bounds (w : World) (sc : TyScope) (receiver : Ty) (nodes : Array Nat
     let some path := f.child b "PathType" | throw "unrepresented bound"
     let some tok := (segments f path).1.back? | throw "unnamed bound"
     let isClass := match tf.names[tok]? with
-      | some (.builtin _ name) | some (.planned _ name) => ["Copy","Discard","Send","Literal"].contains name ||
+      | some (.builtin _ name) | some (.planned _ name) => ["Copy","Discard","Send","Literal","Phantom"].contains name ||
         (logical && name == "Logical" && !f.has b "Question" && !f.has b "Bang")
       | _ => false
     if isClass then
@@ -234,7 +234,7 @@ private def whereBounds (w : World) (sc : TyScope) (decl : Nat) : Build (List Pr
       match name with
       | some (.builtin _ c) | some (.planned _ c) =>
         let ofParameter := match readTy w sc r with | .param _ => true | _ => false
-        unless ofParameter && ["Copy","Discard","Send"].contains c && !f.has b "Question" do
+        unless ofParameter && ["Copy","Discard","Send","Phantom"].contains c && !f.has b "Question" do
           throw "unrepresented class requirement in a where clause"
       | _ => pure ()
     result := result ++ (← bounds w sc (readTy w sc r) nodes false)
@@ -870,6 +870,57 @@ def literalParams (w : World) (sc : TyScope) : Array Bool :=
       | .builtin _ "Literal" | .planned _ "Literal" => true
       | _ => false
 
+/-- Whether the bounds `nodes`, written in file `fi`, name the class `c`. -/
+def namesClass (w : World) (fi : Nat) (nodes : Array Nat) (c : String) : Bool :=
+  let tf := w.files[fi]!
+  nodes.any fun b => !tf.src.has b "Question" &&
+    (((tf.src.child b "PathType").bind fun p => (segments tf.src p).1.back?).bind
+      (tf.names[·]?)).any fun
+      | .builtin _ n | .planned _ n => n == c
+      | _ => false
+
+/-- Whether the bounds `nodes`, written in file `fi`, give up the class `c`,
+as `?Discard` does. -/
+def waives (w : World) (fi : Nat) (nodes : Array Nat) (c : String) : Bool :=
+  let tf := w.files[fi]!
+  nodes.any fun b => tf.src.has b "Question" &&
+    (((tf.src.child b "PathType").bind fun p => (segments tf.src p).1.back?).bind
+      (tf.names[·]?)).any fun
+      | .builtin _ n | .planned _ n => n == c
+      | _ => false
+
+/-- Whether an associated type is declared `Phantom`, or `Logical`. -/
+def phantomAssociated (w : World) (key member : String) : Option Bool := do
+  let (fi, n) ← w.locate key
+  let f := w.files[fi]!.src
+  let items ← f.child n "ItemList"
+  let a ← (f.nodes items).find? fun a =>
+    f.kind a == "TypeItem" && (f.child a "Ident").map f.text == some member
+  let bs := ((f.child a "Bounds").map f.nodes).getD #[]
+  return namesClass w fi bs "Phantom" || namesClass w fi bs "Logical"
+
+/-- Whether a type has no runtime representation (`types.class.phantom`),
+where `params` says it of the type parameters in scope; `none` where that
+is not known here. A declaration's own check says it of its parts. -/
+partial def phantomType (w : World) (params : Array Bool) : Ty → Option Bool
+  | .nat | .logicInt | .prop | .proof | .arrow .. | .snap _ | .never => some true
+  | .tuple parts => parts.foldlM (fun ok t => (phantomType w params t).map (ok && ·)) true
+  | .array elem _ => phantomType w params elem
+  | .adt key _ => do
+    let a ← w.adts[key]?
+    return hasClass w a.file a.node "Phantom" || hasClass w a.file a.node "Logical"
+  | .assoc key member _ =>
+    if w.lang.get? "model" == some key then some true else phantomAssociated w key member
+  | .param i => params[i]?
+  | .int _ | .float _ | .bool | .char | .str | .ptr _ | .static _ | .slice _ | .fnPtr .. => some false
+  | _ => none
+
+/-- Which of a declaration's parameters are bounded by `Phantom`, or by
+`Logical`. -/
+def phantomParams (w : World) (sc : TyScope) : Array Bool :=
+  sc.generics.map fun g =>
+    namesClass w sc.file g.boundNodes "Phantom" || namesClass w sc.file g.boundNodes "Logical"
+
 /-- A missing requirement is distinct from unsupported query metadata.
 Only a completely validated component can return a negative requirement verdict. -/
 partial def checkRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
@@ -957,6 +1008,12 @@ private def applicationRequirements (w : World) (scope : TyScope) (declared : Ar
     | some true => pure ()
     | some false => return some (.bound i)
     | none => throw "whether a type is Literal is not known"
+  for (g,i) in calleeScope.generics.toList.zipIdx do
+    if !namesClass w calleeScope.file g.boundNodes "Phantom" then continue
+    match phantomType w (phantomParams w scope) (actual[i]?.getD .unknown) with
+    | some true => pure ()
+    | some false => return some (.bound i)
+    | none => throw "whether a type is Phantom is not known"
   -- every type meets `Model` (`types.logical.model`): it asks nothing
   let required := (requirements.filter fun b => !metByEvery w b.key).map fun b => {b with
     receiver := b.receiver.subst actual,arguments := b.arguments.map (·.subst actual)}
@@ -1000,7 +1057,7 @@ def instanceClasses (w : World) (scope : TyScope) (declared : Array TraitApplica
       match tok.bind (fun n => tf.names[n]?) with
       | some (.item key) => w.kinds[key]? == some "TraitItem"
       | some (.builtin _ c) | some (.planned _ c) =>
-        ofParameter && ["Copy","Discard","Send"].contains c && !f.has b "Question"
+        ofParameter && ["Copy","Discard","Send","Phantom"].contains c && !f.has b "Question"
       | _ => false
   -- The matched head and the recursive prerequisites keep all arguments.
   -- Only type parameters carry Copy or Discard obligations. Project them

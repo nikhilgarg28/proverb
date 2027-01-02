@@ -44,3 +44,7 @@ step that builds it: `mach.type`, `types.logical.held`, `corp.apart`, `mach.atom
 Proofs and constants gave `Option<PrimitiveCell<Ptr<u8>>>` the size of a pointer, as for `Option<Ptr<u8>>`. But what lies in a cell gives no spare values
 (`cell.bytes`), so the program stores a tag and the value takes two words. A program without trusted code could prove something false this way. The notes for
 the build of spare values suspected it. The core, the constants and their Lean models now leave out the pointer in a cell.
+
+- 2026-12-31: steps under a protocol (`take`, `put`, `leave`) and `Right::share`, with a small lock as their first user.
+  Left of `cell.right.shared`: a deposit that has a `drop` without permissions is still accepted when it is the whole
+  `Deposit` (inside `Lies` it is refused), a deposit without `Send`, and the claim back into the right with what lies there.

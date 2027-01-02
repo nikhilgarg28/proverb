@@ -413,7 +413,12 @@ perm-struct/entry-runtime-type.reject.prvb: P0266
 perm-struct/erase-runtime-parameter.reject.prvb: P0265
 perm-struct/index-expression.reject.prvb: P0201
 perm-struct/logic-reference-receiver.reject.prvb: P0269
+perm-struct/phantom-associated-runtime-type.reject.prvb: P0225
+perm-struct/phantom-bound-runtime-type.reject.prvb: P0225
 perm-struct/phantom-runtime-field.reject.prvb: P0264
+perm-struct/phantom-trait-argument-runtime-type.reject.prvb: P0225
+perm-struct/phantom-where-associated-of-a-type.reject.prvb: P0225 P0225 P0225
+perm-struct/phantom-where-associated.reject.prvb: P0225
 perm-struct/remains-linear-dropped.reject.prvb: P0216
 range-loops/range-ends-differ.reject.prvb: P0200
 static-mut/static-mut-no-permission.reject.prvb: P0228 P0200

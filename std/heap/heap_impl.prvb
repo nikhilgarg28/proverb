@@ -15130,7 +15130,7 @@ logic fn shared_begins<T: Typed>(a: Loc, w: Word) -> @(
     )
 }
 
-logic fn shared_ends<T: Typed + atomic::Atom>(a: Loc) -> @(
+logic fn shared_ends<T: Typed + atomic::Bits>(a: Loc) -> @(
     atomic::ends<Heap, T>(
         shared_cell<T>(a),
         a,

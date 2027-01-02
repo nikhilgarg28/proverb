@@ -6563,6 +6563,12 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
         t.name
     );
     need!(
+        t.phantom_assocs.iter().all(|n| t.assocs.contains(n)),
+        Rule::CheckTrait,
+        "unknown associated type marked Phantom in {}",
+        t.name
+    );
+    need!(
         t.lent_assocs.iter().all(|n| t.assocs.contains(n)),
         Rule::CheckTrait,
         "an associated type lent by a member is not that of {}",
@@ -6917,6 +6923,11 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                 !t.copy_assocs.contains(n) || under.copy(st, value),
                 Rule::CheckTrait,
                 "the associated type {}::{n} requires Copy", i.r#trait
+            );
+            need!(
+                !t.phantom_assocs.contains(n) || under.phantom(st, value),
+                Rule::CheckTrait,
+                "the associated type {}::{n} requires Phantom", i.r#trait
             );
             need!(
                 t.lent_assocs.contains(n) || !under.lent_only(st, value),
@@ -9340,7 +9351,7 @@ fn enum_representation_ok(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -
         return Ok(());
     }
     let bad = |detail: &str| Err(CoreError::new(Rule::TypesClassPhantom, detail).in_decl(&d.name));
-    if d.union || d.variants.len() > 1 {
+    if !d.union && d.variants.len() > 1 {
         return bad("an enum declared Phantom has more than one variant");
     }
     let under = k.scoped(d.type_params.clone());

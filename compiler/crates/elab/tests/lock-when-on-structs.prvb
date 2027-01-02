@@ -1,0 +1,88 @@
+// RFC 0231 over structs whose models are made from those of their fields: one
+// with a `Vec`, and one that holds nodes which contain themselves.
+use std::alloc::Malloc;
+use std::boxed::Box;
+use std::logical::ModelOf;
+use std::perm::{Abort, Heap};
+use std::sync::Mutex;
+use std::task::Cancelled;
+use std::vec::Vec;
+
+#[derive(!Discard)]
+pub struct Jobs {
+    line: Vec<u32, Malloc>,
+    pub count: u32,
+}
+
+#[derive(!Discard)]
+pub struct Node {
+    value: u32,
+    next: Option<Box<Node, Malloc>>,
+}
+
+#[derive(!Discard)]
+pub struct Queue {
+    head: Node,
+    pub count: u32,
+}
+
+open logic fn has_one(j: ModelOf<Jobs>) -> Prop {
+    j.count > 0
+}
+
+open logic fn has_more(q: ModelOf<Queue>, least: ModelOf<u32>) -> Prop {
+    q.count > least
+}
+
+fn take_job(m: &Mutex<Jobs>) -> Result<u32, Cancelled> needs(&mut Suspend) {
+    using m.lend() as r {
+        let w = r.lock_when(|q| q.count > 0);
+        using w as q {
+            let mut q = q?;
+            let _some: @(has_one(q)) = _;
+            q.count = q.count.wrapping_sub(1);
+            Ok(q.count)
+        }
+    }
+}
+
+fn take_node(m: &Mutex<Queue>, least: u32) -> Result<u32, Cancelled> needs(&mut Suspend) {
+    using m.lend() as r {
+        let w = r.lock_when([least] |q| q.count > least);
+        using w as q {
+            let mut q = q?;
+            let _more: @(has_more(q, least)) = _;
+            q.count = 0;
+            Ok(q.head.value)
+        }
+    }
+}
+
+fn end(n: Node) -> u32 needs(&Heap) {
+    let Node { value, next } = n;
+    match next {
+        Some(rest) => value.wrapping_add(end(rest.into_inner())),
+        None => value,
+    }
+}
+
+fn main() -> u32 needs(Heap, Abort, &mut Suspend) {
+    let jobs = Mutex::new(Jobs { line: Vec::new(), count: 2 });
+    let rest = Box::new(Node { value: 30, next: None }).or_abort();
+    let queue = Mutex::new(Queue { head: Node { value: 5, next: Some(rest) }, count: 4 });
+    let left = match take_job(&jobs) {
+        Ok(n) => n,
+        Err(_) => 100,
+    };
+    let first = match take_node(&queue, 3) {
+        Ok(n) => n,
+        Err(_) => 100,
+    };
+    let Jobs { line, count } = jobs.into_inner();
+    let mut line = line;
+    line.clear();
+    line.deinit();
+    let Queue { head, count: none } = queue.into_inner();
+    // 1 + 5 + 1 + 35 + 0
+    (left.wrapping_add(first)).wrapping_add(count.wrapping_add(end(head))).wrapping_add(none)
+}

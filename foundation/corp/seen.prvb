@@ -2,7 +2,7 @@
 // it, proved with what a Corp sees of memory: its own blocks and records.
 
 use foundation::bytes::Block;
-use foundation::corp::atomic::{Atom, begins, begins_of, ends, ends_of, may_lie};
+use foundation::corp::atomic::{Bits, begins, begins_of, ends, ends_of, may_lie};
 use foundation::corp::{
     Access,
     Corp,
@@ -480,7 +480,7 @@ pub logic fn view_removed(m: Mem, a: Loc, t: TypeId, g: @((m.tags)(a.addr().blk)
 }
 
 // `ends`, shown with the Corp's view alone.
-pub logic fn ends_by<K: ?Send + Corp, T: Typed + Atom>(
+pub logic fn ends_by<K: ?Send + Corp, T: Typed + Bits>(
     x: <K as Corp>::Stake,
     a: Loc,
     y: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,

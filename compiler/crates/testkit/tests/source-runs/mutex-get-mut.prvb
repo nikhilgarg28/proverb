@@ -1,0 +1,23 @@
+//~ exit 42
+// Whoever has a `Mutex` with `&mut` needs no lock for its value, and a `Mutex`
+// is dropped like any other field.
+use std::sync::Mutex;
+
+struct Two {
+    a: u8,
+    l: Mutex<u32>,
+}
+
+fn main() -> u32 needs(&mut Suspend) {
+    let mut t = Two { a: 1, l: Mutex::new(1u32) };
+    t.l.get_mut() = 20;
+    using t.l.lock() as mut x {
+        x.* = x.*.wrapping_add(21);
+    }
+    let n = t.l.get_mut();
+    if t.a == 1 {
+        n.wrapping_add(1)
+    } else {
+        0
+    }
+}

@@ -2547,7 +2547,7 @@ impl Types<'_> {
             i: (s.binders.len() - 1 - level) as u32,
         };
         // one arm: `value` gives a field's snapshot
-        let mut arm = |ctor: &str,
+        let mut arm = |(at_variant, ctor): (usize, &str),
                        names: &[String],
                        value: &dyn Fn(&Scope, usize) -> c::TmTree,
                        s: &mut Scope|
@@ -2557,7 +2557,14 @@ impl Types<'_> {
             let mut columns = vec![None; names.len()];
             for (j, q) in tested.iter().enumerate() {
                 let Some(q) = q else { continue };
-                let at = self.model_of(q.node, q.ty, value(s, j))?;
+                let at = match self.concrete_model(of.ty) {
+                    // the pattern has the model's type already
+                    Some(whole) => {
+                        let place = (at_variant, j);
+                        self.declared_field_model(q.node, whole, place, value(s, j))?
+                    }
+                    None => self.model_of(q.node, q.ty, value(s, j))?,
+                };
                 lets.push((self.model_type(q.node, q.ty)?, at));
                 columns[j] = Some(s.binders.len());
                 s.binders.push(None);
@@ -2582,7 +2589,7 @@ impl Types<'_> {
                 t: Arc::new(bound(s, of.column)),
                 f: names[j].clone(),
             };
-            let whole = arm("mk", &names, &value, s);
+            let whole = arm((0, "mk"), &names, &value, s);
             s.binders.truncate(base);
             return whole;
         }
@@ -2590,11 +2597,11 @@ impl Types<'_> {
             return unsupported(of.node, "a pattern of this type in logic");
         };
         let mut arms = Vec::with_capacity(variants.len());
-        for (variant, fields) in &variants {
+        for (i, (variant, fields)) in variants.iter().enumerate() {
             s.binders.extend(std::iter::repeat_n(None, fields.len()));
             let names: Vec<String> = fields.iter().map(|(f, _)| f.clone()).collect();
             let value = |s: &Scope, j: usize| bound(s, base + j);
-            let minor = arm(variant, &names, &value, s);
+            let minor = arm((i, variant), &names, &value, s);
             s.binders.truncate(base);
             arms.push((fields.iter().rev()).fold(minor?, |body, (_, field)| {
                 t_::lam(shape_type(field.clone()), body)
@@ -2907,7 +2914,7 @@ impl Types<'_> {
         };
         let scrut = self.term(scrutinee, s)?;
         let mut minors = Vec::with_capacity(variants.len());
-        for (variant, fields) in &variants {
+        for (at_variant, (variant, fields)) in variants.iter().enumerate() {
             // The first arm that covers the variant.
             let mut chosen = None;
             for a in arms {
@@ -2950,7 +2957,13 @@ impl Types<'_> {
             s.binders.push(None);
             let nf = fields.len() as u32;
             s.goal = proves.then(|| super::holes::shift(&result, nf + 1));
-            let body = self.term(&arm.body, s);
+            let named: Vec<_> = match &arm.pat.kind {
+                t::PatKind::Variant { fields: ps, .. } => (ps.iter().enumerate())
+                    .map(|(j, p)| (j, base + j, p))
+                    .collect(),
+                _ => vec![],
+            };
+            let body = self.fields_term((scrutinee.ty, at_variant), &named, &arm.body, s);
             s.binders.truncate(base);
             minors.push(self.shape_arm(&shape, &scrut, variant, fields, body?));
         }
@@ -3004,13 +3017,18 @@ impl Types<'_> {
         let mut values: Vec<c::TmTree> = vec![];
         // each `let` around the arm, the outermost first
         let mut lets = vec![];
+        let mut named = vec![];
         for (j, (f, field)) in fields.iter().enumerate() {
             let value = c::TmTree::Field {
                 t: Arc::new(scrut.clone()),
                 f: f.clone(),
             };
             let bound = match pats.iter().find(|(g, _)| g == f) {
-                Some((_, p)) => self.field_binder(p)?,
+                Some((_, p)) => {
+                    let bound = self.field_binder(p)?;
+                    named.extend(bound.map(|_| (j, s.binders.len(), p)));
+                    bound
+                }
                 None => None,
             };
             let Some(x) = bound else {
@@ -3067,7 +3085,7 @@ impl Types<'_> {
             s.binders.push(None);
             s.goal = goal.map(|g| shift(&g, 1));
         }
-        let body = self.term(&arm.body, s);
+        let body = self.fields_term((scrutinee.ty, 0), &named, &arm.body, s);
         s.binders.truncate(depth);
         Ok(lets
             .into_iter()
@@ -3099,7 +3117,7 @@ impl Types<'_> {
             return unsupported(e.node, "`matches!` in logic on the snapshot of a struct");
         };
         let mut minors = Vec::with_capacity(variants.len());
-        for (variant, fields) in &variants {
+        for (at_variant, (variant, fields)) in variants.iter().enumerate() {
             let binders: Option<Vec<Option<t::LocalId>>> = match &pat.kind {
                 t::PatKind::Wild => Some(vec![None; fields.len()]),
                 t::PatKind::Variant {
@@ -3124,7 +3142,13 @@ impl Types<'_> {
                             let base = s.binders.len();
                             self.bind_fields(scrutinee.ty, &binders, s);
                             s.deciding = deciding;
-                            let body = self.term(g, s);
+                            let named: Vec<_> = match &pat.kind {
+                                t::PatKind::Variant { fields: ps, .. } => (ps.iter().enumerate())
+                                    .map(|(j, p)| (j, base + j, p))
+                                    .collect(),
+                                _ => vec![],
+                            };
+                            let body = self.fields_term((scrutinee.ty, at_variant), &named, g, s);
                             s.binders.truncate(base);
                             body?
                         }
@@ -3154,9 +3178,52 @@ impl Types<'_> {
     /// fields' own types, so logic reads each name as its value's model.
     fn bind_fields(&self, ty: t::TyId, names: &[Option<t::LocalId>], s: &mut Scope) {
         s.binders.extend(names);
-        if self.holds_snapshots(ty) {
+        // those of a `ModelOf<S>` are bound again, to their models
+        // (`Self::fields_term`)
+        if self.holds_snapshots(ty) && self.concrete_model(ty).is_none() {
             s.components.extend(names.iter().flatten());
         }
+    }
+
+    /// The term of `body` in an arm whose pattern takes a value of `ty`, at
+    /// its variant `variant`, apart by its snapshot: for each field that
+    /// the pattern names, its place in the declaration, the level of the
+    /// binder that holds its snapshot, and its pattern. In a value of
+    /// `ModelOf<S>` a field's name stands for a model, so there each name is
+    /// bound to that around `body`.
+    fn fields_term(
+        &self,
+        (ty, variant): (t::TyId, usize),
+        named: &[(usize, usize, &t::Pat)],
+        body: &t::Expr,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        let Some(whole) = self.concrete_model(ty) else {
+            return self.term(body, s);
+        };
+        let depth = s.binders.len();
+        let mut lets = vec![];
+        for &(j, level, p) in named {
+            let Some(x) = self.field_binder(p)? else {
+                continue;
+            };
+            let at = c::TmTree::Bound {
+                i: (s.binders.len() - 1 - level) as u32,
+            };
+            let at = self.declared_field_model(p.node, whole, (variant, j), at)?;
+            lets.push((self.model_type(p.node, p.ty)?, at));
+            s.binders.push(Some(x));
+        }
+        s.goal = (s.goal.take()).map(|g| super::holes::shift(&g, lets.len() as u32));
+        let body = self.term(body, s);
+        s.binders.truncate(depth);
+        Ok(
+            (lets.into_iter().rev()).fold(body?, |body, (ty, value)| c::TmTree::LetE {
+                ty: Arc::new(ty),
+                value: Arc::new(value),
+                body: Arc::new(body),
+            }),
+        )
     }
 
     fn field_binder(&self, p: &t::Pat) -> R<Option<t::LocalId>> {
@@ -5976,6 +6043,21 @@ impl Types<'_> {
                 if self.holds_snapshots(base.ty) && self.rooted_in_binder(base, s) =>
             {
                 let at = self.shape_field(base, field, s)?;
+                // `ModelOf<S>` gives each field the type of its model, which
+                // doesn't say what the snapshot holds: the declaration does
+                if let Some(of) = self.concrete_model(base.ty) {
+                    let place = match self.d.ty(of) {
+                        t::Ty::Adt { path, .. } => {
+                            declared(&self.env.adts.0, self.d.path_of(*path))
+                                .and_then(|d| d.fields.iter().position(|f| *f.0 == *field))
+                        }
+                        _ => None,
+                    };
+                    let Some(j) = place else {
+                        return unsupported(e.node, "this field in logic");
+                    };
+                    return self.declared_field_model(e.node, of, (0, j), at);
+                }
                 match self.logical_value(e.ty) || t::is_evidence(&self.d.tys, e.ty) {
                     true => Ok(at),
                     false => self.model_of(e.node, e.ty, at),
@@ -7268,12 +7350,23 @@ impl Types<'_> {
                     }
                     c::ShapeTree::Named { name, .. } => {
                         let path = self.env.field_witnesses.get(&k::dict_name(name, tr));
-                        let met = path.and_then(|path| self.env.witnesses.get(path));
-                        let Some((w, assocs)) = met else {
+                        let Some(path) = path else { continue };
+                        // all terms of its associated types, as
+                        // `Self::instance_dicts` gives them. The
+                        // implementation has no parameters, so they are closed.
+                        for (n, of) in self.env.assoc_terms.get(path).into_iter().flatten() {
+                            let x = k::dict_name(&q.name, &k::dict_name(tr, n));
+                            terms.extend(type_vars(&x).into_iter().zip(of.iter().cloned()));
+                        }
+                        let Some((w, assocs)) = self.env.witnesses.get(path) else {
                             continue;
                         };
                         let met = self.env.bound_terms(tr, w.clone(), assocs.clone());
                         terms.extend(met.map(|(x, t)| (k::dict_name(&q.name, &x), t)));
+                        for (s, w) in self.env.super_witnesses.get(path).into_iter().flatten() {
+                            let s = self.core_name(s);
+                            terms.push((k::dict_name(&q.name, &s), w.clone()));
+                        }
                     }
                     _ => {}
                 }
@@ -7796,6 +7889,46 @@ impl Types<'_> {
                 }))
             })
             .collect()
+    }
+
+    /// The model of `at`, the snapshot of a field of a value of the struct or
+    /// enum type `ty`: the field at `place.1` of the variant at `place.0`, a
+    /// struct's being the first. It goes by the type that the declaration
+    /// gives the field. A field that is its own model, such as a logical one
+    /// or a proof, is `at`.
+    fn declared_field_model(
+        &self,
+        node: t::NodeId,
+        ty: t::TyId,
+        place: (usize, usize),
+        at: c::TmTree,
+    ) -> R<c::TmTree> {
+        let t::Ty::Adt { path, args, .. } = self.d.ty(ty) else {
+            return unsupported(node, "a field of a type that is not declared");
+        };
+        let path = self.d.path_of(*path);
+        let types = self.field_types(path);
+        let Some(u) = types.get(place.0).and_then(|fields| fields.get(place.1)) else {
+            return unsupported(node, "this field in logic");
+        };
+        match u {
+            c::Ty::Int { width, signed, .. } => return Ok(t_::int_model_of(*width, *signed, at)),
+            c::Ty::Char => return Ok(t_::char_model(at)),
+            c::Ty::Bool => return Ok(at),
+            _ => {}
+        }
+        let (shapes, given) = self.arguments(node, ty, args)?;
+        let Some(of) = self.params_at(path, shapes, &given) else {
+            return unsupported(node, "a field of a type with these parameters");
+        };
+        let sub: Vec<_> = of.shapes.iter().map(|(x, s)| (x.as_str(), s)).collect();
+        let Some(model) = self.core_model(node, path, u, &sub, &of.terms)? else {
+            return Ok(at);
+        };
+        match self.core_model_at(node, path, (u, &model), at, &sub, &of.terms) {
+            Some(read) => Ok(read),
+            None => unsupported(node, "the model of a field of this type"),
+        }
     }
 
     /// The function that reads a snapshot of a field's Core type `u`, a

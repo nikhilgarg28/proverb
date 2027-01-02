@@ -26,13 +26,16 @@ impl Scope for Lock {
     type Key = Turn;
     type Inside<t: Turn> = View<t>;
     type Held<t: Turn> = Pass<t>;
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
     logic fn entered<t: Turn>(s: ModelOf<Self>, x: ModelOf<View<t>>) -> Prop { x.v === s.v }
-    fn enter(&self) -> (t: Turn, x: View<t>) gives(Pass<t>, @(x.v === self.v)) {
+    fn enter(&self) -> (t: Turn, x: View<t>) needs(&Needs, &mut NeedsMut, &mut Holds) gives(Pass<t>, @(x.v === self.v)) {
         let t = Turn { n: 0 };
         let pass: Pass<t> = Pass { _s: () };
         (t, View { v: self.v }) # (pass, _)
     }
-    fn exit<t: Turn>(&self) needs(pass: Pass<t>) { let Pass { _s } = pass; }
+    fn exit<t: Turn>(&self) needs(pass: Pass<t>, &Needs, &mut NeedsMut, &mut Holds) { let Pass { _s } = pass; }
 }
 
 // Only a view of the visit whose pass is held can be read.
@@ -49,9 +52,12 @@ impl Scope for Cell {
     type Key = Nat;
     type Inside<k: Nat> = u32;
     type Held<k: Nat> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
     logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.v }
-    fn enter(&self) -> (k: Nat, x: u32) gives((), @(x === self.v)) { (0, self.v) }
-    fn exit<k: Nat>(&self) needs(_h: ()) {}
+    fn enter(&self) -> (k: Nat, x: u32) needs(&Needs, &mut NeedsMut, &mut Holds) gives((), @(x === self.v)) { (0, self.v) }
+    fn exit<k: Nat>(&self) needs(_h: (), &Needs, &mut NeedsMut, &mut Holds) {}
 }
 
 // The unit key, and a scope that counts while it is held.
@@ -61,14 +67,17 @@ impl ScopeMut for Depth {
     type Key = ();
     type Inside<k: ()> = u32;
     type Held<k: ()> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
     logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.now }
-    fn enter(&mut self) -> (k: (), x: u32) gives((), @(x === self.now)) {
+    fn enter(&mut self) -> (k: (), x: u32) needs(&Needs, &mut NeedsMut, &mut Holds) gives((), @(x === self.now)) {
         let was = self.now;
         self.now = was.wrapping_add(1u32);
         self.seen = self.seen.wrapping_add(1u32);
         ((), was)
     }
-    fn exit<k: ()>(&mut self) needs(_h: ()) { self.now = self.now.wrapping_sub(1u32); }
+    fn exit<k: ()>(&mut self) needs(_h: (), &Needs, &mut NeedsMut, &mut Holds) { self.now = self.now.wrapping_sub(1u32); }
 }
 
 // A block left early runs `exit` too.

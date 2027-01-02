@@ -1,0 +1,48 @@
+//~ exit 42
+// The value under a lock is read and changed in blocks, which free the lock
+// on every way out.
+use std::sync::Mutex;
+
+struct Pair {
+    a: u32,
+    b: u32,
+}
+
+fn both(l: &Mutex<Pair>, by: u32) -> u32 needs(&mut Suspend) {
+    using l.lock() as mut p {
+        if p.a == 100 {
+            return 0;
+        }
+        p.a = p.a.wrapping_add(by);
+        p.b = p.b.wrapping_add(by);
+        p.a
+    }
+}
+
+fn steps(l: &Mutex<Pair>) -> u32 needs(&mut Suspend) {
+    let mut i = 0u32;
+    let mut seen = 0u32;
+    while i < 10 {
+        i = i.wrapping_add(1);
+        using l.lock() as mut p {
+            if i == 3 {
+                continue;
+            }
+            if i == 6 {
+                break;
+            }
+            p.b = p.b.wrapping_add(1);
+            seen = p.b;
+        }
+    }
+    seen
+}
+
+fn main() -> u32 needs(&mut Suspend) {
+    let l = Mutex::new(Pair { a: 1, b: 2 });
+    let x = both(&l, 10);
+    let y = steps(&l);
+    let Pair { a, b } = l.into_inner();
+    // 11, 16, 11 and 16, less 12
+    x.wrapping_add(y).wrapping_add(a).wrapping_add(b).wrapping_sub(12)
+}

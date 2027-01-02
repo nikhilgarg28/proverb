@@ -122,6 +122,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     discard: !binder.maybe_linear,
                     send: !binder.maybe_local,
                     literal: false,
+                    phantom: false,
+                    logical: binder.logical,
                 },
             });
             let mut sub = substitute::Substitution::default();
@@ -493,7 +495,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             || closed
             || matches!(
                 std_name(def),
-                Some(("Copy" | "Discard" | "Send" | "Literal", _, _))
+                Some(("Copy" | "Discard" | "Send" | "Literal" | "Phantom", _, _))
             )
         {
             if path
@@ -571,7 +573,10 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                         .child(K::PathType)
                         .and_then(last_segment)
                         .and_then(|n| self.reader.def(file, n.index()));
-                    let class = matches!(std_name(def), Some(("Copy" | "Discard" | "Send", _, _)));
+                    let class = matches!(
+                        std_name(def),
+                        Some(("Copy" | "Discard" | "Send" | "Phantom", _, _))
+                    );
                     if !(class && of_parameter && bound.child(K::Question).is_none())
                         && !matches!(def, Some(Def::Item(id)) if self.reader.item(id).kind == ItemKind::Interface)
                     {
@@ -687,6 +692,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     discard: a.discard || a.logical,
                     send: a.send,
                     literal: false,
+                    phantom: a.phantom,
+                    logical: a.logical,
                 },
                 bounds,
             });
@@ -888,7 +895,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             }
             if !matches!(
                 std_name(def),
-                Some(("Copy" | "Discard" | "Send" | "Literal", _, _))
+                Some(("Copy" | "Discard" | "Send" | "Literal" | "Phantom", _, _))
             ) {
                 return Err("unrepresented data class requirement".into());
             }
@@ -937,6 +944,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             copy: a.copy,
             discard: !a.not_discard,
             literal: a.literal,
+            phantom: a.phantom || a.logical,
             drops: self.own_drop(id)?,
             merged: a.merged,
             union: a.kind == AdtKind::Union,
@@ -1315,6 +1323,41 @@ pub(crate) fn iteration_item(
     Ok(item.map(|[item]| item))
 }
 
+/// The permissions that a scope lists (`ops.using.needs`).
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ScopePerms {
+    /// lent to `enter` and `exit` by `&`
+    pub needs: Ty,
+    /// lent to them by `&mut`
+    pub needs_mut: Ty,
+    /// lent to them by `&mut`, and held by the block in between
+    pub holds: Ty,
+    /// what `enter` gives the body beside the period's permission, of a
+    /// scope entered during a `Period`
+    pub body: Option<Ty>,
+    /// what `enter` hands on to `exit`, of a scope entered during a `Period`
+    /// (`ops.using.kept`)
+    pub kept: Option<Ty>,
+}
+
+impl ScopePerms {
+    fn map_types(self, f: &mut impl FnMut(Ty) -> Option<Ty>) -> Option<Self> {
+        Some(Self {
+            needs: f(self.needs)?,
+            needs_mut: f(self.needs_mut)?,
+            holds: f(self.holds)?,
+            body: match self.body {
+                Some(body) => Some(f(body)?),
+                None => None,
+            },
+            kept: match self.kept {
+                Some(kept) => Some(f(kept)?),
+                None => None,
+            },
+        })
+    }
+}
+
 /// What a scope enters (`ops.using`): the receiver's `Key` and its
 /// `Inside` at the key of the block `using`, the statement with this node.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -1340,6 +1383,8 @@ pub struct ScopeEntry {
     pub evidence: Option<crate::check::CallImpl>,
     /// what makes the key's type a `Period`, of a scope entered during one
     pub period: Option<crate::check::CallImpl>,
+    /// the permissions the block finds as it starts (`ops.using.needs`)
+    pub perms: ScopePerms,
 }
 
 /// Which of std's four scope traits a place is entered by.
@@ -1381,6 +1426,7 @@ impl ScopeEntry {
             during: self.during,
             evidence,
             period,
+            perms: self.perms.map_types(f)?,
         })
     }
 }
@@ -1422,6 +1468,13 @@ pub(crate) fn scope_entry(
         Some(id) => model::Term::Scope(at, id),
         None => model::Term::Var(model::Param::Key(at)),
     };
+    let listed = standard_projections(reader, sigs, store, scope, receiver, lang, |project| {
+        Ok([
+            project("Needs", vec![])?,
+            project("NeedsMut", vec![])?,
+            project("Holds", vec![])?,
+        ])
+    })?;
     let mut of = |receiver, lang, member: &str| {
         standard_projections(reader, sigs, store, scope, receiver, lang, |project| {
             Ok([project(member, vec![term.clone()])?])
@@ -1439,6 +1492,20 @@ pub(crate) fn scope_entry(
     ) else {
         return Ok(None);
     };
+    let Some([needs, needs_mut, holds]) = listed else {
+        return Ok(None);
+    };
+    let (body, kept) = if kind.during {
+        let own = standard_projections(reader, sigs, store, scope, receiver, lang, |project| {
+            Ok([project("Body", vec![])?, project("Kept", vec![])?])
+        })?;
+        let Some([body, kept]) = own else {
+            return Ok(None);
+        };
+        (Some(body), Some(kept))
+    } else {
+        (None, None)
+    };
     Ok(Some(ScopeEntry {
         key,
         at,
@@ -1448,6 +1515,13 @@ pub(crate) fn scope_entry(
         during: kind.during,
         evidence: None,
         period: None,
+        perms: ScopePerms {
+            needs,
+            needs_mut,
+            holds,
+            body,
+            kept,
+        },
     }))
 }
 
@@ -1952,12 +2026,14 @@ pub(crate) fn parameter_requirements(
 }
 
 /// The classes that a declaration's parameter asks of its argument.
-fn asked(p: &Generic) -> Asked {
+pub(crate) fn asked(p: &Generic) -> Asked {
     Asked {
         copy: p.copy,
         discard: !p.maybe_linear,
         send: !p.maybe_local,
         literal: p.literal,
+        phantom: p.phantom,
+        logical: p.logical,
     }
 }
 

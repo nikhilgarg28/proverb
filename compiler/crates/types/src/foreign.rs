@@ -1207,10 +1207,8 @@ fn leaves_its_thread(
             }
             let mut store = crate::ty::Types::new(interner);
             let asked = crate::queries::Asked {
-                copy: false,
-                discard: false,
                 send: true,
-                literal: false,
+                ..Default::default()
             };
             let scope = (f.file, &f.generics[..], &[][..]);
             let missing =

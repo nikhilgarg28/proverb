@@ -1348,6 +1348,9 @@ fn trait_decl(st: &Store, t: &TraitDecl) -> String {
         if t.copy_assocs.contains(n) {
             bounds.push("Copy".to_string());
         }
+        if t.phantom_assocs.contains(n) {
+            bounds.push("Phantom".to_string());
+        }
         for (name, b) in &t.assoc_bounds {
             if name == n {
                 bounds.push(bound(st, b));

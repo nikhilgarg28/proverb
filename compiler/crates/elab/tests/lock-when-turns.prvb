@@ -1,0 +1,117 @@
+// Three threads take turns, each with a condition of its own, so whoever frees
+// the lock has to pass over the one that came first. One of them frees a lock
+// that it took with `try_lock`, which wakes the next one too.
+use std::alloc::Malloc;
+use std::logical::ModelOf;
+use std::perm::{Abort, Heap};
+use std::sync::{Arc, Mutex};
+use std::task::Cancelled;
+use std::thread::{Current, Job, Thread, ThreadId, spawn};
+
+pub struct Turn {
+    pub whose: u32,
+    pub taken: u32,
+}
+
+open logic fn is_turn_of(t: ModelOf<Turn>, me: ModelOf<u32>) -> Prop {
+    t.whose === me
+}
+
+fn step(m: &Mutex<Turn>, me: u32) -> Result<(), Cancelled> needs(&mut Suspend) {
+    using m.lend() as r {
+        let w = r.lock_when([me] |t| t.whose == me);
+        using w as t {
+            let mut t = t?;
+            let _mine: @(is_turn_of(t, me)) = _;
+            t.taken = t.taken.wrapping_add(1);
+            t.whose = if me == 2 {
+                0
+            } else {
+                me.wrapping_add(1)
+            };
+            Ok(())
+        }
+    }
+}
+
+// Waits by looking again and again.
+fn look(m: &Mutex<Turn>, me: u32) needs(&mut Suspend) {
+    loop {
+        using m.try_lock() as t {
+            if let Some(mut t) = t {
+                if t.whose == me {
+                    t.taken = t.taken.wrapping_add(1);
+                    t.whose = me.wrapping_add(1);
+                    return;
+                }
+            }
+        }
+    }
+}
+
+#[derive(!Discard)]
+struct Work {
+    turn: Arc<Mutex<Turn>>,
+    me: u32,
+}
+
+impl Job for Work {
+    type Output = Arc<Mutex<Turn>>;
+
+    fn run<t: ThreadId>(self) -> Arc<Mutex<Turn>> needs(&Current<t>, &mut Suspend) {
+        let Work { turn, me } = self;
+        let mut i = 0u32;
+        while i < 200 {
+            if me == 1 {
+                look(&turn.get(), 1);
+            } else if step(&turn.get(), me).is_err() {
+                break;
+            }
+            i = i.wrapping_add(1);
+        }
+        turn
+    }
+}
+
+fn end(turn: Arc<Mutex<Turn>>) -> u32 needs(&Heap, m: &mut Malloc) {
+    match turn.into_inner() {
+        Some(t) => t.into_inner().taken,
+        None => 0,
+    }
+}
+
+fn finish(started: Result<Thread<Arc<Mutex<Turn>>>, Work>) -> u32
+    needs(&Heap, m: &mut Malloc, &mut Suspend)
+{
+    match started {
+        Ok(thread) => end(thread.join()),
+        Err(job) => {
+            let Work { turn, me: _ } = job;
+            end(turn)
+        },
+    }
+}
+
+fn all() -> u32 needs(&Heap, &Abort, &Spawn, m: &mut Malloc, &mut Suspend) {
+    match Arc::new(Mutex::new(Turn { whose: 0, taken: 0 })) {
+        Result::Err(t) => t.into_inner().taken,
+        Result::Ok(turn) => {
+            let a = spawn(Work { turn: turn.clone(), me: 2 });
+            let b = spawn(Work { turn: turn.clone(), me: 1 });
+            let c = spawn(Work { turn: turn.clone(), me: 0 });
+            let x = finish(a);
+            let y = finish(b);
+            let z = finish(c);
+            x.wrapping_add(y).wrapping_add(z).wrapping_add(end(turn))
+        },
+    }
+}
+
+fn main() -> u32 needs(Heap, Abort, Spawn, &mut Suspend) {
+    let mut _m = Malloc {};
+    if all() == 600 {
+        42
+    } else {
+        1
+    }
+}

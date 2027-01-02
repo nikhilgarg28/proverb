@@ -3488,6 +3488,36 @@ def orderOf (t : Kernel.Ty) : LM Order := do
   | some o => pure o
   | none => throwE (unsupported "an atomic step whose order is not one")
 
+/-- The one part of a value of type `t` that has a run-time form, and the
+structs around it, the outermost first. A `Ref` is a pointer in a struct whose
+other fields are for proofs. -/
+partial def wordIn (t : Kernel.Ty) : Except String (Kernel.Ty × List RTy) := do
+  let .named n .. := t | return (t, [])
+  if !(P.structs.any (·.name == n)) then return (t, [])
+  let parts ← (← structFields P t).filterM fun (_, f) => do return (← rty P f).isRuntime
+  let [(_, f)] := parts | return (t, [])
+  let (inner, around) ← wordIn f
+  return (inner, (← rty P t) :: around)
+
+/-- Whether `t` is an enum stored as a pointer that may be null, as an `Option`
+of a pointer or of a `Ref` is: one variant holds nothing at run time, and the
+other one pointer. -/
+def maybePointer (t : Kernel.Ty) : Except String Bool := do
+  let .named n .. := t | return false
+  if !(P.enums.any fun d => d.name == n && !d.union && d.tag.isNone) then return false
+  let held ← (← enumVariants P t).mapM fun (_, ts) =>
+    ts.filterM fun f => do return (← rty P f).isRuntime
+  match held with
+  | [[], [one]] | [[one], []] => return ((← wordIn P one).1 matches .ptr _)
+  | _ => return false
+
+/-- The value in `p`, back in the structs around it. -/
+def putAround (p : IPlace) (around : List RTy) : LM IPlace :=
+  around.reverse.foldlM (init := p) fun p t => do
+    let whole : IPlace := ⟨← liftM (temp t), []⟩
+    emit (.assign whole (.struct t.show [.read p]))
+    return whole
+
 /-- An atomic step (`mach.atomic`) at the types `ins` of its parameters. The
 first arguments are the pointer and the values; its orders are types, and
 nothing after them has a run-time part. A `relaxed` fence does nothing. -/
@@ -3506,11 +3536,13 @@ def atomicStep (op : AtomicOp) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as
     if order != .relaxed then emit (.fence order)
     return ← result []
   let some (.ptr T) := ins.head? | throwE (unsupported "an atomic step without its place")
-  let known := match T with
+  let (inner, around) ← liftE (wordIn P T)
+  let mayBeNull ← liftE (maybePointer P inner)
+  let known := match inner with
     | .int w .. => w ≤ 64
     | .bool => !(op matches .add | .sub | .min | .max)
     | .ptr _ => (op matches .load | .store | .swap | .compareExchange)
-    | _ => false
+    | _ => mayBeNull && (op matches .load | .store | .swap | .compareExchange)
   if !known then throwE (unsupported "an atomic step on a value of this type")
   -- a load neither leaves anything nor does a store take anything
   let loads (o : Order) := !(o matches .release | .acqRel)
@@ -3525,17 +3557,21 @@ def atomicStep (op : AtomicOp) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as
     | .moved p => pure (.read p)
     | _ => throwE (unsupported "an atomic step on a borrowed place")
   let p :: vs := os | throwE (unsupported "an atomic step without its place")
-  let at_ ← pointee p
+  let unwrap (p : IPlace) : IPlace := { p with path := p.path ++ around.map fun _ => .field 0 }
+  let at_ := unwrap (← pointee p)
+  let vs := vs.map fun
+    | .read p => .read (unwrap p)
+    | o => o
   if op == .store then
     emit (.atomic op order none at_ vs.head?)
     return ← result []
-  let old : IPlace := ⟨← liftM (temp (← liftE (rty P T))), []⟩
+  let old : IPlace := ⟨← liftM (temp (← liftE (rty P inner))), []⟩
   if let (.compareExchange, [_, failed], [expected, new]) := (op, orders, vs) then
     let done : IPlace := ⟨← liftM (temp .bool), []⟩
     emit (.compareExchange order failed done old at_ expected new)
-    return ← result [.read done, .read old]
+    return ← result [.read done, .read (← putAround old around)]
   emit (.atomic op order (some old) at_ vs.head?)
-  result [.read old]
+  result [.read (← putAround old around)]
 
 /-- A primitive operation: its runtime arguments are its operands, and its
 proofs, if any, are erased already (`core.check.prim`). An overflowing

@@ -235,6 +235,8 @@ fn-contract/unit-empty-contracts-variant-6.reject.prvb:6 P0312: reported
 fn-contract/unit-empty-contracts-variant-7.reject.prvb:4 P0312: reported
 fn-contract/unit-inputs-before-erasure-variant-2.reject.prvb:16 P0307: reported
 fn-contract/unprovable-postcondition.reject.prvb:7 P0312: reported
+fn-erase/drop-of-a-parameter.reject.prvb:4 P0265: reported
+fn-erase/loop.reject.prvb:7 P0265: reported
 fn-pointer/fn-pointer-compare.reject.prvb:6 P0206: reported
 fn-pointer/fn-pointer-contract.reject.prvb:7 P0226: reported
 fn-pointer/fn-pointer-result-fact.reject.prvb:8 P0312: wrong: reports P0224
@@ -247,7 +249,7 @@ fn-result/key-left-out.reject.prvb:8 P0200: reported
 fn-result/key-of-member-left-out.reject.prvb:19 P0200: reported
 fn-result/key-of-other-call.reject.prvb:14 P0200: reported
 fn-result/key-swapped-names.reject.prvb:12 P0200: reported
-fn-result/scope-own-false-fact.reject.prvb:15 P0312: reported
+fn-result/scope-own-false-fact.reject.prvb:18 P0312: reported
 gen-assoc/abstract-in-generic.reject.prvb:11 P0200: reported
 gen-assoc/assoc-copy-and-discard-evidence-variant-2.reject.prvb:6 P0311: reported
 gen-assoc/assoc-outputs-logical-witness.reject.prvb:22 P0312: reported
@@ -615,6 +617,7 @@ logic-facts/surviving-guard-original-capture-variant-2.reject.prvb:4 P0312: repo
 logic-facts/terminal-branch-proofs-variant-2.reject.prvb:11 P0312: reported
 logic-facts/unwritten-field.reject.prvb:16 P0312: reported
 logic-fn/bodyless-logical-definitions.reject.prvb:4 P0115: reported
+logic-fn/closed-member-through-generic-open.reject.prvb:16 P0312: reported
 logic-fn/closed-own-module.reject.prvb:6 P0312: reported
 logic-fn/create-is-not-a-term.reject.prvb:8 P0230: reported
 logic-fn/final-semicolon-no-result-variant-2.reject.prvb:4 P0200: reported
@@ -995,19 +998,25 @@ ops-union/union-in-another-field-with-more.reject.prvb:11 P0312: reported
 ops-union/union-nested-written.reject.prvb:11 P0312: reported
 ops-union/union-read-in-place-then-written.reject.prvb:11 P0312: reported
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
-ops-using/deed-gone-at-break.reject.prvb:37 P0316: reported
-ops-using/deed-gone-at-return.reject.prvb:36 P0316: reported
-ops-using/deed-gone-at-try.reject.prvb:37 P0316: reported
-ops-using/deed-gone-on-one-path.reject.prvb:35 P0311: reported
+ops-using/body-given-away.reject.prvb:41 P0224: reported
+ops-using/deed-gone-at-break.reject.prvb:40 P0316: reported
+ops-using/deed-gone-at-return.reject.prvb:39 P0316: reported
+ops-using/deed-gone-at-try.reject.prvb:40 P0316: reported
+ops-using/deed-gone-on-one-path.reject.prvb:38 P0311: reported
 ops-using/deed-hidden-in-struct.reject.prvb:17 P0316: reported
-ops-using/deed-of-outer-block.reject.prvb:38 P0316: reported
-ops-using/deed-same-type-outer.reject.prvb:41 P0316: reported
+ops-using/deed-of-outer-block.reject.prvb:41 P0316: reported
+ops-using/deed-same-type-outer.reject.prvb:44 P0316: reported
 ops-using/entered-is-all-a-generic-scope-knows.reject.prvb:9 P0312: reported
 ops-using/exclusive-entered-twice.reject.prvb:11 P0307: reported
 ops-using/exclusive-names-entered-place.reject.prvb:9 P0307: reported
 ops-using/exclusive-of-shared-borrow.reject.prvb:9 P0210: reported
 ops-using/exclusive-of-shared-place.reject.prvb:8 P0210: reported
 ops-using/exclusive-same-place.reject.prvb:10 P0307: reported
+ops-using/holds-in-two-scopes.reject.prvb:22 P0224: reported
+ops-using/holds-kept-from-the-body.reject.prvb:25 P0224: reported
+ops-using/needs-given-away.reject.prvb:24 P0316: reported
+ops-using/needs-not-in-scope.reject.prvb:22 P0224: reported
+ops-using/needs-restated-otherwise.reject.prvb:16 P0200: reported
 ops-using/tuple-of-values-is-no-scope.reject.prvb:14 P0225: reported
 ops-using/using-deed-ended.reject.prvb:13 P0316: reported
 ops-using/using-enter-called.reject.prvb:7 P0229: reported
@@ -1238,7 +1247,14 @@ perm-struct/entry-runtime-type.reject.prvb:7 P0266: reported
 perm-struct/erase-runtime-parameter.reject.prvb:6 P0265: reported
 perm-struct/index-expression.reject.prvb:8 P0010: reported
 perm-struct/logic-reference-receiver.reject.prvb:8 P0269: reported
+perm-struct/phantom-associated-runtime-type.reject.prvb:11 P0225: reported
+perm-struct/phantom-bound-runtime-type.reject.prvb:7 P0225: reported
 perm-struct/phantom-runtime-field.reject.prvb:6 P0264: reported
+perm-struct/phantom-trait-argument-runtime-type.reject.prvb:12 P0225: reported
+perm-struct/phantom-where-associated-of-a-type.reject.prvb:14 P0225: reported
+perm-struct/phantom-where-associated-of-a-type.reject.prvb:21 P0225: reported
+perm-struct/phantom-where-associated-of-a-type.reject.prvb:30 P0225: reported
+perm-struct/phantom-where-associated.reject.prvb:10 P0225: reported
 perm-struct/remains-linear-dropped.reject.prvb:10 P0311: wrong: reports P0100
 perm-struct/transport-not-equality.reject.prvb:9 P0267: reported
 range-loops/for-range-bound-past.reject.prvb:9 P0312: reported
@@ -1548,6 +1564,8 @@ values-drop/drop-self-overwritten-open.reject.prvb:15 P0304: reported
 values-drop/drop-swapped-parameters.reject.prvb:6 P0259: reported
 values-drop/not-discard-with-drop.reject.prvb:7 P0216: reported
 values-drop/tuple-through-generic-without-need.reject.prvb:11 P0224: reported
+values-drop/union-of-a-type-parameter.reject.prvb:10 P0311: reported
+values-drop/union-with-a-cleanup.reject.prvb:20 P0311: reported
 values-element/assign-linear-element.reject.prvb:8 P0311: reported
 values-element/fact-about-old-version.reject.prvb:10 P0312: reported
 values-element/generic-enum-shared-array.reject.prvb:14 P0312: reported

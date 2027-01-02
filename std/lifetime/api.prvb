@@ -99,13 +99,25 @@ fn new() -> (key: Lifetime) gives(alive: Alive<key>);
 trusted "End consumes the capability, and nothing is lent for the lifetime any more"
 fn end<k: Lifetime>() needs(alive: Alive<k>) gives(@Dead(k));
 
+// For the conditions of those that wait for a lock.
+#[attr(Erase)]
+pub(crate) trusted "A thread takes its entry out before what the condition borrows ends"
+fn awaited<k: Lifetime>() gives(alive: Alive<k>);
+
+#[attr(Erase)]
+pub(crate) trusted "Undoes `awaited`"
+fn asked<k: Lifetime>() needs(alive: Alive<k>);
+
 // The place is held until its scope is exited, which takes `Dead(k)`.
 trusted "Lend held borrows the place for a lifetime that ends before the hold"
 fn lend_shared<k: Lifetime, T: ?Discard + ?Send>(place: &T) -> (reference: Ref<k, T>)
     needs(&Alive<k>)
     gives(@(reference === place));
 
-trusted "Lend held borrows the place exclusively for a lifetime that ends before the hold"
+// A lock (`std.sync`) lends its value with it for the time of a block.
+pub(
+    crate
+) trusted "Lend held borrows the place exclusively for a lifetime that ends before the hold"
 fn lend_exclusive<k: Lifetime, T: ?Discard + ?Send>(place: &mut T) -> (reference: RefMut<k, T>)
     needs(&Alive<k>)
     gives(@(reference === place));
@@ -178,6 +190,17 @@ pub trait Scope: ?Send {
     // The permission held while inside (`ops.using.deed`).
     type Held<k: Self::Key>: ?Discard + ?Send + Fungible;
 
+    // What entering and leaving borrow, and the block's body may use too
+    // (`ops.using.needs`).
+    type Needs: ?Discard + ?Send + Fungible;
+
+    // The same, borrowed exclusively.
+    type NeedsMut: ?Discard + ?Send + Fungible;
+
+    // What the block holds from its start until it is left, so that its body
+    // cannot use it.
+    type Holds: ?Discard + ?Send + Fungible;
+
     // What entering the scope `s` says of what is inside, `x`.
     logic fn entered<k: Self::Key>(
         s: ModelOf<Self>,
@@ -198,6 +221,7 @@ pub trait Scope: ?Send {
             },
         >,
     )
+        needs(&Self::Needs, &mut Self::NeedsMut, &mut Self::Holds)
         gives(
             Self::Held<
                 {
@@ -220,6 +244,9 @@ pub trait Scope: ?Send {
                     k
                 },
             >,
+            &Self::Needs,
+            &mut Self::NeedsMut,
+            &mut Self::Holds,
         );
 }
 
@@ -236,6 +263,17 @@ pub trait ScopeMut: ?Send {
 
     // The permission held while inside (`ops.using.deed`).
     type Held<k: Self::Key>: ?Discard + ?Send + Fungible;
+
+    // What entering and leaving borrow, and the block's body may use too
+    // (`ops.using.needs`).
+    type Needs: ?Discard + ?Send + Fungible;
+
+    // The same, borrowed exclusively.
+    type NeedsMut: ?Discard + ?Send + Fungible;
+
+    // What the block holds from its start until it is left, so that its body
+    // cannot use it.
+    type Holds: ?Discard + ?Send + Fungible;
 
     // What entering the scope `s` says of what is inside, `x`.
     logic fn entered<k: Self::Key>(
@@ -257,6 +295,7 @@ pub trait ScopeMut: ?Send {
             },
         >,
     )
+        needs(&Self::Needs, &mut Self::NeedsMut, &mut Self::Holds)
         gives(
             Self::Held<
                 {
@@ -279,6 +318,9 @@ pub trait ScopeMut: ?Send {
                     k
                 },
             >,
+            &Self::Needs,
+            &mut Self::NeedsMut,
+            &mut Self::Holds,
         );
 }
 
@@ -328,6 +370,26 @@ where
     // What the pattern of `using` is bound to.
     type Inside<k: Self::Key>: ?Send;
 
+    // The permission that the block's body has besides that of the key. It is
+    // lent with `&mut` and goes back to `exit`.
+    type Body: ?Discard + ?Send + Fungible;
+
+    // What entering and leaving borrow, and the block's body may use too
+    // (`ops.using.needs`).
+    type Needs: ?Discard + ?Send + Fungible;
+
+    // The same, borrowed exclusively.
+    type NeedsMut: ?Discard + ?Send + Fungible;
+
+    // What the block holds from its start until it is left, so that its body
+    // cannot use it.
+    type Holds: ?Discard + ?Send + Fungible;
+
+    // What entering hands on to leaving. The block's body never sees it, and
+    // its type cannot name the key, whose time is over by then
+    // (`ops.using.kept`).
+    type Kept: ?Discard + ?Send;
+
     // What entering the scope `s` says of what is inside, `x`.
     logic fn entered<k: Self::Key>(
         s: ModelOf<Self>,
@@ -340,12 +402,16 @@ where
         >,
     ) -> Prop;
 
+    // What entering the scope `s` says of what it hands on, `v`.
+    logic fn kept(s: ModelOf<Self>, v: ModelOf<Self::Kept>) -> Prop;
+
     fn enter<k: Self::Key>(&self) -> (
         x: Self::Inside<
             {
                 k
             },
         >,
+        kept: Self::Kept,
     )
         needs(
             &<
@@ -355,8 +421,12 @@ where
                     k
                 },
             >,
+            &Self::Needs,
+            &mut Self::NeedsMut,
+            &mut Self::Holds,
         )
         gives(
+            Self::Body,
             @(
                 Self::entered<
                     {
@@ -364,9 +434,18 @@ where
                     },
                 >(self, x)
             ),
+            @(Self::kept(self, kept)),
         );
 
-    fn exit<k: Self::Key>(&self) needs(@(<Self::Key as Period>::over(k)));
+    fn exit<k: Self::Key>(&self, kept: Self::Kept)
+        needs(
+            Self::Body,
+            @(<Self::Key as Period>::over(k)),
+            @(Self::kept(self, kept)),
+            &Self::Needs,
+            &mut Self::NeedsMut,
+            &mut Self::Holds,
+        );
 }
 
 // A scope of the same kind that needs its place exclusively, as `ScopeMut`
@@ -383,6 +462,26 @@ where
 
     // What the pattern of `using` is bound to.
     type Inside<k: Self::Key>: ?Send;
+
+    // The permission that the block's body has besides that of the key. It is
+    // lent with `&mut` and goes back to `exit`.
+    type Body: ?Discard + ?Send + Fungible;
+
+    // What entering and leaving borrow, and the block's body may use too
+    // (`ops.using.needs`).
+    type Needs: ?Discard + ?Send + Fungible;
+
+    // The same, borrowed exclusively.
+    type NeedsMut: ?Discard + ?Send + Fungible;
+
+    // What the block holds from its start until it is left, so that its body
+    // cannot use it.
+    type Holds: ?Discard + ?Send + Fungible;
+
+    // What entering hands on to leaving. The block's body never sees it, and
+    // its type cannot name the key, whose time is over by then
+    // (`ops.using.kept`).
+    type Kept: ?Discard + ?Send;
 
     // What entering the scope `s` says of what is inside, `x`.
     logic fn entered<k: Self::Key>(
@@ -402,6 +501,7 @@ where
                 k
             },
         >,
+        kept: Self::Kept,
     )
         needs(
             &<
@@ -411,8 +511,12 @@ where
                     k
                 },
             >,
+            &Self::Needs,
+            &mut Self::NeedsMut,
+            &mut Self::Holds,
         )
         gives(
+            Self::Body,
             @(
                 Self::entered<
                     {
@@ -422,7 +526,14 @@ where
             ),
         );
 
-    fn exit<k: Self::Key>(&mut self) needs(@(<Self::Key as Period>::over(k)));
+    fn exit<k: Self::Key>(&mut self, kept: Self::Kept)
+        needs(
+            Self::Body,
+            @(<Self::Key as Period>::over(k)),
+            &Self::Needs,
+            &mut Self::NeedsMut,
+            &mut Self::Holds,
+        );
 }
 
 // A place seen as something to lend shared (`life.lend`): the same place,
@@ -455,16 +566,33 @@ impl<T: ?Discard + ?Send> During for Lending<T> {
 
     type Inside<k: Lifetime> = Ref<k, T>;
 
+    type Body = ();
+
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Holds = ();
+
+    type Kept = ();
+
     // the reference has the lent place's model
     logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<Ref<k, T>>) -> Prop {
         x === s.value
     }
 
+    logic fn kept(_s: ModelOf<Self>, _v: ModelOf<()>) -> Prop {
+        true
+    }
+
     // the trait's contract with `entered` unfolded, which a caller at
     // this type sees
-    fn enter<k: Lifetime>(&self) -> (x: Ref<k, T>) needs(&Alive<k>) gives(@(x === self.value));
+    fn enter<k: Lifetime>(&self) -> (x: Ref<k, T>, kept: ())
+        needs(&Alive<k>, &(), &mut (), &mut ())
+        gives((), @(x === self.value), @(Self::kept(self, kept)));
 
-    fn exit<k: Lifetime>(&self) needs(@Dead(k));
+    fn exit<k: Lifetime>(&self, kept: ())
+        needs((), @Dead(k), @(Self::kept(self, kept)), &(), &mut (), &mut ());
 }
 
 // The same of a place held exclusively.
@@ -473,6 +601,16 @@ impl<T: ?Discard + ?Send> DuringMut for LendingMut<T> {
 
     type Inside<k: Lifetime> = RefMut<k, T>;
 
+    type Body = ();
+
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Holds = ();
+
+    type Kept = ();
+
     // the reference has the lent place's model
     logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<RefMut<k, T>>) -> Prop {
         x === s.value
@@ -480,11 +618,11 @@ impl<T: ?Discard + ?Send> DuringMut for LendingMut<T> {
 
     // the trait's contract with `entered` unfolded, which a caller at
     // this type sees
-    fn enter<k: Lifetime>(&mut self) -> (x: RefMut<k, T>)
-        needs(&Alive<k>)
-        gives(@(x === self.value));
+    fn enter<k: Lifetime>(&mut self) -> (x: RefMut<k, T>, kept: ())
+        needs(&Alive<k>, &(), &mut (), &mut ())
+        gives((), @(x === self.value));
 
-    fn exit<k: Lifetime>(&mut self) needs(@Dead(k));
+    fn exit<k: Lifetime>(&mut self, _kept: ()) needs((), @Dead(k), &(), &mut (), &mut ());
 }
 
 #[attr(Lang { item: "lend" })]
