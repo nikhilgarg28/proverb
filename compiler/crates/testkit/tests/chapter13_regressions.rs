@@ -2988,9 +2988,7 @@ fn a_proof_field_is_passed_beside_a_borrow_of_its_struct() {
     };
     expect_accepted(&make("read(&mut right.owned) # (right.et)"));
     expect_accepted(&make("let p = right.et; read(&mut right.owned) # (p)"));
-    expect_accepted(&make(
-        "change(right); read(&mut right.owned) # (right.et)",
-    ));
+    expect_accepted(&make("change(right); read(&mut right.owned) # (right.et)"));
     expect_source_error(
         &make("let p = right.et; change(right); read(&mut right.owned) # (p)"),
         "P0200",

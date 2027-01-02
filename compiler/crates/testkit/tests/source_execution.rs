@@ -1124,10 +1124,7 @@ fn copy(to: &mut (u32, u32), from: &(u32, u32)) { to.0 = from.0; }";
             "let t = &mut p.both_mut(); while t.1 == 2 { set(t); } t.0",
             "P0300",
         ),
-        (
-            "match p.both_mut() { (x, y) => { *x = 5; } } p.a",
-            "P0300",
-        ),
+        ("match p.both_mut() { (x, y) => { *x = 5; } } p.a", "P0300"),
     ] {
         let source =
             format!("{PAIR} fn f() -> u32 {{ let mut p = Pair {{ a: 1, b: 2 }}; {body} }}");

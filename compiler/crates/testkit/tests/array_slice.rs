@@ -917,7 +917,10 @@ fn main() -> u32 {
     for (bad, expected) in [
         (accessor.replace(", @(!(i === j))", ""), "P0307"),
         (accessor.replace("!(i === j)", "!(i === 0)"), "P0307"),
-        (accessor.replace("(&mut s[i], &mut s[j])", "(&mut s[i], &mut s[i])"), "P0307"),
+        (
+            accessor.replace("(&mut s[i], &mut s[j])", "(&mut s[i], &mut s[i])"),
+            "P0307",
+        ),
         (accessor.replace("final!(b)", "final!(a)"), "P0312"),
     ] {
         let report = proverb_testkit::litmus::report(&bad);

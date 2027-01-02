@@ -24443,7 +24443,8 @@ impl<'a> Body<'a> {
                 self.chain(rest, ce, arrivals)
             }
             t::Link::Let { pat, value } => {
-                let (place, by_value) = self.matched_for_test(value, true, binds_exclusively(pat))?;
+                let (place, by_value) =
+                    self.matched_for_test(value, true, binds_exclusively(pat))?;
                 if self.ended() {
                     return Ok(());
                 }
