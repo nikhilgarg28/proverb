@@ -498,6 +498,27 @@ pub struct JoinSig {
     pub listed: Vec<super::Listed>,
     pub params: Vec<(String, LogicalTy)>,
     pub base: State,
+    /// Whether a hold in force at the statement may end on the way: at a join
+    /// point, not at a loop's head or exit (`core.check.join.release`).
+    pub releases: bool,
+    /// Names in the types of `params` and of the locals of `base` that are
+    /// not in scope at the statement. No jump may have bound one.
+    pub unscoped: Vec<String>,
+}
+
+impl JoinSig {
+    /// The holds in force at the statement that are no longer so in `s`,
+    /// which arrives.
+    pub fn released_at(&self, s: &State) -> Vec<String> {
+        if !self.releases || s.holds == self.base.holds {
+            return vec![];
+        }
+        let kept = |x: &str| s.holds.iter().any(|h| h.name == x);
+        (self.base.holds.iter())
+            .filter(|h| !kept(&h.name))
+            .map(|h| h.name.clone())
+            .collect()
+    }
 }
 
 /// `J`, innermost first. A loop contributes its head under its name and its

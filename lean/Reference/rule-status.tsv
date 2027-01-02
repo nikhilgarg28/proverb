@@ -166,7 +166,7 @@ core.check.impl.founded.limit	outside the fragment
 core.check.instance	outside the fragment
 core.check.intrinsic	outside the fragment
 core.check.join	partly	Proverb.CoreSpec.Checks.join	Certified for supported lowered joins. Includes the constructor's premises, not just shape agreement.
-core.check.join.release	outside the fragment
+core.check.join.release	outside the fragment		No hold is in force at a lowered join, so none is released on the way to it.
 core.check.len	outside the fragment
 core.check.literal	partly	Proverb.CoreSpec.OperandOk.const	Certified in the emitted Core fragment.
 core.check.loop	partly	Proverb.CoreSpec.Checks.loop	Certified for covered loops and transfers. The source back-edge filter remains scoped.

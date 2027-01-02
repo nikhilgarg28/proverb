@@ -21,7 +21,8 @@ theorem checkSplit {out edges tail site arms k} {j : JoinSummary T L}
     (body : Checks K D h J (enterFlow K D S j.listed j.unavailable j.params) k tail)
     (rest : Checks K D h (("$join" ++ site,{listed := j.listed, params := j.params, base := S, unavailable := j.unavailable, moved := j.moved})::J) S arms edges)
     (emit : out = edges.filter (·.1 != ("$join" ++ site)) ++ tail) :
-    Checks K D h J S (split site j arms k) out := .join entry body rest (by intro e he; cases he) emit
+    Checks K D h J S (split site j arms k) out :=
+  .join (R := []) (fun _ h => nomatch h) entry body rest (by intro e he; cases he) emit
 
 -- Lowering may introduce extra logical names, including the result
 -- of a discarded call. Enter the source shape in the actual Core context.
@@ -40,7 +41,8 @@ theorem checkSplitShaped {out edges tail site arms k} {j : JoinSummary T L}
         shaped := j.shaped })::J) S arms edges)
     (keep : Retains K D S ("$join" ++ site) edges j.shaped)
     (emit : out = edges.filter (·.1 != ("$join" ++ site)) ++ tail) :
-    Checks K D h J S (split site j arms k) out := .join entry body rest keep emit
+    Checks K D h J S (split site j arms k) out :=
+  .join (R := []) (fun _ h => nomatch h) entry body rest keep emit
 
 -- spec: core.check.loop
 theorem checkCycle {out edges tail site b k} {top exit : JoinSummary T L}
@@ -526,7 +528,7 @@ macro "arriveProof" : tactic => `(tactic| (
     | (apply ListedWhole.cons
        · borrowPlace
        · first | exact True.intro | rfl)
-  refine ⟨?_, ?_, rfl, ?_, ?_, rfl⟩
+  refine ⟨?_, ?_, rfl, ?_, ?_, rfl, rfl⟩
   · repeat' first | exact JumpArgsOk.nil | (apply JumpArgsOk.term; · rfl)
   · eachMember (first
       | exact ⟨_,_,rfl,rfl,rfl,rfl,AgreeBut.listed (by decide)⟩

@@ -271,11 +271,31 @@ struct Jump {
     moved: Vec<String>,
     /// Include unchanged partial locals too: another jump may change one.
     partly: Vec<(String, Content)>,
+    /// The holds of the statement released on the way
+    /// (`core.check.join.release`).
+    released: Vec<String>,
     /// Names unavailable at the join statement, including closed variables.
     extra_names: Vec<String>,
     /// Where the join point leaves its common facts to elaboration
     /// (`elab.join.common`): what this jump knew.
     edge: Option<Edge>,
+}
+
+/// `s` without the holds `released`, which every path to a join point
+/// released (`core.check.join.release`). What was known of the variant of a
+/// hold's place ends with it, as a later hold may take the name.
+fn without_holds<'a>(s: &'a State, released: &[String]) -> std::borrow::Cow<'a, State> {
+    if released.is_empty() {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let end = |s: State, x: &String| {
+        let place = RPlace {
+            root: Root::Loc(x.clone()),
+            path: vec![],
+        };
+        s.forget(&place).drop_hold(x)
+    };
+    std::borrow::Cow::Owned(released.iter().fold(s.clone(), end))
 }
 
 /// One arrival at a join point whose common facts elaboration finds: the
@@ -3149,6 +3169,72 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         (d, moved, shaped)
     }
 
+    /// The names in scope at a jump from `s` that were bound after the
+    /// join statement at `base`, including closed variables.
+    fn path_names(s: &State, base: &State) -> Vec<String> {
+        let before: crate::intern::FxSet<&str> = base
+            .open_names()
+            .chain(base.logic.iter().map(|e| e.0.as_str()))
+            .collect();
+        s.open_params
+            .iter()
+            .map(|x| &**x)
+            .chain(s.opened.iter().map(|e| &*e.0))
+            .chain(s.logic.iter().map(|e| e.0.as_str()))
+            .filter(|x| !before.contains(x))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The names that a parameter's or a local's type mentions at a join
+    /// statement, but that are not in scope there. A parameter's type may
+    /// mention the listed variables and the earlier parameters.
+    ///
+    /// Such a name means nothing at the join point. A jump where the name is
+    /// bound is refused (`jumpScoped`), since the body may bind it to something
+    /// else, for example to a fresh variable of a partly moved local. The
+    /// names are found once, so that a jump doesn't read the types again.
+    fn unscoped(
+        &self,
+        base: &State,
+        listed: &[Listed],
+        params: &[(String, LogicalTy)],
+    ) -> Vec<String> {
+        // Most types name nothing, so the scope is gathered at the first name.
+        let scope = std::cell::OnceCell::new();
+        let in_scope = |x: &str| {
+            scope
+                .get_or_init(|| -> crate::intern::FxSet<&str> {
+                    base.open_names()
+                        .chain(base.logic.iter().map(|e| e.0.as_str()))
+                        .collect()
+                })
+                .contains(x)
+        };
+        let found = std::cell::RefCell::new(vec![]);
+        // never satisfied, so that every name is read
+        for (_, l) in &base.locals {
+            l.ty.any_name(self.st, &|x| {
+                if !in_scope(x) {
+                    found.borrow_mut().push(x.to_owned());
+                }
+                false
+            });
+        }
+        for (i, (_, a)) in params.iter().enumerate() {
+            a.any_var(self.st, &|x| {
+                let bound = listed.iter().any(|l| l.var == x)
+                    || params[..i].iter().any(|(y, _)| y == x)
+                    || in_scope(x);
+                if !bound {
+                    found.borrow_mut().push(x.to_owned());
+                }
+                false
+            });
+        }
+        erase_dups(found.into_inner())
+    }
+
     /// `Arrives`, with the unavailable locals computed.
     fn arrives(&mut self, s: &State, j: &str, sig: &JoinSig, args: &[LArg]) -> Chk<()> {
         let inst = self.listed_whole(s, &sig.listed, Inst::default())?;
@@ -3203,8 +3289,18 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 Some(edge)
             }
         };
-        self.listed_agree(s, &sig.listed, &sig.base)?;
-        let d = Self::differing(&sig.listed, s, &sig.base)?;
+        need!(
+            sig.unscoped.is_empty()
+                || !Self::path_names(s, &sig.base)
+                    .iter()
+                    .any(|x| sig.unscoped.contains(x)),
+            Rule::CheckJoin,
+            "the type of a parameter or a local of the join point mentions a name bound only on the way to it"
+        );
+        let released = sig.released_at(s);
+        let base = &*without_holds(&sig.base, &released);
+        self.listed_agree(s, &sig.listed, base)?;
+        let d = Self::differing(&sig.listed, s, base)?;
         let moved: Vec<String> = s
             .locals
             .iter()
@@ -3218,14 +3314,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             .map(|e| (e.0.clone(), e.1.content.clone()))
             .collect();
         need!(
-            d.iter().all(|x| self.mergeable(&sig.base, x)
+            d.iter().all(|x| self.mergeable(base, x)
                 || moved.contains(x)
                 || partly.iter().any(|e| e.0 == *x)),
             Rule::CheckJoin,
             "a place differs from its state at the join point and is neither moved-out, partly moved, nor a plain unborrowed local"
         );
         need!(
-            s.holds == sig.base.holds,
+            s.holds == base.holds,
             Rule::CheckHoldExit,
             "the holds in force differ from those at the join point"
         );
@@ -3237,19 +3333,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 extra_names: if partly.is_empty() {
                     vec![]
                 } else {
-                    s.open_params
-                        .iter()
-                        .map(|x| &**x)
-                        .chain(s.opened.iter().map(|e| &*e.0))
-                        .chain(s.logic.iter().map(|e| e.0.as_str()))
-                        .filter(|x| {
-                            !sig.base.logic.iter().any(|e| e.0 == *x)
-                                && !sig.base.open_names().any(|y| y == *x)
-                        })
-                        .map(str::to_owned)
-                        .collect()
+                    Self::path_names(s, &sig.base)
                 },
                 partly,
+                released,
                 edge,
             },
         );
@@ -5505,13 +5592,25 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     listed: listed.clone(),
                     params: params.clone(),
                     base: s.clone(),
+                    releases: true,
+                    unscoped: self.unscoped(&s, listed, params),
                 };
                 self.check_stmt(sig, Joins::Cons(name, &js, &j), s.clone(), rest)
                     .map_err(|e| e.here().child(1))?;
                 let jumps = self.take_jumps(name);
-                let (u, moved, mut shaped) = Self::diffs_of(&jumps);
-                self.prepare_shapes(&s, &jumps, &mut shaped)?;
                 self.put_jumps(name, outer);
+                // A hold that every arrival released is not in force after
+                // the join; one that only some released has no one state.
+                let released = jumps.first().map_or(&[][..], |e| &e.released);
+                need!(
+                    jumps.iter().all(|e| e.released == released),
+                    Rule::CheckHoldExit,
+                    "a hold is released on some paths to the join point only"
+                );
+                let s = without_holds(&s, released);
+                let (u, moved, mut shaped) = Self::diffs_of(&jumps);
+                // The fresh names of the shapes are those that `enters` gives.
+                self.prepare_shapes(&s, &jumps, &mut shaped)?;
                 let (listed, params) = &self.common_params(&s, listed, params, &jumps, &[])?;
                 let sb = self.enters(&s, listed, params, &u, &moved, &shaped)?;
                 self.check_stmt(sig, j, sb, body)
@@ -5541,11 +5640,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     listed: listed.clone(),
                     params: params.clone(),
                     base: s.clone(),
+                    releases: false,
+                    unscoped: self.unscoped(&s, listed, params),
                 };
                 let exit = JoinSig {
                     listed: exit_listed.clone(),
                     params: exit_params.clone(),
                     base: s.clone(),
+                    releases: false,
+                    unscoped: self.unscoped(&s, exit_listed, exit_params),
                 };
                 let outer_head = self.take_jumps(l);
                 let outer_exit = self.take_jumps(&exit_name);
