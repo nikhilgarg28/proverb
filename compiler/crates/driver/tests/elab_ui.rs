@@ -25,7 +25,7 @@ fn sorted(dir: &Path) -> Vec<PathBuf> {
 /// The cases of asm code are x86-64's, whatever machine runs the test.
 fn target_of(case: &Path) -> &'static [&'static str] {
     let name = case.file_name().unwrap().to_str().unwrap();
-    if name.starts_with("asm-") {
+    if name.starts_with("asm-") || name == "integer-read-back" {
         &["--target", "x86_64-unknown-linux-gnu"]
     } else {
         &[]

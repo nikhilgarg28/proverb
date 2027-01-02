@@ -1,7 +1,7 @@
 //! The typed trees handed to elaboration (`proverb-typed`).
 
-use proverb_resolve::{PackageSource, parse_all, resolve, resolve_beside};
-use proverb_types::{check_beside_checked_std, check_beside_prefix, check_with_locals, typed_out};
+use proverb_resolve::{PackageSource, parse_all, resolve, resolve_beside, with_std_for_target};
+use proverb_types::{check_beside_checked_std, check_beside_prefix, check_for_target, typed_out};
 use std::fs;
 use std::path::PathBuf;
 
@@ -126,9 +126,13 @@ fn litmus_coverage_is_as_recorded() {
 /// none. Elaboration takes the standard library's trees once.
 #[test]
 fn std_coverage_is_as_recorded() {
-    let resolved = resolve(PackageSource::from_example("fn main() {}"));
+    // The instruction table is selected by architecture, so the recorded
+    // declaration count needs a fixed target.
+    let target = proverb_target::Target::LITTLE_64;
+    let sources = PackageSource::from_example("fn main() {}");
+    let resolved = resolve(with_std_for_target(sources, target));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-    let checked = check_with_locals(&resolved, 1);
+    let checked = check_for_target(&resolved, 1, true, target);
     assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
     let mut trees = 0usize;
     let mut reasons = std::collections::BTreeMap::<String, Vec<String>>::new();

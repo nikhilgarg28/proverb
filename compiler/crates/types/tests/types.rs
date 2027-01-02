@@ -92,9 +92,9 @@ fn every<T: Send>(names: &[String], run: impl Fn(usize) -> T + Sync) -> Vec<T> {
 /// Each directory of `tests/ui` holds one or more packages, each a
 /// directory. Its errors, name resolution's and type checking's, are
 /// recorded in `errors.txt`, and if there is a `types.txt`, the type of
-/// every local. A `target.txt` names the target, where it is not the host:
-/// asm code is for one architecture. Run with `BLESS=1` to record what is produced now; read the
-/// difference before committing it.
+/// every local. The snapshots use x86-64 Linux unless `target.txt` selects
+/// another target. Run with `BLESS=1` to record what is produced now, then
+/// review the difference before committing it.
 #[test]
 fn packages_check_as_recorded() {
     let mut wrong = Vec::new();
@@ -117,7 +117,7 @@ fn packages_check_as_recorded() {
         assert!(!sources.is_empty(), "{} has no package", case.display());
         let target = match fs::read_to_string(case.join("target.txt")) {
             Ok(triple) => proverb_target::Target::from_triple(triple.trim()).unwrap(),
-            Err(_) => proverb_target::Target::host(),
+            Err(_) => proverb_target::Target::LITTLE_64,
         };
         let resolved = resolve(with_std_for_target(sources, target));
         let checked = proverb_types::check_for_target(&resolved, 1, true, target);
