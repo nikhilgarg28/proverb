@@ -30,7 +30,7 @@ pub(super) fn shared_root(d: &TypedDecl, mode: Mode, t: TyId) -> bool {
     mode == Mode::Shr
         && matches!(d.ty(t), Ty::Adt { path, args, indices }
         if args.is_empty() && indices.is_empty() && matches!(d.path_of(*path),
-        "std::perm::Heap" | "std::perm::Abort" | "foundation::perm::Heap" | "foundation::perm::Abort"))
+        "std::heap::Heap" | "foundation::perm::Abort"))
 }
 
 pub(super) fn permission_use(node: Node<'_>, text: &str) -> bool {
