@@ -100,3 +100,27 @@ error[P0225]: `T` is not `Closed`, and the implementation for `W<T>` requires it
    = `T` mentions `T`, which names something of this context
 help: give an argument that mentions no parameter or key of this context
 
+error[P0225]: `T` is not `Closed`, and `Shut` requires it
+  --> app/main.prvb:52:34
+   |
+50 | enum Shut<T: Closed> { Yes(T), No }
+   |           - `T` is bounded `Closed` here
+...
+52 | fn single<T>() -> u32 { let _x = Shut<T>::No; 1 }
+   |                                  ^^^^^^^^^^^ `T` is given for `T`
+   |
+   = `T` mentions `T`, which names something of this context
+help: give an argument that mentions no parameter or key of this context
+
+error[P0225]: `T` is not `Closed`, and `Shut` requires it
+  --> app/main.prvb:54:37
+   |
+50 | enum Shut<T: Closed> { Yes(T), No }
+   |           - `T` is bounded `Closed` here
+...
+54 | fn repeated<T>() -> u32 { let _a = [Shut<T>::No; 2]; 1 }
+   |                                     ^^^^^^^^^^^ `T` is given for `T`
+   |
+   = `T` mentions `T`, which names something of this context
+help: give an argument that mentions no parameter or key of this context
+
