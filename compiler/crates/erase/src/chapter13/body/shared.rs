@@ -423,6 +423,15 @@ impl Fx<'_, '_> {
                     .get(k)
                     .zip(per_binder.get(k))
                     .and_then(|(p, es)| self.cx.brought_ev(p, es, &bound));
+                // A package can outlive this frame. Only forward a table
+                // from the opened package, never a temporary call table.
+                if let Ty::Param { name } = &u
+                    && self
+                        .bound_table(name, &bound.r#trait, &bound.args)
+                        .is_none()
+                {
+                    return Err(unsupported("repacking an opened witness with a new bound"));
+                }
                 fields.push(self.table_of(&bound, &u, e)?);
             }
         }
@@ -2447,14 +2456,178 @@ impl Fx<'_, '_> {
         }
     }
 
+    /// Build the table for a call at an opened witness. Its concrete type
+    /// is unknown even after specialization. The entry ABI is the static
+    /// table ABI, but the argument blocks live only for this call.
+    fn local_table(&mut self, b: &c::Bound, u: &Ty, e: &c::Ev) -> Result<LocalId> {
+        let c::Ev::Impl {
+            name, types, reqs, ..
+        } = e
+        else {
+            return Err(unsupported("a bound the caller does not have"));
+        };
+        let cx = self.cx;
+        let family = b.r#trait;
+        let imp = cx
+            .impl_named(name)
+            .ok_or_else(|| unsupported("a table without its implementation"))?;
+        let decl = trait_decl(cx, &family)?;
+        let rt = RTy::table(&family);
+        let table = self.temp(rt);
+        let addr = self.temp(RTy::ptr(rt));
+        self.emit(Stmt::Assign(
+            Place::local(addr),
+            Value::Address(Place::local(table)),
+        ));
+        let mut at = 0;
+        let mut push = |fx: &mut Self, word: Operand| {
+            fx.emit(Stmt::Assign(
+                Place::local(table).field(at),
+                Value::Use(word),
+            ));
+            at += 1;
+        };
+        let mut used = [false; 2];
+        for (member, _) in runtime_members(cx, &family)? {
+            let common = data::common(cx, &family, member, e, true).ok_or_else(|| {
+                unsupported("a member that needs the concrete type of an opened witness")
+            })?;
+            let function = common.function;
+            used[common.given as usize] = true;
+            let key = InstanceKey::Entry {
+                r#trait: family,
+                member: *member,
+                function,
+            };
+            let id = self.callee_id(&function, vec![], vec![], key);
+            push(self, Operand::Function(id));
+        }
+        for a in &decl.assocs {
+            let ty = data::assoc_at(cx, b, u, std::slice::from_ref(e), a);
+            let record = self.record(&ty)?;
+            let rp = self.temp(RTy::ptr(RTy::record(0)));
+            let pid = self.type_id(RTy::ptr(RTy::record(0)));
+            self.emit(Stmt::Assign(
+                Place::local(rp),
+                Value::PointerCast(record, pid),
+            ));
+            for i in 0..4 {
+                push(self, Operand::Read(Place::local(rp).deref().field(i)));
+            }
+        }
+        for given in data::Given::ALL {
+            let mut words = vec![];
+            if used[given as usize] {
+                let lead;
+                let receiver;
+                let (ps, ts, es) = match given {
+                    data::Given::Implementation => (
+                        &imp.type_params[..],
+                        &types[..imp.type_params.len()],
+                        &reqs[..],
+                    ),
+                    data::Given::Receiver => {
+                        lead = c::kernel::lead_at(decl, vec![]);
+                        receiver = std::iter::once(u.clone())
+                            .chain(b.args.iter().cloned())
+                            .collect::<Vec<_>>();
+                        (&lead[..], &receiver[..], std::slice::from_ref(e))
+                    }
+                };
+                let subst = bind(ps, ts)?;
+                let evs = c::kernel::evidence_for(ps, es);
+                for t in ts {
+                    words.push(self.record(t)?);
+                }
+                for (p, t) in ps.iter().zip(ts) {
+                    let mine =
+                        c::kernel::lookup(&evs, p.name.as_str()).map_or(&[][..], Vec::as_slice);
+                    for goal in bound_refs(cx, p) {
+                        let ev = cx.brought_ev(p, mine, &goal);
+                        let goal = bound_at(cx, &goal, ps, &subst, &evs, &self.scope);
+                        let arg = if given == data::Given::Receiver
+                            && goal.r#trait == family
+                            && goal.args == b.args
+                            && t == u
+                        {
+                            Operand::Read(Place::local(addr))
+                        } else {
+                            self.table_of(&goal, t, ev)?
+                        };
+                        words.push(self.byte_cast(arg));
+                    }
+                }
+            }
+            let word = if words.is_empty() {
+                self.no_bytes()
+            } else {
+                let block = RTy::array(byte_ptr(), words.len() as u64);
+                let tmp = self.temp(block);
+                for (i, word) in words.into_iter().enumerate() {
+                    self.emit(Stmt::Assign(
+                        Place::local(tmp).element(Index::Literal(i as _)),
+                        Value::Use(word),
+                    ));
+                }
+                let p = self.address_of(Place::local(tmp), block);
+                self.byte_address(p)
+            };
+            push(self, word);
+        }
+        if !decl.assoc_bounds.is_empty() {
+            let (_, si, ei) = cx.named_impl(e).ok_or_else(|| {
+                unsupported("an associated bound without implementation evidence")
+            })?;
+            let sigma = std::iter::once(c::Name::new("Self"))
+                .chain(decl.params.iter().copied())
+                .zip(std::iter::once(u.clone()).chain(b.args.iter().cloned()))
+                .collect();
+            for (i, (a, goal)) in decl.assoc_bounds.iter().enumerate() {
+                let k = decl.assoc_bounds[..i]
+                    .iter()
+                    .filter(|(n, _)| n == a)
+                    .count();
+                let ev = c::kernel::lookup(&imp.assoc_evidence, a.as_str())
+                    .and_then(|es| es.get(k))
+                    .and_then(|e| cx.subst_ev(&si, &ei, &imp.type_params, e))
+                    .ok_or_else(|| unsupported("missing evidence for an associated bound"))?;
+                let t = data::assoc_at(cx, b, u, std::slice::from_ref(e), a);
+                let goal = bound_at(cx, goal, &[], &sigma, &vec![], &self.scope);
+                // Follow one link, as in the static table linker. A
+                // recursive projection can refer to this very table.
+                let table = if t == *u && goal.r#trait == family && goal.args == b.args {
+                    Operand::Read(Place::local(addr))
+                } else if let Ty::Param { name } = &t {
+                    let l = self
+                        .bound_table(name, &goal.r#trait, &goal.args)
+                        .ok_or_else(|| {
+                            unsupported("a nested associated table for an opened witness")
+                        })?;
+                    Operand::Read(Place::local(l))
+                } else {
+                    self.table_of(&goal, &t, Some(ev))?
+                };
+                let word = self.byte_cast(table);
+                push(self, word);
+            }
+        }
+        Ok(addr)
+    }
+
     /// The member table of `trait` at `u` for a call: a type parameter's
     /// from its bound; a concrete type's static.
     fn table_of(&mut self, b: &c::Bound, u: &Ty, e: Option<c::Ev>) -> Result<Operand> {
         match u {
             Ty::Param { name } => {
-                let table = self
-                    .bound_table(name, &b.r#trait, &b.args)
-                    .ok_or_else(|| unsupported("a bound the caller does not have"))?;
+                let table = match self.bound_table(name, &b.r#trait, &b.args) {
+                    Some(l) => l,
+                    None => self.local_table(
+                        b,
+                        u,
+                        e.as_ref()
+                            .ok_or_else(|| unsupported("a bound the caller does not have"))?,
+                    )?,
+                };
                 Ok(Operand::Read(Place::local(table)))
             }
             _ if !mentions_param(u) && !b.args.iter().any(mentions_param) => {
@@ -2549,9 +2722,18 @@ impl Fx<'_, '_> {
                     return self.drop_result(dropped, &ret).map(Some);
                 }
                 let table = match targs.first() {
-                    Some(Ty::Param { name }) => self
-                        .bound_table(name, r#trait, &targs[1..])
-                        .ok_or_else(|| unsupported("a member call through a bound not declared"))?,
+                    Some(t @ Ty::Param { name }) => {
+                        if let Some(table) = self.bound_table(name, r#trait, &targs[1..]) {
+                            table
+                        } else {
+                            let e = f.evidence.first().ok_or_else(|| {
+                                unsupported("a member call through a bound not declared")
+                            })?;
+                            let mut b = c::Bound::new(r#trait.as_str());
+                            b.args = targs[1..].into();
+                            self.local_table(&b, t, &self.close_evidence(e))?
+                        }
+                    }
                     Some(Ty::Assoc {
                         r#trait: family,
                         args: parents,
@@ -4785,10 +4967,10 @@ impl<'p> Fx<'_, 'p> {
 }
 
 /// Whether a call at `types`, with the evidence `evs` for the bounds of
-/// `params`, needs a concrete record or a table for a composite type.
-/// A shared body has static tables for concrete types and the caller's tables
-/// for parameters, but cannot make one. None if the types do not fit.
-fn needs_concrete_record(
+/// `params`, needs a table beyond those the caller receives. Prefer
+/// specialization for such calls. An opened witness can still need a
+/// temporary table after specialization. None if the types do not fit.
+fn needs_new_table(
     cx: &Cx<'_>,
     params: &[c::TyParam],
     types: &[Ty],
@@ -4801,14 +4983,23 @@ fn needs_concrete_record(
     }
     let evs = c::kernel::evidence_for(params, evs);
     Some(params.iter().zip(types).any(|(p, u)| {
-        !matches!(u, Ty::Param { .. })
-            && bound_refs(cx, p).iter().any(|b| {
-                mentions_param(u)
-                    || bound_at(cx, b, params, &outer, &evs, &[])
-                        .args
-                        .iter()
-                        .any(mentions_param)
-            })
+        if matches!(u, Ty::Param { .. }) {
+            // A parameter supplies its declared tables. A named impl on
+            // that same parameter needs a new table, just like W<T>.
+            let mine = c::kernel::lookup(&evs, p.name.as_str())
+                .cloned()
+                .unwrap_or_default();
+            return bound_refs(cx, p)
+                .iter()
+                .any(|b| matches!(cx.brought_ev(p, &mine, b), Some(c::Ev::Impl { .. })));
+        }
+        bound_refs(cx, p).iter().any(|b| {
+            mentions_param(u)
+                || bound_at(cx, b, params, &outer, &evs, &[])
+                    .args
+                    .iter()
+                    .any(mentions_param)
+        })
     }))
 }
 
@@ -5034,7 +5225,18 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     // A shared body need not lay out what it points to.
     let mut ended = vec![];
     let mut see = |t: &Ty| {
-        concrete |= cx.is_misaligned(t);
+        // A constructor record includes the tables its drop glue reads
+        // on entry. Specialize if one must be built from a blanket.
+        concrete |= cx.is_misaligned(t)
+            || super::super::ty::any_component(t, &|part| {
+                let Ty::Named { args, evidence, .. } = part else {
+                    return false;
+                };
+                !evidence.0.is_empty()
+                    && args.iter().any(mentions_param)
+                    && needs_new_table(cx, decl_params(cx, part), args, vec![], &evidence.0)
+                        == Some(true)
+            });
         drop_targets(cx, t, &mut ended);
     };
     sig.signature_types().for_each(&mut see);
@@ -5062,7 +5264,11 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
                     // through the receiver's table: the member's own type
                     // parameters
                     Some(Ty::Param { .. }) => {
-                        let record = || {
+                        if matches!(target.evidence.first(), Some(c::Ev::Impl { .. })) {
+                            needs.concrete = true;
+                            continue;
+                        }
+                        let new_table = || {
                             let members = runtime_members(cx, r#trait).ok()?;
                             let (_, sig) = members.into_iter().find(|(n, _)| n == m)?;
                             let outer = trait_subst(cx, r#trait, &args).ok()?;
@@ -5070,16 +5276,10 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
                             // the table's entry takes the address of one tuple
                             Some(
                                 cx.lends_apart_in(outer.clone(), sig, &types, own)
-                                    || needs_concrete_record(
-                                        cx,
-                                        &sig.type_params,
-                                        &types,
-                                        outer,
-                                        own,
-                                    )?,
+                                    || needs_new_table(cx, &sig.type_params, &types, outer, own)?,
                             )
                         };
-                        needs.concrete |= record() == Some(true);
+                        needs.concrete |= new_table() == Some(true);
                         continue;
                     }
                     // A shared body has tables for its type parameters' bounds
@@ -5100,9 +5300,9 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
             needs.concrete |= cx
                 .signature(&g)
                 .is_some_and(|sig| matches!(sig.intrinsic, Some(c::Intrinsic::Atomic { .. })));
-            let record = cx.signature(&g).and_then(|sig| {
-                needs_concrete_record(cx, &sig.type_params, &types, vec![], &evidence)
-            });
+            let record = cx
+                .signature(&g)
+                .and_then(|sig| needs_new_table(cx, &sig.type_params, &types, vec![], &evidence));
             needs.concrete |= record == Some(true);
             needs.callees.push(g.to_string());
         }

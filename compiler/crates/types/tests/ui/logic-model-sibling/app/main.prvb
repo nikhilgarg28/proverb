@@ -1,0 +1,40 @@
+use std::logical::ModelOf;
+use std::marker::Logical;
+
+#[derive(Logical)]
+pub struct View { pub v: Nat }
+
+struct Meter { v: u32 }
+
+impl Model for Meter {
+    type M = View;
+    logic fn model(s: Snap<Self>) -> View { View { v: 0 } }
+}
+
+impl Meter {
+    logic fn read(self: ModelOf<Self>) -> Nat { 1 }
+    logic fn summary(self: ModelOf<Self>) -> Nat {
+        self.read()
+    }
+    logic fn sibling(self: ModelOf<Self>) -> Nat { Meter::read(self) }
+}
+
+trait Read {
+    logic fn other(self: ModelOf<Self>) -> Nat;
+    logic fn summary(self: ModelOf<Self>) -> Nat { self.other() }
+    logic fn sibling(self: ModelOf<Self>) -> Nat { Self::other(self) }
+}
+
+impl Meter {
+    logic fn detail(self: Snap<Self>) -> Nat { 1 }
+    logic fn extra(self: Snap<Self>, amount: Nat) -> Nat { amount }
+}
+impl View { logic fn extra(self) -> Nat { 2 } }
+
+// An explicit capture cannot silently change form. A bad argument
+// count on Meter cannot send the call to View.
+fn inspect(x: &Meter)
+    needs(@(model!(x).detail() === 1), @(snap!(x).read() === 1), @(x.extra() === 2))
+{}
+
+fn main() {}
