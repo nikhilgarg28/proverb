@@ -79,13 +79,46 @@ fn permissions(d: &TypedDecl, t: TyId, mutable: bool) -> bool {
     }
 }
 
-pub fn drops(d: &TypedDecl, records: &Records<'_>) -> bool {
-    d.drops.iter().all(|drop| {
-        (owned(d, drop.ty, records).is_some()
-            || vector(d, drop.ty).is_some()
-            || boxed(d, drop.ty, records).is_some())
-            && permissions(d, drop.needs, false)
-            && permissions(d, drop.needs_mut, true)
-            && matches!(d.ty(drop.gives),Ty::Tuple(ts) if ts.is_empty())
-    })
+// The result of try_box owns either the allocation or the original
+// value. Proverb derives Drop for Result, so both sides must pass the
+// same check even when or_abort immediately consumes it.
+fn mapped_drop(d: &TypedDecl, t: TyId, records: &Records<'_>) -> bool {
+    match d.ty(t) {
+        Ty::Int(_) | Ty::Bool => true,
+        Ty::Tuple(ts) => ts.iter().all(|v| mapped_drop(d, *v, records)),
+        Ty::Adt {
+            path,
+            args,
+            indices,
+        } if d.path_of(*path) == "foundation::result::Result"
+            && indices.is_empty()
+            && args.len() == 2 =>
+        {
+            args.iter().all(|v| mapped_drop(d, *v, records))
+        }
+        _ => {
+            owned(d, t, records).is_some()
+                || vector(d, t).is_some()
+                || boxed(d, t, records).is_some()
+        }
+    }
+}
+
+pub fn drops(d: &TypedDecl, records: &Records<'_>) -> crate::Result<()> {
+    for drop in &d.drops {
+        if !mapped_drop(d, drop.ty, records) {
+            return Err(
+                "only integer buffers and records with derived Drop can own storage here".into(),
+            );
+        }
+        if !permissions(d, drop.needs, false) || !permissions(d, drop.needs_mut, true) {
+            return Err(
+                "dropping this value requires a permission other than ambient Malloc".into(),
+            );
+        }
+        if !matches!(d.ty(drop.gives), Ty::Tuple(ts) if ts.is_empty()) {
+            return Err("dropping this value gives a permission that Rust cannot return".into());
+        }
+    }
+    Ok(())
 }

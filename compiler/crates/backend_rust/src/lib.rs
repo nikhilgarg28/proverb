@@ -43,7 +43,10 @@ fn name(s: &str) -> Result<&str> {
     if s.is_empty()
         || s.starts_with(|c: char| c.is_ascii_digit())
         || !s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-        || matches!(s, "core" | "std" | "Some" | "None" | "Option")
+        || matches!(
+            s,
+            "core" | "std" | "Some" | "None" | "Option" | "Box" | "Vec"
+        )
     {
         return Err(format!("unsupported Rust identifier `{s}`"));
     }
@@ -198,6 +201,11 @@ impl Item<'_, '_> {
             }
             DeclKind::Fn(f) if foreign && visibility.is_empty() => return self.import(f, node),
             _ if foreign => return Err(format!("unsupported C import `{id}`")),
+            DeclKind::Struct(s) if s.linear => {
+                return Err(format!(
+                    "a `!Discard` record like `{id}` requires a C-only interface"
+                ));
+            }
             DeclKind::Struct(s)
                 if storage::owned_record(d)
                     || ((s.c_abi && s.copy) || (visibility.is_empty() && !s.c_abi))
@@ -244,9 +252,7 @@ impl Item<'_, '_> {
                 if test && !matches!(d.ty(f.ret), Ty::Tuple(parts) if parts.is_empty()) {
                     return Err("only unit tests returning () are supported".into());
                 }
-                if !storage::drops(d, self.records) {
-                    return Err("the destructor requires more than an integer buffer, derived Drop and ambient Malloc".into());
-                }
+                storage::drops(d, self.records)?;
                 if f.attrs.trusted
                     || !f.type_params.is_empty()
                     || !f.generic.is_empty()
@@ -392,7 +398,10 @@ fn module(
         for a in node.children().filter(|n| n.kind() == Kind::Attr) {
             let text = a.text(comments.text);
             match (node.kind(), text) {
-                (Kind::StructItem, "#[derive(Copy)]" | "#[derive(Drop)]") => {}
+                (
+                    Kind::StructItem,
+                    "#[derive(Copy)]" | "#[derive(Drop)]" | "#[derive(!Discard)]",
+                ) => {}
                 (Kind::FnItem, "#[test]") => test = true,
                 _ => return Err(format!("attribute `{text}`")),
             }
@@ -520,9 +529,31 @@ pub fn emit(
     }
     let mut names = BTreeSet::new();
     let mut records = BTreeMap::new();
+    // A derived Drop contributes an impl and its method after the physical
+    // source. Only the exact method identified by the checked record can
+    // be replaced by Rust's field destruction. A written impl still fails.
+    let derived: BTreeSet<_> = trees
+        .iter()
+        .filter_map(|d| match &d.kind {
+            DeclKind::Struct(s) if storage::owned_record(d) => s.drop.map(|id| d.path_of(id)),
+            _ => None,
+        })
+        .collect();
+    let mut has_storage = false;
     for d in trees {
+        let generated_drop = match &d.kind {
+            DeclKind::Fn(_) => derived.contains(d.path_of(d.path)),
+            DeclKind::Impl(i) => {
+                matches!(i.members.as_slice(), [(method,id)] if method == "drop" && derived.contains(d.path_of(*id)))
+            }
+            _ => false,
+        };
+        if generated_drop {
+            continue;
+        }
         if !output.needs_std
             && d.paths.iter().any(|path| {
+                has_storage |= matches!(&**path, "std::vec::Vec" | "std::boxed::Box");
                 matches!(
                     &**path,
                     "foundation::result::Result::or_abort" | "foundation::ops::abort"
@@ -559,6 +590,9 @@ pub fn emit(
         if !tests.contains(d.path_of(d.path)) {
             names.insert(d.path_of(d.path));
         }
+    }
+    if !output.needs_std && has_storage {
+        return Err("alloc-only output for Vec and Box is not supported yet".into());
     }
     for (path, (file, mut decls)) in files {
         let relative = file
@@ -609,7 +643,14 @@ pub fn emit(
             out.push_str(include_str!("testing.rs.in"));
         }
         if !decls.is_empty() {
-            return Err(format!("unmatched generated declarations in {path}"));
+            return Err(format!(
+                "unmatched generated declarations in {path}: {}",
+                decls
+                    .values()
+                    .map(|(d, _)| d.path_of(d.path))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
         }
         if output
             .files
