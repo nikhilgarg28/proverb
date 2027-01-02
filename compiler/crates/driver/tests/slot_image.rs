@@ -127,3 +127,8 @@ fn finish_after_separate_writes() {
 fn fill_array_and_reborrow_after_a_write() {
     runs::runs(include_str!("slot-image/array-loop.prvb"));
 }
+
+#[test]
+fn repeat_a_fresh_partial_at_a_parameter_length() {
+    runs::runs(include_str!("slot-image/repeat.prvb"));
+}

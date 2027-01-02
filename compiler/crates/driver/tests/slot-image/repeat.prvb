@@ -1,0 +1,13 @@
+use std::partial::{Partible, Partial};
+
+fn make<T: Partible, const N: usize>() -> (out: [Partial<T>; N])
+    gives(@(forall |i: Nat| i < N ==> snap!(out)[i] === T::nothing()))
+{
+    [T::uninit(); N]
+}
+
+fn main() -> u32 {
+    let zero = make<u32, 0>();
+    let four = make<u32, 4>();
+    if zero.len() == 0 && four.len() == 4 { 42 } else { 0 }
+}
