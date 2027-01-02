@@ -23,7 +23,8 @@
 //! `#wide` starts lines for `u64` and `u128` only, `#narrow` for the types
 //! of at most 32 bits on every target, `#broad` for the others, `#summed`
 //! for `u8` and `u16` only, `#counter` for the values of `{COUNT}`, and
-//! `#end` ends them. A line `#counter #narrow` starts lines for the types
+//! `#end` ends them. An integer name selects that exact type, as in `#u64`,
+//! and `#!u64` excludes it. A line `#counter #narrow` starts lines for the types
 //! that are both. A line `#truncate` stands for the impls of `Truncate<S>` for the type from
 //! every integer type `S`, which differ by the widths of both. A line that
 //! starts with `//#` is a note in the template and is not copied.

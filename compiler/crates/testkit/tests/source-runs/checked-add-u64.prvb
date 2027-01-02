@@ -1,0 +1,13 @@
+//~ exit 42
+fn add(a: u64, b: u64) -> Option<u64> {
+    a.checked_add(b)
+}
+
+fn main() -> u32 {
+    let max = u64::MAX;
+    let high = 0x8000000000000000u64;
+    match (add(17, 25), add(max - 1, 1), add(max, 1), add(high, high)) {
+        (Some(42), Some(last), None, None) => if last == max { 42 } else { 1 },
+        _ => 2,
+    }
+}

@@ -11116,7 +11116,12 @@ impl u64 {
             ),
         )
     {
-        ..
+        let (_wrapped, overflow) = self.overflowing_add(b);
+        if overflow {
+            None
+        } else {
+            Some(self + b)
+        }
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u64" })]
