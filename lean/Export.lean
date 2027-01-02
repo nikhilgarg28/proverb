@@ -139,6 +139,7 @@ def main (args : List String) : IO UInt32 := do
         ++ CoreSpec.Kernel.MemRunLitmus.programs base
         ++ CoreSpec.Kernel.ConstParamLitmus.programs base
         ++ CoreSpec.Kernel.MemBlockLitmus.programs base
+        ++ CoreSpec.Kernel.CellLitmus.madePrograms base
         ++ CoreSpec.Kernel.CellLitmus.programs base
         ++ CoreSpec.Kernel.StaticMutLitmus.programs base
         ++ CoreSpec.Kernel.ReinterpretLitmus.programs base

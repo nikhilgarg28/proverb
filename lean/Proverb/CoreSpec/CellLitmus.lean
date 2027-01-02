@@ -461,7 +461,7 @@ def madePrograms (base : Program) : List (String × Program) :=
 
 def programs (base : Program) : List (String × Program) :=
   let P := withDecls base
-  madePrograms base ++ cases.map (fun t => (s!"cells, {t.name}", traitProgram P t))
+  cases.map (fun t => (s!"cells, {t.name}", traitProgram P t))
     ++ runs.map (fun (n, R, body, _) => (s!"cells, {n}", runProgram base R body))
     ++ sharedCases.map (fun (n, d, sig, body, _) => (s!"shared statics, {n}", sharedProgram base d sig body))
     ++ shapes.map (fun (n, sig) =>
