@@ -52,7 +52,7 @@ impl Body<'_, '_, '_> {
     pub fn block(&mut self, block: &Block) -> Result<String> {
         let mut out = String::from("{\n");
         if self.test && self.fun.body.as_ref().is_some_and(|b| b.node == block.node) {
-            out += "crate::testing::strict();\n";
+            out += &format!("crate::{}::strict();\n", self.item.names.testing);
         }
         for stmt in &block.stmts {
             let node = match stmt {
@@ -235,6 +235,24 @@ impl Body<'_, '_, '_> {
                     return Err("non-machine integer".into());
                 };
                 let raw = self.item.written(e.node).trim();
+                // The checker represents a negated literal as a single
+                // integer. Keep the sign attached, even for the minimum
+                // signed value whose positive magnitude would overflow.
+                if raw.starts_with('-')
+                    && self.item.file.parsed.tree.node(e.node.0).kind() == Kind::PrefixExpr
+                {
+                    let suffix = integer(*int);
+                    let number = if raw.ends_with(suffix) {
+                        raw.to_owned()
+                    } else {
+                        format!("{raw}{suffix}")
+                    };
+                    return Ok(if min > PREFIX {
+                        format!("({number})")
+                    } else {
+                        number
+                    });
+                }
                 // A folded expression or a constant use is not a literal.
                 if !raw.starts_with(|c: char| c.is_ascii_digit())
                     || !raw.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
@@ -329,7 +347,7 @@ impl Body<'_, '_, '_> {
                 if needs.iter().any(|n| matches!(n, Entry::Passed(_))) {
                     return Err(format!("explicit permission argument on call to {path}"));
                 }
-                if self.item.names.contains(path) {
+                if self.item.names.items.contains(path) {
                     if needs.iter().any(|n| matches!(n, Entry::Perm { .. })) {
                         return Err(format!("permission on call to {path}"));
                     }
@@ -384,7 +402,11 @@ impl Body<'_, '_, '_> {
                             )
                         }
                         ("ops", "assert", [condition]) if self.test => (
-                            format!("crate::testing::check({})", self.expr(condition, 0)?),
+                            format!(
+                                "crate::{}::check({})",
+                                self.item.names.testing,
+                                self.expr(condition, 0)?
+                            ),
                             POSTFIX,
                         ),
                         _ => return Err(format!("call to {path}")),
@@ -438,9 +460,46 @@ impl Body<'_, '_, '_> {
             E::If {
                 cond, then, els, ..
             } => {
+                // Only a source operator can use this spelling. An explicit
+                // if with a constant arm must remain an if, including
+                // when it follows an else.
+                let syntax = self.item.file.parsed.tree.node(e.node.0);
+                if syntax.kind() == Kind::BinExpr
+                    && then.stmts.is_empty()
+                    && let (Some(tail), Some(other)) = (then.tail.as_deref(), els.as_deref())
+                {
+                    let op = syntax.children().filter(|n| n.is_token()).find_map(|n| {
+                        match n.text(&self.item.file.text) {
+                            "&&" if matches!(other.kind, E::Lit(Lit::Bool(false))) => {
+                                Some(("&&", tail))
+                            }
+                            "||" if matches!(tail.kind, E::Lit(Lit::Bool(true))) => {
+                                Some(("||", other))
+                            }
+                            _ => None,
+                        }
+                    });
+                    if let Some((op, rhs)) = op {
+                        let value = format!(
+                            "{} {op} {}",
+                            self.expr(cond, COMPARE)?,
+                            self.expr(rhs, COMPARE)?
+                        );
+                        return Ok(if min > ASSIGN {
+                            format!("({value})")
+                        } else {
+                            value
+                        });
+                    }
+                }
                 let mut value = format!("if {} {}", self.expr(cond, 0)?, self.block(then)?);
                 if let Some(els) = els {
-                    value += &format!(" else {}", self.expr(els, 0)?);
+                    let alternative = self.expr(els, 0)?;
+                    if matches!(els.kind, E::Block(_)) || alternative.starts_with("if ") {
+                        value += &format!(" else {alternative}");
+                    } else {
+                        value += &format!(" else {{ {alternative} }}");
+                    }
                 }
                 (value, ASSIGN)
             }
