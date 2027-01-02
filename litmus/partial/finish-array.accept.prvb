@@ -9,5 +9,5 @@ fn f() -> [u32; 3] {
     a[2].write(7);
     a[0].write(5);
     a[1].write(6);
-    a.finish() by unroll
+    a.finish() # (prove!(_) by unroll)
 }

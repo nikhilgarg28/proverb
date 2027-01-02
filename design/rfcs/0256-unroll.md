@@ -7,7 +7,7 @@
 ## Summary
 
 Add the proof strategy `unroll`. It proves a statement about every `i < 3` by proving it for 0, 1 and 2. It runs only where a program asks for it by
-name, so `_` does not change. Two examples of [RFC 0216](0216-partial-values.md) then say `a.finish() by unroll` in place of `a.finish()`.
+name, so `_` does not change. Two examples of [RFC 0216](0216-partial-values.md) then say `a.finish() # (prove!(_) by unroll)` in place of `a.finish()`.
 
 Nikhil chose a named strategy over a new step of `_`, and the name, on 2027-01-02 (UTC). Nothing is built.
 
@@ -29,8 +29,11 @@ An array that is filled in a loop doesn't need this. The loop states the fact fo
 ## Design
 
 ```proverb-loose
-a.finish() by unroll
+a.finish() # (prove!(_) by unroll)
 ```
+
+This is how a call takes a proof today (`fn.contract.explicit`). `by` right after an operation is for built-in ones such as `a + b` (`ops.by.ops`), so
+`a.finish() by unroll` is P0323, and this RFC leaves that rule alone.
 
 `unroll` takes a goal for every `i` with `lo <= i < hi`, where both bounds evaluate to numbers. It proves the goal at each number with `check`, which is
 what `_` does, and puts the proofs together. The kernel checks the result as it checks any proof, so nothing new is trusted.
@@ -45,7 +48,7 @@ What it leaves alone:
 
 - **A bound that isn't a number.** For `const N: usize`, `i < N` has no first and last case to list. Use a loop or induction.
 - **Another `forall` inside.** Of `forall |i: Nat| i < 2 ==> forall |j: Nat| j < 2 ==> ..`, only the outer one is unrolled. Each of its goals is a
-  `forall` again, which `check` proves only from a fact of that form.
+  `forall` again. `check` takes a new `j` and proves the rest for it, as always, but it doesn't try 0 and 1.
 - **The statement itself.** It makes no cases inside `P` and opens no definition.
 
 **When it fails**, the error shows the first goal without a proof, such as `a[1]` is `Init`, with the facts there. **When `_` fails** on a goal that
@@ -53,7 +56,7 @@ What it leaves alone:
 
 ```text
 error[P0312]: no fact in scope proves what this needs
-help: the goal is about every `i < 3`. To prove it for 0, 1 and 2, write `by unroll`
+help: the goal is about every `i < 3`. To prove it for 0, 1 and 2, write `a.finish() # (prove!(_) by unroll)`
 ```
 
 **Cost.** One search for each number. Single facts of this kind took roughly 0.2 ms each in an array of 64 slots, on a busy Mac. There is no
@@ -68,8 +71,8 @@ limit on the length, such as 64, but the limit on the work of any strategy appli
 
 `logic.strategy.unroll.hint` is about the text of an error, so it has no accepted example.
 
-Changed expectations: the call in `litmus/partial/finish-array.accept.prvb` and `litmus/partial/finish-array.reject.prvb` gets `by unroll`. The
-outcomes stay.
+Changed expectations: the call in `litmus/partial/finish-array.accept.prvb` and `litmus/partial/finish-array.reject.prvb` gets
+`# (prove!(_) by unroll)`. The outcomes stay.
 
 ## Interactions
 
@@ -81,7 +84,7 @@ outcomes stay.
 | Erasure and runtime behavior | None. A proof leaves no code |
 | Modules, compilation and caching | The prelude gains the name `unroll`. A declaration of the module with that name wins, as for `linear` |
 | C interoperability | None |
-| Diagnostics | P0312 suggests `by unroll` where it fits |
+| Diagnostics | P0312 suggests `unroll` where it fits, in the form for that place. A rendered test checks the text, since an example checks only the code and line |
 | Trust model and Lean model | No new trust or kernel rule. The Lean model has no strategies, and it checks the finished proof |
 
 ## Alternatives
@@ -91,15 +94,18 @@ outcomes stay.
   without breaking a program, but not taken away.
 - **Each write extends a fact about all slots that are filled so far.** Every write would pay, also where nobody asks.
 - **`g.unroll(each)` with a strategy for each number.** This would also prove nested ranges. It can be added later if programs need it.
+- **`a.finish() by unroll`.** This is shorter, but it needs `by` after a call, which RFC 0037 left out on purpose: a call may have several `needs`, and
+  `#` says which one a proof is for. It would be an RFC of its own, for every strategy.
 - **Cases by hand.** This works today, with a line for each number.
 
 ## Prior art
 
-- Lean's [`decide`](https://lean-lang.org/doc/reference/latest/Tactic-Proofs/Tactic-Reference/) proves a closed statement about a finite range by
-  evaluation. It can't use facts in scope. `interval_cases` of [Mathlib](https://leanprover-community.github.io/mathlib4_docs/Mathlib/Tactic/IntervalCases.html)
-  makes one goal for each number between known bounds, and finds the bounds among the facts. `unroll` takes them only from the goal.
+- Lean's [`decide`](https://lean-lang.org/doc/reference/latest/Tactic-Proofs/Tactic-Reference/) evaluates an instance of `Decidable`
+  for a closed goal. `decide +revert` first moves the facts that the goal depends on into it. `interval_cases` of [Mathlib](https://leanprover-community.github.io/mathlib4_docs/Mathlib/Tactic/IntervalCases.html)
+  makes one goal for each number between known bounds, and finds the bounds among the facts or takes those it is given. `unroll` takes them only from the goal, and runs `check` on each.
 
 ## Unresolved questions
 
-None about the language. The build adds the step to the strategy runner, then the hint, then the examples. It measures the time for 4, 64 and 1,024
-numbers.
+None about the language. The build adds the step to the strategy runner, then the hint, then the examples. Evaluating a bound to a number is new there, and so
+is keeping the failed goal for the error. Rendered tests cover the hint, a goal with an unknown bound, which gets none, and the first number that fails.
+It measures the time for 4, 64 and 1,024 numbers.
