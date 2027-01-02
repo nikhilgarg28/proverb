@@ -43,4 +43,18 @@ private def outcome (body : Body) :=
   | .reject n => n.rule == "logic.unfold.open"
   | _ => false
 
+private def nested (n : Nat) : Expr :=
+  Nat.rec (.var "x" : Expr) (fun _ e => .call "first" [e, .var "y"] true) n
+
+-- Keep one opening and expand the other, with the proof sides reversed.
+private def mixed := Expr.call "first" [call true, call false] false
+private def other := Expr.call "first" [.var "y", call true] false
+#guard match outcome (.prove mixed other other mixed) with
+  | .accept _ => true
+  | _ => false
+
+#guard match outcome (.equalityHole (nested 64) (.var "x")) with
+  | .unspecified n _ => n.rule == "logic.unfold.scope"
+  | _ => false
+
 end Reference.Shared.LogicFunctions.Tests

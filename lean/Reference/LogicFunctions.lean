@@ -1,4 +1,4 @@
-import Reference.Walk
+import Reference.Finish
 
 /-! Pure free definitions in one module. A body contains parameter slots,
 never source names. Substitution inserts an argument unchanged, even when
@@ -39,7 +39,7 @@ structure Equation where
 structure Term where
   sort : Scalar
   value : Value
-  written : Value
+  readings : List Value
   dependencies : List Equation := []
   deriving Repr
 
@@ -59,8 +59,25 @@ def resolve (ctx : Context) (name : String) (opening : Bool) : Build Definition 
   if opening && name == ctx.owner then return ← .reject site
   checkTotal ctx name
   let some d := ctx.earlier.find? (·.name == name)
-    | return ← .blocked (.at .typing ctx.owner "logic.fn") "forward or unresolved logical call"
+    | -- A checked proof declaration has no scalar definition.
+      return ← .reject (.at .typing ctx.owner "logic.fn")
   if opening then .act site d else pure d
+
+-- spec: logic.unfold.scope
+-- Each written opening can independently stand for its call or one
+-- instantiated body. Bound the product before constructing it.
+def readingLimit : Nat := 64
+
+def choices (ctx : Context) (args : List Term) : Build (List (List Value)) := do
+  let mut rows := [[]]
+  for arg in args.reverse do
+    if rows.length * arg.readings.length > readingLimit then
+      return ← .blocked (.at .typing ctx.owner "logic.unfold.scope") "written unfolding reading limit"
+    rows := arg.readings.flatMap fun v => rows.map (v :: ·)
+  return rows
+
+def agrees (a b : Term) : Bool :=
+  a.sort == b.sort && a.readings.any (fun x => b.readings.contains x)
 
 -- spec: logic.unfold.application
 def application (ctx : Context) (name : String) (args : List Term) (opening : Bool) :
@@ -69,12 +86,18 @@ def application (ctx : Context) (name : String) (args : List Term) (opening : Bo
   let site := Node.at .typing ctx.owner (if opening then "logic.unfold.application" else "logic.fn")
   Build.test site (args.map Term.sort == d.params)
   let values := args.map Term.value
-  let written := Value.call name (args.map Term.written)
+  let combinations ← choices ctx args
+  let calls := combinations.map (Value.call name)
   let deps := args.flatMap Term.dependencies
-  unless opening do return ⟨d.result, .call name values, written, deps⟩
-  let some rhs := d.body.instantiate values
-    | return ← .invalidCandidate site "callee body has an unbound slot"
-  return ⟨d.result, rhs, written, deps ++ [⟨d, values, rhs⟩]⟩
+  unless opening do return ⟨d.result, .call name values, calls, deps⟩
+  let instantiate := fun xs => match d.body.instantiate xs with
+    | some v => (pure v : Build Value)
+    | none => .invalidCandidate site "callee body has an unbound slot"
+  let rhs ← instantiate values
+  let readings := (calls ++ (← combinations.mapM instantiate)).eraseDups
+  if readings.length > readingLimit then
+    return ← .blocked (.at .typing ctx.owner "logic.unfold.scope") "written unfolding reading limit"
+  return ⟨d.result, rhs, readings, deps ++ [⟨d, values, rhs⟩]⟩
 
 inductive Expr where
   | var (name : String)
@@ -88,13 +111,13 @@ def infer (ctx : Context) : Expr → Build Term
   | .var name => do
     let i := ctx.params.findIdx (·.1 == name)
     let some (_, ty) := ctx.params[i]?
-      | return ← .blocked (.at .typing ctx.owner "logic.fn") "non-parameter name"
-    return ⟨ty, .slot i, .slot i, []⟩
-  | .boolean b => pure ⟨.bool, .boolean b, .boolean b, []⟩
-  | .numeral n => pure ⟨.nat, .numeral n, .numeral n, []⟩
+      | return ← .reject (atType ctx.owner "mod.names.lookup")
+    return ⟨ty, .slot i, [.slot i], []⟩
+  | .boolean b => pure ⟨.bool, .boolean b, [.boolean b], []⟩
+  | .numeral n => pure ⟨.nat, .numeral n, [.numeral n], []⟩
   | .unfoldVariable name => do
     unless ctx.params.any (·.1 == name) do
-      return ← .blocked (.at .typing ctx.owner "logic.unfold.application") "unresolved name"
+      return ← .reject (atType ctx.owner "mod.names.lookup")
     .reject (.at .typing ctx.owner "logic.unfold.application")
   | .call name xs opening => do
     application ctx name (← xs.attach.mapM fun ⟨x, _⟩ => infer ctx x) opening
@@ -116,22 +139,13 @@ structure Checked where
   dependencies : List (String × List Equation) := []
   deriving Repr
 
--- spec: logic.unfold.scope
--- A written opening identifies a call with its instantiated body.
--- Neither comparison consults any closed definition on its own.
 def equalityHole (ctx : Context) (lhs rhs : Term) : Build Unit :=
-  .test (.at .typing ctx.owner "logic.unfold.scope")
-    (lhs.sort == rhs.sort && (lhs.written == rhs.written || lhs.value == rhs.value))
+  .test (.at .typing ctx.owner "logic.unfold.scope") (agrees lhs rhs)
 
 -- spec: logic.fn
 def checkDecl (prev : Checked) (d : Decl) : Build Checked := do
   let ctx : Context := ⟨d.name, d.params, prev.definitions⟩
   let site := Node.at .typing d.name "logic.fn"
-  let names := d.params.map Prod.fst
-  unless names.Nodup && !names.contains d.name &&
-      !(prev.dependencies.any (·.1 == d.name)) &&
-      !(prev.dependencies.any fun p => names.contains p.1) do
-    return ← .blocked site "duplicate or shadowed logical declaration"
   match d.body with
   | .compute result body =>
     let t ← infer ctx body
@@ -151,9 +165,7 @@ def checkDecl (prev : Checked) (d : Decl) : Build Checked := do
     equalityHole ctx a b
     -- spec: logic.unfold.open
     Build.test (.at .typing ctx.owner "logic.unfold.open")
-      (l.sort == a.sort && r.sort == b.sort &&
-       (l.value == a.value || l.written == a.written) &&
-       (r.value == b.value || r.written == b.written))
+      (agrees l a && agrees r b)
     let deps := [l, r, a, b].flatMap Term.dependencies
     return ⟨prev.definitions, (d.name, deps) :: prev.dependencies⟩
 
@@ -168,8 +180,42 @@ def Equation.valid (defs : List Definition) (eq : Equation) : Bool :=
 def Checked.validDependencies (c : Checked) : Bool :=
   c.dependencies.all fun (_, eqs) => eqs.all (Equation.valid c.definitions)
 
+-- Only the names of headers enter the shared declaration check. Scalar
+-- types and proof results remain in the original declarations.
+def signatures (decls : List Decl) : World :=
+  {functions := decls.map fun d =>
+    (d.name, {params := d.params.map fun (x,_) => (x,.val,.unit)})}
+
+def Expr.calls : Expr → List String
+  | .call name xs _ => name :: xs.flatMap Expr.calls
+  | _ => []
+
+def Decl.calls (d : Decl) : List String :=
+  match d.body with
+  | .compute _ e => e.calls
+  | .equalityHole l r => l.calls ++ r.calls
+  | .prove l r a b => l.calls ++ r.calls ++ a.calls ++ b.calls
+
+def ordered (decls : List Decl) : Build Checked := do
+  let world := signatures decls
+  typeCheck "declarations" {node := .declarations, world} ["distinct declarations"] [modNamesCollision]
+  for d in decls do
+    for name in d.calls do
+      Build.test (atType d.name "mod.names.lookup") ((world.functions.lookup name).isSome)
+      Build.test (atType d.name "logic.fn") ((d.params.lookup name).isNone)
+  let mut pending := decls
+  let mut checked : Checked := {}
+  for _ in [:decls.length] do
+    -- Let direct self-references reach checkTotal or logic.unfold.checked.
+    let some next := pending.find? (fun d => d.calls.all fun name =>
+        name == d.name || (checked.dependencies.lookup name).isSome)
+      | return ← .reject (atType "declarations" "logic.fn.total")
+    checked ← checkDecl checked next
+    pending := pending.filter (·.name != next.name)
+  return checked
+
 def check (decls : List Decl) : Build Checked := do
-  let c ← decls.foldlM checkDecl {}
+  let c ← ordered decls
   let site := Node.at .lower "logic functions" "logic.unfold.dependencies"
   unless c.validDependencies do
     return ← .invalidCandidate site "stale opening equation"

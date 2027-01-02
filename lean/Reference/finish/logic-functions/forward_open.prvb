@@ -1,0 +1,2 @@
+logic fn f(x: bool) -> bool { unfold!(id(x)) }
+logic fn id(x: bool) -> bool { x }

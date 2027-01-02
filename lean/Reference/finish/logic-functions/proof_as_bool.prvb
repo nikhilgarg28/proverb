@@ -1,0 +1,2 @@
+logic fn eq(x: bool) -> @(x === x) { _ }
+logic fn f(x: bool) -> bool { eq(x) }
