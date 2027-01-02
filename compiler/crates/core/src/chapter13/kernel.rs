@@ -5659,8 +5659,13 @@ impl<'p> Kernel<'p> {
         }
         // `fn_scope` appends the binders of each open in order. Body
         // admission has already checked that their names are unique.
-        let first = self.scope.iter().position(|q| q.name == names[0]).expect("a type of this open");
-        self.find_scope_context(st, &self.scope[first..first + names.len()]).0
+        let first = self
+            .scope
+            .iter()
+            .position(|q| q.name == names[0])
+            .expect("a type of this open");
+        self.find_scope_context(st, &self.scope[first..first + names.len()])
+            .0
     }
 
     /// Whether the static `name` is a `static mut`, whose storage the program
@@ -8713,7 +8718,12 @@ impl<'p> Kernel<'p> {
         // An entry is kept only as what it was, a type parameter's or the
         // judgement's own: what was lowered under it depends on that.
         let opened = &self.scope[self.entry_params..];
-        if !tele.opened.iter().copied().eq(opened.iter().map(|q| q.name)) {
+        if !tele
+            .opened
+            .iter()
+            .copied()
+            .eq(opened.iter().map(|q| q.name))
+        {
             p = p.min(scope.len());
             tele.opened.clear();
             tele.opened.extend(opened.iter().map(|q| q.name));

@@ -6218,7 +6218,10 @@ pub fn check_fn_with<'k>(
     body: &Stmt,
     search: Option<&'k dyn Search>,
 ) -> Chk<Vec<(u32, Tm)>> {
-    check_recorded(k, st, sig, body, search.map(twice)).map(|r| r.fills.terms)
+    let mut under = k.scoped(vec![]);
+    under.rescope_body(st, sig, body);
+    body_type_names(&under, body)?;
+    check_recorded(&under, st, sig, body, search.map(twice)).map(|r| r.fills.terms)
 }
 
 fn check_recorded<'k>(
@@ -12275,6 +12278,20 @@ fn check_job(
     filling: Option<Filling<'_>>,
 ) -> Chk<BodyResult> {
     super::consts::Consts::of(k.program).body(&sig.type_params, body)?;
+    body_type_names(k, body)?;
+    super::foreign::Foreign::of(k.program).body(k.functions(), name, &sig.type_params, body)?;
+    k.checking(name);
+    let result = check_recorded(k, st, sig, body, filling);
+    let (signatures, ran) = k.take_reads();
+    let mut result = result?;
+    result.reads.signatures = signatures;
+    result.reads.ran = ran;
+    Ok(result)
+}
+
+/// Each open has its own type names, which also reserve the logical names
+/// that the open introduces.
+fn body_type_names(k: &Kernel<'_>, body: &Stmt) -> Chk<()> {
     // The types that the body opens are in scope in all of it: two of one
     // name would share their bounds.
     let mut named = std::collections::BTreeSet::new();
@@ -12293,14 +12310,7 @@ fn check_job(
         let taken = format!("the name {x} is a type's");
         return Err(CoreError::new(Rule::SyntaxFunctions, taken).here());
     }
-    super::foreign::Foreign::of(k.program).body(k.functions(), name, &sig.type_params, body)?;
-    k.checking(name);
-    let result = check_recorded(k, st, sig, body, filling);
-    let (signatures, ran) = k.take_reads();
-    let mut result = result?;
-    result.reads.signatures = signatures;
-    result.reads.ran = ran;
-    Ok(result)
+    Ok(())
 }
 
 /// Check the snapshot types at these positions, the implementations, then

@@ -1445,11 +1445,15 @@ impl Lo<'_> {
                 if let View::Var { x } = self.st.tm_view(r#type) {
                     let name = self.st.name(x);
                     let reader = model_fn_name(name);
-                    let opened = self.scope.opened.iter().any(|a| {
-                        name.strip_prefix(a.as_str()).is_some_and(|s| s.is_empty() || s.starts_with("::"))
-                    });
-                    if self.scope.names[..self.scope.readers].contains(&reader)
-                        || (opened && self.scope.names[self.scope.readers..].contains(&reader)) {
+                    let (entry, local) = self.scope.names.split_at(self.scope.readers);
+                    if entry.contains(&reader)
+                        || (!self.scope.opened.is_empty()
+                            && local.contains(&reader)
+                            && self.scope.opened.iter().any(|a| {
+                                name.strip_prefix(a.as_str())
+                                    .is_some_and(|s| s.is_empty() || s.starts_with("::"))
+                            }))
+                    {
                         let reader = mk::var(self.st, &reader);
                         let f = self.term_at(ctx, k, reader)?;
                         return Ok(mk::app(self.st, f, value));

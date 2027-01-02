@@ -2353,6 +2353,13 @@ fn a_method_with_one_trait_bounding_it_twice_runs() {
 }
 
 #[test]
+fn associated_type_families_can_take_snapshots() {
+    assert_source_returns_42(include_str!(
+        "source-runs/associated-type-snapshot-parameter.prvb"
+    ));
+}
+
+#[test]
 fn a_member_that_nothing_calls_may_need_several_permissions() {
     assert_source_returns_42(include_str!(
         "source-runs/uncalled-member-with-permissions.prvb"
