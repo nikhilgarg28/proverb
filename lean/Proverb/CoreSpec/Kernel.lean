@@ -5733,8 +5733,8 @@ def addressFacts (P : Program) (T : Ty) (content : Option KTm) (q : KTm)
       let len ← match normTy P T with
         | .array _ n => pure (lenTm n)
         | T => do
-          let (E, R, _, _) ← seqParts P T
-          pure (listLen E (seqList E R (← content)))
+          let (u, E, R, _, _) ← seqParts P T
+          pure (listLen u E (seqList u E R (← content)))
       pure (apps (c "Nat.mul") [len, sizeOf P U], alignOf P U)
     | none => do
       guard !(knownEmpty P T)
