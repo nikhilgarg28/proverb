@@ -134,6 +134,48 @@ pub(super) fn check<'a>(
     scope.program(block, result, fallible)
 }
 
+// The evaluator selected the quotation and computed its label. Only
+// signature-dependent substitutions remain for the placement pass.
+pub(super) fn forwarded<'a>(
+    world: &'a World,
+    uses: &Uses,
+    entry: ItemId,
+    file: FileId,
+    node: u32,
+    name: &str,
+) -> Option<Header<'a>> {
+    let owner = world.item(entry);
+    let source = world.file(file);
+    let decl = source.parsed.tree.node(node);
+    let root = source.parsed.tree.node(owner.node);
+    if owner.file != file || !(root.index()..root.end_index()).contains(&node) {
+        return None;
+    }
+    let input @ Input::Function(_) = parameter(world, uses, root)? else {
+        return None;
+    };
+    let scope = Scope {
+        world,
+        uses,
+        text: &source.text,
+        input,
+        locals: FastMap::default(),
+        lengths: FastMap::default(),
+        iteration: None,
+    };
+    let mut changes = Vec::new();
+    scope.function(decl, None, &mut changes)?;
+    Some(Header {
+        text: &source.text,
+        decl,
+        name: decl.child(K::Ident).or_else(|| decl.child(K::Splice))?,
+        parts: vec![Part::Text(name.to_owned())],
+        receiver: None,
+        members: None,
+        changes,
+    })
+}
+
 impl<'a> Scope<'a, '_> {
     fn entries(&self, ty: Kind, list: Node<'a>, iteration: Option<Binding>) -> Option<Pieces<'a>> {
         let mut pieces = Vec::new();

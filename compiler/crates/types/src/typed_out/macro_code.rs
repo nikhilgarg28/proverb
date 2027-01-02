@@ -139,6 +139,7 @@ pub enum NameOp {
     ParameterName,
     RecordFields(bool),
     RecordName,
+    FunctionName,
     AsStruct,
     AsEnum,
     ByteLen,
@@ -1061,6 +1062,8 @@ impl<'a> Emit<'a> {
             || self.view_projection(n, "macros.decl", "macros.name")
         {
             Some(NameOp::Subject)
+        } else if self.view_projection(n, "macros.fn", "macros.name") {
+            Some(NameOp::FunctionName)
         } else if self.view_projection(n, "macros.field", "macros.name")
             || self.view_projection(n, "macros.variant", "macros.name")
         {
@@ -1749,6 +1752,7 @@ impl<'a> Emit<'a> {
             NameOp::Source => "$source".into(),
             NameOp::Parameters => "$parameters".into(),
             NameOp::ParameterName => "$parameter_name".into(),
+            NameOp::FunctionName => "$function_name".into(),
             NameOp::Subject => "$subject_name".into(),
             NameOp::AsStruct => "$subject_struct".into(),
             NameOp::AsEnum => "$subject_enum".into(),
@@ -2904,7 +2908,8 @@ impl Program {
     ) -> Result<Prepared, Rejection> {
         self.include_primitives(resolved, sigs)?;
         let readers = self.readers_of(|op| matches!(op, NameOp::Source));
-        let subject_readers = self.readers_of(|op| matches!(op, NameOp::Subject));
+        let subject_readers =
+            self.readers_of(|op| matches!(op, NameOp::Subject | NameOp::FunctionName));
         let attribute_readers =
             self.readers_of(|op| matches!(op, NameOp::HasAttribute(_) | NameOp::GetAttribute(_)));
         let field_readers = self.readers_of(|op| matches!(op, NameOp::Field));
@@ -2963,6 +2968,9 @@ impl Program {
             }
         };
         let mut views = signature.params.iter().enumerate().filter_map(|(i, p)| {
+            if matches!(sigs.interner.global_kind(p.ty),Kind::Adt(item,_) if world.is_lang(item,"macros.fn")) {
+                return Some((i as u32,p.ty));
+            }
             ["macros.struct", "macros.enum", "macros.decl"]
                 .into_iter()
                 .find_map(|tag| argument(p.ty, tag))
@@ -3434,6 +3442,7 @@ impl Program {
                 }
                 NameOp::Source
                 | NameOp::RecordFields(_)
+                | NameOp::FunctionName
                 | NameOp::RecordName
                 | NameOp::ParameterName
                 | NameOp::Field

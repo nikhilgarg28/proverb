@@ -2291,7 +2291,27 @@ impl Sigs {
             .get(&request.entry)
             .ok_or("unknown declaration producer")?;
         let mut input = Inputs::default();
-        if let Some(subject) = request.subject {
+        if let Some(function) = request.function {
+            input.fields = Some((
+                function.parameter as u32,
+                StructInput {
+                    name: Some(resolved.world.item(function.target).name.as_str().into()),
+                    ..Default::default()
+                },
+            ));
+            if let Some(position) = function.name {
+                input.names.push((
+                    position,
+                    request
+                        .name_argument(&resolved.world)
+                        .ok_or("expected a name argument")?
+                        .into(),
+                ));
+            }
+            if let Some((position, flag)) = function.flag {
+                input.constants.push((position, Scalar::Bool(flag)));
+            }
+        } else if let Some(subject) = request.subject {
             let declaration = self.adts.get(&subject).ok_or("unknown subject")?;
             let view = subject_view(resolved, self, declaration, true, true, true)?;
             input.fields = Some((0, view));

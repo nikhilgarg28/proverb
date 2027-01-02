@@ -990,8 +990,7 @@ fn prepare(
                     result,
                     ResultKind::Items | ResultKind::One(K::StructItem | K::FnItem)
                 )
-                && let Some(input @ (Input::Subject { .. } | Input::Name(_) | Input::None)) =
-                    parameter(w, names, n)
+                && let Some(input) = parameter(w, names, n)
             {
                 evaluated.insert(id, result);
                 defs.insert(
@@ -1020,12 +1019,12 @@ fn prepare(
     let mut batches = vec![];
     let mut claimed = FastMap::default();
     let mut inputs = functions::Inputs::default();
-    for (file, plan) in files {
+    for (&file, plan) in &files {
         let names = &plan.names;
         let f = w.file(file);
         let root = f.parsed.tree.root();
         let mut batch = Batch::default();
-        let mut emit = |request: written::Request| -> Result<(), Box<Diagnostic>> {
+        let mut emit = |request: &written::Request| -> Result<(), Box<Diagnostic>> {
             let site = f.parsed.tree.node(request.site);
             let subject_id = request.subject;
             let subject = subject_id.map(|id| f.parsed.tree.node(w.item(id).node));
@@ -1116,6 +1115,15 @@ fn prepare(
                     evaluator.as_deref_mut().expect("evaluated entry"),
                     records::Invocation {
                         entry: id,
+                        function: match (def.input, placement.target) {
+                            (Input::Function(p), Some(t)) => Some(records::FunctionInput {
+                                target: t.id,
+                                parameter: p.position(p.function).unwrap(),
+                                name: p.name.and_then(|n| p.position(n)),
+                                flag: p.flag.and_then(|n| p.position(n)).zip(flag),
+                            }),
+                            _ => None,
+                        },
                         subject: subject_id,
                         file,
                         bound: site.index(),
@@ -1130,6 +1138,7 @@ fn prepare(
                     &mut batch.bindings,
                     site,
                     names,
+                    &files[&w.item(id).file].names,
                 )?;
                 if let ResultKind::One(expected) = kind
                     && (results.len() != 1 || results[0].decl.kind() != *expected)
@@ -1195,7 +1204,7 @@ fn prepare(
             }
             Ok(())
         };
-        for request in plan.requests {
+        for request in &plan.requests {
             if let Err(d) = emit(request) {
                 return Err(vec![(file, *d)]);
             }

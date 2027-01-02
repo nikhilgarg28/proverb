@@ -13837,7 +13837,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             && f.name == "at"
             && matches!(f.self_ty.map(|ty| sigs.interner.global_kind(ty)), Some(Kind::Adt(id, _)) if self.cx.reader.is_lang(id, "macros.error"))
             && let (Some(arg), [ty]) = (args.first(), targs.as_slice())
-            && !matches!(self.kind(self.shallow(*ty)), Kind::Adt(id, _) if self.cx.reader.is_lang(id, "macros.expr") || self.cx.reader.is_lang(id, "macros.struct") || self.cx.reader.is_lang(id, "macros.field"))
+            && !matches!(self.kind(self.shallow(*ty)), Kind::Adt(id, _) if self.cx.reader.is_lang(id, "macros.expr") || self.cx.reader.is_lang(id, "macros.struct") || self.cx.reader.is_lang(id, "macros.fn") || self.cx.reader.is_lang(id, "macros.field"))
         {
             self.report(*macros::stage(
                 *arg,
@@ -16721,7 +16721,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.computing_code
             && matches!(name.as_str(), "name" | "ty")
             && matches!(self.kind(self.shallow(bty)), Kind::Adt(id, _) if
-                ["macros.struct", "macros.field"].iter().any(|key| self.cx.reader.std().lang_item(key) == Some(id)) || name == "name" && (self.cx.reader.is_lang(id,"macros.record") || self.cx.reader.is_lang(id,"macros.enum") || self.cx.reader.is_lang(id,"macros.decl") || self.cx.reader.is_lang(id,"macros.variant") || self.cx.reader.is_lang(id,"macros.generic")))
+                ["macros.struct", "macros.field"].iter().any(|key| self.cx.reader.std().lang_item(key) == Some(id)) || name == "name" && (self.cx.reader.is_lang(id,"macros.fn") || self.cx.reader.is_lang(id,"macros.record") || self.cx.reader.is_lang(id,"macros.enum") || self.cx.reader.is_lang(id,"macros.decl") || self.cx.reader.is_lang(id,"macros.variant") || self.cx.reader.is_lang(id,"macros.generic")))
             && let Some(marker) = self.cx.reader.std().lang_item(if name == "ty" {
                 "macros.type"
             } else {

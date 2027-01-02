@@ -62,6 +62,11 @@ pub enum NamedDeclaration {
     Require(Demand),
     Value(NamedRecord),
     Function(NamedMethod),
+    Forwarded {
+        file: FileId,
+        node: u32,
+        name: Arc<str>,
+    },
     Trait {
         name: Arc<str>,
         site: Arc<str>,
@@ -307,7 +312,16 @@ impl FieldSite {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub struct FunctionInput {
+    pub target: ItemId,
+    pub parameter: usize,
+    pub name: Option<usize>,
+    pub flag: Option<(usize, bool)>,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct Invocation {
+    pub function: Option<FunctionInput>,
     pub entry: ItemId,
     pub subject: Option<ItemId>,
     pub file: FileId,
@@ -322,7 +336,9 @@ impl Invocation {
         let source = world.file(self.file);
         let call = source.parsed.tree.node(self.bound).child(K::BangExpr)?;
         literal(
-            call.children().filter(|c| !c.is_token()).nth(1)?,
+            call.children()
+                .filter(|c| !c.is_token())
+                .nth(1 + self.function.and_then(|f| f.name).unwrap_or(0))?,
             &source.text,
         )
     }
@@ -506,6 +522,7 @@ pub(super) fn selected<'a>(
     bindings: &mut Bindings,
     site: Node<'a>,
     names: &Uses,
+    definition: &Uses,
 ) -> Result<Outputs<'a>, Box<Diagnostic>> {
     let values = evaluator
         .evaluate(request)
@@ -547,6 +564,20 @@ pub(super) fn selected<'a>(
             let (record, name, value, lists, selections) = match output {
                 NamedDeclaration::Require(_) | NamedDeclaration::Trait { .. } => {
                     return Err(invalid(site.span(), "expected a declaration header").into());
+                }
+                NamedDeclaration::Forwarded { file, node, name } => {
+                    return fragments::forwarded(
+                        world,
+                        definition,
+                        request.entry,
+                        file,
+                        node,
+                        &name,
+                    )
+                    .map(std::rc::Rc::new)
+                    .ok_or_else(|| {
+                        invalid(site.span(), "invalid forwarded function quotation").into()
+                    });
                 }
                 NamedDeclaration::Function(f) => {
                     return f
@@ -641,6 +672,13 @@ fn mark_inputs(world: &mut World, done: usize) {
                 ResultKind::Items | ResultKind::One(K::StructItem | K::FnItem)
             ) && match parameter(world, &plan.names, decl) {
                 Some(Input::Subject { .. }) => true,
+                Some(Input::Function(_)) => {
+                    entry.fallible
+                        || decl.child(K::Block).is_some_and(|b| {
+                            b.subtree()
+                                .any(|n| n.kind() == K::Params && n.child(K::Splice).is_some())
+                        })
+                }
                 Some(Input::Name(_) | Input::None) => matches!(entry.result, ResultKind::One(_)),
                 _ => false,
             } {

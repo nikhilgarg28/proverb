@@ -291,3 +291,32 @@ forward!("other", id);
     check(&src.replace("(r: u32) gives(@(r === x))", "u32"), 0);
     check(src, 1);
 }
+
+#[test]
+fn forwarding_uses_a_helper_and_selects_one_of_two_computed_templates() {
+    let project = three_packages();
+    project.write("values/src/lib.prvb", "pub fn answer() -> u32 { 43u32 }");
+    project.write(
+        "tools/src/lib.prvb",
+        r#"use std::macros::{Name, Fn, concat};
+fn label(n: Name) -> Name { concat(n, "_wrapper") }
+pub macro fn choose(f: Fn, enabled: bool, name: Name) -> Fn {
+    let a = label(name);
+    let b = label(f.name);
+    let first: Fn = `fn $a $(f.signature) { $f($(f.arguments)) }`;
+    let second: Fn = `fn $b $(f.signature) { $f($(f.arguments)) }`;
+    if enabled { first } else { second }
+}
+"#,
+    );
+    project.write(
+        "app/src/main.prvb",
+        r#"use tools::choose;
+use values::answer;
+choose!(answer, true, "selected");
+choose!(answer, false, "ignored");
+fn main() -> u32 { if selected_wrapper() == 43u32 { answer_wrapper() } else { 0u32 } }
+"#,
+    );
+    run(&project, 43, None);
+}

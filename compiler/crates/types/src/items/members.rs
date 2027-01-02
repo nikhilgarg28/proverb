@@ -16,6 +16,10 @@ pub(crate) enum Declaration {
         methods: Vec<Member>,
     },
     Function(Arc<FnSig>),
+    Forwarded {
+        file: FileId,
+        node: u32,
+    },
     Record(proverb_resolve::macro_code::Record),
     Field(proverb_resolve::records::FieldSite),
     Constant {
@@ -455,6 +459,26 @@ fn collect_one<'r>(
             .any(|n| matches!(n.kind(), K::Logic | K::Extern | K::TrustedNote | K::Attr))
     {
         return Err(member);
+    }
+    if member
+        .child(K::Params)
+        .is_some_and(|ps| ps.child(K::Splice).is_some())
+        && reader.std().record_input(file, owner.index())
+    {
+        // The declaring pass checks this body with an abstract result.
+        return Ok((
+            Member {
+                constructor,
+                declaration: Declaration::Forwarded {
+                    file,
+                    node: member.index(),
+                },
+                spelling,
+                name,
+                fields: Vec::new(),
+            },
+            None,
+        ));
     }
     // The written implementation binds Self to the producer's subject,
     // including its bounds, even for methods with no receiver. A standalone
@@ -1044,6 +1068,13 @@ impl Sigs {
                         receiver: receiver.node,
                         name: item.name.clone(),
                         methods,
+                    });
+                }
+                if let Declaration::Forwarded { file, node } = site.declaration {
+                    return Some(NamedDeclaration::Forwarded {
+                        file,
+                        node,
+                        name: item.name.clone(),
                     });
                 }
                 if let Declaration::Function(f) = &site.declaration {

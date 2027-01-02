@@ -503,6 +503,7 @@ pub(super) fn stages(
         .lang_item("macros.record")
         .filter(|_| is_helper);
     let handles = [
+        resolved.world.lang_item("macros.fn").filter(|_| is_helper),
         Some(expr),
         name,
         stmts,
@@ -1529,6 +1530,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     && match &member.declaration {
                         crate::items::members::Declaration::Record(_) => {
                             std.lang_item("macros.record") == Some(id)
+                        }
+                        crate::items::members::Declaration::Forwarded { .. } => {
+                            std.lang_item("macros.fn") == Some(id)
                         }
                         crate::items::members::Declaration::Function(f) => {
                             f.receiver.is_none() && std.lang_item("macros.fn") == Some(id)

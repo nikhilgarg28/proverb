@@ -545,7 +545,7 @@ pub(super) struct Inputs<'w> {
 }
 
 pub(super) struct Target<'w> {
-    id: ItemId,
+    pub(super) id: ItemId,
     pub name: &'w str,
     text: &'w SourceText,
     signature: Vec<Node<'w>>,

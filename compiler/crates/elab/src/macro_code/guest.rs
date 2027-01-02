@@ -322,7 +322,7 @@ impl Guest {
                 Source::ByteLen => NameOp::ByteLen,
                 Source::ErrorAt | Source::ErrorAtSubject => NameOp::ErrorAt,
                 Source::Source => NameOp::Source,
-                Source::Subject => NameOp::Subject,
+                Source::Subject | Source::FunctionName => NameOp::Subject,
                 Source::AsStruct => NameOp::AsStruct,
                 Source::AsEnum => NameOp::AsEnum,
                 Source::RecordFields(discard) => NameOp::RecordFields(
