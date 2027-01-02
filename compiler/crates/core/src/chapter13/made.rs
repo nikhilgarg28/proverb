@@ -294,9 +294,7 @@ pub(super) fn shape(k: &Kernel<'_>, st: &mut Store, t: &Ty, d: &Datum) -> bool {
     if let Datum::Proof { t: proof } = d {
         return matches!(&t, Ty::Logical{ty,..} if k.check(st,&[],proof,ty).is_ok());
     }
-    let zero = k.phantom(st, &t)
-        || super::layout::dimensions(&mut k.layout_declarations(st), &t)
-            .is_some_and(|(n, _)| n == 0);
+    let zero = k.no_bytes(st, &t);
     if zero || matches!(d, Datum::Absent) {
         return zero && matches!(d, Datum::Absent);
     }

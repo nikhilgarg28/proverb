@@ -1958,7 +1958,7 @@ pub fn load_in(
         timings.reuse("elaborated-decl", hits, misses);
         timings.stages.push(serde_json::json!({
             "stage": "elaboration-ready", "ms": 0.0, "jobs": cache.streamed(),
-            "fresh": cache.early(), "environment_reused": cache.environment_reused(),
+            "static_runs": cache.static_runs(), "fresh": cache.early(), "environment_reused": cache.environment_reused(),
             "sparse": cache.sparse(), "visited": if cache.sparse() { misses } else { hits+misses }, "materialized":if cache.sparse(){misses}else{hits+misses}
         }));
     }

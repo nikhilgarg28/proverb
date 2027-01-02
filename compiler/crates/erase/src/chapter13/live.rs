@@ -671,8 +671,14 @@ impl Snapshot {
             }
             for i in 0..cx.statics.len() {
                 linker.source(i);
+                linker.callbacks(i, |job| jobs.push(job))?;
             }
             self.whole = true;
+        }
+        for name in &statics {
+            if let Some(&id) = cx.static_ids.get(name.as_str()) {
+                linker.callbacks(id, |job| jobs.push(job))?;
+            }
         }
         let wanted = wanted.unwrap_or_default().iter();
         jobs.extend(wanted.filter_map(|root| linker.job(root)));

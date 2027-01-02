@@ -5517,7 +5517,7 @@ impl<'p> Kernel<'p> {
     /// logic. No judgement and no function decides that, so it does not index
     /// the functions: it is made for each type, and an index takes time in
     /// proportion to the program.
-    pub(super) fn of_types(program: &'p Program) -> Kernel<'p> {
+    pub fn of_types(program: &'p Program) -> Kernel<'p> {
         let none = Unadmitted {
             decl: String::new(),
             why: "the logic is not admitted here".into(),
@@ -10250,6 +10250,13 @@ impl<'p> Kernel<'p> {
         self.with_classes(st, |c| c.copy(t))
     }
 
+    /// A made result omits permissions and every zero-sized value.
+    pub fn no_bytes(&self, st: &mut Store, t: &Ty) -> bool {
+        self.phantom(st, t)
+            || super::layout::dimensions(&mut self.layout_declarations(st), t)
+                .is_some_and(|(n, _)| n == 0)
+    }
+
     /// `Classes::phantom` under the type parameters in scope.
     pub fn phantom(&self, st: &mut Store, t: &Ty) -> bool {
         self.with_classes(st, |c| c.phantom(t))
@@ -10406,7 +10413,7 @@ impl<'p> Kernel<'p> {
 
     /// `T`, if `t` is the union `Slot<T>` (`mem.slot`): a variant without a
     /// payload, then one with a `T` (`Kernel.slotOf`).
-    pub(super) fn slot_of(&self, st: &mut Store, t: &Ty) -> Option<Ty> {
+    pub fn slot_of(&self, st: &mut Store, t: &Ty) -> Option<Ty> {
         let [(_, empty), (_, full)] = &self.union(st, t)?[..] else {
             return None;
         };

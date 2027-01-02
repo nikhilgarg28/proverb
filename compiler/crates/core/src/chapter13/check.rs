@@ -6086,6 +6086,7 @@ pub enum Passes {
 /// How the holes of the bodies are filled.
 #[derive(Clone, Copy)]
 struct Filling<'s> {
+    inputs_only: bool,
     search: &'s dyn Search,
     passes: Passes,
     written: Option<Written<'s>>,
@@ -6100,6 +6101,7 @@ pub type Written<'s> = &'s (dyn Fn(&str) -> Option<(u32, u32)> + Sync);
 /// Fill with `search`, in two passes.
 fn twice(search: &dyn Search) -> Filling<'_> {
     Filling {
+        inputs_only: false,
         search,
         passes: Passes::Two,
         written: None,
@@ -9297,6 +9299,7 @@ pub fn check_and_fill_written(
     written: Option<Written<'_>>,
 ) -> Chk<()> {
     let filling = Some(Filling {
+        inputs_only: false,
         search,
         passes: Passes::Two,
         written,
@@ -9304,6 +9307,49 @@ pub fn check_and_fill_written(
     let (fills, _) = check_program_bodies(st, p, filling, library, threads, None, None)?;
     apply_fills(st, p, fills, threads);
     Ok(())
+}
+
+/// A separate session for initializer inputs. Its verdicts cannot be
+/// reused by a final check, which must see the completed data.
+#[derive(Default)]
+pub struct RunInputs(Session);
+
+impl RunInputs {
+    /// Only taking the address of a function leaves its body out of the
+    /// run. A session without a retained directory has no such filter.
+    pub fn follows(&self, name: &str) -> bool {
+        self.0
+            .runtime
+            .as_ref()
+            .is_none_or(|base| base.run_functions.contains(name))
+    }
+
+    /// Only the data yet to be computed is absent on this private copy.
+    pub fn check(
+        &mut self,
+        st: &mut Store,
+        p: &mut Program,
+        search: &dyn Search,
+        library: Option<&super::kernel::LibraryKernel>,
+        threads: usize,
+    ) -> Chk<FunctionPositions> {
+        p.share_clients();
+        let filling = Filling {
+            inputs_only: true,
+            ..twice(search)
+        };
+        let (fills, directory) = check_program_bodies(
+            st,
+            p,
+            Some(filling),
+            library,
+            threads,
+            Some(&mut self.0),
+            None,
+        )?;
+        self.0.fill_revision(st, p, fills, threads);
+        Ok(directory)
+    }
 }
 
 /// [`check_and_fill`] in as many passes as given, with where each function
@@ -9317,6 +9363,7 @@ pub fn check_and_fill_indexed(
     threads: usize,
 ) -> Chk<FunctionPositions> {
     let filling = Some(Filling {
+        inputs_only: false,
         search,
         passes,
         written: None,
@@ -9723,6 +9770,7 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
     ) -> Chk<(usize, FunctionPositions)> {
         let mut logic = self.elaborated.take();
         let filling = Filling {
+            inputs_only: false,
             search: &self.search,
             passes: self.passes,
             written,
@@ -9737,18 +9785,7 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
             logic.is_some().then_some(&mut logic),
         )?;
         let session = &mut self.session;
-        // The other bodies are those of the last revision, filled in.
-        if let Some(placed) = session.placed.take() {
-            let filled = session.runtime.as_ref().and_then(|b| b.filled.clone());
-            let (mut bodies, erased) = filled.expect("the last revision was filled");
-            placed.apply(&mut bodies, &p.bodies);
-            p.bodies = bodies;
-            p.erased_fns = erased;
-        }
-        apply_fills(st, p, fills, threads);
-        if let Some(base) = &mut session.runtime {
-            base.filled = Some((p.bodies.clone(), p.erased_fns.clone()));
-        }
+        session.fill_revision(st, p, fills, threads);
         Ok((session.reused, directory))
     }
 
@@ -9774,6 +9811,21 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
 }
 
 impl Session {
+    fn fill_revision(&mut self, st: &mut Store, p: &mut Program, fills: Answers, threads: usize) {
+        // The other bodies are those of the last revision, filled in.
+        if let Some(placed) = self.placed.take() {
+            let filled = self.runtime.as_ref().and_then(|b| b.filled.clone());
+            let (mut bodies, erased) = filled.expect("the last revision was filled");
+            placed.apply(&mut bodies, &p.bodies);
+            p.bodies = bodies;
+            p.erased_fns = erased;
+        }
+        apply_fills(st, p, fills, threads);
+        if let Some(base) = &mut self.runtime {
+            base.filled = Some((p.bodies.clone(), p.erased_fns.clone()));
+        }
+    }
+
     pub fn admission_work(&self) -> AdmissionWork {
         self.work
     }
@@ -10362,6 +10414,7 @@ fn static_levels(k: &Kernel<'_>, st: &mut Store, d: &super::StaticDecl) -> Chk<(
 /// built and are not proved again here: a stored library may hide the
 /// definitions those proofs read.
 fn declaration_checks(
+    inputs_only: bool,
     k: &Kernel<'_>,
     st: &mut Store,
     library: Option<&super::kernel::LibraryKernel>,
@@ -10426,7 +10479,7 @@ fn declaration_checks(
     addresses_end(p, 0..p.statics.len())?;
     p.statics
         .iter()
-        .try_for_each(|d| static_ok(k, st, d, seen))?;
+        .try_for_each(|d| static_ok(inputs_only, k, st, d, seen))?;
     Ok(proved)
 }
 
@@ -10632,6 +10685,7 @@ fn addresses_end(p: &Program, from: impl IntoIterator<Item = usize>) -> Chk<()> 
 }
 
 fn static_ok(
+    inputs_only: bool,
     k: &Kernel<'_>,
     st: &mut Store,
     d: &super::StaticDecl,
@@ -10682,7 +10736,8 @@ fn static_ok(
         if !(d.mutable || d.shared || d.thread)
             || result != ty
             || (d.mutable && !k.send(st, &ty))
-            || !super::made::shape(k, st, &ty, x)
+            || !(inputs_only && matches!(**x, super::Datum::Absent)
+                || super::made::shape(k, st, &ty, x))
         {
             return Err(made("the type or data does not match the run"));
         }
@@ -11246,7 +11301,7 @@ impl Session {
         if revisit {
             for d in &p.statics {
                 if matches!(d.init, super::Datum::Run { .. }) {
-                    static_ok(&k, st, d, &mut seen).ok()?;
+                    static_ok(filling.is_some_and(|f| f.inputs_only), &k, st, d, &mut seen).ok()?;
                 }
             }
         }
@@ -11270,7 +11325,8 @@ impl Session {
                         }
                         static_levels(&k, st, d).ok()?;
                         if !matches!(d.init, super::Datum::Run { .. }) {
-                            static_ok(&k, st, d, &mut seen).ok()?;
+                            static_ok(filling.is_some_and(|f| f.inputs_only), &k, st, d, &mut seen)
+                                .ok()?;
                         }
                     }
                 }
@@ -11587,12 +11643,18 @@ fn check_named(
                 // This path reuses the declaration environment, not the bodies.
                 for d in &p.statics {
                     if matches!(d.init, super::Datum::Run { .. }) {
-                        static_ok(&k, st, d, &mut seen)?;
+                        static_ok(filling.is_some_and(|f| f.inputs_only), &k, st, d, &mut seen)?;
                     }
                 }
                 0
             }
-            false => declaration_checks(&k, st, library, &mut seen)?,
+            false => declaration_checks(
+                filling.is_some_and(|f| f.inputs_only),
+                &k,
+                st,
+                library,
+                &mut seen,
+            )?,
         };
         if !erased_graph_reused {
             let erased_bodies: Vec<_> = bodies

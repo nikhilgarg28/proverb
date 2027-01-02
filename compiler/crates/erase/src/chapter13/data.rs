@@ -371,7 +371,59 @@ fn datum(cx: &Cx<'_>, t: &Ty, d: &c::Datum, out: &mut Recipe) -> Result<()> {
         Ok(())
     };
     match (d, t) {
-        (c::Datum::Within { x, .. }, _) => datum(cx, t, x, out)?,
+        (c::Datum::Within { x, .. } | c::Datum::Run { x, .. }, _) => datum(cx, t, x, out)?,
+        // Zero-byte fields can still have structural operands in IR.
+        (c::Datum::Absent, Ty::Tuple { elems, .. }) if elems.is_empty() => {
+            out.item.init.push(Operand::Unit)
+        }
+        (c::Datum::Absent, Ty::Tuple { elems, .. }) => {
+            each(elems, &vec![c::Datum::Absent; elems.len()], out)?
+        }
+        (c::Datum::Absent, Ty::Named { .. }) if cx.rty(t)?.is_runtime() => {
+            for (_, field) in cx.struct_fields(t)? {
+                if cx.rty(&field)?.is_runtime() {
+                    datum(cx, &field, d, out)?;
+                }
+            }
+        }
+        (
+            c::Datum::Absent,
+            Ty::Array {
+                len: c::Len::Lit { n },
+                ..
+            },
+        ) if *n != 0 => {
+            datum(
+                cx,
+                t,
+                &c::Datum::Repeated {
+                    x: Box::new(c::Datum::Absent),
+                },
+                out,
+            )?;
+        }
+        (c::Datum::Absent | c::Datum::Proof { .. }, _) => (),
+        (c::Datum::Unwritten, _) => out.item.variants.push(0),
+        (c::Datum::Pointer { o }, _) => match o.as_ref() {
+            c::Operand::StaticAddr {
+                p: c::Place::Stat { x },
+            } => datum(cx, t, &c::Datum::Address { x: x.clone() }, out)?,
+            c::Operand::FnAddr {
+                g, types, evidence, ..
+            } if types.is_empty() && evidence.is_empty() => {
+                let sig = cx
+                    .signature(g)
+                    .ok_or_else(|| unsupported("an unknown callback"))?;
+                out.address(
+                    Instance::root(g, &sig).ok_or_else(|| unsupported("a generic callback"))?,
+                );
+            }
+            _ => {
+                return Err(unsupported(
+                    "a projected address or generic callback in static data",
+                ));
+            }
+        },
         (c::Datum::Const { c }, _) => out.item.init.push(body::constant(c)?),
         (c::Datum::Fields { xs }, Ty::Tuple { elems, .. }) => each(elems, xs, out)?,
         (c::Datum::Fields { xs }, _) => {

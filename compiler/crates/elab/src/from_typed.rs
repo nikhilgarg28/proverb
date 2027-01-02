@@ -1872,6 +1872,7 @@ impl Env {
                     mutable,
                     shared,
                     init,
+                    ..
                 } => statics.push((path, d, *ty, *mutable, *shared, init)),
                 t::DeclKind::Fn(f) => {
                     if !f.needs.is_empty()
@@ -4044,7 +4045,64 @@ fn elaborate_with_reads(
             mutable,
             shared,
             init,
+            run_locals,
         } => {
+            if let Some(abort) = run_locals.first() {
+                let mut entry = d.clone();
+                let maker = format!("{name}$init");
+                entry.paths[d.path.0 as usize] = maker.clone().into();
+                entry.kind = t::DeclKind::Fn(t::FnDecl {
+                    attrs: t::FnAttrs {
+                        const_fn: true,
+                        ..Default::default()
+                    },
+                    opaque: vec![],
+                    type_params: vec![],
+                    wheres: vec![],
+                    generic: vec![],
+                    params: vec![],
+                    needs: vec![t::Need {
+                        local: t::LocalId(0),
+                        mode: t::Mode::Shr,
+                        ty: abort.ty,
+                        after: None,
+                    }],
+                    ret: init.ty,
+                    ret_mode: t::Mode::Val,
+                    ret_places: vec![],
+                    result: None,
+                    result_parts: vec![],
+                    logical_results: vec![],
+                    gives: vec![],
+                    passed_on: vec![],
+                    decreases: None,
+                    decidable: None,
+                    locals: run_locals.clone(),
+                    unwritten: vec![],
+                    body: Some(t::Block {
+                        node: init.node,
+                        ty: init.ty,
+                        stmts: vec![],
+                        tail: Some(Box::new(init.clone())),
+                    }),
+                });
+                let Elaborated::Fn(mut f) = elaborate_with_reads(st, env, &entry, reads, None)?
+                else {
+                    return bug(d.node, "initializer did not yield a function");
+                };
+                f.placed.push(c::StaticDecl {
+                    name,
+                    ty: tys.ty(st, d.node, *ty)?,
+                    shared: *shared,
+                    mutable: *mutable,
+                    thread: false,
+                    init: c::Datum::Run {
+                        f: maker,
+                        x: Box::new(c::Datum::Absent),
+                    },
+                });
+                return Ok(Elaborated::Fn(f));
+            }
             let mut placed = Vec::new();
             let decl = c::StaticDecl {
                 thread: false,
@@ -4169,7 +4227,7 @@ fn elaborate_with_reads(
             };
             let cell = s.cell.map(|t| tys.ty(st, d.node, t)).transpose()?;
             let s = c::StructDecl {
-                root: None,
+                root: d.lang.clone().filter(|lang| lang.starts_with("root.")),
                 fixed_layout: s.fixed_layout,
                 coerce_field: s.coerce_field,
                 c_abi: s.c_abi,

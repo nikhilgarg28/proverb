@@ -107,3 +107,96 @@ fn main() -> u32 { let _ = shifted(); 0 }",
         [u128::MAX]
     );
 }
+
+#[test]
+fn a_static_is_made_by_the_real_atomic_constructor() {
+    use proverb_core::chapter13::Datum;
+    checked::with_program(
+        "use std::sync::Atomic;
+static N: Atomic<u32> = Atomic::new(0);
+fn main() {}",
+        Target::host(),
+        |checked, _| {
+            let n = checked
+                .program()
+                .statics
+                .iter()
+                .find(|s| s.name.ends_with("::N"))
+                .unwrap();
+            assert!(n.shared && matches!(n.init, Datum::Run { .. }));
+            let ir = erase_with(
+                &checked,
+                Target::host(),
+                Specialization::AlwaysSpecialize,
+                1,
+            )
+            .unwrap();
+            let data = ir.statics.iter().find(|s| s.name == n.name).unwrap();
+            assert_eq!(data.init, [proverb_erase::Operand::U32(0)]);
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_made_static_can_borrow_abort() {
+    let source = "use std::sync::Atomic;
+const fn counter() -> Atomic<u32> needs(&Abort) { Atomic::new(42) }
+static N: Atomic<u32> = counter();
+fn main() {}";
+    checked::with_program(source, Target::host(), |checked, _| {
+        let p = checked.program();
+        for lang in ["root.abort", "root.globals"] {
+            assert!(
+                p.structs.iter().any(|s| s.root.as_deref() == Some(lang)),
+                "missing {lang}"
+            );
+        }
+        let ir = erase_with(
+            &checked,
+            Target::host(),
+            Specialization::AlwaysSpecialize,
+            1,
+        )
+        .unwrap();
+        let n = ir.statics.iter().find(|s| s.name.ends_with("::N")).unwrap();
+        assert_eq!(n.init, [proverb_erase::Operand::U32(42)]);
+    })
+    .unwrap();
+}
+
+#[test]
+fn the_core_rejects_a_made_result_reaching_globals() {
+    use proverb_core::chapter13 as c;
+    let source = "use std::sync::Atomic;
+struct Hidden { count: Atomic<u32>, key: Option<Globals> }
+const fn hidden() -> Hidden { Hidden { count: Atomic::new(7), key: None } }
+fn main() {}";
+    let (mut store, mut p) = checked::elaborated(source, Target::host()).unwrap();
+    let (g, sig) = p.fns.iter().find(|(g, _)| g.ends_with("::hidden")).unwrap();
+    let c::FnResult::Owned { ty } = &sig.ret else {
+        panic!()
+    };
+    // Go past source admission to exercise the independent core check.
+    p.statics.push(c::StaticDecl {
+        name: "H".into(),
+        ty: ty.clone(),
+        mutable: false,
+        shared: true,
+        thread: false,
+        init: c::Datum::Run {
+            f: g.clone(),
+            x: Box::new(c::Datum::Absent),
+        },
+    });
+    let lib = proverb_sysroot::ensure(Target::host(), &mut |_| {}).unwrap();
+    let error = c::check::check_and_fill(
+        &mut store,
+        &mut p,
+        &proverb_elab::from_typed::FactSearch,
+        lib.kernel.as_deref(),
+        1,
+    )
+    .unwrap_err();
+    assert_eq!(error.rule, c::error::Rule::CheckRun, "{error:?}");
+}

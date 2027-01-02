@@ -188,7 +188,7 @@ core.check.spare	outside the fragment
 core.check.static	outside the fragment
 core.check.static-addr	outside the fragment
 core.check.static-mut	outside the fragment
-core.check.static.made	partly	Proverb.CoreSpec.Kernel.Program.check, Proverb.CoreSpec.Kernel.Made.shape	Checks a made declaration and its data. Source initialization and erasure remain.
+core.check.static.made	partly	Proverb.CoreSpec.Kernel.Program.check, Proverb.CoreSpec.Kernel.Made.shape	Checks a made declaration and its data. Erasure of empty and null pointers and projected addresses remains.
 core.check.step	outside the fragment
 core.check.take	outside the fragment
 core.check.trait	outside the fragment
@@ -237,7 +237,7 @@ core.syntax.functions	partly	Proverb.CoreSpec.FnChecks	Function body certificate
 core.syntax.none	outside the fragment
 core.syntax.places	outside the fragment
 core.syntax.statements	outside the fragment
-core.syntax.static.made	partly	Proverb.CoreSpec.Kernel.Datum	Represents a run and its data. Source initialization and erasure remain.
+core.syntax.static.made	partly	Proverb.CoreSpec.Kernel.Datum	Represents a run and its data. Erasure of empty and null pointers and projected addresses remains.
 core.syntax.steps	outside the fragment
 core.syntax.terms	outside the fragment
 core.syntax.types	outside the fragment

@@ -149,6 +149,9 @@ pub fn elaboration(
     stop: &crate::from_source::Stop,
     resolved: &proverb_resolve::Resolved,
 ) -> Result<(u32, Diagnostic), Failure> {
+    if let Some((error, origins)) = stop.input_error.as_deref() {
+        return rejection(error, origins, |i| resolved.world.files.get(i as usize));
+    }
     if let Some((error, node)) = &stop.diagnostic
         && let Some(f) = resolved.world.files.get(error.file as usize)
     {

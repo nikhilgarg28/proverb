@@ -79,6 +79,13 @@ impl<'p> Erasure<'p> {
         Self::prepare(checked, target, policy.into(), None).map(|(plan, _)| plan)
     }
 
+    /// Project only bodies checked for runs. Callbacks outside those bodies
+    /// keep their signature and address. They may read the static being made.
+    pub fn for_initializers(mut self, inputs: &'p c::check::RunInputs) -> Self {
+        self.cx.initializer = Some(inputs);
+        self
+    }
+
     /// Take from a library that was translated when it was made only what
     /// the program reaches.
     pub fn beside(mut self, library: Option<&c::kernel::LibraryKernel>) -> Self {

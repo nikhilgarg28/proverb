@@ -120,7 +120,7 @@ impl i128 {
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i128" })]
-    pub fn wrapping_add(self, b: i128) -> (r: i128)
+    pub const fn wrapping_add(self, b: i128) -> (r: i128)
         gives(
             @(
                 r
@@ -143,7 +143,7 @@ impl i128 {
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.i128" })]
-    pub fn overflowing_add(self, b: i128) -> (r: i128, o: bool)
+    pub const fn overflowing_add(self, b: i128) -> (r: i128, o: bool)
         gives(
             @(
                 r
@@ -175,7 +175,7 @@ impl i128 {
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.i128" })]
-    pub fn wrapping_sub(self, b: i128) -> (r: i128)
+    pub const fn wrapping_sub(self, b: i128) -> (r: i128)
         gives(
             @(
                 r
@@ -198,7 +198,7 @@ impl i128 {
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.i128" })]
-    pub fn overflowing_sub(self, b: i128) -> (r: i128, o: bool)
+    pub const fn overflowing_sub(self, b: i128) -> (r: i128, o: bool)
         gives(
             @(
                 r
@@ -221,7 +221,7 @@ impl i128 {
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.i128" })]
-    pub fn wrapping_mul(self, b: i128) -> (r: i128)
+    pub const fn wrapping_mul(self, b: i128) -> (r: i128)
         gives(
             @(
                 r
@@ -244,7 +244,7 @@ impl i128 {
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.i128" })]
-    pub fn overflowing_mul(self, b: i128) -> (r: i128, o: bool)
+    pub const fn overflowing_mul(self, b: i128) -> (r: i128, o: bool)
         gives(
             @(
                 r
@@ -390,7 +390,7 @@ impl i128 {
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
     // shift `floor(self / 2^n)`, for every count; a right shift always fits.
     #[attr(Lang { item: "intrinsic.shl.wrapping.i128" })]
-    pub fn wrapping_shl(self, n: u32) -> (r: i128)
+    pub const fn wrapping_shl(self, n: u32) -> (r: i128)
         gives(
             @(
                 r
@@ -413,7 +413,7 @@ impl i128 {
     }
 
     #[attr(Lang { item: "intrinsic.shl.overflowing.i128" })]
-    pub fn overflowing_shl(self, n: u32) -> (r: i128, o: bool)
+    pub const fn overflowing_shl(self, n: u32) -> (r: i128, o: bool)
         gives(
             @(
                 r
@@ -424,7 +424,7 @@ impl i128 {
         );
 
     #[attr(Lang { item: "intrinsic.shr.wrapping.i128" })]
-    pub fn wrapping_shr(self, n: u32) -> (r: i128) gives(@(r === self >> n));
+    pub const fn wrapping_shr(self, n: u32) -> (r: i128) gives(@(r === self >> n));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<i128>)
         gives(
@@ -1423,7 +1423,7 @@ impl i16 {
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i16" })]
-    pub fn wrapping_add(self, b: i16) -> (r: i16)
+    pub const fn wrapping_add(self, b: i16) -> (r: i16)
         gives(
             @(r === ((self + b + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15)),
         );
@@ -1442,7 +1442,7 @@ impl i16 {
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.i16" })]
-    pub fn overflowing_add(self, b: i16) -> (r: i16, o: bool)
+    pub const fn overflowing_add(self, b: i16) -> (r: i16, o: bool)
         gives(
             @(
                 r === ((self + b + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15)
@@ -1472,7 +1472,7 @@ impl i16 {
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.i16" })]
-    pub fn wrapping_sub(self, b: i16) -> (r: i16)
+    pub const fn wrapping_sub(self, b: i16) -> (r: i16)
         gives(
             @(r === ((self - b + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15)),
         );
@@ -1491,7 +1491,7 @@ impl i16 {
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.i16" })]
-    pub fn overflowing_sub(self, b: i16) -> (r: i16, o: bool)
+    pub const fn overflowing_sub(self, b: i16) -> (r: i16, o: bool)
         gives(
             @(
                 r === ((self - b + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15)
@@ -1512,7 +1512,7 @@ impl i16 {
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.i16" })]
-    pub fn wrapping_mul(self, b: i16) -> (r: i16)
+    pub const fn wrapping_mul(self, b: i16) -> (r: i16)
         gives(
             @(r === ((self * b + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15)),
         );
@@ -1531,7 +1531,7 @@ impl i16 {
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.i16" })]
-    pub fn overflowing_mul(self, b: i16) -> (r: i16, o: bool)
+    pub const fn overflowing_mul(self, b: i16) -> (r: i16, o: bool)
         gives(
             @(
                 r === ((self * b + pow(2, 15)) % pow(2, 16) + pow(2, 16)) % pow(2, 16) - pow(2, 15)
@@ -1656,7 +1656,7 @@ impl i16 {
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
     // shift `floor(self / 2^n)`, for every count; a right shift always fits.
     #[attr(Lang { item: "intrinsic.shl.wrapping.i16" })]
-    pub fn wrapping_shl(self, n: u32) -> (r: i16)
+    pub const fn wrapping_shl(self, n: u32) -> (r: i16)
         gives(
             @(
                 r
@@ -1679,7 +1679,7 @@ impl i16 {
     }
 
     #[attr(Lang { item: "intrinsic.shl.overflowing.i16" })]
-    pub fn overflowing_shl(self, n: u32) -> (r: i16, o: bool)
+    pub const fn overflowing_shl(self, n: u32) -> (r: i16, o: bool)
         gives(
             @(
                 r
@@ -1690,7 +1690,7 @@ impl i16 {
         );
 
     #[attr(Lang { item: "intrinsic.shr.wrapping.i16" })]
-    pub fn wrapping_shr(self, n: u32) -> (r: i16) gives(@(r === self >> n));
+    pub const fn wrapping_shr(self, n: u32) -> (r: i16) gives(@(r === self >> n));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<i16>)
         gives(
@@ -2653,7 +2653,7 @@ impl i32 {
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i32" })]
-    pub fn wrapping_add(self, b: i32) -> (r: i32)
+    pub const fn wrapping_add(self, b: i32) -> (r: i32)
         gives(
             @(r === ((self + b + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)),
         );
@@ -2672,7 +2672,7 @@ impl i32 {
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.i32" })]
-    pub fn overflowing_add(self, b: i32) -> (r: i32, o: bool)
+    pub const fn overflowing_add(self, b: i32) -> (r: i32, o: bool)
         gives(
             @(
                 r === ((self + b + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)
@@ -2702,7 +2702,7 @@ impl i32 {
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.i32" })]
-    pub fn wrapping_sub(self, b: i32) -> (r: i32)
+    pub const fn wrapping_sub(self, b: i32) -> (r: i32)
         gives(
             @(r === ((self - b + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)),
         );
@@ -2721,7 +2721,7 @@ impl i32 {
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.i32" })]
-    pub fn overflowing_sub(self, b: i32) -> (r: i32, o: bool)
+    pub const fn overflowing_sub(self, b: i32) -> (r: i32, o: bool)
         gives(
             @(
                 r === ((self - b + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)
@@ -2742,7 +2742,7 @@ impl i32 {
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.i32" })]
-    pub fn wrapping_mul(self, b: i32) -> (r: i32)
+    pub const fn wrapping_mul(self, b: i32) -> (r: i32)
         gives(
             @(r === ((self * b + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)),
         );
@@ -2761,7 +2761,7 @@ impl i32 {
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.i32" })]
-    pub fn overflowing_mul(self, b: i32) -> (r: i32, o: bool)
+    pub const fn overflowing_mul(self, b: i32) -> (r: i32, o: bool)
         gives(
             @(
                 r === ((self * b + pow(2, 31)) % pow(2, 32) + pow(2, 32)) % pow(2, 32) - pow(2, 31)
@@ -2891,7 +2891,7 @@ impl i32 {
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
     // shift `floor(self / 2^n)`, for every count; a right shift always fits.
     #[attr(Lang { item: "intrinsic.shl.wrapping.i32" })]
-    pub fn wrapping_shl(self, n: u32) -> (r: i32)
+    pub const fn wrapping_shl(self, n: u32) -> (r: i32)
         gives(
             @(
                 r
@@ -2914,7 +2914,7 @@ impl i32 {
     }
 
     #[attr(Lang { item: "intrinsic.shl.overflowing.i32" })]
-    pub fn overflowing_shl(self, n: u32) -> (r: i32, o: bool)
+    pub const fn overflowing_shl(self, n: u32) -> (r: i32, o: bool)
         gives(
             @(
                 r
@@ -2925,7 +2925,7 @@ impl i32 {
         );
 
     #[attr(Lang { item: "intrinsic.shr.wrapping.i32" })]
-    pub fn wrapping_shr(self, n: u32) -> (r: i32) gives(@(r === self >> n));
+    pub const fn wrapping_shr(self, n: u32) -> (r: i32) gives(@(r === self >> n));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<i32>)
         gives(
@@ -3921,7 +3921,7 @@ impl i64 {
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i64" })]
-    pub fn wrapping_add(self, b: i64) -> (r: i64)
+    pub const fn wrapping_add(self, b: i64) -> (r: i64)
         gives(
             @(r === ((self + b + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)),
         );
@@ -3940,7 +3940,7 @@ impl i64 {
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.i64" })]
-    pub fn overflowing_add(self, b: i64) -> (r: i64, o: bool)
+    pub const fn overflowing_add(self, b: i64) -> (r: i64, o: bool)
         gives(
             @(
                 r === ((self + b + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)
@@ -3970,7 +3970,7 @@ impl i64 {
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.i64" })]
-    pub fn wrapping_sub(self, b: i64) -> (r: i64)
+    pub const fn wrapping_sub(self, b: i64) -> (r: i64)
         gives(
             @(r === ((self - b + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)),
         );
@@ -3989,7 +3989,7 @@ impl i64 {
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.i64" })]
-    pub fn overflowing_sub(self, b: i64) -> (r: i64, o: bool)
+    pub const fn overflowing_sub(self, b: i64) -> (r: i64, o: bool)
         gives(
             @(
                 r === ((self - b + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)
@@ -4010,7 +4010,7 @@ impl i64 {
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.i64" })]
-    pub fn wrapping_mul(self, b: i64) -> (r: i64)
+    pub const fn wrapping_mul(self, b: i64) -> (r: i64)
         gives(
             @(r === ((self * b + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)),
         );
@@ -4029,7 +4029,7 @@ impl i64 {
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.i64" })]
-    pub fn overflowing_mul(self, b: i64) -> (r: i64, o: bool)
+    pub const fn overflowing_mul(self, b: i64) -> (r: i64, o: bool)
         gives(
             @(
                 r === ((self * b + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)
@@ -4159,7 +4159,7 @@ impl i64 {
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
     // shift `floor(self / 2^n)`, for every count; a right shift always fits.
     #[attr(Lang { item: "intrinsic.shl.wrapping.i64" })]
-    pub fn wrapping_shl(self, n: u32) -> (r: i64)
+    pub const fn wrapping_shl(self, n: u32) -> (r: i64)
         gives(
             @(
                 r
@@ -4182,7 +4182,7 @@ impl i64 {
     }
 
     #[attr(Lang { item: "intrinsic.shl.overflowing.i64" })]
-    pub fn overflowing_shl(self, n: u32) -> (r: i64, o: bool)
+    pub const fn overflowing_shl(self, n: u32) -> (r: i64, o: bool)
         gives(
             @(
                 r
@@ -4193,7 +4193,7 @@ impl i64 {
         );
 
     #[attr(Lang { item: "intrinsic.shr.wrapping.i64" })]
-    pub fn wrapping_shr(self, n: u32) -> (r: i64) gives(@(r === self >> n));
+    pub const fn wrapping_shr(self, n: u32) -> (r: i64) gives(@(r === self >> n));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<i64>)
         gives(
@@ -5203,7 +5203,7 @@ impl i8 {
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.i8" })]
-    pub fn wrapping_add(self, b: i8) -> (r: i8)
+    pub const fn wrapping_add(self, b: i8) -> (r: i8)
         gives(@(r === ((self + b + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7)));
 
     pub fn checked_add(self, b: i8) -> (r: Option<i8>)
@@ -5220,7 +5220,7 @@ impl i8 {
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.i8" })]
-    pub fn overflowing_add(self, b: i8) -> (r: i8, o: bool)
+    pub const fn overflowing_add(self, b: i8) -> (r: i8, o: bool)
         gives(
             @(
                 r === ((self + b + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7)
@@ -5249,7 +5249,7 @@ impl i8 {
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.i8" })]
-    pub fn wrapping_sub(self, b: i8) -> (r: i8)
+    pub const fn wrapping_sub(self, b: i8) -> (r: i8)
         gives(@(r === ((self - b + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7)));
 
     pub fn checked_sub(self, b: i8) -> (r: Option<i8>)
@@ -5266,7 +5266,7 @@ impl i8 {
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.i8" })]
-    pub fn overflowing_sub(self, b: i8) -> (r: i8, o: bool)
+    pub const fn overflowing_sub(self, b: i8) -> (r: i8, o: bool)
         gives(
             @(
                 r === ((self - b + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7)
@@ -5286,7 +5286,7 @@ impl i8 {
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.i8" })]
-    pub fn wrapping_mul(self, b: i8) -> (r: i8)
+    pub const fn wrapping_mul(self, b: i8) -> (r: i8)
         gives(@(r === ((self * b + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7)));
 
     pub fn checked_mul(self, b: i8) -> (r: Option<i8>)
@@ -5303,7 +5303,7 @@ impl i8 {
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.i8" })]
-    pub fn overflowing_mul(self, b: i8) -> (r: i8, o: bool)
+    pub const fn overflowing_mul(self, b: i8) -> (r: i8, o: bool)
         gives(
             @(
                 r === ((self * b + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7)
@@ -5425,7 +5425,7 @@ impl i8 {
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
     // shift `floor(self / 2^n)`, for every count; a right shift always fits.
     #[attr(Lang { item: "intrinsic.shl.wrapping.i8" })]
-    pub fn wrapping_shl(self, n: u32) -> (r: i8)
+    pub const fn wrapping_shl(self, n: u32) -> (r: i8)
         gives(
             @(r === ((self * pow2(n) + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7)),
         );
@@ -5444,7 +5444,7 @@ impl i8 {
     }
 
     #[attr(Lang { item: "intrinsic.shl.overflowing.i8" })]
-    pub fn overflowing_shl(self, n: u32) -> (r: i8, o: bool)
+    pub const fn overflowing_shl(self, n: u32) -> (r: i8, o: bool)
         gives(
             @(
                 r === ((self * pow2(n) + pow(2, 7)) % pow(2, 8) + pow(2, 8)) % pow(2, 8) - pow(2, 7)
@@ -5453,7 +5453,7 @@ impl i8 {
         );
 
     #[attr(Lang { item: "intrinsic.shr.wrapping.i8" })]
-    pub fn wrapping_shr(self, n: u32) -> (r: i8) gives(@(r === self >> n));
+    pub const fn wrapping_shr(self, n: u32) -> (r: i8) gives(@(r === self >> n));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<i8>)
         gives(
@@ -6418,7 +6418,7 @@ impl isize {
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.isize" })]
-    pub fn wrapping_add(self, b: isize) -> (r: isize)
+    pub const fn wrapping_add(self, b: isize) -> (r: isize)
         gives(
             @(r === ((self + b + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)),
         );
@@ -6437,7 +6437,7 @@ impl isize {
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.isize" })]
-    pub fn overflowing_add(self, b: isize) -> (r: isize, o: bool)
+    pub const fn overflowing_add(self, b: isize) -> (r: isize, o: bool)
         gives(
             @(
                 r === ((self + b + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)
@@ -6467,7 +6467,7 @@ impl isize {
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.isize" })]
-    pub fn wrapping_sub(self, b: isize) -> (r: isize)
+    pub const fn wrapping_sub(self, b: isize) -> (r: isize)
         gives(
             @(r === ((self - b + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)),
         );
@@ -6486,7 +6486,7 @@ impl isize {
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.isize" })]
-    pub fn overflowing_sub(self, b: isize) -> (r: isize, o: bool)
+    pub const fn overflowing_sub(self, b: isize) -> (r: isize, o: bool)
         gives(
             @(
                 r === ((self - b + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)
@@ -6507,7 +6507,7 @@ impl isize {
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.isize" })]
-    pub fn wrapping_mul(self, b: isize) -> (r: isize)
+    pub const fn wrapping_mul(self, b: isize) -> (r: isize)
         gives(
             @(r === ((self * b + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)),
         );
@@ -6526,7 +6526,7 @@ impl isize {
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.isize" })]
-    pub fn overflowing_mul(self, b: isize) -> (r: isize, o: bool)
+    pub const fn overflowing_mul(self, b: isize) -> (r: isize, o: bool)
         gives(
             @(
                 r === ((self * b + pow(2, 63)) % pow(2, 64) + pow(2, 64)) % pow(2, 64) - pow(2, 63)
@@ -6656,7 +6656,7 @@ impl isize {
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
     // shift `floor(self / 2^n)`, for every count; a right shift always fits.
     #[attr(Lang { item: "intrinsic.shl.wrapping.isize" })]
-    pub fn wrapping_shl(self, n: u32) -> (r: isize)
+    pub const fn wrapping_shl(self, n: u32) -> (r: isize)
         gives(
             @(
                 r
@@ -6679,7 +6679,7 @@ impl isize {
     }
 
     #[attr(Lang { item: "intrinsic.shl.overflowing.isize" })]
-    pub fn overflowing_shl(self, n: u32) -> (r: isize, o: bool)
+    pub const fn overflowing_shl(self, n: u32) -> (r: isize, o: bool)
         gives(
             @(
                 r
@@ -6690,7 +6690,7 @@ impl isize {
         );
 
     #[attr(Lang { item: "intrinsic.shr.wrapping.isize" })]
-    pub fn wrapping_shr(self, n: u32) -> (r: isize) gives(@(r === self >> n));
+    pub const fn wrapping_shr(self, n: u32) -> (r: isize) gives(@(r === self >> n));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<isize>)
         gives(
@@ -7719,7 +7719,7 @@ impl u128 {
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u128" })]
-    pub fn wrapping_add(self, b: u128) -> (r: u128) gives(@(r === (self + b) % pow(2, 128)));
+    pub const fn wrapping_add(self, b: u128) -> (r: u128) gives(@(r === (self + b) % pow(2, 128)));
 
     pub fn checked_add(self, b: u128) -> (r: Option<u128>)
         gives(
@@ -7735,7 +7735,7 @@ impl u128 {
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u128" })]
-    pub fn overflowing_add(self, b: u128) -> (r: u128, o: bool)
+    pub const fn overflowing_add(self, b: u128) -> (r: u128, o: bool)
         gives(@(r === (self + b) % pow(2, 128) && (o <==> self + b >= pow(2, 128))));
 
     pub fn saturating_add(self, b: u128) -> (r: u128)
@@ -7755,7 +7755,7 @@ impl u128 {
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u128" })]
-    pub fn wrapping_sub(self, b: u128) -> (r: u128)
+    pub const fn wrapping_sub(self, b: u128) -> (r: u128)
         gives(@(r === (self + pow(2, 128) - b) % pow(2, 128)));
 
     pub fn checked_sub(self, b: u128) -> (r: Option<u128>)
@@ -7772,7 +7772,7 @@ impl u128 {
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.u128" })]
-    pub fn overflowing_sub(self, b: u128) -> (r: u128, o: bool)
+    pub const fn overflowing_sub(self, b: u128) -> (r: u128, o: bool)
         gives(@(r === (self + pow(2, 128) - b) % pow(2, 128) && (o <==> self < b)));
 
     pub fn saturating_sub(self, b: u128) -> (r: u128)
@@ -7782,7 +7782,7 @@ impl u128 {
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u128" })]
-    pub fn wrapping_mul(self, b: u128) -> (r: u128) gives(@(r === (self * b) % pow(2, 128)));
+    pub const fn wrapping_mul(self, b: u128) -> (r: u128) gives(@(r === (self * b) % pow(2, 128)));
 
     pub fn checked_mul(self, b: u128) -> (r: Option<u128>)
         gives(
@@ -7818,7 +7818,7 @@ impl u128 {
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.u128" })]
-    pub fn overflowing_mul(self, b: u128) -> (r: u128, o: bool)
+    pub const fn overflowing_mul(self, b: u128) -> (r: u128, o: bool)
         gives(@(r === (self * b) % pow(2, 128) && (o <==> self * b >= pow(2, 128))));
 
     pub fn saturating_mul(self, b: u128) -> (r: u128)
@@ -7929,7 +7929,7 @@ impl u128 {
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
     // shift `floor(self / 2^n)`, for every count; a right shift always fits.
     #[attr(Lang { item: "intrinsic.shl.wrapping.u128" })]
-    pub fn wrapping_shl(self, n: u32) -> (r: u128) gives(@(r === shl(self, n) % pow(2, 128)));
+    pub const fn wrapping_shl(self, n: u32) -> (r: u128) gives(@(r === shl(self, n) % pow(2, 128)));
 
     pub fn checked_shl(self, n: u32) -> (r: Option<u128>)
         gives(
@@ -7945,11 +7945,11 @@ impl u128 {
     }
 
     #[attr(Lang { item: "intrinsic.shl.overflowing.u128" })]
-    pub fn overflowing_shl(self, n: u32) -> (r: u128, o: bool)
+    pub const fn overflowing_shl(self, n: u32) -> (r: u128, o: bool)
         gives(@(r === shl(self, n) % pow(2, 128) && (o <==> shl(self, n) >= pow(2, 128))));
 
     #[attr(Lang { item: "intrinsic.shr.wrapping.u128" })]
-    pub fn wrapping_shr(self, n: u32) -> (r: u128) gives(@(r === shr(self, n)));
+    pub const fn wrapping_shr(self, n: u32) -> (r: u128) gives(@(r === shr(self, n)));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<u128>)
         gives(
@@ -8928,7 +8928,7 @@ impl u16 {
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u16" })]
-    pub fn wrapping_add(self, b: u16) -> (r: u16) gives(@(r === (self + b) % pow(2, 16)));
+    pub const fn wrapping_add(self, b: u16) -> (r: u16) gives(@(r === (self + b) % pow(2, 16)));
 
     pub fn checked_add(self, b: u16) -> (r: Option<u16>)
         gives(
@@ -8944,7 +8944,7 @@ impl u16 {
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u16" })]
-    pub fn overflowing_add(self, b: u16) -> (r: u16, o: bool)
+    pub const fn overflowing_add(self, b: u16) -> (r: u16, o: bool)
         gives(@(r === (self + b) % pow(2, 16) && (o <==> self + b >= pow(2, 16))));
 
     pub fn saturating_add(self, b: u16) -> (r: u16)
@@ -8964,7 +8964,7 @@ impl u16 {
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u16" })]
-    pub fn wrapping_sub(self, b: u16) -> (r: u16)
+    pub const fn wrapping_sub(self, b: u16) -> (r: u16)
         gives(@(r === (self + pow(2, 16) - b) % pow(2, 16)));
 
     pub fn checked_sub(self, b: u16) -> (r: Option<u16>)
@@ -8981,7 +8981,7 @@ impl u16 {
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.u16" })]
-    pub fn overflowing_sub(self, b: u16) -> (r: u16, o: bool)
+    pub const fn overflowing_sub(self, b: u16) -> (r: u16, o: bool)
         gives(@(r === (self + pow(2, 16) - b) % pow(2, 16) && (o <==> self < b)));
 
     pub fn saturating_sub(self, b: u16) -> (r: u16)
@@ -8991,7 +8991,7 @@ impl u16 {
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u16" })]
-    pub fn wrapping_mul(self, b: u16) -> (r: u16) gives(@(r === (self * b) % pow(2, 16)));
+    pub const fn wrapping_mul(self, b: u16) -> (r: u16) gives(@(r === (self * b) % pow(2, 16)));
 
     pub fn checked_mul(self, b: u16) -> (r: Option<u16>)
         gives(
@@ -9027,7 +9027,7 @@ impl u16 {
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.u16" })]
-    pub fn overflowing_mul(self, b: u16) -> (r: u16, o: bool)
+    pub const fn overflowing_mul(self, b: u16) -> (r: u16, o: bool)
         gives(@(r === (self * b) % pow(2, 16) && (o <==> self * b >= pow(2, 16))));
 
     pub fn saturating_mul(self, b: u16) -> (r: u16)
@@ -9135,7 +9135,7 @@ impl u16 {
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
     // shift `floor(self / 2^n)`, for every count; a right shift always fits.
     #[attr(Lang { item: "intrinsic.shl.wrapping.u16" })]
-    pub fn wrapping_shl(self, n: u32) -> (r: u16) gives(@(r === shl(self, n) % pow(2, 16)));
+    pub const fn wrapping_shl(self, n: u32) -> (r: u16) gives(@(r === shl(self, n) % pow(2, 16)));
 
     pub fn checked_shl(self, n: u32) -> (r: Option<u16>)
         gives(
@@ -9151,11 +9151,11 @@ impl u16 {
     }
 
     #[attr(Lang { item: "intrinsic.shl.overflowing.u16" })]
-    pub fn overflowing_shl(self, n: u32) -> (r: u16, o: bool)
+    pub const fn overflowing_shl(self, n: u32) -> (r: u16, o: bool)
         gives(@(r === shl(self, n) % pow(2, 16) && (o <==> shl(self, n) >= pow(2, 16))));
 
     #[attr(Lang { item: "intrinsic.shr.wrapping.u16" })]
-    pub fn wrapping_shr(self, n: u32) -> (r: u16) gives(@(r === shr(self, n)));
+    pub const fn wrapping_shr(self, n: u32) -> (r: u16) gives(@(r === shr(self, n)));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<u16>)
         gives(
@@ -10013,7 +10013,7 @@ impl u32 {
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u32" })]
-    pub fn wrapping_add(self, b: u32) -> (r: u32) gives(@(r === (self + b) % pow(2, 32)));
+    pub const fn wrapping_add(self, b: u32) -> (r: u32) gives(@(r === (self + b) % pow(2, 32)));
 
     pub fn checked_add(self, b: u32) -> (r: Option<u32>)
         gives(
@@ -10029,7 +10029,7 @@ impl u32 {
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u32" })]
-    pub fn overflowing_add(self, b: u32) -> (r: u32, o: bool)
+    pub const fn overflowing_add(self, b: u32) -> (r: u32, o: bool)
         gives(@(r === (self + b) % pow(2, 32) && (o <==> self + b >= pow(2, 32))));
 
     pub fn saturating_add(self, b: u32) -> (r: u32)
@@ -10049,7 +10049,7 @@ impl u32 {
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u32" })]
-    pub fn wrapping_sub(self, b: u32) -> (r: u32)
+    pub const fn wrapping_sub(self, b: u32) -> (r: u32)
         gives(@(r === (self + pow(2, 32) - b) % pow(2, 32)));
 
     pub fn checked_sub(self, b: u32) -> (r: Option<u32>)
@@ -10066,7 +10066,7 @@ impl u32 {
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.u32" })]
-    pub fn overflowing_sub(self, b: u32) -> (r: u32, o: bool)
+    pub const fn overflowing_sub(self, b: u32) -> (r: u32, o: bool)
         gives(@(r === (self + pow(2, 32) - b) % pow(2, 32) && (o <==> self < b)));
 
     pub fn saturating_sub(self, b: u32) -> (r: u32)
@@ -10076,7 +10076,7 @@ impl u32 {
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u32" })]
-    pub fn wrapping_mul(self, b: u32) -> (r: u32) gives(@(r === (self * b) % pow(2, 32)));
+    pub const fn wrapping_mul(self, b: u32) -> (r: u32) gives(@(r === (self * b) % pow(2, 32)));
 
     pub fn checked_mul(self, b: u32) -> (r: Option<u32>)
         gives(
@@ -10112,7 +10112,7 @@ impl u32 {
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.u32" })]
-    pub fn overflowing_mul(self, b: u32) -> (r: u32, o: bool)
+    pub const fn overflowing_mul(self, b: u32) -> (r: u32, o: bool)
         gives(@(r === (self * b) % pow(2, 32) && (o <==> self * b >= pow(2, 32))));
 
     pub fn saturating_mul(self, b: u32) -> (r: u32)
@@ -10220,7 +10220,7 @@ impl u32 {
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
     // shift `floor(self / 2^n)`, for every count; a right shift always fits.
     #[attr(Lang { item: "intrinsic.shl.wrapping.u32" })]
-    pub fn wrapping_shl(self, n: u32) -> (r: u32) gives(@(r === shl(self, n) % pow(2, 32)));
+    pub const fn wrapping_shl(self, n: u32) -> (r: u32) gives(@(r === shl(self, n) % pow(2, 32)));
 
     pub fn checked_shl(self, n: u32) -> (r: Option<u32>)
         gives(
@@ -10236,11 +10236,11 @@ impl u32 {
     }
 
     #[attr(Lang { item: "intrinsic.shl.overflowing.u32" })]
-    pub fn overflowing_shl(self, n: u32) -> (r: u32, o: bool)
+    pub const fn overflowing_shl(self, n: u32) -> (r: u32, o: bool)
         gives(@(r === shl(self, n) % pow(2, 32) && (o <==> shl(self, n) >= pow(2, 32))));
 
     #[attr(Lang { item: "intrinsic.shr.wrapping.u32" })]
-    pub fn wrapping_shr(self, n: u32) -> (r: u32) gives(@(r === shr(self, n)));
+    pub const fn wrapping_shr(self, n: u32) -> (r: u32) gives(@(r === shr(self, n)));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<u32>)
         gives(
@@ -11104,7 +11104,7 @@ impl u64 {
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u64" })]
-    pub fn wrapping_add(self, b: u64) -> (r: u64) gives(@(r === (self + b) % pow(2, 64)));
+    pub const fn wrapping_add(self, b: u64) -> (r: u64) gives(@(r === (self + b) % pow(2, 64)));
 
     pub fn checked_add(self, b: u64) -> (r: Option<u64>)
         gives(
@@ -11120,7 +11120,7 @@ impl u64 {
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u64" })]
-    pub fn overflowing_add(self, b: u64) -> (r: u64, o: bool)
+    pub const fn overflowing_add(self, b: u64) -> (r: u64, o: bool)
         gives(@(r === (self + b) % pow(2, 64) && (o <==> self + b >= pow(2, 64))));
 
     pub fn saturating_add(self, b: u64) -> (r: u64)
@@ -11140,7 +11140,7 @@ impl u64 {
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u64" })]
-    pub fn wrapping_sub(self, b: u64) -> (r: u64)
+    pub const fn wrapping_sub(self, b: u64) -> (r: u64)
         gives(@(r === (self + pow(2, 64) - b) % pow(2, 64)));
 
     pub fn checked_sub(self, b: u64) -> (r: Option<u64>)
@@ -11157,7 +11157,7 @@ impl u64 {
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.u64" })]
-    pub fn overflowing_sub(self, b: u64) -> (r: u64, o: bool)
+    pub const fn overflowing_sub(self, b: u64) -> (r: u64, o: bool)
         gives(@(r === (self + pow(2, 64) - b) % pow(2, 64) && (o <==> self < b)));
 
     pub fn saturating_sub(self, b: u64) -> (r: u64)
@@ -11167,7 +11167,7 @@ impl u64 {
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u64" })]
-    pub fn wrapping_mul(self, b: u64) -> (r: u64) gives(@(r === (self * b) % pow(2, 64)));
+    pub const fn wrapping_mul(self, b: u64) -> (r: u64) gives(@(r === (self * b) % pow(2, 64)));
 
     pub fn checked_mul(self, b: u64) -> (r: Option<u64>)
         gives(
@@ -11203,7 +11203,7 @@ impl u64 {
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.u64" })]
-    pub fn overflowing_mul(self, b: u64) -> (r: u64, o: bool)
+    pub const fn overflowing_mul(self, b: u64) -> (r: u64, o: bool)
         gives(@(r === (self * b) % pow(2, 64) && (o <==> self * b >= pow(2, 64))));
 
     pub fn saturating_mul(self, b: u64) -> (r: u64)
@@ -11311,7 +11311,7 @@ impl u64 {
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
     // shift `floor(self / 2^n)`, for every count; a right shift always fits.
     #[attr(Lang { item: "intrinsic.shl.wrapping.u64" })]
-    pub fn wrapping_shl(self, n: u32) -> (r: u64) gives(@(r === shl(self, n) % pow(2, 64)));
+    pub const fn wrapping_shl(self, n: u32) -> (r: u64) gives(@(r === shl(self, n) % pow(2, 64)));
 
     pub fn checked_shl(self, n: u32) -> (r: Option<u64>)
         gives(
@@ -11327,11 +11327,11 @@ impl u64 {
     }
 
     #[attr(Lang { item: "intrinsic.shl.overflowing.u64" })]
-    pub fn overflowing_shl(self, n: u32) -> (r: u64, o: bool)
+    pub const fn overflowing_shl(self, n: u32) -> (r: u64, o: bool)
         gives(@(r === shl(self, n) % pow(2, 64) && (o <==> shl(self, n) >= pow(2, 64))));
 
     #[attr(Lang { item: "intrinsic.shr.wrapping.u64" })]
-    pub fn wrapping_shr(self, n: u32) -> (r: u64) gives(@(r === shr(self, n)));
+    pub const fn wrapping_shr(self, n: u32) -> (r: u64) gives(@(r === shr(self, n)));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<u64>)
         gives(
@@ -12256,7 +12256,7 @@ impl u8 {
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.u8" })]
-    pub fn wrapping_add(self, b: u8) -> (r: u8) gives(@(r === (self + b) % pow(2, 8)));
+    pub const fn wrapping_add(self, b: u8) -> (r: u8) gives(@(r === (self + b) % pow(2, 8)));
 
     pub fn checked_add(self, b: u8) -> (r: Option<u8>)
         gives(
@@ -12272,7 +12272,7 @@ impl u8 {
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.u8" })]
-    pub fn overflowing_add(self, b: u8) -> (r: u8, o: bool)
+    pub const fn overflowing_add(self, b: u8) -> (r: u8, o: bool)
         gives(@(r === (self + b) % pow(2, 8) && (o <==> self + b >= pow(2, 8))));
 
     pub fn saturating_add(self, b: u8) -> (r: u8)
@@ -12287,7 +12287,8 @@ impl u8 {
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.u8" })]
-    pub fn wrapping_sub(self, b: u8) -> (r: u8) gives(@(r === (self + pow(2, 8) - b) % pow(2, 8)));
+    pub const fn wrapping_sub(self, b: u8) -> (r: u8)
+        gives(@(r === (self + pow(2, 8) - b) % pow(2, 8)));
 
     pub fn checked_sub(self, b: u8) -> (r: Option<u8>)
         gives(
@@ -12303,7 +12304,7 @@ impl u8 {
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.u8" })]
-    pub fn overflowing_sub(self, b: u8) -> (r: u8, o: bool)
+    pub const fn overflowing_sub(self, b: u8) -> (r: u8, o: bool)
         gives(@(r === (self + pow(2, 8) - b) % pow(2, 8) && (o <==> self < b)));
 
     pub fn saturating_sub(self, b: u8) -> (r: u8)
@@ -12313,7 +12314,7 @@ impl u8 {
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.u8" })]
-    pub fn wrapping_mul(self, b: u8) -> (r: u8) gives(@(r === (self * b) % pow(2, 8)));
+    pub const fn wrapping_mul(self, b: u8) -> (r: u8) gives(@(r === (self * b) % pow(2, 8)));
 
     pub fn checked_mul(self, b: u8) -> (r: Option<u8>)
         gives(
@@ -12349,7 +12350,7 @@ impl u8 {
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.u8" })]
-    pub fn overflowing_mul(self, b: u8) -> (r: u8, o: bool)
+    pub const fn overflowing_mul(self, b: u8) -> (r: u8, o: bool)
         gives(@(r === (self * b) % pow(2, 8) && (o <==> self * b >= pow(2, 8))));
 
     pub fn saturating_mul(self, b: u8) -> (r: u8)
@@ -12452,7 +12453,7 @@ impl u8 {
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
     // shift `floor(self / 2^n)`, for every count; a right shift always fits.
     #[attr(Lang { item: "intrinsic.shl.wrapping.u8" })]
-    pub fn wrapping_shl(self, n: u32) -> (r: u8) gives(@(r === shl(self, n) % pow(2, 8)));
+    pub const fn wrapping_shl(self, n: u32) -> (r: u8) gives(@(r === shl(self, n) % pow(2, 8)));
 
     pub fn checked_shl(self, n: u32) -> (r: Option<u8>)
         gives(
@@ -12468,11 +12469,11 @@ impl u8 {
     }
 
     #[attr(Lang { item: "intrinsic.shl.overflowing.u8" })]
-    pub fn overflowing_shl(self, n: u32) -> (r: u8, o: bool)
+    pub const fn overflowing_shl(self, n: u32) -> (r: u8, o: bool)
         gives(@(r === shl(self, n) % pow(2, 8) && (o <==> shl(self, n) >= pow(2, 8))));
 
     #[attr(Lang { item: "intrinsic.shr.wrapping.u8" })]
-    pub fn wrapping_shr(self, n: u32) -> (r: u8) gives(@(r === shr(self, n)));
+    pub const fn wrapping_shr(self, n: u32) -> (r: u8) gives(@(r === shr(self, n)));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<u8>)
         gives(
@@ -13326,7 +13327,7 @@ impl usize {
 
     // Arithmetic that does not abort (`ops.int.variants`).
     #[attr(Lang { item: "intrinsic.add.wrapping.usize" })]
-    pub fn wrapping_add(self, b: usize) -> (r: usize) gives(@(r === (self + b) % pow(2, 64)));
+    pub const fn wrapping_add(self, b: usize) -> (r: usize) gives(@(r === (self + b) % pow(2, 64)));
 
     pub fn checked_add(self, b: usize) -> (r: Option<usize>)
         gives(
@@ -13342,7 +13343,7 @@ impl usize {
     }
 
     #[attr(Lang { item: "intrinsic.add.overflowing.usize" })]
-    pub fn overflowing_add(self, b: usize) -> (r: usize, o: bool)
+    pub const fn overflowing_add(self, b: usize) -> (r: usize, o: bool)
         gives(@(r === (self + b) % pow(2, 64) && (o <==> self + b >= pow(2, 64))));
 
     pub fn saturating_add(self, b: usize) -> (r: usize)
@@ -13362,7 +13363,7 @@ impl usize {
     }
 
     #[attr(Lang { item: "intrinsic.sub.wrapping.usize" })]
-    pub fn wrapping_sub(self, b: usize) -> (r: usize)
+    pub const fn wrapping_sub(self, b: usize) -> (r: usize)
         gives(@(r === (self + pow(2, 64) - b) % pow(2, 64)));
 
     pub fn checked_sub(self, b: usize) -> (r: Option<usize>)
@@ -13379,7 +13380,7 @@ impl usize {
     }
 
     #[attr(Lang { item: "intrinsic.sub.overflowing.usize" })]
-    pub fn overflowing_sub(self, b: usize) -> (r: usize, o: bool)
+    pub const fn overflowing_sub(self, b: usize) -> (r: usize, o: bool)
         gives(@(r === (self + pow(2, 64) - b) % pow(2, 64) && (o <==> self < b)));
 
     pub fn saturating_sub(self, b: usize) -> (r: usize)
@@ -13389,7 +13390,7 @@ impl usize {
     }
 
     #[attr(Lang { item: "intrinsic.mul.wrapping.usize" })]
-    pub fn wrapping_mul(self, b: usize) -> (r: usize) gives(@(r === (self * b) % pow(2, 64)));
+    pub const fn wrapping_mul(self, b: usize) -> (r: usize) gives(@(r === (self * b) % pow(2, 64)));
 
     pub fn checked_mul(self, b: usize) -> (r: Option<usize>)
         gives(
@@ -13425,7 +13426,7 @@ impl usize {
     }
 
     #[attr(Lang { item: "intrinsic.mul.overflowing.usize" })]
-    pub fn overflowing_mul(self, b: usize) -> (r: usize, o: bool)
+    pub const fn overflowing_mul(self, b: usize) -> (r: usize, o: bool)
         gives(@(r === (self * b) % pow(2, 64) && (o <==> self * b >= pow(2, 64))));
 
     pub fn saturating_mul(self, b: usize) -> (r: usize)
@@ -13533,7 +13534,7 @@ impl usize {
     // `ops.int.shift-methods`). A left shift means `self * 2^n` and a right
     // shift `floor(self / 2^n)`, for every count; a right shift always fits.
     #[attr(Lang { item: "intrinsic.shl.wrapping.usize" })]
-    pub fn wrapping_shl(self, n: u32) -> (r: usize) gives(@(r === shl(self, n) % pow(2, 64)));
+    pub const fn wrapping_shl(self, n: u32) -> (r: usize) gives(@(r === shl(self, n) % pow(2, 64)));
 
     pub fn checked_shl(self, n: u32) -> (r: Option<usize>)
         gives(
@@ -13549,11 +13550,11 @@ impl usize {
     }
 
     #[attr(Lang { item: "intrinsic.shl.overflowing.usize" })]
-    pub fn overflowing_shl(self, n: u32) -> (r: usize, o: bool)
+    pub const fn overflowing_shl(self, n: u32) -> (r: usize, o: bool)
         gives(@(r === shl(self, n) % pow(2, 64) && (o <==> shl(self, n) >= pow(2, 64))));
 
     #[attr(Lang { item: "intrinsic.shr.wrapping.usize" })]
-    pub fn wrapping_shr(self, n: u32) -> (r: usize) gives(@(r === shr(self, n)));
+    pub const fn wrapping_shr(self, n: u32) -> (r: usize) gives(@(r === shr(self, n)));
 
     pub fn checked_shr(self, n: u32) -> (r: Option<usize>)
         gives(

@@ -112,6 +112,9 @@ pub enum DeclKind {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         shared: bool,
         init: Expr,
+        /// A made initializer's local bindings, starting with the Abort loan.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        run_locals: Vec<LocalDecl>,
     },
     Struct(StructDecl),
     Enum(EnumDecl),

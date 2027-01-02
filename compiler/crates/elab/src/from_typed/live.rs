@@ -15,6 +15,7 @@ use assembly::{Assembly, Tables};
 
 #[derive(Default)]
 pub struct ElaborationCache {
+    pub(crate) made: crate::made::Cache,
     previous: Option<Snapshot>,
     sparse: bool,
     counts: (usize, usize),
@@ -28,6 +29,11 @@ impl ElaborationCache {
     /// Client declarations reused and elaborated on the last successful pass.
     pub fn counts(&self) -> (usize, usize) {
         self.counts
+    }
+
+    /// How many static initializers actually ran in this revision.
+    pub fn static_runs(&self) -> usize {
+        self.made.evaluations
     }
 
     /// Reused products prepared by type workers and accepted by the reducer.

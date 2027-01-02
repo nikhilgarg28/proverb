@@ -183,7 +183,10 @@ pub fn foreign_declarations<'a>(
 /// Where a program stops before it is one chapter 13 program, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stop {
-    /// `"typed trees"` or `"elaboration"`.
+    /// Keep a failed input check for the usual source diagnostic, including
+    /// the failed proof and the source locations of the calls involved.
+    pub(crate) input_error: Option<Box<(c::error::CoreError, Vec<FnOrigins>)>>,
+    /// The stage which stopped.
     pub stage: &'static str,
     pub why: String,
     /// A source error at a particular node.
@@ -222,7 +225,19 @@ fn whole_program(
     let source = Env::on(target).source(&decls);
     decls.extend(std);
     let env = source.with(st, &decls);
-    elaborate_program_with_origins(st, &env, &decls).map_err(elaboration_stop)
+    let (mut p, origins) =
+        elaborate_program_with_origins(st, &env, &decls).map_err(elaboration_stop)?;
+    if p.statics
+        .iter()
+        .any(|d| matches!(d.init, c::Datum::Run { .. }))
+    {
+        let mut full = p.after(c::prelude());
+        crate::made::finish(st, &mut full, || origins.iter(), None, 1, None)?;
+        p = full
+            .declarations_after(c::prelude())
+            .expect("only client statics changed");
+    }
+    Ok((p, origins))
 }
 
 /// The typed trees of a program's own declarations.
@@ -267,6 +282,7 @@ fn collect_trees<T>(trees: Vec<(u32, Result<T, typed_out::Unsupported>)>) -> Res
                 ),
             };
             Stop {
+                input_error: None,
                 stage: "typed trees",
                 diagnostic: Some((
                     SourceError {
@@ -295,6 +311,7 @@ fn std_trees(
     let mut std = vec![];
     for (_, path, tree) in typed_out::emit_std_named(resolved, checked, threads) {
         std.push(tree.map_err(|why| Stop {
+            input_error: None,
             stage: "typed trees",
             why: format!("the standard library's `{path}`: {}", why.what),
             diagnostic: None,
@@ -307,6 +324,7 @@ fn std_trees(
 
 fn elaboration_stop(e: crate::from_typed::Unsupported) -> Stop {
     Stop {
+        input_error: None,
         stage: "elaboration",
         why: e.to_string(),
         diagnostic: e.diagnostic.map(|d| (d, e.node)),
@@ -448,6 +466,7 @@ pub fn chapter13_override(
     exported.freeze();
     env.freeze();
     let internal = |why: String| Stop {
+        input_error: None,
         stage: "elaboration",
         why,
         diagnostic: None,
@@ -469,6 +488,7 @@ pub fn chapter13_override(
         1,
         None,
     )?;
+    crate::made::finish(st, &mut linked, || client.iter(), Some(&prefix), 1, None)?;
     origins.extend(client);
     if let Err(e) = c::check::check_and_fill(
         st,
@@ -593,7 +613,15 @@ pub fn chapter13_revision<'b>(
                 st, resolved, checked, std_env, library, threads, live, host, &output,
             );
         }
-        let (program, origins) = output.map_err(elaboration_stop)?;
+        let (mut program, origins) = output.map_err(elaboration_stop)?;
+        crate::made::finish(
+            st,
+            &mut program,
+            || origins.iter(),
+            library.kernel,
+            threads,
+            Some(&mut live.made),
+        )?;
         return Ok((program, origins, None));
     }
     let version = checked.export_version();
@@ -614,9 +642,19 @@ pub fn chapter13_revision<'b>(
         live.place(base, &mut program, &mut origins);
     }
     let mut origins = origins.into();
-    if let Some((live, entries)) = cache.zip(entries) {
+    if let Some((live, entries)) = cache.as_deref_mut().zip(entries) {
         live.retain_assembly(version, base, &mut program, &mut origins, entries);
     }
+    // Retain the unfilled assembly. A changed callee can change the data
+    // even when the static declaration itself was reused.
+    crate::made::finish(
+        st,
+        &mut program,
+        || origins.iter(),
+        library.kernel,
+        threads,
+        cache.map(|c| &mut c.made),
+    )?;
     Ok((program, origins, logic))
 }
 

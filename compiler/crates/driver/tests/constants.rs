@@ -103,7 +103,7 @@ fn main() {}",
 }
 
 #[test]
-fn an_initializer_calls_no_function() {
+fn an_initializer_cannot_call_a_runtime_function() {
     let program = |initializer: &str| {
         format!(
             "fn five() -> u32 {{ 5 }}
@@ -797,4 +797,107 @@ fn a_constant_takes_at_most_256_mib() {
         "const MOST: [u8; 268435456] = [0; 268435456]; fn main() {}",
     );
     assert!(w.run(&["check", "main.prvb"]).status.success());
+}
+
+#[test]
+fn made_statics_start_with_the_returned_bytes() {
+    runs(
+        "use std::sync::{Atomic, Relaxed};
+struct Stats { hits: [Atomic<u32>; 2] }
+static STATS: Stats = Stats { hits: [Atomic::new(20), Atomic::new(22)] };
+fn main() -> u32 needs(Globals) {
+    STATS.hits[0].load(Relaxed {}).wrapping_add(STATS.hits[1].load(Relaxed {}))
+}",
+    );
+}
+
+#[test]
+fn a_mutable_static_can_store_a_function_address() {
+    runs(
+        "fn answer() -> u32 { 42 }
+struct Saved { run: fn() -> u32 }
+const fn keep(f: fn() -> u32) -> Saved { Saved { run: f } }
+static mut CALLBACK: Saved = keep(answer);
+fn main() -> u32 needs(Globals) {
+    let Some(slot) = CALLBACK.acquire() else { return 1; };
+    let f = slot.get().run;
+    CALLBACK.release(slot);
+    f()
+}",
+    );
+}
+
+#[test]
+fn a_made_static_cannot_hide_a_root() {
+    refused(
+        "use std::sync::Atomic;
+struct Hidden { count: Atomic<u32>, key: Option<Globals> }
+const fn hidden() -> Hidden { Hidden { count: Atomic::new(7), key: None } }
+static SECRET: Hidden = hidden();",
+        "P0225",
+        "Globals",
+    );
+}
+
+#[test]
+fn a_loop_makes_the_initial_table() {
+    runs(
+        "struct Table { sizes: [u32; 8] }
+const fn powers() -> Table {
+    let mut t = Table { sizes: [1u32; 8] };
+    let mut i = 0usize;
+    while i < 7 { t.sizes[i + 1] = t.sizes[i].wrapping_mul(2); i += 1; }
+    t
+}
+static mut TABLE: Table = powers();
+fn main() -> u32 needs(Globals) {
+    let Some(slot) = TABLE.acquire() else { return 1; };
+    let powers = slot.get().sizes;
+    TABLE.release(slot);
+    powers[1].wrapping_add(powers[3]).wrapping_add(powers[5])
+}",
+    );
+}
+
+#[test]
+fn made_data_preserves_text_tags_and_zero_sized_fields() {
+    runs(
+        "struct Saved { unit: (), answer: Option<u32>, name: Static<str> }
+const fn make() -> Saved { Saved { unit: (), answer: Some(40), name: \"ok\" } }
+static mut SAVED: Saved = make();
+fn main() -> u32 needs(Globals) {
+    let Some(slot) = SAVED.acquire() else { return 1; };
+    let n = slot.get().answer;
+    let len = slot.get().name.len();
+    SAVED.release(slot);
+    match n { Some(v) => v.wrapping_add(len as u32), None => 0 }
+}",
+    );
+}
+
+#[test]
+fn a_static_initializer_has_no_globals() {
+    refused(
+        "const fn one() -> u32 needs(&Globals) { 1 }
+static mut ONE: u32 = one();",
+        "P0224",
+        "Globals",
+    );
+}
+
+#[test]
+fn a_made_value_and_its_contract_are_hidden_from_proofs() {
+    let source = "use std::sync::Atomic;
+struct Stats { hits: Atomic<u64>, limit: u32 }
+const fn stats() -> (s: Stats) gives(@(s.limit === 3)) { Stats { hits: Atomic::new(0), limit: 3 } }
+static STATS: Stats = stats();
+fn limit() -> (r: u32) needs(&Globals) gives(@(r === 3)) { STATS.limit }";
+    let w = workspace::Workspace::new();
+    w.write("main.prvb", source);
+    let out = w.run(&["check", "main.prvb"]);
+    let message = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && message.contains("r === 3"),
+        "{message}"
+    );
 }
