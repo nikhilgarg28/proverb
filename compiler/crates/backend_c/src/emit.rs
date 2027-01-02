@@ -737,15 +737,36 @@ impl<'p> Emit<'p> {
                     tag
                 };
                 let held = number.and_then(|tag| tag.held);
+                // The spare numbers are consecutive, so their low words
+                // select distinct cases. Check each candidate's actual high
+                // word before treating the payload as that variant.
+                let wide = number.filter(|tag| {
+                    tag.bytes == 16 && arms.iter().any(|a| tag.values[a.variant].is_some())
+                });
+                if wide.is_some() {
+                    self.line(format!("uint64_t pv_hi{tmp}; memcpy(&pv_hi{tmp}, &({source}.payload.pv_tag.pv_high), sizeof pv_hi{tmp});"));
+                }
+                let otherwise = if arms.iter().any(|a| held == Some(a.variant)) {
+                    format!("goto pv_held{tmp}")
+                } else {
+                    r#"pv_abort("invalid enum tag")"#.into()
+                };
                 self.line(format!("switch ({variant}) {{"));
                 self.depth += 1;
                 self.switches += 1;
                 for arm in arms {
                     if held == Some(arm.variant) {
+                        if wide.is_some() {
+                            self.line(format!("pv_held{tmp}:"));
+                        }
                         self.line("default:");
                     } else if number.is_none_or(|tag| tag.values[arm.variant].is_some()) {
                         let tag = names::tag(self.p, id, arm.variant);
                         self.line(format!("case {tag}:"));
+                        if let Some(wide) = wide {
+                            let high = wide.values[arm.variant].expect("present variant") >> 64;
+                            self.line(format!("if (pv_hi{tmp} != UINT64_C({high})) {otherwise};"));
+                        }
                     } else {
                         // a variant without values (`layout.enum.absent`)
                         continue;

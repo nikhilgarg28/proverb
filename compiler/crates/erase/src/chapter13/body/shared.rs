@@ -722,7 +722,7 @@ pub(super) struct Shared {
     /// The layouts computed so far (a core type is not hashable).
     layouts: Vec<(Ty, Rc<Layout>)>,
     /// The spare values of the dynamic types asked about so far.
-    spares: Vec<(Ty, [Operand; 5])>,
+    spares: Vec<(Ty, [Operand; 7])>,
     /// The runtime result of a body whose result is concrete.
     result: RTy,
 }
@@ -736,7 +736,7 @@ struct Layout {
     /// The offsets of each variant's payload fields, for an enum.
     variants: Vec<Vec<Option<Operand>>>,
     /// What an enum around one knows of an enum ([`Fx::spares`]).
-    spares: [Operand; 5],
+    spares: [Operand; 7],
     tag: Tag,
 }
 
@@ -783,7 +783,7 @@ impl Layout {
 }
 
 /// Of a type without spare values that has values.
-const NO_SPARES: [Operand; 5] = [const { u64_const(0) }; 5];
+const NO_SPARES: [Operand; 7] = [const { u64_const(0) }; 7];
 
 pub(crate) const fn u64_const(n: u64) -> Operand {
     Operand::Integer {
@@ -795,9 +795,9 @@ pub(crate) const fn u64_const(n: u64) -> Operand {
 
 /// How many words a record has in front of the records of type arguments: the
 /// size, the alignment, the drop entry, [`Spare::ALL`] and [`integer`].
-pub(crate) const RECORD: usize = 9;
+pub(crate) const RECORD: usize = 11;
 /// Where [`integer`] is among them.
-const INTEGER: usize = 8;
+const INTEGER: usize = 10;
 
 /// Which integer type `t` is, from 1 to 12, or 0 for any other type: a struct may
 /// bound a number whose type is a type parameter (`core.check.spare`).
@@ -1027,7 +1027,7 @@ impl Fx<'_, '_> {
     }
 
     /// What [`Spare::ALL`] says of a type.
-    fn spares(&mut self, t: &Ty) -> Result<[Operand; 5]> {
+    fn spares(&mut self, t: &Ty) -> Result<[Operand; 7]> {
         if !self.is_dyn(t) {
             let rt = self.rty(t)?;
             return Ok(match rt.is_runtime() {
@@ -1048,7 +1048,7 @@ impl Fx<'_, '_> {
             Ty::Param { .. } => {
                 let r = self.record(t)?;
                 let r = self.entry_record(r);
-                [3, 4, 5, 6, 7].map(|i| self.entry_read(r.clone().field(i), u64t))
+                [3, 4, 5, 6, 7, 8, 9].map(|i| self.entry_read(r.clone().field(i), u64t))
             }
             Ty::Assoc {
                 r#trait,
@@ -1061,7 +1061,7 @@ impl Fx<'_, '_> {
                 };
                 let (table, at) = self.assoc_entry(p, r#trait, &args[1..], name)?;
                 let table = Place::local(table).deref();
-                [3, 4, 5, 6, 7].map(|i| self.entry_read(table.clone().field(at + i), u64t))
+                [3, 4, 5, 6, 7, 8, 9].map(|i| self.entry_read(table.clone().field(at + i), u64t))
             }
             // the address comes first
             Ty::Ptr { .. } | Ty::Static { .. } | Ty::FnPtr { .. } | Ty::ExternFn { .. } => {
@@ -1081,8 +1081,8 @@ impl Fx<'_, '_> {
                     (None, all) => all,
                     // what lies in a cell gives no spare values (`cell.bytes`)
                     (Some(_), [.., never]) => {
-                        let [at, bytes, first, last, _] = NO_SPARES;
-                        [at, bytes, first, last, never]
+                        let [at, bytes, first, last, hi, end, _] = NO_SPARES;
+                        [at, bytes, first, last, hi, end, never]
                     }
                 }
             }
@@ -1104,21 +1104,36 @@ impl Fx<'_, '_> {
         d: &c::StructDecl,
         f: &str,
         ft: &Ty,
-    ) -> Result<Option<[Operand; 5]>> {
+    ) -> Result<Option<[Operand; 7]>> {
         use c::conditions::Read;
-        let words = |s: proverb_target::layout::Spare| [s.first as u64, s.last as u64];
+        let words = |s: proverb_target::layout::Spare| {
+            [
+                s.first as u64,
+                s.last as u64,
+                (s.first >> 64) as u64,
+                (s.last >> 64) as u64,
+            ]
+        };
         match self.cx.bounded_number(d, t, f, ft) {
             Read::Nothing => return Ok(None),
             Read::Spare(None) => return Ok(Some(NO_SPARES)),
             Read::Spare(Some(s)) => {
-                let [first, last] = words(s).map(u64_const);
+                let [first, last, hi, end] = words(s).map(u64_const);
                 let bytes = u64_const(s.bytes.into());
-                return Ok(Some([u64_const(0), bytes, first, last, u64_const(0)]));
+                return Ok(Some([
+                    u64_const(0),
+                    bytes,
+                    first,
+                    last,
+                    hi,
+                    end,
+                    u64_const(0),
+                ]));
             }
             Read::Open => {}
         }
         // an integer has no spare values of its own
-        let [at, mut bytes, mut first, mut last, never] = self.spares(ft)?;
+        let [at, mut bytes, mut first, mut last, mut hi, mut end, never] = self.spares(ft)?;
         let word = self.cx.target.pointer_width.bits();
         let mut rows = vec![];
         for n in 1..=12 {
@@ -1145,12 +1160,14 @@ impl Fx<'_, '_> {
             self.entry(Stmt::Assign(Place::local(c), test));
             let c = Operand::Read(Place::local(c));
             let u64t = RTy::int(64, false);
-            let [a, b] = words.map(u64_const);
+            let [a, b, ah, bh] = words.map(u64_const);
             bytes = self.select(c.clone(), size.clone(), bytes, u64t);
             first = self.select(c.clone(), a, first, u64t);
-            last = self.select(c, b, last, u64t);
+            last = self.select(c.clone(), b, last, u64t);
+            hi = self.select(c.clone(), ah, hi, u64t);
+            end = self.select(c, bh, end, u64t);
         }
-        Ok(Some([at, bytes, first, last, never]))
+        Ok(Some([at, bytes, first, last, hi, end, never]))
     }
 
     /// Which integer type `t` is ([`integer`]).
@@ -1182,7 +1199,7 @@ impl Fx<'_, '_> {
         })
     }
 
-    fn spares_of(&mut self, rt: RTy) -> [Operand; 5] {
+    fn spares_of(&mut self, rt: RTy) -> [Operand; 7] {
         let id = self.type_id(rt);
         Spare::ALL.map(|part| Operand::SpareOf(id, part))
     }
@@ -1192,8 +1209,8 @@ impl Fx<'_, '_> {
     fn product_spares(
         &mut self,
         ts: &[Ty],
-        known: &[Option<[Operand; 5]>],
-    ) -> Result<[Operand; 5]> {
+        known: &[Option<[Operand; 7]>],
+    ) -> Result<[Operand; 7]> {
         let (mut some, mut given) = (vec![], vec![]);
         for (i, t) in ts.iter().enumerate() {
             if self.has_form(t)? {
@@ -1212,7 +1229,7 @@ impl Fx<'_, '_> {
     /// The layout of an enum with these variants, by the one function that
     /// computes them ([`super::enum_layout`]). `known` has the spare values of the
     /// fields of the first one, where their types don't say them.
-    fn computed(&mut self, variants: &[Vec<Ty>], known: &[Option<[Operand; 5]>]) -> Result<Layout> {
+    fn computed(&mut self, variants: &[Vec<Ty>], known: &[Option<[Operand; 7]>]) -> Result<Layout> {
         use super::enum_layout::{HEADER, PART, result as r};
         let (zero, one) = (u64_const(0), u64_const(1));
         let mut words = vec![zero.clone(); r::WORDS];
@@ -1272,7 +1289,7 @@ impl Fx<'_, '_> {
             align: self.narrow(word(1)),
             fields: vec![],
             variants: all,
-            spares: [2, 3, 4, 5, 6].map(word),
+            spares: [2, 3, 4, 5, 6, 7, 8].map(word),
             tag: Tag::Computed {
                 at: self.narrow(word(r::AT)),
                 bytes: self.narrow(word(r::BYTES)),
@@ -3547,13 +3564,32 @@ impl Fx<'_, '_> {
             let id = fx.emit(Stmt::Assign(Place::local(t), Value::Prim(op, mode, a, b)));
             (Operand::Read(Place::local(t)), id)
         };
-        // the lowest 8 bytes of the 16
+        // Subtract both words of the first tag. A match must be fewer
+        // than COUNT away, including when the low word wraps.
+        let high = Operand::Read(Place::local(n).element(Index::Literal((!big).into())));
         let n = Operand::Read(Place::local(n).element(Index::Literal(big.into())));
         let wraps = Overflow::Wrapping;
+        let less = Overflow::Checked;
+        let (borrow, _) = prim(self, Op::Lt, less, n.clone(), word(r::FIRST), RTy::bool());
+        let (upper, _) = prim(self, Op::Sub, wraps, high, word(r::FIRST_HIGH), u64t);
+        let (zero, _) = prim(self, Op::Eq, less, upper.clone(), u64_const(0), RTy::bool());
+        let (one, _) = prim(self, Op::Eq, less, upper, u64_const(1), RTy::bool());
+        let (same, _) = prim(self, Op::Eq, less, one.clone(), borrow, RTy::bool());
+        let (small, _) = prim(self, Op::BitOr, less, zero, one, RTy::bool());
+        let (matches, _) = prim(self, Op::BitAnd, less, small, same, RTy::bool());
+        let (short, _) = prim(
+            self,
+            Op::Lt,
+            less,
+            word(r::BYTES),
+            u64_const(16),
+            RTy::bool(),
+        );
+        let (valid, _) = prim(self, Op::BitOr, less, short, matches, RTy::bool());
         let (n, _) = prim(self, Op::Sub, wraps, n, word(r::FIRST), u64t);
         let (n, _) = prim(self, Op::BitAnd, Overflow::Checked, n, word(r::MASK), u64t);
-        let less = Overflow::Checked;
         let (is, _) = prim(self, Op::Lt, less, n.clone(), word(r::COUNT), RTy::bool());
+        let (is, _) = prim(self, Op::BitAnd, less, is, valid, RTy::bool());
         let v = self.temp(u64t);
         let (sum, id) = prim(self, Op::Add, wraps, n, word(r::FROM), u64t);
         let set = self.emit(Stmt::Assign(Place::local(v), Value::Use(sum)));
