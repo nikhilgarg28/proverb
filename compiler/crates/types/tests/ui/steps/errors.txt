@@ -244,27 +244,50 @@ error[P0225]: nothing was found in 128 steps from `Grow<u32>`
     |
     = a borrow follows `Deref` until it reaches the expected type
 
-error[P0206]: `+` is not defined for `Box<u32, Malloc>`
-   --> app/main.prvb:124:43
+error[P0202]: `put` takes `x` by `&mut`, and the argument is passed by `&`
+   --> app/main.prvb:130:48
     |
-124 | fn add_box(b: &Box<u32, Malloc>) -> u32 { b + 1 }
+129 | fn put(x: &mut u32) { *x = 42; }
+    |           -------- taken by `&mut`
+130 | fn wrong_borrow(mut b: Box<u32, Malloc>) { put(&b); let _n = b.into_inner(); }
+    |                                                ^^ passed by `&`
+    |
+    = an argument is written with the mode of its parameter
+help: borrow it exclusively
+    |
+130 | fn wrong_borrow(mut b: Box<u32, Malloc>) { put(&mut b); let _n = b.into_inner(); }
+
+error[P0202]: this binding requires a shared borrow
+   --> app/main.prvb:131:50
+    |
+131 | fn missing_borrow(x: u32) -> u32 { let y: &u32 = x; *y }
+    |                                           ---- this type requires a shared borrow
+    |                                                  ^ initialized by value
+help: borrow it
+    |
+131 | fn missing_borrow(x: u32) -> u32 { let y: &u32 = &x; *y }
+
+error[P0206]: `+` is not defined for `Box<u32, Malloc>`
+   --> app/main.prvb:134:43
+    |
+134 | fn add_box(b: &Box<u32, Malloc>) -> u32 { b + 1 }
     |                                           ^ this borrows a `Box<u32, Malloc>`
     |                                             - `+` needs the value
     |
     = the arithmetic operators are defined on integers and floats of one type
 help: write `**b`, which is a `u32`
     |
-124 | fn add_box(b: &Box<u32, Malloc>) -> u32 { **b + 1 }
+134 | fn add_box(b: &Box<u32, Malloc>) -> u32 { **b + 1 }
 
 error[P0206]: `==` is not defined for `Box<u32, Malloc>`
-   --> app/main.prvb:125:48
+   --> app/main.prvb:135:48
     |
-125 | fn compare_box(b: &Box<u32, Malloc>) -> bool { b == 3 }
+135 | fn compare_box(b: &Box<u32, Malloc>) -> bool { b == 3 }
     |                                                ^ this borrows a `Box<u32, Malloc>`
     |                                                  -- `==` needs the value
     |
     = equality is defined on primitive types, and on types that implement `PartialEq`
 help: write `**b`, which is a `u32`
     |
-125 | fn compare_box(b: &Box<u32, Malloc>) -> bool { **b == 3 }
+135 | fn compare_box(b: &Box<u32, Malloc>) -> bool { **b == 3 }
 

@@ -17367,6 +17367,81 @@ fn returns_42_everywhere(name: &str, source: &str) {
     }
 }
 
+/// A written value type cannot silently make a shared or writable alias.
+#[test]
+fn value_annotation_requires_reading_the_borrow() {
+    let w = Workspace::new();
+    for source in [
+        "fn get(x: &u32) -> u32 { let y: u32 = x; *y }",
+        "fn overwrite(x: &mut u32) { let y: u32 = x; *y = 77; }",
+        "fn copy(x: &u32) -> u32 { let y: u32 = x; y }",
+        "fn read(x: u32) -> u32 { let y: u32 = &x; *y }",
+    ] {
+        w.write("main.prvb", source);
+        let out = w.run(&["check", "main.prvb"]);
+        assert_eq!(out.status.code(), Some(1), "{source}: {}", text(&out));
+        assert!(
+            text(&out).contains("error[P0200]"),
+            "{source}: {}",
+            text(&out)
+        );
+    }
+    w.write(
+        "main.prvb",
+        "fn inferred(x: &u32) -> u32 { let y = x; *y }
+         fn copy(x: &u32) -> u32 { let y: u32 = *x; y }
+         fn bump(n: &mut u32) { *n = (*n).wrapping_add(1); }",
+    );
+    success(w.run(&["check", "main.prvb"]));
+}
+
+/// A tuple of places keeps the mode of each result (`fn.accessor.one`).
+#[test]
+fn mixed_accessor_results_keep_their_modes() {
+    let w = Workspace::new();
+    let split = "struct P { a: u32, b: u32 }
+        fn split(p: &mut P) -> (&u32, &mut u32) { (&p.a, &mut p.b) }
+        fn reversed(p: &mut P) -> (&mut u32, &u32) { (&mut p.b, &p.a) }";
+    w.write(
+        "main.prvb",
+        format!(
+            "{split}
+        fn use_it(p: &mut P) {{ let (a, b) = split(p); *b = *a; }}
+        fn rev(p: &mut P) {{ let (b, a) = reversed(p); *b = *a; }}
+        fn both(p: &mut P) -> (&mut u32, &mut u32) {{ (&mut p.a, &mut p.b) }}
+        fn reset(p: &mut P) {{ let (a, b) = both(p); *a = 42; *b = 0; }}
+        fn main() -> u32 {{
+            let mut p = P {{ a: 42, b: 0 }};
+            use_it(&mut p);
+            if p.b != 42 {{ return 1; }}
+            reset(&mut p);
+            rev(&mut p);
+            p.b
+        }}"
+        ),
+    );
+    let out = w.run(&["run", "main.prvb"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    // Holding the accessor tuple across a match join is unsupported by elaboration.
+    // Check the modes in this arm up to type checking.
+    w.write(
+        "main.prvb",
+        format!(
+            "{split}\nfn assign(p: &mut P) {{ match split(p) {{ (a, b) => {{ *b = *a; }} }} }}"
+        ),
+    );
+    success(w.run(&["typecheck", "main.prvb"]));
+    for binding in ["(a, b) = split(p)", "(b, a) = reversed(p)"] {
+        w.write(
+            "main.prvb",
+            format!("{split}\nfn bad(p: &mut P) {{ let {binding}; *a = *b; }}"),
+        );
+        let out = w.run(&["check", "main.prvb"]);
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        assert!(text(&out).contains("error[P0210]"), "{}", text(&out));
+    }
+}
+
 /// RFC 0136, with proofs in nested tuples, in the middle and about a unit.
 #[test]
 fn tuples_of_places_carry_proofs() {
@@ -18500,6 +18575,70 @@ fn main() -> u32 {
         );
         assert!(out.contains(at), "{name}: {out}");
     }
+}
+
+/// The expected result of the inner call fixes T before its argument
+/// selects a target (`ops.deref.coerce`).
+#[test]
+fn nested_reference_coercion_uses_the_expected_result() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+fn read(x: &u32) -> u32 { *x }
+fn give<T>(b: &T) -> &T { b }
+fn f(x: &Box<u32, Malloc>) -> u32 { read(give(x)) }
+fn target(x: &Box<u32, Malloc>) -> &u32 { give(x) }
+fn main() -> u32 needs(Heap, Abort) {
+    let b: Box<u32, Malloc> = Box::new(42u32).or_abort();
+    let a = f(&b);
+    let c = read(target(&b));
+    let d = { let y: &u32 = give(&b); *y };
+    let n = b.into_inner();
+    if a == 42 && c == 42 && d == 42 { n } else { 1 }
+}
+"#,
+    );
+    let run = w.run(&["run", "main.prvb"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+}
+
+#[test]
+fn borrow_mode_diagnostics_identify_the_required_borrow() {
+    let w = Workspace::new();
+    let source = r#"
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+fn put(x: &mut u32) { *x = 42; }
+fn main() -> u32 needs(Heap, Abort) {
+    let mut b: Box<u32, Malloc> = Box::new(1u32).or_abort();
+    put(&b);
+    b.into_inner()
+}
+"#;
+    w.write("main.prvb", source);
+    let out = w.run(&["check", "main.prvb"]);
+    let message = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{message}");
+    assert_eq!(message.matches("error[").count(), 1, "{message}");
+    assert!(
+        message.contains("error[P0202]") && message.contains("put(&mut b)"),
+        "{message}"
+    );
+    w.write("main.prvb", source.replace("put(&b)", "put(&mut b)"));
+    let run = w.run(&["run", "main.prvb"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    w.write("main.prvb", "fn f(x: u32) -> u32 { let y: &u32 = x; *y }");
+    let out = w.run(&["check", "main.prvb"]);
+    let message = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{message}");
+    assert!(
+        message.contains("error[P0202]") && message.contains("let y: &u32 = &x;"),
+        "{message}"
+    );
+    assert!(!message.contains("argument"), "{message}");
 }
 
 /// Coercions are ordinary accessor calls. Check both the proof from a

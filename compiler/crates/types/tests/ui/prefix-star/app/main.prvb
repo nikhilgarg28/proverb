@@ -28,6 +28,23 @@ fn returned(n: &u32) -> (r: u32) gives(@(r === n)) { return *n # (_); }
 
 // A built-in binary operation reads the integers in shared references.
 fn bits(x: &u32, y: &u32) -> u32 { x ^ y }
+
+// Only the unannotated binding infers a borrow.
+fn inferred(x: &u32) -> u32 { let y = x; *y }
+fn copied(x: &u32) -> u32 { let y: u32 = *x; y }
+fn takes_value(x: &u32) -> u32 { let y: u32 = x; y }
+fn takes_mutable(x: &mut u32) -> u32 { let y: u32 = x; y }
+fn takes_explicit(x: u32) -> u32 { let y: u32 = &x; y }
+fn takes_call(p: &Point) -> u32 { let y: u32 = first(p); y }
+
+// Each place returned by an accessor keeps the mode of its own component.
+fn split(p: &mut Point) -> (&u32, &mut u32) { (&p.x, &mut p.y) }
+fn reverse(p: &mut Point) -> (&mut u32, &u32) { (&mut p.y, &p.x) }
+fn use_split(p: &mut Point) { let (x, y) = split(p); *y = *x; }
+fn use_reverse(p: &mut Point) { let (y, x) = reverse(p); *y = *x; }
+fn wrong_split(p: &mut Point) { let (x, y) = split(p); *x = *y; }
+fn wrong_reverse(p: &mut Point) { let (y, x) = reverse(p); *x = *y; }
+
 fn invert(x: &bool) -> bool { !x }
 fn negate(x: &i32) -> i32 needs(@(0 <= x)) { -x }
 fn update(x: &mut u32, y: &u32, shift: &u8) {
