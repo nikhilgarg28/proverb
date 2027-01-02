@@ -1,0 +1,28 @@
+use std::marker::{Logical, Copy};
+
+trait Base: Logical {
+    logic fn zero() -> Self;
+}
+
+trait More: Base {
+    logic fn next(x: Self) -> Self;
+}
+
+#[derive(Logical, Copy)]
+struct Many<P: Logical + Copy> { at: Nat -> P }
+
+impl<P: Base + Copy> Base for Many<P> {
+    logic fn zero() -> Many<P> { Many { at: |_i: Nat| P::zero() } }
+}
+
+trait Holds where Self::Stake: Base {
+    type Stake: Base;
+}
+
+struct A<R: Base + Copy> { x: u8 }
+
+impl<R: Base + Copy> Holds for A<R> {
+    type Stake = Many<R>;
+}
+
+fn main() {}

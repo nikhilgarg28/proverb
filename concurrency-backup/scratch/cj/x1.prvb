@@ -1,0 +1,4 @@
+use std::perm::Abort;
+use std::thread::{Current, Thread, ThreadId, spawn};
+fn on<t: ThreadId>(n: u32) -> u32 needs(&Current<t>) { n } fn go<s: ThreadId>(n: u32) -> Thread<u32> needs(&Spawn, &Abort, &Current<s>) { spawn([n] || on<s>(n)).or_abort() }
+fn main() -> u32 { 42 }

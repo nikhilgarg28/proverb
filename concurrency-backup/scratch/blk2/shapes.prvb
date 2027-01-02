@@ -1,0 +1,28 @@
+//~ exit 42
+use std::lifetime::{Alive, Lend, Lifetime, Ref};
+use std::perm::{Abort, Heap};
+use std::sync::{Acquire, Cell, Cells, Const, Place, Row};
+
+struct Key { hash: u64 }
+
+// A hash table's bucket: a tag of one byte, then seven links.
+type Bucket<k: Lifetime> = Place<k, (Cell<u8>, [Cell<Option<Ref<k, Key>>>; 7])>;
+
+// A tree node with a fixed number of children.
+#[derive(Phantom)]
+pub struct Tree<k: Lifetime> {}
+
+// The block of an `Arc`: two counts beside a value.
+type Counted<k: Lifetime, T> = Place<k, ((Cell<usize>, Cell<usize>), Const<T>)>;
+
+fn hit<k: Lifetime>(b: Bucket<k>, i: usize, tag: u8) -> u64 needs(@(i < 7), &Alive<k>) {
+    if b.first().load(Acquire {}) != tag { return 0; }
+    match b.second().at(i).load(Acquire {}) {
+        Option::Some(r) => r.hash,
+        Option::None => 0,
+    }
+}
+
+fn value<k: Lifetime>(c: Counted<k, Key>) -> u64 needs(&Alive<k>) { c.second().get().hash }
+
+fn main() -> u32 { 42 }

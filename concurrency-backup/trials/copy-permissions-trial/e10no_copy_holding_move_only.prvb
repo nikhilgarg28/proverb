@@ -1,0 +1,4 @@
+use std::marker::{Phantom, Copy};
+#[derive(Phantom)] struct Once { _seal: () }
+#[derive(Phantom, Copy)] struct Many { once: Once }
+fn main() -> u32 { 0u32 }

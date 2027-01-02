@@ -1,0 +1,29 @@
+//~ exit 42
+use std::sync::InMutex;
+use std::thread::Suspend;
+
+fn put(m: &InMutex<u32>, n: u32) needs(&mut Suspend) {
+    using m.lock() as mut v { v.* = n; }
+}
+
+fn see(m: &InMutex<u32>) -> u32 needs(&mut Suspend) {
+    let mut out: u32 = 0;
+    using m.lock() as mut v { out = v.*; }
+    out
+}
+
+// Two loans of one small struct: a write by one shows in the other.
+fn both(a: &InMutex<u32>, b: &InMutex<u32>) -> u32 needs(&mut Suspend) {
+    let first = see(&a);
+    put(&b, 20);
+    let second = see(&a);
+    put(&a, first.wrapping_add(second).wrapping_add(15));
+    see(&b)
+}
+
+fn main() -> u32 needs(&mut Suspend) {
+    let m = InMutex::new(7u32);
+    let r = both(&m, &m);
+    let end = m.into_inner();
+    if r == end { r } else { 1 }
+}

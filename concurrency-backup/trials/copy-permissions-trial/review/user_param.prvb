@@ -1,0 +1,10 @@
+use std::logical::Snap;
+use std::marker::{Copy, Phantom};
+use std::perm::Fungible;
+#[derive(Phantom, Copy)]
+pub struct Audit { _seal: () }
+impl Fungible for Audit { logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ } }
+fn n() needs(Audit) {}
+fn g(a: Audit) {}
+fn t(a: &Audit) { g(a) }
+fn main() -> u32 { let a = Audit { _seal: () }; t(&a); 0 }

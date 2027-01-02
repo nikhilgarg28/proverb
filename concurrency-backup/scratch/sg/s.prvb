@@ -1,0 +1,24 @@
+use std::lifetime::{Alive, During, Lifetime, Dead, Ref};
+use std::logical::ModelOf;
+
+struct Look<o: Lifetime, T: ?Discard> { m: Ref<o, T> }
+
+impl<o: Lifetime, T: ?Discard> During for Look<o, T> {
+    type Key = Lifetime;
+    type Inside<k: Lifetime> = u32;
+    type Body = ();
+    type Needs = Alive<o>;
+    type NeedsMut = ();
+    type Holds = ();
+    type Kept = u32;
+    logic fn entered<k: Lifetime>(_s: ModelOf<Self>, _x: ModelOf<u32>) -> Prop { true }
+    logic fn kept(_s: ModelOf<Self>, _v: ModelOf<u32>) -> Prop { true }
+    fn enter<k: Lifetime>(&self) -> (x: u32, kept: u32)
+        needs(&Alive<k>, &Alive<o>, &mut (), &mut ())
+        gives((), @(Self::entered<{ k }>(self, x)), @(Self::kept(self, kept)))
+    { (1, 2) }
+    fn exit<k: Lifetime>(&self, kept: u32)
+        needs((), @Dead(k), @(Self::kept(self, kept)), &Alive<o>, &mut (), &mut ())
+    { }
+}
+fn main() -> u32 { 0 }

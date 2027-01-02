@@ -1,0 +1,20 @@
+//~ exit 42
+// Closures as the jobs of threads (`fn.closure.generics`, `thread.start`).
+use std::alloc::Malloc;
+use std::perm::{Abort, Heap};
+use std::sync::Arc;
+use std::thread::{Current, Thread, ThreadId, spawn};
+
+#[derive(!Discard)]
+pub struct Ticket { id: u32 }
+fn redeem(t: Ticket) -> u32 { let Ticket { id } = t; id }
+
+fn on<t: ThreadId>(n: u32) -> u32 needs(&Current<t>) { n }
+fn check(n: u32) needs(&Abort) { assert!(n < 9); }
+fn square(n: u32) -> u32 { n.wrapping_mul(n) }
+
+fn counted(n: u32) -> u32 needs(&Spawn, &mut Suspend, &Abort) {
+    spawn([mut n] || { n = n.wrapping_add(1); n }).or_abort().join()
+}
+
+fn main() -> u32 { 42 }

@@ -1,0 +1,46 @@
+use std::lifetime::{During, Period};
+use std::logical::ModelOf;
+use std::marker::{Copy, Logical};
+use std::perm::Fungible;
+
+#[derive(Logical, Copy)]
+pub struct Session { id: Nat }
+
+#[derive(!Discard)]
+pub struct Open<s: Session> { _seal: () }
+
+impl<s: Session> Fungible for Open<s> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+
+impl Period for Session {
+    type Held<s: Session> = Open<s>;
+    logic fn over(s: Session) -> Prop { s === s }
+    fn begin() -> (s: Session) gives(Open<s>) {
+        let o: Open<{ Session { id: 0 } }> = Open { _seal: () };
+        (Session { id: 0 }) # (o)
+    }
+    fn end<s: Session>() needs(o: Open<s>) gives(@(s === s)) { let Open { _seal: _ } = o; }
+}
+
+pub struct Table { rows: u32 }
+
+impl During for Table {
+    type Key = Session;
+    type Inside<s: Session> = u32;
+    type Body = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
+    type Kept = ();
+    logic fn kept(_t: ModelOf<Self>, _v: ModelOf<()>) -> Prop { true }
+    logic fn entered<s: Session>(t: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === t.rows }
+    fn enter<s: Session>(&self) -> (x: u32, kept: ()) needs(&Open<s>, &Needs, &mut NeedsMut, &mut Holds) gives(Body, @(x === self.rows), @true) { (self.rows, ()) }
+    fn exit<s: Session>(&self, kept: ()) needs(Body, @(s === s), @(Self::kept(self, kept)), &Needs, &mut NeedsMut, &mut Holds) {}
+}
+
+fn total(a: &Table, b: &Table) -> u32 {
+    using<s> (*a, *b) as (x, y) { x.wrapping_add(y) }
+}
+
+fn main() {}

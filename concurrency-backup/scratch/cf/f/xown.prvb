@@ -1,0 +1,8 @@
+use std::logical::ModelOf;
+trait Condition<T: ?Discard> {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;
+    fn holds(&self, v: &T) -> (r: bool) gives(@(r === true <==> Self::answer(self, v)));
+}
+fn ask<T, C: Condition<T>>(c: C, v: &T) -> (r: bool) { c.holds(&v) }
+struct K { at: u32, name: [u8; 2] }
+fn main() -> u32 { let k = K { at: 3, name: [1, 2] }; let v = 7u32; if ask([k] |v| v > k.at, &v) { 42 } else { 1 } }

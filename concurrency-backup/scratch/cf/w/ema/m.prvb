@@ -1,0 +1,22 @@
+use std::logical::ModelOf;
+trait Condition<T: ?Discard> {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;
+    fn holds(&self, v: &T) -> (r: bool) gives(@(r === true <==> Self::answer(self, v)));
+}
+fn ask<T, C: Condition<T>>(c: C, v: &T) -> (r: bool) { c.holds(&v) }
+struct In { k: u32, on: bool }
+struct S { len: u32, room: u32, stop: bool, x: In, b: u8 }
+enum E { A, B(u32) }
+const LIMIT: u32 = 7;
+fn ready(s: &S) -> (r: bool) gives(@(r === true <==> s.len > 3)) { s.len > 3 }
+fn two() -> (r: u32) gives(@(r === 2)) { 2 }
+fn twice_room(s: &S, n: u32) -> (r: bool) gives(@(r === true <==> s.room < n)) { s.room < n }
+fn same(s: &S) -> (r: bool) gives(@(r === s.stop)) { s.stop }
+fn silent(s: &S) -> bool { s.len > 3 }
+impl S { fn full(&self) -> (r: bool) gives(@(r === true <==> self.len >= self.room)) { self.len >= self.room } }
+fn main() -> u32 {
+    let n = 8u32;
+    let _on = false;
+    let v = E::B(4);
+    if ask([n] |e| matches!(e, E::A) && n > 3, &v) { 42 } else { n }
+}

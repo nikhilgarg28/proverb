@@ -1,0 +1,12 @@
+use std::sync::InMutex;
+use std::thread::Suspend;
+fn work(m: &InMutex<u64>, n: u64) needs(&mut Suspend) {
+    let mut i = 0u64;
+    while i < n { using m.lock() as mut v { v.* = v.*.wrapping_add(i); } i = i.wrapping_add(1); }
+}
+fn all() -> u64 needs(&mut Suspend) {
+    let l = InMutex::new(0u64); work(&l, 50000000); l.into_inner()
+}
+fn main() -> u32 needs(&mut Suspend) {
+    if all() == 1249999975000000 { 42 } else { 1 }
+}

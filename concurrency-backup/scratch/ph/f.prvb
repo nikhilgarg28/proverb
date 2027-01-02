@@ -1,0 +1,4 @@
+trait Rule { type Deposit; }
+struct Held<R: Rule> { d: <R as Rule>::Deposit }
+fn keep<R: Rule>(d: <R as Rule>::Deposit) -> Held<R> { Held { d } }
+fn main() -> u32 { 42 }

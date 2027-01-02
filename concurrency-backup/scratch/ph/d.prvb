@@ -1,0 +1,4 @@
+trait Rule { type Deposit: Phantom; }
+struct A {}
+impl Rule for A { type Deposit = u32; }
+fn main() -> u32 { 42 }

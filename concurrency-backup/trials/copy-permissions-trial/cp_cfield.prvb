@@ -1,0 +1,11 @@
+use std::marker::{Phantom, Copy};
+use std::perm::Fungible;
+use std::logical::Snap;
+#[derive(Phantom, Copy)] pub struct Stop { _seal: () }
+impl Fungible for Stop { logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ } }
+fn stop(x: u32) -> u32 needs(Stop) { x ^ 1u32 }
+fn plain(x: u32, s: Stop) -> u32 { x ^ 1u32 }
+fn root() -> Stop { Stop { _seal: () } }
+#[derive(Copy)] struct Db { rows: u32, stop: Stop }
+fn find(db: Db) -> u32 { stop(db.rows) # (db.stop) }
+fn main() -> u32 { let d = Db { rows: 6u32, stop: root() }; find(d) ^ find(d) ^ 7u32 }

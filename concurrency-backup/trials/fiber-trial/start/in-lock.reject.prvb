@@ -1,0 +1,29 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::logical::snap;
+#[derive(Phantom)]
+pub struct Suspend { _seal: () }
+impl Fungible for Suspend { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+// says that a scheduler runs on this thread
+#[derive(Phantom)]
+pub struct Schedule { _seal: () }
+impl Fungible for Schedule { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+fn fetch(x: u32) -> u32 needs(&mut Suspend) { x ^ 1u32 }
+// stands in for a fiber: keeps its job's input and runs it at `join`
+#[derive(!Discard)]
+struct Fiber { x: u32 }
+fn spawn(x: u32) -> Fiber needs(&Schedule) { Fiber { x } }
+impl Fiber { fn join(self) -> u32 needs(&mut Suspend) { let Fiber { x } = self; fetch(x) } }
+// a group whose fibers have no handle of their own
+#[derive(!Discard)]
+struct Group { n: u32 }
+impl Group {
+    fn new() -> Group { Group { n: 0 } }
+    fn spawn(&mut self, x: u32) needs(&Schedule) { self.n = x; }
+    fn join(self) needs(&mut Suspend) { let Group { n } = self; let _d = fetch(n); }
+}
+use std::lifetime::{LendMut, LendingMut, RefMut};
+struct Mutex { len: u32 }
+impl Mutex { fn lock(&mut self) -> (v: &mut LendingMut<u32>) needs(&mut Suspend) { self.len.lend_mut() } }
+fn go(a: u32) -> u32 needs(&mut Suspend, &Schedule) { let left = spawn(a); let mut m = Mutex { len: 0 }; let mut o = 0u32; using m.lock() as mut q { o = left.join(); } o }
+fn main() -> u32 { let mut s = Suspend { _seal: () }; let c = Schedule { _seal: () }; go(4) }

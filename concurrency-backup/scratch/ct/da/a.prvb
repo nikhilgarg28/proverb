@@ -1,0 +1,16 @@
+use std::cell::PrimitiveCell;
+use std::sync::{Acquire, Relaxed, SeqCst};
+
+fn main() -> u32 {
+    let (_, c, right) = PrimitiveCell::new(5u32);
+    let r = right.into_atomic();
+    let a = c.fetch_add(3, Relaxed {}, &r);
+    c.store(20, SeqCst {}, &r);
+    let b = match c.compare_exchange(20, 30, SeqCst {}, Relaxed {}, &r) {
+        Result::Ok(x) => x,
+        Result::Err(_) => 0,
+    };
+    let d = c.swap(1, SeqCst {}, &r);
+    let e = c.load(Acquire {}, &r);
+    a.wrapping_add(b).wrapping_add(d).wrapping_add(e)
+}

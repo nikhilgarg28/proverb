@@ -1,0 +1,10 @@
+use std::perm::Abort;
+use std::thread::{Current, Job, ThreadId, spawn};
+fn on<t: ThreadId>(n: u64) -> u64 needs(&Current<t>) { n.wrapping_mul(n) }
+struct Square { n: u64 }
+impl Job for Square { type Output = u64; fn run<t: ThreadId>(self) -> u64 needs(&Current<t>, &mut Suspend) { on<t>(self.n) } }
+fn main() -> u32 needs(mut spawns: Spawn, mut abort: Abort, &mut Suspend) { 
+    let n = 7u64;
+    let h = spawn(Square { n }).or_abort();
+    if h.join() == 49 { 42 } else { 1 }
+}

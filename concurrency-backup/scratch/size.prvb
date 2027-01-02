@@ -1,0 +1,2 @@
+use foundation::mem::{Ptr, size_of};
+fn main() -> u32 { let a = size_of<Ptr<[u32]>>(); if a == 8 { 8 } else if a == 16 { 16 } else { 1 } }

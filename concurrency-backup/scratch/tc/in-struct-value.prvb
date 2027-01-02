@@ -1,0 +1,14 @@
+use foundation::mem::{IntoBytes, layout_align, layout_size, reinterpret, view_as};
+use std::cell::Cell;
+use std::sync::Atomic;
+
+#[repr(C)]
+struct Entry { key: u32, hits: Atomic<u32> }
+#[repr(C)]
+struct Plain { key: u32, hits: u32 }
+
+fn view(e: Entry, y: Snap<Plain>) -> Plain {
+    reinterpret(e, y)
+}
+
+fn main() {}

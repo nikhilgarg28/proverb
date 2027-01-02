@@ -1,0 +1,53 @@
+use foundation::corp::{View, exchanges, exchanges_by};
+use foundation::logical::{Nat, congr, pow, subst, sym, trans};
+use foundation::marker::{Copy, Logical};
+use foundation::mem::Ptr;
+use foundation::perm::Charter;
+use foundation::typed::Loc;
+use std::arcs::{at_one, first, Hold, Info, Part, Parts, Shared, Tally, all_keep, count_seen, lifted, merge, merge_assoc, merge_comm, merge_none, more_moves, none, one, one_same, one_other, owners, part, same_parts, tally_at, holds, tallies, holds_none, tallies_none, none_first, none_at};
+use std::atomic::{Atomics, Relaxed, Taken, fetch_add, step};
+use std::proof::Goal;
+
+// The number that the count shows for the owners there are.
+pub logic fn shown(t: Tally, v: Nat) -> Prop {
+    match t { Tally::Count(n, _i) => n >= 1 && v === n % pow(2, 64), Tally::Dead => v === 0, _ => true === false }
+}
+pub logic fn dep(i: Nat, t: Tally) -> Parts { one(i, part(Hold::None, t)) }
+
+impl Atomics<Parts> for Shared {
+    logic fn brings(l: Loc, v: Nat, d: Parts) -> Prop { d === dep(l.addr().blk, tally_at(d, l.addr().blk)) && shown(tally_at(d, l.addr().blk), v) }
+    logic fn stores(l: Loc) -> Prop { true === false }
+}
+
+pub logic fn none_with(d: Parts) -> @(merge(none(), d) === d) { trans(merge_comm(none(), d), merge_none(d)) }
+
+pub logic fn change(x: Parts, x2: Parts, y: Parts, y2: Parts, a: @(x === x2), b: @(y === y2), h: @(exchanges<Shared>(x2, y2))) -> @(exchanges<Shared>(x, y)) {
+    let one = subst(sym(a), |q: Parts| exchanges<Shared>(q, y2), h);
+    subst(sym(b), |q: Parts| exchanges<Shared>(x, q), one)
+}
+
+// What can be exchanged can be exchanged beside something else.
+pub logic fn beside_too(x: Parts, a: Parts, b: Parts, h: @(exchanges<Shared>(a, b))) -> @(exchanges<Shared>(merge(x, a), merge(x, b))) {
+    exchanges_by<Shared>(merge(x, a), merge(x, b), |v: View| |r: Parts| |k: @(all_keep(v, merge(merge(x, a), r)))| {
+        let s = subst(turn(x, a, r), |q: Parts| all_keep(v, q), k);
+        let m = foundation::corp::exchanges_at<Shared>(a, b, h, v, merge(x, r), s);
+        subst(sym(turn(x, b, r)), |q: Parts| all_keep(v, q), m)
+    })
+}
+pub logic fn turn(x: Parts, a: Parts, r: Parts) -> @(merge(merge(x, a), r) === merge(a, merge(x, r))) {
+    trans(congr(merge_comm(x, a), |q: Parts| merge(q, r)), merge_assoc(a, x, r))
+}
+
+pub logic fn handle(i: Nat, q: Info) -> Parts { one(i, part(Hold::Handles(0, q), Tally::None)) }
+
+// One more owner, from the count alone.
+pub logic fn one_more(b: Nat, q: Info, n: Nat) -> @(exchanges<Shared>(merge(none(), dep(b, Tally::Count(n, q))), merge(merge(handle(b, q), none()), dep(b, Tally::Count(n + 1, q))))) {
+    change(
+        merge(none(), dep(b, Tally::Count(n, q))), one(b, part(Hold::None, Tally::Count(n, q))),
+        merge(merge(handle(b, q), none()), dep(b, Tally::Count(n + 1, q))), one(b, part(Hold::Handles(0, q), Tally::Count(n + 1, q))),
+        none_with(dep(b, Tally::Count(n, q))),
+        trans(congr(merge_none(handle(b, q)), |s: Parts| merge(s, dep(b, Tally::Count(n + 1, q)))),
+            at_one(b, part(Hold::Handles(0, q), Tally::None), part(Hold::None, Tally::Count(n + 1, q)), part(Hold::Handles(0, q), Tally::Count(n + 1, q)), first(Hold::Handles(0, q), Tally::Count(n + 1, q)))),
+        lifted(b, part(Hold::None, Tally::Count(n, q)), part(Hold::Handles(0, q), Tally::Count(n + 1, q)), more_moves(q, n)),
+    )
+}

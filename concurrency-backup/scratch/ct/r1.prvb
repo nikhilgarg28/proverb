@@ -1,0 +1,7 @@
+use std::cell::PrimitiveCell;
+fn main() -> u32 {
+    let (_, a, right_a) = PrimitiveCell::new(1u32);
+    let (_, b, _r) = PrimitiveCell::new(1u32);
+    let _ = a;
+    b.get(&right_a).wrapping_add(0)
+}

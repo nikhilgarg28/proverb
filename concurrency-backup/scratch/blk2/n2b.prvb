@@ -1,0 +1,57 @@
+//~ exit 42
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::logical::Nat;
+
+trait Row: ?Send {
+    type At<i: Nat>: Copy;
+}
+
+// A constant `T` and at least `n` atomic cells behind it.
+#[derive(Copy)]
+struct Node<k: Lifetime, T, R: Row, n: Nat> {
+    at: Ref<k, T>,
+}
+
+impl<k: Lifetime, T, R: Row, n: Nat> Node<k, T, R, n> {
+    fn value(&self) -> &T needs(&Alive<k>) {
+        self.at.deref()
+    }
+
+    fn load(self, i: usize, other: R::At<{ i }>) -> R::At<{ i }>
+        needs(@(i <= n), &Alive<k>)
+    {
+        other
+    }
+
+    fn lower<m: Nat>(self) -> Node<k, T, R, m> needs(@(m <= n)) {
+        Node { at: self.at }
+    }
+}
+
+struct Entry { key: u64, value: u64 }
+
+#[derive(Phantom)]
+struct Links<k: Lifetime> {}
+
+impl<k: Lifetime> Row for Links<k> {
+    type At<i: Nat> = Option<Node<k, Entry, Links<k>, i>>;
+}
+
+
+fn find<k: Lifetime>(head: Node<k, Entry, Links<k>, 12>, key: u64, o: Option<Node<k, Entry, Links<k>, 1>>) -> u64
+    needs(&Alive<k>)
+{
+    match o {
+        Option::Some(n) => n.value().key,
+        Option::None => key,
+    }
+}
+
+// Go right on level `i`, then look at the same place one level down.
+fn down<k: Lifetime>(x: Node<k, Entry, Links<k>, 3>, o: Option<Node<k, Entry, Links<k>, 3>>) -> Option<Node<k, Entry, Links<k>, 3>>
+    needs(&Alive<k>)
+{
+    x.load(3, o)
+}
+
+fn main() -> u32 { 42 }

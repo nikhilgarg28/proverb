@@ -1,0 +1,33 @@
+use std::sync::RefCell;
+use std::thread::Suspend;
+
+struct Stats { reads: RefCell<Suspend, u64>, names: RefCell<Suspend, [u64; 4]> }
+
+fn slow() needs(&mut Suspend) {}
+
+fn bump(s: &Stats) needs(&mut Suspend) {
+    let n = &mut s.reads.borrow_mut();
+    n = n.wrapping_add(1);
+}
+
+fn look(s: &Stats) -> u64 needs(&Suspend) { s.reads.get() }
+
+fn start() -> u32 needs(&mut Suspend) {
+    let s = Stats { reads: RefCell::new(0), names: RefCell::new([0; 4]) };
+    bump(&s);
+    slow();
+    bump(&s);
+    {
+        let a = &mut s.names.borrow_mut();
+        a[1] = 40;
+    }
+    let old = s.reads.replace(7);
+    s.reads.set(old);
+    let two = { let a = &s.names.borrow(); let b = &s.reads.borrow(); a[1].wrapping_add(b) };
+    if two == 42 && look(&s) == 2 { 42 } else { 1 }
+}
+
+fn main() -> u32 {
+    let mut _s = std::sync::trial_suspend();
+    start()
+}

@@ -1,0 +1,5 @@
+use std::perm::Abort;
+struct Plugin { abort: Abort }
+fn init() -> Plugin needs(a: &Abort) { Plugin { abort: a } }
+fn later(p: Plugin) { let a = p.abort; assert(true) }
+fn main() -> u32 needs(Abort) { later(init()); 0 }

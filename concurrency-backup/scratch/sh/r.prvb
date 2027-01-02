@@ -1,0 +1,8 @@
+trait Cond { fn holds(&self, v: u32) -> bool; }
+struct When<C> { c: C }
+fn when<C: Cond>(c: C) -> When<C> { When { c } }
+fn main() -> u32 {
+    let limit = 5u32;
+    let w = when(move |v| v < limit);
+    if w.c.holds(3) { 42 } else { 1 }
+}

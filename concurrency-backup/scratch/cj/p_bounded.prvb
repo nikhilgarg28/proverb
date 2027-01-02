@@ -1,0 +1,19 @@
+//~ exit 42
+// Closures as the jobs of threads (`fn.closure.generics`, `thread.start`).
+use std::perm::Abort;
+use std::sync::Arc;
+use std::thread::{Current, Job, Thread, ThreadId, spawn};
+
+#[derive(!Discard)]
+pub struct Ticket { id: u32 }
+fn redeem(t: Ticket) -> u32 { let Ticket { id } = t; id }
+
+fn on<t: ThreadId>(n: u32) -> u32 needs(&Current<t>) { n }
+fn check(n: u32) needs(&Abort) { assert!(n < 9); }
+fn square(n: u32) -> u32 { n.wrapping_mul(n) }
+
+
+fn bounded(n: u32) -> Thread<u32> needs(&Spawn, &Abort) {
+    spawn([n]<u: ThreadId> || { let m = on<u>(n); m.wrapping_add(1) }).or_abort()
+}
+fn main() -> u32 { 42 }

@@ -1,0 +1,16 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::logical::snap;
+#[derive(Phantom)]
+pub struct Suspend { _seal: () }
+impl Fungible for Suspend { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+pub enum IoError { Full }
+// stands in for a buffered writer that must be finished
+#[derive(!Discard)]
+struct Writer { n: u32 }
+impl Writer {
+    fn write(&mut self, x: u32) -> Result<(), IoError> needs(&mut Suspend) { if x == 9 { Err(IoError::Full) } else { self.n = self.n ^ x; Ok(()) } }
+    fn finish(self) -> Result<u32, IoError> needs(&mut Suspend) { let Writer { n } = self; Ok(n) }
+}
+fn save(a: u32, b: u32) -> Result<u32, IoError> needs(&mut Suspend) { let mut w = Writer { n: 0 }; w.write(a)?; w.write(b)?; w.finish() }
+fn main() -> u32 { let mut s = Suspend { _seal: () }; let a = match save(1, 2) { Ok(n) => n, Err(_) => 50 }; let b = match save(9, 2) { Ok(n) => n, Err(_) => 60 }; a ^ b }

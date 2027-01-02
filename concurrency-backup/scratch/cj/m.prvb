@@ -1,0 +1,7 @@
+trait Once { type Out; fn go(self) -> Self::Out; }
+trait Many { fn go(&mut self) -> u32; }
+fn once<F: Once>(f: F) -> F::Out { f.go() }
+fn many<F: Many>(mut f: F) -> u32 { f.go() }
+fn a(n: u32) -> u32 { many([mut n] || { n = n.wrapping_add(1); n }) }
+fn b(n: u32) -> u32 { once([n] || n) }
+fn main() -> u32 { a(2).wrapping_add(b(2)) }

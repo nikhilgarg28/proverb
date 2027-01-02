@@ -1,0 +1,101 @@
+//~ exit 42
+// Two threads wait for a lock and two only try to get it, until each has had
+// it often enough. If a failed try hid that somebody is asleep, this would hang.
+use std::alloc::Malloc;
+use std::perm::{Abort, Heap};
+use std::sync::Arc;
+use std::sync::mutex::Mutex;
+use std::thread::{Current, Job, Thread, ThreadId, spawn};
+
+#[derive(!Discard)]
+struct Adds {
+    sum: Arc<Mutex<u64>>,
+    times: u64,
+    waits: bool,
+}
+
+impl Job for Adds {
+    type Output = Arc<Mutex<u64>>;
+
+    fn run<t: ThreadId>(self) -> Arc<Mutex<u64>> needs(&Current<t>, &mut Suspend) {
+        let Adds { sum, times, waits } = self;
+        let mut i = 0u64;
+        while i < times {
+            if waits {
+                using sum.get().lock() as mut n {
+                    n.* = n.*.wrapping_add(1);
+                }
+                i = i.wrapping_add(1);
+            } else if add_now(&sum.get()) {
+                i = i.wrapping_add(1);
+            }
+        }
+        sum
+    }
+}
+
+fn add_now(l: &Mutex<u64>) -> bool needs(&mut Suspend) {
+    using l.try_lock() as mut x {
+        match x {
+            Some(mut n) => {
+                n.* = n.*.wrapping_add(1);
+                true
+            },
+            None => false,
+        }
+    }
+}
+
+fn end(sum: Arc<Mutex<u64>>) -> u64 needs(&Heap, m: &mut Malloc) {
+    match sum.into_inner() {
+        Some(l) => l.into_inner(),
+        None => 0,
+    }
+}
+
+fn go(sum: &Arc<Mutex<u64>>, waits: bool) -> Result<Thread<Arc<Mutex<u64>>>, Adds>
+    needs(&Spawn, &Abort)
+{
+    spawn(Adds { sum: sum.clone(), times: 200000, waits })
+}
+
+fn finish(started: Result<Thread<Arc<Mutex<u64>>>, Adds>) -> u64
+    needs(&Heap, m: &mut Malloc, &mut Suspend)
+{
+    match started {
+        Ok(thread) => end(thread.join()),
+        Err(job) => {
+            let Adds { sum, times: _, waits: _ } = job;
+            end(sum)
+        },
+    }
+}
+
+fn all() -> u64 needs(&Heap, &Abort, &Spawn, m: &mut Malloc, &mut Suspend) {
+    match Mutex::new(0u64) {
+        Result::Err(v) => v,
+        Result::Ok(l) => match Arc::new(l) {
+            Result::Err(l) => l.into_inner(),
+            Result::Ok(sum) => {
+                let a = go(&sum, true);
+                let b = go(&sum, true);
+                let c = go(&sum, false);
+                let d = go(&sum, false);
+                let w = finish(a);
+                let x = finish(b);
+                let y = finish(c);
+                let z = finish(d);
+                w.wrapping_add(x).wrapping_add(y).wrapping_add(z).wrapping_add(end(sum))
+            },
+        },
+    }
+}
+
+fn main() -> u32 needs(Heap, Abort, Spawn, &mut Suspend) {
+    let mut _m = Malloc {};
+    if all() == 800000 {
+        42
+    } else {
+        1
+    }
+}

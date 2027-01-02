@@ -1,0 +1,92 @@
+diff --git a/std/iter/api.prvb b/std/iter/api.prvb
+index 88770d9c3..85c19f17c 100644
+--- a/std/iter/api.prvb
++++ b/std/iter/api.prvb
+@@ -15,7 +15,7 @@ use std::mem::replace;
+ pub trait Iterator {
+     type Item;
+ 
+-    type Needs: ?Discard + Fungible;
++    type Needs: ?Discard;
+ 
+     logic fn step(
+         before: ModelOf<Self>,
+@@ -596,7 +596,7 @@ pub trait Consume {
+ 
+ // The explicit A keeps both implementation bounds structural.
+ pub trait Mapper<A> {
+-    type Needs: ?Discard + Fungible;
++    type Needs: ?Discard;
+ 
+     type Output;
+ 
+@@ -631,7 +631,7 @@ pub fn zip<A, I: Iterator<Item = A>, J: Iterator>(first: Iter<I, A>, second: J)
+ pub trait Produce {
+     type Output;
+ 
+-    type Needs: ?Discard + Fungible;
++    type Needs: ?Discard;
+ 
+     fn produce(&mut self) -> Self::Output needs(&Self::Needs);
+ }
+@@ -639,7 +639,7 @@ pub trait Produce {
+ pub trait Generate {
+     type Output;
+ 
+-    type Needs: ?Discard + Fungible;
++    type Needs: ?Discard;
+ 
+     fn generate(&mut self) -> Option<Self::Output> needs(&Self::Needs);
+ }
+@@ -891,7 +891,7 @@ impl<A, I: Iterator<Item = A>> Iterator for Iter<I, A> {
+ }
+ 
+ pub trait Predicate<A> {
+-    type Needs: ?Discard + Fungible;
++    type Needs: ?Discard;
+ 
+     fn test(&mut self, x: &A) -> bool needs(&Self::Needs);
+ }
+@@ -901,13 +901,13 @@ pub trait Combine<A, B = A> {
+ }
+ 
+ pub trait Visit<A> {
+-    type Needs: ?Discard + Fungible;
++    type Needs: ?Discard;
+ 
+     fn visit(&mut self, x: &A) needs(&Self::Needs);
+ }
+ 
+ pub trait Choose<A> {
+-    type Needs: ?Discard + Fungible;
++    type Needs: ?Discard;
+ 
+     type Output;
+ 
+@@ -915,7 +915,7 @@ pub trait Choose<A> {
+ }
+ 
+ pub trait Select<A> {
+-    type Needs: ?Discard + Fungible;
++    type Needs: ?Discard;
+ 
+     fn select(&mut self, x: &A) -> Option<A> needs(&Self::Needs);
+ }
+@@ -1926,7 +1926,7 @@ pub trait TryVisit<A> {
+ }
+ 
+ pub trait Scanner<A, S> {
+-    type Needs: ?Discard + Fungible;
++    type Needs: ?Discard;
+ 
+     type Output;
+ 
+@@ -1938,7 +1938,7 @@ pub trait Restart {
+ }
+ 
+ pub trait Expand<A> {
+-    type Needs: ?Discard + Fungible;
++    type Needs: ?Discard;
+ 
+     type Output: Iterator;
+ 

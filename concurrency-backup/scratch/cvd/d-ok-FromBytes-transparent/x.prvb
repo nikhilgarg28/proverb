@@ -1,0 +1,7 @@
+use foundation::mem::{FromBytes};
+use std::cell::{Cell, PrimitiveCell};
+use std::sync::Atomic;
+#[repr(transparent)]
+#[derive(FromBytes)]
+struct S { c: u32 }
+fn main() {}

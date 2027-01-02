@@ -1,0 +1,7 @@
+use foundation::mem::IntoBytes;
+use std::cell::PrimitiveCell;
+#[repr(transparent)]
+#[derive(IntoBytes)]
+struct W<T> { v: T }
+fn has<T: IntoBytes + ?Discard + ?Send>() {}
+fn main() { has<W<u32>>() }

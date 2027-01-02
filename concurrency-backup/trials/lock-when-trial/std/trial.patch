@@ -1,0 +1,1024 @@
+diff --git a/compiler/crates/elab/src/from_typed/logic.rs b/compiler/crates/elab/src/from_typed/logic.rs
+index 2d96556256..36eb00be51 100644
+--- a/compiler/crates/elab/src/from_typed/logic.rs
++++ b/compiler/crates/elab/src/from_typed/logic.rs
+@@ -3625,11 +3625,14 @@ impl Types<'_> {
+                     }
+                 };
+                 let formal = ty.subst(&sub);
++                // A type parameter's own field is read as its argument. Another
++                // type may have the same model as the argument, as `Ref<k, T>`
++                // has that of `T`, and is read by its own.
+                 let bound =
+                     matches!(&formal, T::Var { x } if replacements.iter().any(|r| r.0 == *x));
+                 let written = (declared.as_ref())
+-                    .filter(|_| !bound)
+-                    .and_then(|(of, types)| Some((*of, *types.get(i)?.get(j)?)));
++                    .and_then(|(of, types)| Some((*of, *types.get(i)?.get(j)?)))
++                    .filter(|(_, u)| !(bound && matches!(u, c::Ty::Param { .. })));
+                 let inner = match written {
+                     Some((of, u)) => match self.own_part(node, u, of) {
+                         Some(OwnPart::Reader(f)) => {
+@@ -7745,8 +7748,8 @@ impl Types<'_> {
+ 
+     /// The model, of the type `model`, of a snapshot of a field's Core type
+     /// `u` that is the innermost bound variable (`Self::model_of`), where it
+-    /// is known: a struct or enum with a type parameter's value inside takes
+-    /// a conversion that is not written yet.
++    /// is known: an array or a slice with a type parameter's value inside
++    /// takes a conversion that is not written yet.
+     fn core_model_of(
+         &self,
+         node: t::NodeId,
+@@ -7819,6 +7822,12 @@ impl Types<'_> {
+                 self.aggregate_model(node, &shape, model, at, (&[], &[]), fields.as_ref())
+                     .ok()
+             }
++            // read from its snapshot, a type parameter's value inside it
++            // too (`Kernel::find_model_fn`)
++            c::Ty::Named { .. } => Some(c::TmTree::Model {
++                t: Arc::new(at),
++                r: Arc::new(model.clone()),
++            }),
+             _ => None,
+         }
+     }
+diff --git a/compiler/crates/erase/src/chapter13/body/shared.rs b/compiler/crates/erase/src/chapter13/body/shared.rs
+index 2936b1f793..6b791da79a 100644
+--- a/compiler/crates/erase/src/chapter13/body/shared.rs
++++ b/compiler/crates/erase/src/chapter13/body/shared.rs
+@@ -1046,8 +1046,9 @@ impl Fx<'_, '_> {
+                     nullable: None,
+                 }
+             }
+-            // The pointee varies, but a pointer always occupies a word.
+-            Ty::Ptr { .. } | Ty::Static { .. } => {
++            // The pointee or the signature varies, but a pointer always occupies
++            // a word.
++            Ty::Ptr { .. } | Ty::Static { .. } | Ty::FnPtr { .. } => {
+                 let id = self.type_id(byte_ptr());
+                 Layout {
+                     size: Operand::SizeOf(id),
+diff --git a/std/cell.prvb b/std/cell.prvb
+index 04ad1d67d3..15a1047430 100644
+--- a/std/cell.prvb
++++ b/std/cell.prvb
+@@ -73,12 +73,15 @@ impl<T: ?Discard + ?Send> PrimitiveCell<T> {
+     pub fn get_local_mut<i: CellId>(&self, r: &mut LocalRight<i, Free>) -> (place: &mut T)
+         needs(@(Self::id(snap!(self)) === i));
+ 
++    // Where the content is, for as long as the cell stays in place.
++    pub(crate) fn address(&self) -> Ptr<T>;
++
+     // The value of a lock, for `Mutex::get_mut`. Whoever has the claim to a
+     // lock's word with `&mut` knows that nobody holds the lock, since everyone
+     // who does keeps the claim borrowed.
+-    pub(crate) fn get_mut_unheld<w: CellId, v: CellId>(
++    pub(crate) fn get_mut_unheld<w: CellId, p: CellId, v: CellId>(
+         &self,
+-        claim: &mut AtomicRight<w, Guards<v, T>>,
++        claim: &mut AtomicRight<w, Guards<p, v, T>>,
+     ) -> (place: &mut T)
+         needs(@(Self::id(snap!(self)) === v));
+ }
+@@ -355,11 +358,6 @@ impl<T: Compare + Copy> PrimitiveCell<T> {
+ }
+ 
+ // For `std::task`.
+-impl PrimitiveCell<u32> {
+-    // Where the content is, for as long as the cell stays in place.
+-    pub(crate) fn address(&self) -> Ptr<u32>;
+-}
+-
+ impl<T: Atom + Counter + Copy> PrimitiveCell<T> {
+     // Adds `n`, wrapping around at the end of the type, and gives the number that was there.
+     pub fn fetch_add<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, n: T, order: O) -> T
+@@ -457,13 +455,18 @@ fn during_a_step<T: ?Discard + ?Send, i: CellId>(r: &LocalRight<i, Free>) -> Rig
+ // lifted out before either is laid down, so that two names of one cell do no
+ // harm.
+ #[attr(Lang { item: "mem.take" })]
+-trusted "The exchange lays a value down here before anything else can look"
++pub(crate) trusted "The exchange lays a value down here before anything else can look"
+ fn lift<T: ?Discard + ?Send>(p: Ptr<T>) -> T;
+ 
+ #[attr(Lang { item: "mem.begin" })]
+-trusted "The exchange has lifted out what was here"
++pub(crate) trusted "The exchange has lifted out what was here"
+ fn lay<T: ?Discard + ?Send>(p: Ptr<T>, v: T);
+ 
++// For the entries of those that wait for a lock.
++#[attr(Erase)]
++pub(crate) trusted "The words of the entries are only used in atomic steps"
++fn word_of() -> (i: CellId, by: AtomicRight<i, Free>);
++
+ // The steps themselves. Each is given the place of a cell `i` that is lent
+ // for as long as the step takes.
+ #[attr(Lang { item: "atomic.load" })]
+diff --git a/std/cell_impl.prvb b/std/cell_impl.prvb
+index 0600039e99..1927037b96 100644
+--- a/std/cell_impl.prvb
++++ b/std/cell_impl.prvb
+@@ -107,9 +107,14 @@ impl<T: ?Discard + ?Send> PrimitiveCell<T> {
+         out
+     }
+ 
+-    fn get_mut_unheld<w: CellId, v: CellId>(&self, claim: &mut AtomicRight<w, Guards<v, T>>) -> (
+-        place: &mut T,
+-    )
++    fn address(&self) -> Ptr<T> {
++        spot(&self.held)
++    }
++
++    fn get_mut_unheld<w: CellId, p: CellId, v: CellId>(
++        &self,
++        claim: &mut AtomicRight<w, Guards<p, v, T>>,
++    ) -> (place: &mut T)
+         needs(@(Self::id(snap!(self)) === v))
+     {
+         let out = &mut open_unheld(&self.held, &mut claim);
+@@ -332,12 +337,6 @@ impl<T: Atom + Counter + Copy> PrimitiveCell<T> {
+     }
+ }
+ 
+-impl PrimitiveCell<u32> {
+-    fn address(&self) -> Ptr<u32> {
+-        spot(&self.held)
+-    }
+-}
+-
+ struct LocalRight<i: CellId, P> {
+     _stays: OneThread,
+ }
+@@ -368,9 +367,9 @@ fn hold<T: ?Discard + ?Send, i: CellId, j: CellId>(
+ 
+ // The value of a lock that nobody holds. The claim is to the lock's word.
+ #[attr(Lang { item: "mem.cell_get_mut" })]
+-fn open_unheld<T: ?Discard + ?Send, i: CellId, j: CellId, w: CellId>(
++fn open_unheld<T: ?Discard + ?Send, i: CellId, q: CellId, j: CellId, w: CellId>(
+     held: &Content<i, T>,
+-    claim: &mut AtomicRight<w, Guards<j, T>>,
++    claim: &mut AtomicRight<w, Guards<q, j, T>>,
+ ) -> (place: &mut T)
+     needs(@(i === j));
+ 
+diff --git a/std/lifetime/api.prvb b/std/lifetime/api.prvb
+index 2b1b8db460..74f37904c2 100644
+--- a/std/lifetime/api.prvb
++++ b/std/lifetime/api.prvb
+@@ -99,6 +99,15 @@ fn new() -> (key: Lifetime) gives(alive: Alive<key>);
+ trusted "End consumes the capability, and nothing is lent for the lifetime any more"
+ fn end<k: Lifetime>() needs(alive: Alive<k>) gives(@Dead(k));
+ 
++// For the conditions of those that wait for a lock.
++#[attr(Erase)]
++pub(crate) trusted "A thread takes its entry out before what the condition borrows ends"
++fn awaited<k: Lifetime>() gives(alive: Alive<k>);
++
++#[attr(Erase)]
++pub(crate) trusted "Undoes `awaited`"
++fn asked<k: Lifetime>() needs(alive: Alive<k>);
++
+ // The place is held until its scope is exited, which takes `Dead(k)`.
+ trusted "Lend held borrows the place for a lifetime that ends before the hold"
+ fn lend_shared<k: Lifetime, T: ?Discard + ?Send>(place: &T) -> (reference: Ref<k, T>)
+diff --git a/std/sync/lock.prvb b/std/sync/lock.prvb
+index fbb98faeb1..995297154d 100644
+--- a/std/sync/lock.prvb
++++ b/std/sync/lock.prvb
+@@ -3,24 +3,35 @@
+ // someone has it and others may be asleep.
+ 
+ use foundation::logical::Snap;
+-use std::cell::{AtomicRight, CellId, Lies, PrimitiveCell, Protocol, Rests, Right, there};
++use std::cell::{AtomicRight, CellId, Lies, PrimitiveCell, Protocol, Rests, Right, step_load, there};
++use std::marker::Phantom;
++use std::lifetime::{Alive, Lifetime, Ref};
++use std::sync::ring::{Condition, Ring, add, again, choose, meets, met, remove, waiting};
+ use std::sync::{Acquire, Relaxed, Release};
+ use std::task::{sleep_at, wake_first};
+ 
+-// The rule of the word: with 0 lies the right to the cell `v`.
+-pub struct Guards<v: CellId, T: ?Discard> {
++// What lies with a free lock: the right to its value, the cell `v`, and to the
++// pointer to those that wait for a condition, the cell `p`.
++#[derive(Phantom)]
++pub struct Inside<p: CellId, v: CellId, T: ?Discard> {
++    pub ring: Right<p, Ring<T>>,
++    pub value: Right<v, T>,
++}
++
++// The rule of the word: with 0 lies what is inside.
++pub struct Guards<p: CellId, v: CellId, T: ?Discard> {
+     _of: Snap<T>,
+ }
+ 
+-impl<v: CellId, T: ?Discard> Protocol<u32> for Guards<v, T> {
+-    type Deposit = Lies<Right<v, T>>;
++impl<p: CellId, v: CellId, T: ?Discard> Protocol<u32> for Guards<p, v, T> {
++    type Deposit = Lies<Inside<p, v, T>>;
+ 
+-    open logic fn brings(word: Snap<u32>, d: Lies<Right<v, T>>) -> Prop {
++    open logic fn brings(word: Snap<u32>, d: Lies<Inside<p, v, T>>) -> Prop {
+         word === 0 ==> there(d)
+     }
+ }
+ 
+-impl<v: CellId, T: ?Discard> Rests<u32> for Guards<v, T> {
++impl<p: CellId, v: CellId, T: ?Discard> Rests<u32> for Guards<p, v, T> {
+     open logic fn resting(word: Snap<u32>) -> Prop {
+         word !== 0
+     }
+@@ -36,10 +47,10 @@ impl<v: CellId, T: ?Discard> Rests<u32> for Guards<v, T> {
+ 
+ // Takes the lock if it is free. It never writes over a 2, so whoever has the
+ // lock goes on knowing that others may be asleep.
+-pub fn try_take<w: CellId, v: CellId, T: ?Discard>(
++pub fn try_take<w: CellId, p: CellId, v: CellId, T: ?Discard>(
+     word: &PrimitiveCell<u32>,
+-    claim: &AtomicRight<w, Guards<v, T>>,
+-) -> Option<Right<v, T>>
++    claim: &AtomicRight<w, Guards<p, v, T>>,
++) -> Option<Inside<p, v, T>>
+     needs(@(snap!(word).id() === w))
+ {
+     let (done, _old, d) # (_, h) = word.take_if(&claim, 0, 1, Acquire {}, Relaxed {});
+@@ -54,10 +65,10 @@ pub fn try_take<w: CellId, v: CellId, T: ?Discard>(
+ }
+ 
+ // Waits for the lock and takes it.
+-pub fn take<w: CellId, v: CellId, T: ?Discard>(
++pub fn take<w: CellId, p: CellId, v: CellId, T: ?Discard>(
+     word: &PrimitiveCell<u32>,
+-    claim: &AtomicRight<w, Guards<v, T>>,
+-) -> Right<v, T>
++    claim: &AtomicRight<w, Guards<p, v, T>>,
++) -> Inside<p, v, T>
+     needs(@(snap!(word).id() === w), &mut Suspend, &Deadlock)
+ {
+     match try_take(&word, &claim) {
+@@ -68,10 +79,10 @@ pub fn take<w: CellId, v: CellId, T: ?Discard>(
+ 
+ // Sleeps until the lock is free. Others may be asleep too, so it leaves a 2
+ // also when it gets the lock.
+-fn take_later<w: CellId, v: CellId, T: ?Discard>(
++fn take_later<w: CellId, p: CellId, v: CellId, T: ?Discard>(
+     word: &PrimitiveCell<u32>,
+-    claim: &AtomicRight<w, Guards<v, T>>,
+-) -> Right<v, T>
++    claim: &AtomicRight<w, Guards<p, v, T>>,
++) -> Inside<p, v, T>
+     needs(@(snap!(word).id() === w), &mut Suspend, &Deadlock)
+ {
+     loop {
+@@ -86,18 +97,136 @@ fn take_later<w: CellId, v: CellId, T: ?Discard>(
+     }
+ }
+ 
+-// Frees the lock, and wakes one of those that sleep. After the step on the
+-// word others may end the lock, so only its address is used.
+-pub fn free<w: CellId, v: CellId, T: ?Discard>(
++// Frees the lock, and wakes one of those that sleep. First it asks the
++// conditions of those that wait for one, and chooses the first that holds.
++pub fn free<w: CellId, p: CellId, v: CellId, T: ?Discard>(
++    word: &PrimitiveCell<u32>,
++    ring: &PrimitiveCell<Ring<T>>,
++    value: &PrimitiveCell<T>,
++    claim: &AtomicRight<w, Guards<p, v, T>>,
++    inside: Inside<p, v, T>,
++)
++    needs(
++        @(snap!(word).id() === w),
++        is_p: @(snap!(ring).id() === p),
++        is_v: @(snap!(value).id() === v),
++    )
++{
++    let next = choose(&ring.get(&inside.ring) # (is_p), &value.get(&inside.value) # (is_v));
++    let () = leave(&word, &claim, inside);
++    if let Some(next) = next {
++        wake_first(next);
++    }
++}
++
++// Frees the lock without asking, for one that didn't change the value. After
++// the step on the word others may end the lock, so only its address is used.
++pub fn leave<w: CellId, p: CellId, v: CellId, T: ?Discard>(
+     word: &PrimitiveCell<u32>,
+-    claim: &AtomicRight<w, Guards<v, T>>,
+-    right: Right<v, T>,
++    claim: &AtomicRight<w, Guards<p, v, T>>,
++    inside: Inside<p, v, T>,
+ )
+     needs(@(snap!(word).id() === w))
+ {
+-    let p = word.address();
+-    let old = word.put(&claim, 0, Release {}, Lies::Here(right));
++    let at = word.address();
++    let old = word.put(&claim, 0, Release {}, Lies::Here(inside));
+     if old == 2 {
+-        wake_first(p);
++        wake_first(at);
++    }
++}
++
++// Whether `c` holds of the value.
++fn ask<v: CellId, T: ?Discard, C: Condition<T>>(
++    value: &PrimitiveCell<T>,
++    right: &Right<v, T>,
++    c: &C,
++) -> (yes: bool)
++    needs(is_v: @(snap!(value).id() === v))
++    gives(@(yes === true ==> meets<T, C>(c, right.value)))
++{
++    let now = &value.get(&right) # (is_v);
++    let at: @(snap!(now) === right.value) = _;
++    let yes # said = c.holds(&now);
++    let fits: @(yes === true ==> meets<T, C>(c, right.value)) =
++        |h: @(yes === true)| met<T, C>(c, right.value, snap!(now), at, _);
++    yes # (fits)
++}
++
++// Waits until the lock is free and `c` holds of the value, and takes the lock.
++pub fn take_when<w: CellId, p: CellId, v: CellId, T: ?Discard, C: Condition<T>>(
++    word: &PrimitiveCell<u32>,
++    ring: &PrimitiveCell<Ring<T>>,
++    value: &PrimitiveCell<T>,
++    claim: &AtomicRight<w, Guards<p, v, T>>,
++    c: &C,
++) -> (r: Inside<p, v, T>)
++    needs(
++        is_w: @(snap!(word).id() === w),
++        is_p: @(snap!(ring).id() === p),
++        is_v: @(snap!(value).id() === v),
++        &mut Suspend,
++        &Deadlock,
++    )
++    gives(@(meets<T, C>(c, r.value.value)))
++{
++    let inside = take(&word, &claim) # (is_w, _, _);
++    let yes # says = ask<v, T, C>(&value, &inside.value, &c) # (is_v);
++    if yes {
++        return inside # (says(_));
++    }
++    using c.lend() as lent {
++        let r # fact = wait_in_ring(&word, &ring, &value, &claim, lent, inside)
++            # (is_w, is_p, is_v, _, _, _);
++        let same: @(meets<T, C>(c, r.value.value)) = _;
++        return r # (same);
++    }
++}
++
++// Sleeps in the ring until whoever frees the lock finds that `c` holds. The
++// entry is on this stack, and leaves the ring before this returns.
++fn wait_in_ring<w: CellId, p: CellId, v: CellId, k: Lifetime, T: ?Discard, C: Condition<T>>(
++    word: &PrimitiveCell<u32>,
++    ring: &PrimitiveCell<Ring<T>>,
++    value: &PrimitiveCell<T>,
++    claim: &AtomicRight<w, Guards<p, v, T>>,
++    c: Ref<k, C>,
++    inside: Inside<p, v, T>,
++) -> (r: Inside<p, v, T>)
++    needs(
++        is_w: @(snap!(word).id() === w),
++        is_p: @(snap!(ring).id() === p),
++        is_v: @(snap!(value).id() === v),
++        &mut Suspend,
++        &Deadlock,
++        &Alive<k>,
++    )
++    gives(@(meets<T, C>(c, r.value.value)))
++{
++    let (_i, woken, right) = PrimitiveCell::new(0u32);
++    let own = right.into_atomic();
++    let (_j, entry, _kept) = PrimitiveCell::new(waiting<k, C, T>(woken.address(), c));
++    // Both keep their place until the entry is out of the ring.
++    using entry.lend() as _held {
++        using woken.lend() as _word {
++            let me = entry.address();
++            let mut inside = inside;
++            add(&mut ring.get_mut(&mut inside.ring) # (is_p), me);
++            loop {
++                let () = leave(&word, &claim, inside) # (is_w);
++                while step_load(woken.address(), Acquire {}, &own) == 0 {
++                    sleep_at(woken.address(), 0, &own);
++                }
++                inside = take(&word, &claim) # (is_w, _, _);
++                let yes # says = ask<v, T, C>(&value, &inside.value, &c.deref()) # (is_v);
++                if yes {
++                    let holds = says(_);
++                    let fact: @(meets<T, C>(c, inside.value.value)) = _;
++                    let Inside { ring: mut to, value: held } = inside;
++                    remove(&mut ring.get_mut(&mut to) # (is_p), me);
++                    return Inside { ring: to, value: held } # (fact);
++                }
++                again(me);
++            }
++        }
+     }
+ }
+diff --git a/std/sync/mod.prvb b/std/sync/mod.prvb
+index c1b1920392..ca6ea36a49 100644
+--- a/std/sync/mod.prvb
++++ b/std/sync/mod.prvb
+@@ -29,6 +29,9 @@ impl mod mutex;
+ // The lock of a `Mutex`.
+ pub(crate) mod lock;
+ 
++// Those that wait for a condition.
++pub mod ring;
++
+ #[path = "atom.prvb"]
+ pub mod atom;
+ 
+diff --git a/std/sync/mutex.prvb b/std/sync/mutex.prvb
+index 33533b67ee..8f8f517160 100644
+--- a/std/sync/mutex.prvb
++++ b/std/sync/mutex.prvb
+@@ -6,10 +6,11 @@
+ // taken sleeps until it is woken.
+ 
+ use foundation::marker::OneThread;
+-use std::lifetime::{Alive, Dead, During, Lifetime, RefMut};
++use std::lifetime::{Alive, Dead, During, Lifetime, Ref, RefMut};
+ use std::logical::ModelOf;
+ use std::marker::Phantom;
+ use std::perm::Fungible;
++use std::sync::ring::Condition;
+ use std::thread::Suspend;
+ 
+ pub struct Mutex<T: ?Discard> {
+@@ -154,3 +155,57 @@ impl<T: ?Discard> During for Trying<T> {
+             &mut Suspend,
+         );
+ }
++
++// What a block of `lock_when` is entered with.
++pub struct When<k: Lifetime, T: ?Discard, C> {
++    pub c: C,
++    ..,
++}
++
++impl<k: Lifetime, T: ?Discard> Ref<k, Mutex<T>> {
++    // Waits until the lock is free and `c` holds of the value (`std.lock.when`).
++    pub fn lock_when<C: Condition<T>>(&self, c: C) -> (r: When<k, T, C>) gives(@(r.c === c));
++}
++
++// What its end takes back.
++pub struct Taken<k: Lifetime, T: ?Discard> {
++    ..,
++}
++
++impl<o: Lifetime, T: ?Discard, C: Condition<T>> During for When<o, T, C> {
++    type Key = Lifetime;
++
++    type Inside<k: Lifetime> = RefMut<k, T>;
++
++    type Body = Locked<T>;
++
++    type Needs = Alive<o>;
++
++    type NeedsMut = ();
++
++    type Holds = Suspend;
++
++    type Kept = Taken<o, T>;
++
++    logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<RefMut<k, T>>) -> Prop {
++        C::answer(s.c, x)
++    }
++
++    logic fn kept(_s: ModelOf<Self>, _v: ModelOf<Taken<o, T>>) -> Prop {
++        true
++    }
++
++    fn enter<k: Lifetime>(&self) -> (x: RefMut<k, T>, kept: Taken<o, T>)
++        needs(&Alive<k>, &Alive<o>, &mut (), &mut Suspend)
++        gives(Locked<T>, @(C::answer(self.c, x)), @(Self::kept(self, kept)));
++
++    fn exit<k: Lifetime>(&self, kept: Taken<o, T>)
++        needs(
++            held: Locked<T>,
++            @Dead(k),
++            @(Self::kept(self, kept)),
++            &Alive<o>,
++            &mut (),
++            &mut Suspend,
++        );
++}
+diff --git a/std/sync/mutex_impl.prvb b/std/sync/mutex_impl.prvb
+index 7c6b6e818e..498f1aa1d8 100644
+--- a/std/sync/mutex_impl.prvb
++++ b/std/sync/mutex_impl.prvb
+@@ -1,8 +1,9 @@
+ // The bodies of mutex.prvb.
+ 
+-use std::cell::{AtomicRight, CellId, Lies, PrimitiveCell, Right};
++use std::cell::{AtomicRight, CellId, Lies, PrimitiveCell};
+ use std::lifetime::lend_exclusive;
+-use std::sync::lock::{Guards, free, take, try_take};
++use std::sync::ring::Ring;
++use std::sync::lock::{Guards, Inside, free, take, take_when, try_take};
+ use std::thread::in_order;
+ 
+ struct Mutex<T: ?Discard> {
+@@ -18,25 +19,34 @@ struct Locking<T: ?Discard> {
+ struct Trying<T: ?Discard> {
+     word: PrimitiveCell<u32>,
+     value: PrimitiveCell<T>,
++    ring: PrimitiveCell<Ring<T>>,
+     w: CellId,
++    p: CellId,
+     v: CellId,
++    is_p: @(snap!(ring).id() === p),
+     is_w: @(snap!(word).id() === w),
+     is_v: @(snap!(value).id() === v),
+-    claim: AtomicRight<w, Guards<v, T>>,
++    claim: AtomicRight<w, Guards<p, v, T>>,
+ }
+ 
+ // The right to the value `v`, which goes back to the word at the end.
+ struct Unlock<T: ?Discard> {
+     v: CellId,
+-    right: Right<v, T>,
++    p: CellId,
++    inside: Inside<p, v, T>,
+ }
+ 
+ impl<T: ?Discard> Mutex<T> {
+     fn new(value: T) -> Mutex<T> {
+         let (v, value, right) = PrimitiveCell::new(value);
++        let (p, ring, list) = PrimitiveCell::new(Ring { first: None });
+         let (w, word, own) = PrimitiveCell::new(0u32);
+-        let claim = own.share<Guards<v, T>>(Lies::Here(right));
+-        Mutex { inner: Locking { way: Trying { word, value, w, v, is_w: _, is_v: _, claim } } }
++        let claim = own.share<Guards<p, v, T>>(Lies::Here(Inside { ring: list, value: right }));
++        Mutex {
++            inner: Locking {
++                way: Trying { word, value, ring, w, p, v, is_p: _, is_w: _, is_v: _, claim },
++            },
++        }
+     }
+ 
+     fn lock(&self) -> (scope: &Locking<T>) {
+@@ -54,7 +64,18 @@ impl<T: ?Discard> Mutex<T> {
+     fn into_inner(self) -> T {
+         let Mutex { inner } = self;
+         let Locking { way } = inner;
+-        let Trying { word: _word, value, w: _w, v: _v, is_w: _, is_v: _, claim: _claim } = way;
++        let Trying {
++            word: _word,
++            value,
++            ring: _ring,
++            w: _w,
++            p: _p,
++            v: _v,
++            is_p: _,
++            is_w: _,
++            is_v: _,
++            claim: _claim,
++        } = way;
+         value.into_inner()
+     }
+ }
+@@ -67,7 +88,7 @@ impl<A: ?Discard> Fungible for Locked<A> {
+ 
+ impl<T: ?Discard> During for Locking<T> {
+     logic fn kept(s: ModelOf<Self>, v: ModelOf<Unlock<T>>) -> Prop {
+-        v.v === s.way.v
++        v.v === s.way.v && v.p === s.way.p
+     }
+ 
+     fn enter<k: Lifetime>(&self) -> (x: RefMut<k, T>, kept: Unlock<T>)
+@@ -86,18 +107,22 @@ impl<T: ?Discard> During for Locking<T> {
+     {
+         let held: Locked<T> = Locked { _stays: OneThread {} };
+         let _order = in_order();
+-        let mut right = take<
++        let mut inside = take<
+             {
+                 self.way.w
+             },
++            {
++                self.way.p
++            },
+             {
+                 self.way.v
+             },
+             T,
+         >(&self.way.word, &self.way.claim)
+             # (self.way.is_w, _, _);
+-        let x = lend_exclusive<k, T>(&mut self.way.value.get_mut(&mut right) # (self.way.is_v));
+-        (x, Unlock { v: self.way.v, right }) # (held, _, _)
++        let x =
++            lend_exclusive<k, T>(&mut self.way.value.get_mut(&mut inside.value) # (self.way.is_v));
++        (x, Unlock { v: self.way.v, p: self.way.p, inside }) # (held, _, _)
+     }
+ 
+     fn exit<k: Lifetime>(&self, kept: Unlock<T>)
+@@ -111,25 +136,37 @@ impl<T: ?Discard> During for Locking<T> {
+         )
+     {
+         let Locked { _stays: _ } = held;
+-        let there: @(kept.v === self.way.v) = fits;
+-        let Unlock { v: _v, right } = kept;
++        let both: @(kept.v === self.way.v && kept.p === self.way.p) = fits;
++        let hv: @(kept.v === self.way.v) = _;
++        let hp: @(kept.p === self.way.p) = _;
++        let Unlock { v: _v, p: _p, inside } = kept;
++        let Inside { ring, value } = inside;
+         free<
+             {
+                 self.way.w
+             },
++            {
++                self.way.p
++            },
+             {
+                 self.way.v
+             },
+             T,
+-        >(&self.way.word, &self.way.claim, right by there)
+-            # (self.way.is_w)
++        >(
++            &self.way.word,
++            &self.way.ring,
++            &self.way.value,
++            &self.way.claim,
++            Inside { ring: ring by hp, value: value by hv },
++        )
++            # (self.way.is_w, self.way.is_p, self.way.is_v)
+     }
+ }
+ 
+ impl<T: ?Discard> During for Trying<T> {
+     logic fn kept(s: ModelOf<Self>, v: ModelOf<Option<Unlock<T>>>) -> Prop {
+         match v {
+-            Option::Some(u) => u.v === s.v,
++            Option::Some(u) => u.v === s.v && u.p === s.p,
+             Option::None => true,
+         }
+     }
+@@ -153,16 +190,21 @@ impl<T: ?Discard> During for Trying<T> {
+             {
+                 self.w
+             },
++            {
++                self.p
++            },
+             {
+                 self.v
+             },
+             T,
+         >(&self.word, &self.claim)
+             # (self.is_w) {
+-            Option::Some(right) => {
+-                let mut right = right;
+-                let x = lend_exclusive<k, T>(&mut self.value.get_mut(&mut right) # (self.is_v));
+-                (Option::Some(x), Option::Some(Unlock { v: self.v, right })) # (held, _, _)
++            Option::Some(inside) => {
++                let mut inside = inside;
++                let x =
++                    lend_exclusive<k, T>(&mut self.value.get_mut(&mut inside.value) # (self.is_v));
++                (Option::Some(x), Option::Some(Unlock { v: self.v, p: self.p, inside }))
++                    # (held, _, _)
+             },
+             Option::None => (Option::None, Option::None) # (held, _, _),
+         }
+@@ -181,20 +223,147 @@ impl<T: ?Discard> During for Trying<T> {
+         let Locked { _stays: _ } = held;
+         match kept {
+             Option::Some(u) => {
+-                let there: @(u.v === self.v) = _;
+-                let Unlock { v: _v, right } = u;
++                let both: @(u.v === self.v && u.p === self.p) = _;
++                let hv: @(u.v === self.v) = _;
++                let hp: @(u.p === self.p) = _;
++                let Unlock { v: _v, p: _p, inside } = u;
++                let Inside { ring, value } = inside;
+                 free<
+                     {
+                         self.w
+                     },
++                    {
++                        self.p
++                    },
+                     {
+                         self.v
+                     },
+                     T,
+-                >(&self.word, &self.claim, right by there)
+-                    # (self.is_w)
++                >(
++                    &self.word,
++                    &self.ring,
++                    &self.value,
++                    &self.claim,
++                    Inside { ring: ring by hp, value: value by hv },
++                )
++                    # (self.is_w, self.is_p, self.is_v)
+             },
+             Option::None => {},
+         }
+     }
+ }
++
++struct When<k: Lifetime, T: ?Discard, C> {
++    c: C,
++    m: Ref<k, Mutex<T>>,
++}
++
++impl<k: Lifetime, T: ?Discard> Ref<k, Mutex<T>> {
++    fn lock_when<C: Condition<T>>(&self, c: C) -> (r: When<k, T, C>) gives(@(r.c === c)) {
++        When { m: self, c }
++    }
++}
++
++// Waits, and lends the value for `k`.
++fn begin<k: Lifetime, T: ?Discard, C: Condition<T>>(way: &Trying<T>, c: &C) -> (
++    v: CellId,
++    p: CellId,
++    x: RefMut<k, T>,
++    inside: Inside<p, v, T>,
++)
++    needs(&Alive<k>, &mut Suspend)
++    gives(@(v === way.v), @(p === way.p), @(C::answer(c, x)))
++{
++    let _order = in_order();
++    let mut inside = take_when<
++        {
++            way.w
++        },
++        {
++            way.p
++        },
++        {
++            way.v
++        },
++        T,
++        C,
++    >(&way.word, &way.ring, &way.value, &way.claim, &c)
++        # (way.is_w, way.is_p, way.is_v, _, _);
++    let x = lend_exclusive<k, T>(&mut way.value.get_mut(&mut inside.value) # (way.is_v));
++    (way.v, way.p, x, inside)
++}
++
++logic fn its_value<T: ?Discard>(m: ModelOf<Mutex<T>>) -> CellId {
++    m.inner.way.v
++}
++
++logic fn its_ring<T: ?Discard>(m: ModelOf<Mutex<T>>) -> CellId {
++    m.inner.way.p
++}
++
++struct Taken<k: Lifetime, T: ?Discard> {
++    m: Ref<k, Mutex<T>>,
++    v: CellId,
++    p: CellId,
++    is_v: @(v === its_value<T>(m)),
++    is_p: @(p === its_ring<T>(m)),
++    inside: Inside<p, v, T>,
++}
++
++impl<o: Lifetime, T: ?Discard, C: Condition<T>> During for When<o, T, C> {
++    fn enter<k: Lifetime>(&self) -> (x: RefMut<k, T>, kept: Taken<o, T>)
++        needs(&Alive<k>, &Alive<o>, &mut (), &mut Suspend)
++        gives(Locked<T>, @(C::answer(self.c, x)), @(Self::kept(self, kept)))
++    {
++        let held: Locked<T> = Locked { _stays: OneThread {} };
++        let r = self.m;
++        let m # same = &r.deref();
++        let (v, p, x, inside) # (hv, hp, met) = begin<k, T, C>(&m.inner.way, &self.c);
++        let av: @(v === its_value<T>(m)) = hv;
++        let ap: @(p === its_ring<T>(m)) = hp;
++        let bv: @(v === its_value<T>(r)) = _;
++        let bp: @(p === its_ring<T>(r)) = _;
++        let back = Taken { m: r, v, p, is_v: bv, is_p: bp, inside };
++        let kept: @(unfold!(Self::kept(self, back))) = _;
++        (x, back) # (held, met, kept)
++    }
++
++    fn exit<k: Lifetime>(&self, kept: Taken<o, T>)
++        needs(
++            held: Locked<T>,
++            @Dead(k),
++            @(Self::kept(self, kept)),
++            &Alive<o>,
++            &mut (),
++            &mut Suspend,
++        )
++    {
++        let Locked { _stays: _ } = held;
++        let Taken { m, v, p, is_v: _hv, is_p: _hp, inside } = kept;
++        let r = m;
++        let m # same = &r.deref();
++        let av: @(v === its_value<T>(m)) = _;
++        let ap: @(p === its_ring<T>(m)) = _;
++        finish<v, p, T>(&m.inner.way, inside) # (av, ap)
++    }
++}
++
++// Asks the others, and frees the lock.
++fn finish<v: CellId, p: CellId, T: ?Discard>(way: &Trying<T>, inside: Inside<p, v, T>)
++    needs(hv: @(v === way.v), hp: @(p === way.p))
++{
++    let Inside { ring, value } = inside;
++    free<
++        {
++            way.w
++        },
++        {
++            way.p
++        },
++        {
++            way.v
++        },
++        T,
++    >(&way.word, &way.ring, &way.value, &way.claim, Inside { ring: ring by hp, value: value by hv })
++        # (way.is_w, way.is_p, way.is_v)
++}
+diff --git a/std/sync/ring.prvb b/std/sync/ring.prvb
+new file mode 100644
+index 0000000000..ead3c63f10
+--- /dev/null
++++ b/std/sync/ring.prvb
+@@ -0,0 +1,181 @@
++// Those that wait in `lock_when` (`std.lock.when`): a ring of entries, in the
++// order in which they came. The lock leads to the last one. Each entry lies on
++// the stack of the thread that waits. All of it is only touched with the lock
++// held, but for the word that an entry's own thread sleeps at.
++
++use foundation::mem::Ptr;
++use std::cell::{lay, lift, step_store, word_of};
++use std::lifetime::{Lifetime, Ref, asked, awaited};
++use std::logical::{Model, ModelOf, subst};
++use std::sync::{Relaxed, Release};
++
++// What a thread waits for: a question about a value, whose answer follows from
++// what proofs know of the value and of the condition itself.
++pub trait Condition<T: ?Discard> {
++    open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;
++
++    fn holds(&self, v: &T) -> (r: bool) gives(@(r === true <==> Self::answer(self, v)));
++}
++
++// That `c` holds of the value that a cell's right tells.
++pub open logic fn meets<T: ?Discard, C: Condition<T>>(c: ModelOf<C>, v: Snap<T>) -> Prop {
++    C::answer(c, <T as Model>::model(v))
++}
++
++// What the answer about a value `w` says of any that is the same.
++pub logic fn met<T: ?Discard, C: Condition<T>>(
++    c: ModelOf<C>,
++    v: Snap<T>,
++    w: Snap<T>,
++    same: @(w === v),
++    said: @(meets<T, C>(c, w)),
++) -> @(meets<T, C>(c, v)) {
++    subst(same, |u: Snap<T>| meets<T, C>(c, u), said)
++}
++
++// The first entry of the ring, if there is one.
++pub struct Ring<T: ?Discard> {
++    pub(crate) first: Option<Ptr<Entry<Ptr<u8>, T>>>,
++}
++
++// `H` leads to the condition. In the ring its type is forgotten: every entry
++// was made by `add`, which writes `with` and `ask` for one type. The first
++// entry's `prev` is the last one.
++pub(crate) struct Entry<H, T: ?Discard> {
++    next: Option<Ptr<Entry<Ptr<u8>, T>>>,
++    prev: Ptr<Entry<Ptr<u8>, T>>,
++    first: bool,
++    chosen: bool,
++    word: Ptr<u32>,
++    with: H,
++    ask: fn(Ptr<Entry<H, T>>, &T) -> bool,
++}
++
++// What an entry holds of its condition.
++trait Asked<T: ?Discard> {
++    fn ask(&self, v: &T) -> bool;
++}
++
++impl<k: Lifetime, C: Condition<T>, T: ?Discard> Asked<T> for Ref<k, C> {
++    // On whatever thread this is.
++    fn ask(&self, v: &T) -> bool {
++        let () # alive = awaited<k>();
++        let yes = {
++            let c = &self.deref() # (&alive);
++            c.holds(&v)
++        };
++        asked<k>() # (alive);
++        yes
++    }
++}
++
++// Asks the condition of the entry at `me`, which was made for `H`. The entry
++// is passed by its address, so that this is called the same way for every `H`.
++fn ask<H: Asked<T>, T: ?Discard>(me: Ptr<Entry<H, T>>, v: &T) -> bool {
++    let with = lift(me).with;
++    with.ask(&v)
++}
++
++// An entry that isn't in the ring yet, so that where it leads doesn't count.
++pub(crate) fn waiting<k: Lifetime, C: Condition<T>, T: ?Discard>(
++    word: Ptr<u32>,
++    with: Ref<k, C>,
++) -> Entry<Ref<k, C>, T> {
++    let nowhere = word.cast<Entry<Ptr<u8>, T>>();
++    Entry {
++        next: None,
++        prev: nowhere,
++        first: true,
++        chosen: false,
++        word: word,
++        with: with,
++        ask: ask,
++    }
++}
++
++// Adds the entry at `me` as the last one.
++pub(crate) fn add<H, T: ?Discard>(ring: &mut Ring<T>, me: Ptr<Entry<H, T>>) {
++    let mine: Ptr<Entry<Ptr<u8>, T>> = me.cast<Entry<Ptr<u8>, T>>();
++    let mut e = lift(me);
++    match ring.first {
++        None => {
++            e.prev = mine;
++            ring.first = Some(mine);
++        },
++        Some(first) => {
++            let last = lift(first).prev;
++            let mut l = lift(last);
++            l.next = Some(mine);
++            lay(last, l);
++            let mut f = lift(first);
++            f.prev = mine;
++            lay(first, f);
++            e.prev = last;
++            e.first = false;
++        },
++    }
++    lay(me, e);
++}
++
++// Takes the entry at `me` out.
++pub(crate) fn remove<H, T: ?Discard>(ring: &mut Ring<T>, me: Ptr<Entry<H, T>>) {
++    let e = lift(me);
++    let after = e.next;
++    let before = e.prev;
++    if !e.first {
++        let mut b = lift(before);
++        b.next = after;
++        lay(before, b);
++    } else {
++        ring.first = after;
++    }
++    match after {
++        Some(n) => {
++            let mut a = lift(n);
++            a.prev = before;
++            a.first = e.first;
++            lay(n, a);
++        },
++        None => {
++            if let Some(first) = ring.first {
++                let mut f = lift(first);
++                f.prev = before;
++                lay(first, f);
++            }
++        },
++    }
++}
++
++// Chooses the first entry whose condition holds of `v`, and gives the word that
++// its thread sleeps at. The mark is written while the lock is still held.
++pub(crate) fn choose<T: ?Discard>(ring: &Ring<T>, v: &T) -> Option<Ptr<u32>> {
++    let mut at = ring.first;
++    loop {
++        match at {
++            None => break None,
++            Some(p) => {
++                let mut e = lift(p);
++                let ask = e.ask;
++                if !e.chosen && ask(p, &v) {
++                    e.chosen = true;
++                    let word = e.word;
++                    lay(p, e);
++                    let (_i, by) = word_of();
++                    step_store(word, 1, Release {}, &by);
++                    break Some(word);
++                }
++                at = e.next;
++            },
++        }
++    }
++}
++
++// The entry at `me` waits again.
++pub(crate) fn again<H, T: ?Discard>(me: Ptr<Entry<H, T>>) {
++    let mut e = lift(me);
++    e.chosen = false;
++    let word = e.word;
++    lay(me, e);
++    let (_i, by) = word_of();
++    step_store(word, 0, Relaxed {}, &by);
++}

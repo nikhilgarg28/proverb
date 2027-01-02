@@ -1,0 +1,63 @@
+use foundation::corp::{Corp, View, exchanges};
+use foundation::logical::{Nat, pow};
+use foundation::marker::{Copy, Logical, Phantom};
+use foundation::mem::Ptr;
+use foundation::perm::Charter;
+use foundation::typed::Loc;
+// Atomic steps (trial).
+
+// A claim, standing in for `Holding`, which only `foundation::corp` may give.
+#[derive(Phantom, !Discard)]
+pub struct Hold<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S> { _seal: () }
+
+// The orders. They have no bytes.
+#[derive(Copy)]
+pub struct Relaxed {}
+#[derive(Copy)]
+pub struct Acquire {}
+#[derive(Copy)]
+pub struct Release {}
+#[derive(Copy)]
+pub struct AcqRel {}
+
+pub trait StepOrder { logic fn acquires() -> bool; logic fn releases() -> bool; }
+impl StepOrder for Relaxed { logic fn acquires() -> bool { false } logic fn releases() -> bool { false } }
+impl StepOrder for Acquire { logic fn acquires() -> bool { true } logic fn releases() -> bool { false } }
+impl StepOrder for Release { logic fn acquires() -> bool { false } logic fn releases() -> bool { true } }
+impl StepOrder for AcqRel { logic fn acquires() -> bool { true } logic fn releases() -> bool { true } }
+
+// What lies with a value of type `T` that atomic steps use.
+pub trait Atomics<S: ?Send + Logical + Copy>: ?Send {
+    logic fn brings(l: Loc, v: Nat, d: S) -> Prop;
+    logic fn stores(l: Loc) -> Prop;
+}
+
+pub logic fn with<S: ?Send + Charter>(x: S, y: S) -> S { S::join(x, y) }
+
+// What a caller proves for one value `v`, written over with `w`, and the deposit `d` that lies with it. A part of
+// what it takes is `free`, without an acquire: then it shows that a deposit `e` could lie there afterwards, with some value `u`.
+pub logic fn step<S: ?Send + Charter + Copy, K: ?Send + Corp<Stake = S> + Atomics<S>>(
+    l: Loc, w: Nat, d: S,
+    x: S, s: S, free: S, late: S, left: S,
+    u: Nat, e: S,
+) -> Prop {
+    K::brings(l, w, left)
+        && exchanges<K>(with<S>(s, d), with<S>(with<S>(free, late), left))
+        && (free === S::empty() || (K::brings(l, u, e)
+            && (K::stores(l) ==> e === d)
+            && exchanges<K>(with<S>(with<S>(x, s), d), with<S>(with<S>(x, free), e))))
+}
+
+// What a step took, which waits for an acquire.
+#[derive(Phantom, !Discard)]
+pub struct Taken<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O, x: S> { _seal: () }
+
+pub trusted "The compiler makes one instruction with this order of it"
+fn fetch_add<S: ?Send + Charter + Copy, K: ?Send + Corp<Stake = S> + Atomics<S>, O: StepOrder, x: S, s: S>(
+    p: Ptr<usize>, n: usize, order: O, by: &Hold<S, K, x>, give: Hold<S, K, s>,
+    free: S, late: (Nat -> S -> S), left: (Nat -> S -> S), u: (Nat -> Nat), e: (Nat -> S -> S),
+    ok: @(forall |v: Nat| forall |d: S| forall |m: View| forall |rest: S|
+        K::brings(p.loc(), v, d) ==> K::books(m, with<S>(with<S>(with<S>(x, s), d), rest))
+            ==> step<S, K>(p.loc(), (v + n) % pow(2, 64), d, x, s, free, late(v)(d), left(v)(d), u(v), e(v)(d))),
+    sends: @(s === S::empty() || O::releases() === true),
+) -> (old: usize, d: S, got: Hold<S, K, free>, more: Taken<S, K, O, { late(old)(d) }>, seen: @(K::brings(p.loc(), old, d)));

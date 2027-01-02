@@ -1,0 +1,13 @@
+use std::sync::{Acquire, Atomic};
+use std::logical::ModelOf;
+pub trait Condition<T: ?Discard> {
+    open logic fn answer(c: Snap<Self>, v: Snap<T>) -> Prop;
+    fn holds(&self, v: &T) -> (r: bool) gives(@(r === true <==> Self::answer(snap!(self), snap!(v))));
+}
+#[derive(!Discard)]
+pub struct Queue { len: u32, full: bool, n: Atomic<u32> }
+struct C { limit: u32 }
+impl Condition<Queue> for C {
+    open logic fn answer(c: Snap<Self>, v: Snap<Queue>) -> Prop { u32::model_of(v.len) < u32::model_of(c.limit) }
+    fn holds(&self, v: &Queue) -> (r: bool) gives(@(r === true <==> Self::answer(snap!(self), snap!(v)))) { v.len < self.limit }
+}

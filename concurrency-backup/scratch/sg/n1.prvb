@@ -1,0 +1,14 @@
+use std::lifetime::{Lifetime, Ref};
+use std::logical::ModelOf;
+use std::sync::mutex::Mutex;
+use std::cell::{PrimitiveCell, CellId};
+pub struct W<T: ?Discard> { v: T, n: u32 }
+pub struct H<T: ?Discard> { c: PrimitiveCell<T> }
+pub struct Id<T: ?Discard> { v: CellId, t: T }
+struct Look<o: Lifetime, T: ?Discard> { m: Ref<o, T> }
+trait Says { logic fn ok(_s: ModelOf<Self>) -> Prop; fn go(&self) gives(@(Self::ok(self))); }
+impl<o: Lifetime, T: ?Discard> Says for Look<o, T> {
+    logic fn ok(_s: ModelOf<Self>) -> Prop { true }
+    fn go(&self) gives(@(Self::ok(self))) { let h: @(unfold!(Self::ok(self))) = _; () # (h) }
+}
+fn main() -> u32 { 0 }

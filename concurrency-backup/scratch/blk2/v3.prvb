@@ -1,0 +1,7 @@
+use std::logical::Nat;
+use std::lifetime::{Alive, Lifetime, Ref};
+trait Row: ?Send { type At<i: Nat>: Copy; }
+#[derive(Copy)]
+struct N<k: Lifetime, T, R: Row, top: Nat> { a: Ref<k, T> }
+fn mk<k: Lifetime, T, R: Row, i: Nat>(n: N<k, T, R, i>) -> Option<N<k, T, R, i>> { Option::Some(n) }
+fn main() -> u32 { 42 }

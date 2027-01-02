@@ -1,0 +1,15 @@
+use std::alloc::Malloc;
+use std::boxed::Box;
+use std::sync::mutex::Mutex;
+
+#[derive(!Discard)]
+struct Node {
+    value: u64,
+    next: Mutex<Option<Box<Node, Malloc>>>,
+}
+
+fn value(n: &Node) -> u64 {
+    n.value
+}
+
+fn main() {}

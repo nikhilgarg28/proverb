@@ -1,0 +1,13 @@
+use std::fiber;
+use std::sync::{Receiver, Stop};
+
+fn both(mut a: Receiver<u32>, mut b: Receiver<u32>) -> Result<u32, Stop> needs(&mut Suspend, &Schedule, &Abort) {
+    let left = fiber::spawn([a] || needs(&mut Suspend) { a.recv() }).or_abort();
+    let right = b.recv();
+    let left = left.join();
+    Ok(left?.wrapping_add(right?))
+}
+
+fn start(a: Receiver<u32>, b: Receiver<u32>) -> Result<u32, Stop> needs(&mut Suspend, &Spawn, &Abort) {
+    fiber::run([a, b] || needs(&mut Suspend, &Schedule, &Abort) { both(a, b) })
+}

@@ -1,0 +1,6 @@
+trait Named { fn name(&self) -> u32; }
+trait Tr { fn go<D>(&self, d: &D) -> u32; }
+struct W { n: u32 }
+impl Tr for W { fn go<D: Named>(&self, d: &D) -> u32 { d.name() } }
+fn call<T: Tr>(t: &T) -> u32 { let x = 3u32; t.go(&x) }
+fn main() -> u32 { let t = W { n: 5 }; call(&t) }

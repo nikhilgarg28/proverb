@@ -1,0 +1,10 @@
+use std::marker::{Phantom, Copy};
+use std::perm::Fungible;
+use std::logical::Snap;
+#[derive(Phantom, Copy)] pub struct Stop { _seal: () }
+impl Fungible for Stop { logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ } }
+fn stop(x: u32) -> u32 needs(Stop) { x ^ 1u32 }
+fn plain(x: u32, s: Stop) -> u32 { x ^ 1u32 }
+fn root() -> Stop { Stop { _seal: () } }
+fn via(x: u32) -> u32 needs(&Stop) { stop(x) }
+fn main() -> u32 { let s = root(); via(6u32) }

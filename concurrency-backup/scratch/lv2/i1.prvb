@@ -1,0 +1,4 @@
+use std::logical::ModelOf;
+pub enum E { A(u32), B(bool), C }
+pub open logic fn c(v: ModelOf<E>) -> Prop { match v { E::A(k) => k > 2, E::B(n) => n === true, E::C => true } }
+fn main() -> u32 { 42 }

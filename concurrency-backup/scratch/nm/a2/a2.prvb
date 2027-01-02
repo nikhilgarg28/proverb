@@ -1,0 +1,7 @@
+use std::perm::{Abort, Globals};
+use std::sync::{Atomic, Relaxed};
+static SLOTS: [Atomic<u64>; 2] = [Atomic::new(0), Atomic::new(0)];
+fn main() -> u32 needs(Globals) {
+    let _ = SLOTS[1].fetch_add(42, Relaxed {});
+    if SLOTS[1].load(Relaxed {}) == 42 { 42 } else { 1 }
+}

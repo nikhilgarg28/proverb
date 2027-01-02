@@ -1,0 +1,5 @@
+use std::sync::InMutex;
+use std::cmp::PartialEquiv;
+#[derive(PartialEquiv, !Discard)]
+struct S { m: InMutex<u32> }
+fn main() -> u32 { 1 }

@@ -1,0 +1,5 @@
+use std::perm::{Abort, Heap};
+use std::thread::{Spawn, Suspend};
+fn main() -> u32 needs(Spawn, Heap, &mut Suspend, Abort) {
+    if std::trial::run() == 2000 { 42 } else { 1 }
+}

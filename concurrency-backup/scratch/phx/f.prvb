@@ -1,0 +1,2 @@
+struct Holder<D: Phantom> { d: D, n: u32 }
+fn main() -> u32 { let x: Any<|D: Phantom| -> D> = Any(3u32); 1 }

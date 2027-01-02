@@ -1,0 +1,5 @@
+use std::lifetime::{Lifetime, Ref, RefMut};
+trait Has { type In<k: Lifetime>: ?Discard + ?Send; }
+struct A<T: ?Discard> { x: T }
+impl<T: ?Discard> Has for A<T> { type In<k: Lifetime> = Option<RefMut<k, T>>; }
+fn main() -> u32 { 42 }

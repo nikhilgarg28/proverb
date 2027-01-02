@@ -1,0 +1,5 @@
+#[derive(Phantom)]
+struct Claim<D: Phantom> { kept: D }
+
+fn f<D: Phantom>(d: D) -> D { d }
+fn main() -> u32 { let g: fn(u32) -> u32 = f<u32>; g(3) }

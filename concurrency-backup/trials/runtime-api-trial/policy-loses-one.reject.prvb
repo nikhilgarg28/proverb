@@ -1,0 +1,65 @@
+use std::boxed::Box;
+use std::mem::replace;
+use std::ops::abort;
+use std::perm::{Abort, Heap};
+
+// ---- std: a fiber that can run now. It can't be copied or forgotten.
+#[derive(!Discard)]
+pub struct Ready { steps: u32, urgent: bool, next: Option<Box<Ready>> }
+
+// ---- std: a list threaded through the fibers themselves, so it never allocates
+#[derive(!Discard)]
+pub struct Queue { first: Option<Box<Ready>> }
+impl Queue {
+    pub fn new() -> Queue { Queue { first: None } }
+    pub fn push(&mut self, f: Box<Ready>) needs(&Heap, &Abort) {
+        let Ready { steps, urgent, next } = f.into_inner();
+        end(next);
+        let old = take(&mut self.first);
+        end(replace(&mut self.first, Some(Box::new(Ready { steps, urgent, next: old }))));
+    }
+    pub fn pop(&mut self) -> Option<Box<Ready>> needs(&Heap, &Abort) {
+        match take(&mut self.first) {
+            Some(f) => {
+                let Ready { steps, urgent, next } = f.into_inner();
+                end(replace(&mut self.first, next));
+                Some(Box::new(Ready { steps, urgent, next: None }))
+            }
+            None => None,
+        }
+    }
+}
+fn take(p: &mut Option<Box<Ready>>) -> Option<Box<Ready>> { replace(&mut p, None) }
+fn end(list: Option<Box<Ready>>) needs(&Heap) {
+    match list { Some(f) => { let Ready { steps: _, urgent: _, next } = f.into_inner(); end(next); } None => {} }
+}
+
+// ---- std: what a runtime author writes
+pub trait Policy {
+    fn ready(&mut self, f: Box<Ready>) needs(&Heap, &Abort);
+    fn next(&mut self) -> Option<Box<Ready>> needs(&Heap, &Abort);
+}
+
+// ---- a user's policy: urgent fibers first
+#[derive(!Discard)]
+struct UrgentFirst { urgent: Queue, rest: Queue }
+impl Policy for UrgentFirst {
+    fn ready(&mut self, f: Box<Ready>) needs(&Heap, &Abort) {
+        if f.get().urgent { self.urgent.push(f) }
+    }
+    fn next(&mut self) -> Option<Box<Ready>> needs(&Heap, &Abort) {
+        match self.urgent.pop() { Some(f) => Some(f), None => self.rest.pop() }
+    }
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut p = UrgentFirst { urgent: Queue::new(), rest: Queue::new() };
+    p.ready(Box::new(Ready { steps: 1, urgent: false, next: None }));
+    p.ready(Box::new(Ready { steps: 7, urgent: true, next: None }));
+    let a = p.next();
+    let got = match a { Some(f) => { let s = f.get().steps; end(Some(f)); s } None => 99 };
+    let UrgentFirst { urgent, rest } = p;
+    let Queue { first: x } = urgent; end(x);
+    let Queue { first: y } = rest; end(y);
+    got
+}

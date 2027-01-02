@@ -1,0 +1,4 @@
+use std::cell::Cell;
+struct Guard {}
+impl Drop for Guard { type Needs = Globals; type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {} }
+fn main() -> u32 needs(Globals) { let _c = Some(Guard {}); 42 }

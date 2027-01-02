@@ -1,0 +1,26 @@
+use std::lifetime::{Lend, Ref, Alive, Lifetime};
+struct Node { value: u32, next: u32 }
+// stands in for a lock's guard: must be given back with `unlock`
+#[derive(!Discard)]
+struct Guard<k: Lifetime> { at: Ref<k, Node> }
+fn lock<k: Lifetime>(at: Ref<k, Node>) -> Guard<k> { Guard { at } }
+impl<k: Lifetime> Guard<k> {
+    fn value(&self) -> u32 needs(&Alive<k>) { let at = self.at; at.deref().value }
+    fn unlock(self) { let Guard { at } = self; }
+}
+fn last<k: Lifetime>(a: Ref<k, Node>, b: Ref<k, Node>, n: u32) -> u32 needs(&Alive<k>) {
+    let mut here = lock(a);
+    let mut i = 0u32;
+    while i < n {
+        let there = lock(b);
+
+        here = there;
+        i = i + 1;
+    }
+    let v = here.value();
+    here.unlock();
+    v
+}
+fn main() -> u32 { let a = Node { value: 3, next: 1 }; let mut out = 0u32;
+    using a.lend() as x { out = last(x, x, 4); }
+    out }

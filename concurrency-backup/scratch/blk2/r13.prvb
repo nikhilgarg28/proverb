@@ -1,0 +1,5 @@
+use std::logical::Nat;
+#[derive(Copy)]
+struct Node<level: Nat> { tall: @(level < 7), x: u32 }
+fn f<i: Nat>(o: Option<Node<i>>) -> Option<Node<i>> { o }
+fn main() -> u32 { 42 }

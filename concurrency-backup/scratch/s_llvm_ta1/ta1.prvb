@@ -1,0 +1,31 @@
+use std::sync::{GroupId, RefCell, TaskGroup, group, key};
+use std::thread::Suspend;
+
+struct Shard<g: GroupId, h: GroupId> { table: RefCell<g, [u64; 4]>, hits: RefCell<h, u64> }
+
+fn slow() needs(&mut Suspend) {}
+
+fn put<g: GroupId, h: GroupId>(s: &Shard<g, h>, i: usize, v: u64) needs(&mut TaskGroup<g>, &mut TaskGroup<h>, &mut Suspend) {
+    let t = &mut s.table.borrow_mut() # (&mut key<g>());
+    let n = &mut s.hits.borrow_mut() # (&mut key<h>());
+    if i < 4 { t[i] = v; n = n.wrapping_add(1); }
+}
+
+fn get<g: GroupId, h: GroupId>(s: &Shard<g, h>, i: usize) -> u64 needs(&mut TaskGroup<g>, &mut TaskGroup<h>, &mut Suspend) {
+    let t = &s.table.borrow() # (&key<g>());
+    if i < 4 { t[i] } else { 0 }
+}
+
+fn main() -> u32 needs(&mut Suspend) {
+    let (g, k) = group();
+    let (h, l) = group();
+    let s: Shard<g, h> = Shard { table: RefCell::new([0; 4]), hits: RefCell::new(0) };
+    let mut a = k.share();
+    let mut b = l.share();
+    put(&s, 1, 40) # (&mut a, &mut b, _);
+    slow();
+    put(&s, 2, 2) # (&mut a, &mut b, _);
+    let x = get(&s, 1) # (&mut a, &mut b, _);
+    let y = get(&s, 2) # (&mut a, &mut b, _);
+    if x.wrapping_add(y) == 42 { 42 } else { 1 }
+}

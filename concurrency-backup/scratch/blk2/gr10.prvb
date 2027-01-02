@@ -1,0 +1,71 @@
+use std::alloc::Malloc;
+use std::perm::{Abort, Heap};
+use std::sync::{Arc, Group, GroupId, InMutex, RefCell, group};
+use std::thread::{Current, Job, ThreadId, spawn, Suspend};
+
+pub struct Turn<g: GroupId> { key: Group<g>, one: u8 }
+
+// Cells of one group used from two threads, with the key behind a lock.
+#[derive(!Discard)]
+pub struct Adds { g: GroupId, cell: Arc<RefCell<Group<g>, u64>>, turn: Arc<InMutex<Turn<g>>>, times: u64 }
+
+fn step<g: GroupId>(cell: &RefCell<Group<g>, u64>, turn: &InMutex<Turn<g>>) needs(&mut Suspend) {
+    using turn.lock() as mut t {
+        let v = &mut cell.borrow_mut() # (&mut t.*.key);
+        v = v.wrapping_add(1);
+    }
+}
+
+fn work<g: GroupId>(cell: &Arc<RefCell<Group<g>, u64>>, turn: &Arc<InMutex<Turn<g>>>, times: u64) needs(&mut Suspend) {
+    let mut i = 0u64;
+    while i < times { step(&cell.get(), &turn.get()); i = i.wrapping_add(1); }
+}
+
+impl Job for Adds {
+    type Output = Adds;
+    fn run<t: ThreadId>(self) -> Adds needs(&Current<t>, &mut Suspend) {
+        work(&self.cell, &self.turn, self.times);
+        self
+    }
+}
+
+fn end(a: Adds) -> u64 needs(&Heap, m: &mut Malloc) {
+    let Adds { g, cell, turn, times: _ } = a;
+    if let Some(t) = turn.into_inner() { let Turn { key: _, one: _ } = t.into_inner(); }
+    match cell.into_inner() { Some(c) => c.into_inner(), None => 0 }
+}
+
+fn again(a: &Adds) -> Adds needs(&Abort) {
+    Adds { g: a.g, cell: a.cell.clone(), turn: a.turn.clone(), times: a.times }
+}
+
+
+fn both(a: Adds) -> u32 needs(&Heap, &Abort, &Spawn, m: &mut Malloc, &mut Suspend) {
+    let b = again(&a);
+    let c = again(&a);
+    let x = spawn(b);
+    let y = spawn(c);
+    let p = match x { Ok(t) => t.join(), Err(j) => j };
+    let q = match y { Ok(t) => t.join(), Err(j) => j };
+    let _ = end(p);
+    let _ = end(q);
+    if end(a) == 2000000 { 42 } else { 1 }
+}
+
+fn main() -> u32 needs(Heap, Abort, Spawn, &mut Suspend) {
+    let mut _m = Malloc {};
+    let (g, key) = group();
+    let k: Turn<g> = Turn { key, one: 0 };
+    let c: RefCell<Group<g>, u64> = RefCell::new(0);
+    match Arc::new(c) {
+        Ok(cell) => match Arc::new(InMutex::new(k)) {
+            Ok(turn) => both(Adds { g, cell, turn, times: 1000000 }),
+            Err(t) => {
+                let Turn { key: _, one: _ } = t.into_inner();
+                let _ = cell.into_inner();
+                2
+            },
+        },
+        Err(_) => 3,
+    }
+}

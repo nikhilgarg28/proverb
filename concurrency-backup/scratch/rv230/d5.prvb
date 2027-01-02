@@ -1,0 +1,15 @@
+#[derive(Phantom)]
+struct Loud { _seal: () }
+impl Drop for Loud {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) { spin(); }
+}
+#[attr(Diverge)]
+fn spin() { let mut n = 0u32; loop { n = 1; } }
+#[attr(Erase)]
+fn eat(_d: Loud) {}
+#[attr(Erase)]
+fn wrap<D: Phantom>(d: D) -> D { d }
+fn main() -> u32 { eat(Loud { _seal: () }); 0 }

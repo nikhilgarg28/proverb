@@ -1,0 +1,8 @@
+use std::logical::ModelOf;
+trait Condition<T: ?Discard> {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;
+    fn holds(&self, v: &T) -> (r: bool) gives(@(r === true <==> Self::answer(self, v)));
+}
+fn ask<T, C: Condition<T>>(c: C, v: &T) -> (r: bool) gives(@(r === true <==> C::answer(c, v))) { c.holds(&v) }
+fn need(n: u32) -> u32 needs(@(n < 9)) { n }
+fn main() -> u32 { let n = 5u32; if ask(|v| v < 9, &n) { let _ = need(n); 42 } else { 1 } }

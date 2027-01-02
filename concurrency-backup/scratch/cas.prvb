@@ -1,0 +1,4 @@
+use foundation::mem::Ptr;
+use std::sync::{AcqRel, Acquire, Atomic};
+fn f(a: &Atomic<Ptr<u32>>, p: Ptr<u32>, q: Ptr<u32>) { let _x = a.compare_exchange(p, q, AcqRel {}, Acquire {}); }
+fn main() -> u32 { 42 }

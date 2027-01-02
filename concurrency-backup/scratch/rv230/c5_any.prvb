@@ -1,0 +1,5 @@
+#[derive(Phantom)]
+struct Token { _seal: () }
+trait Tr: Phantom { fn go(&self) -> u32; }
+impl Tr for Token { fn go(&self) -> u32 { 7 } }
+fn main() -> u32 { let t = Token { _seal: () }; t.go() }

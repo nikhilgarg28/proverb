@@ -1,0 +1,12 @@
+use std::sim;
+use std::test::TestResult;
+
+use "own_clock.h" {
+    trusted "reads the clock of the system"
+    fn own_now() -> u64 needs(&Clock, &Host);
+}
+
+#[test]
+fn later() -> TestResult needs(&mut Suspend) {
+    sim::check(1000, |world| needs(&Clock) { sim::expect(own_now() > 0) })
+}

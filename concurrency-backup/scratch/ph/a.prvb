@@ -1,0 +1,12 @@
+//~ exit 42
+#[derive(Phantom)]
+struct Token {}
+#[derive(Phantom)]
+struct Held<D: Phantom> { d: D }
+fn keep<D: Phantom>(d: D) -> Held<D> { Held { d } }
+fn main() -> u32 {
+    let h = keep(Token {});
+    let Held { d } = h;
+    let _t: Token = d;
+    42
+}

@@ -1,0 +1,8 @@
+use std::sync::Mutex;
+
+fn set(total: &Mutex<u32>, n: u32) needs(&mut Suspend, &Deadlock) {
+    using<k> total.lend() as total {
+        let mut guard = total.acquire();
+        guard.* = n;
+    }
+}

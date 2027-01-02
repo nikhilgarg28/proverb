@@ -1,0 +1,4 @@
+fn f(v: &u32) -> (r: bool) gives(@(r === true <==> v > 3)) { 
+  let n = v;
+  if v > 3 { !matches!(v, 2 | 3) } else if let 4 = v { true && false } else { match v { 2 if v > 1 => false, _ => (v as u64) < 3 } }
+}

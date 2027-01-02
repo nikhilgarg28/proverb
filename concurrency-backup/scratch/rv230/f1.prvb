@@ -1,0 +1,6 @@
+#[derive(Phantom)]
+struct Claim<D: Phantom> { kept: D }
+
+fn a(_c: Claim<u32>) {}
+struct S { c: Claim<u32> }
+fn main() {}

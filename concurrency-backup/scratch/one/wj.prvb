@@ -1,0 +1,6 @@
+trait Show { fn n(&self) -> u32; }
+struct H<R> where R: Show { r: R }
+trait Q<T> where T: Show { fn m(&self, t: &T) -> u32 { t.n() } }
+struct K { n: u32 }
+fn mk(k: K) -> H<K> { H { r: k } }
+fn main() -> u32 { 1 }

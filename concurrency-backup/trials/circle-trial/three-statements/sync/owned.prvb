@@ -1,0 +1,531 @@
+// What the claims to a block with two counts own (RFC 0193).
+
+use foundation::bytes::Block;
+use foundation::corp::{Corp, View};
+use foundation::logical::{Nat, congr, subst, sym, trans};
+use foundation::option::Option;
+use foundation::perm::Charter;
+use foundation::typed::{Loc, Rec, Word, atomic_rec, same};
+use std::owning::{away, away_of};
+use std::sync::blocks::{inside, inside_in, no_recs, no_recs_at};
+use std::sync::counted::{Counted, Parts, all_keep, has, lies_at, merge, one, one_other, one_same, shown};
+use std::sync::counting::{
+    Plan,
+    by_lies,
+    complete,
+    count_rec,
+    filled,
+    first_bare,
+    left,
+    lent,
+    mine,
+    not_claimed,
+    own,
+    owner,
+    owner_claims,
+    second_bare,
+    set,
+    set_here,
+    set_there,
+    spot,
+    tag,
+    weak,
+    weak_claims,
+    halfway,
+    marked,
+};
+use std::sync::handles::{
+    Info,
+    Lying,
+    Many,
+    Part,
+    at_first,
+    at_second,
+    blank,
+    first_of,
+    full_state,
+    mix,
+    no_state,
+    no_state_of,
+    owning,
+    second,
+    state,
+    weak_rest,
+};
+
+// Nothing that lies at a count owns anything.
+logic fn lies_bare(b: Loc, w: Word, d: Parts, l: Loc, h: @(lies_at(b, w, d))) -> @(!has(d, l)) {
+    by_lies(
+        b,
+        w,
+        d,
+        !has(d, l),
+        h,
+        |n: Nat| |i: Info| |q: @(std::sync::counted::lies_first(b, w, d, n, i))| {
+            let all: @(
+                d === one(b.addr().blk, at_first(n, i)) && b.addr().off === 0 && first_of(i) === b
+                    && shown(n, w)
+            ) = q;
+            let e: @(d === one(b.addr().blk, at_first(n, i))) = _;
+            let no = not_claimed(b.addr().blk, at_first(n, i), first_bare(n, i), l);
+            subst(sym(e), |z: Parts| !has(z, l), no)
+        },
+        |n: Nat| |i: Info| |q: @(std::sync::counted::lies_second(b, w, d, n, i))| {
+            let all: @(
+                d === one(b.addr().blk, at_second(n, i)) && second(first_of(i)) === b && shown(n, w)
+            ) = q;
+            let e: @(d === one(b.addr().blk, at_second(n, i))) = _;
+            let no = not_claimed(b.addr().blk, at_second(n, i), second_bare(n, i), l);
+            subst(sym(e), |z: Parts| !has(z, l), no)
+        },
+    )
+}
+
+// A way is what a claim owns itself.
+logic fn way_owns(x: Parts, l: Loc, h: @(!away<Counted>(x, l))) -> @(has(x, l)) {
+    if o: classical!(has(x, l)) {
+        o
+    } else {
+        let lying: @(
+            forall |b: Loc|
+                forall |u: Word|
+                    forall |d: Parts|
+                        <Counted as Corp>::owns(x, b)
+                            ==> <Counted as Corp>::brings(b, u, d)
+                                ==> !<Counted as Corp>::owns(d, l)
+        ) =
+            |b: Loc| |u: Word| |d: Parts| |_a| |q: @(<Counted as Corp>::brings(b, u, d))| {
+                lies_bare(b, u, d, l, q)
+            };
+        let no = away_of<Counted>(x, l, o, lying);
+        unreachable(h(no))
+    }
+}
+
+// A claim to one block owns only what is there.
+logic fn one_owns(b: Nat, p: Part, l: Loc, h: @(has(one(b, p), l))) -> @(
+    b === l.addr().blk && owning(p, l)
+) {
+    if e: classical!(b === l.addr().blk) {
+        let s: @((one(b, p).at)(l.addr().blk) === p) =
+            subst(e, |k: Nat| (one(b, p).at)(k) === p, one_same(b, p));
+        let o: @(owning(p, l)) = subst(s, |q: Part| Part::owns(q, l), h);
+        _
+    } else {
+        let s = one_other(b, p, l.addr().blk, e);
+        let no: @(!Part::owns(blank(), l)) = Part::owns_empty(l);
+        let y: @(Part::owns(blank(), l)) = subst(s, |q: Part| Part::owns(q, l), h);
+        unreachable(no(y))
+    }
+}
+
+// Where the block `l` lies in is as its part of the books says.
+logic fn block_books(v: View, p: Part, rest: Parts, l: Loc, h: @(all_keep(v, merge(one(l.addr().blk, p), rest)))) -> @(
+    Part::keeps(
+        (v.blocks)(l.addr().blk),
+        inside(v.recs, l.addr().blk),
+        mix(p, (rest.at)(l.addr().blk)),
+    )
+) {
+    let all: @(
+        forall |i: Nat|
+            Part::keeps((v.blocks)(i), inside(v.recs, i), (merge(one(l.addr().blk, p), rest).at)(i))
+    ) = h;
+    subst(
+        mine(l.addr().blk, p, rest),
+        |z: Part| Part::keeps((v.blocks)(l.addr().blk), inside(v.recs, l.addr().blk), z),
+        all(l.addr().blk),
+    )
+}
+
+// ---- An owner knows all of the block. ----
+
+logic fn owner_some(
+    x: Info,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    l: Loc,
+    h: @(!no_state(b, r, mix(owner(x), f))),
+) -> @(r(l) === (x.recs)(l)) {
+    if e: classical!(r(l) === (x.recs)(l)) {
+        e
+    } else {
+        unreachable(h(owner_none(x, b, r, f, l, e)))
+    }
+}
+
+logic fn owner_none(
+    x: Info,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    l: Loc,
+    e: @(r(l) !== (x.recs)(l)),
+) -> @(no_state(b, r, mix(owner(x), f))) {
+    no_state_of(
+        b,
+        r,
+        mix(owner(x), f),
+        |i: Info| |p: Option<Nat>| |n: Nat| |m: Nat| owner_not(x, b, r, f, l, e, i, p, n, m),
+    )
+}
+
+logic fn owner_not(
+    x: Info,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    l: Loc,
+    e: @(r(l) !== (x.recs)(l)),
+    i: Info,
+    p: Option<Nat>,
+    n: Nat,
+    m: Nat,
+) -> @(!state(b, r, mix(owner(x), f), i, p, n, m)) {
+    if s: classical!(state(b, r, mix(owner(x), f), i, p, n, m)) {
+        let g = full_state(x, b, r, f, i, p, n, m, s);
+        let q: @(r === x.recs) = _;
+        unreachable(e(congr(q, |z: Loc -> Option<Rec>| z(l))))
+    } else {
+        s
+    }
+}
+
+logic fn owner_keeps(
+    x: Info,
+    b: Option<Block>,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    l: Loc,
+    h: @(Part::keeps(b, r, mix(owner(x), f))),
+) -> @(r(l) === (x.recs)(l)) {
+    match b {
+        Option::None => {
+            let w: @(mix(owner(x), f) === blank() && r === no_recs()) = h;
+            let not = filled(owner(x), f, owner_claims(x));
+            unreachable(_)
+        },
+        Option::Some(c) => owner_some(x, c, r, f, l, h),
+    }
+}
+
+// What an owner owns is as it knows it.
+logic fn owner_reads(
+    v: View,
+    x: Info,
+    b: Nat,
+    rest: Parts,
+    l: Loc,
+    h: @(all_keep(v, merge(one(b, owner(x)), rest))),
+    o: @(has(one(b, owner(x)), l)),
+) -> @((v.recs)(l) === (x.recs)(l)) {
+    let w = one_owns(b, owner(x), l, o);
+    let e: @(b === l.addr().blk) = _;
+    let h1 = subst(e, |k: Nat| all_keep(v, merge(one(k, owner(x)), rest)), h);
+    let k = block_books(v, owner(x), rest, l, h1);
+    let y =
+        owner_keeps(
+            x,
+            (v.blocks)(l.addr().blk),
+            inside(v.recs, l.addr().blk),
+            (rest.at)(l.addr().blk),
+            l,
+            k,
+        );
+    trans(sym(inside_in(v.recs, l.addr().blk, l, _)), y)
+}
+
+// ---- A weak claim knows all but the value. ----
+
+logic fn weak_some(
+    x: Info,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    l: Loc,
+    nb: @(same(x.value, l) === false),
+    h: @(!no_state(b, r, mix(weak(x), f))),
+) -> @(r(l) === (x.recs)(l)) {
+    if e: classical!(r(l) === (x.recs)(l)) {
+        e
+    } else {
+        unreachable(h(weak_none(x, b, r, f, l, nb, e)))
+    }
+}
+
+logic fn weak_none(
+    x: Info,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    l: Loc,
+    nb: @(same(x.value, l) === false),
+    e: @(r(l) !== (x.recs)(l)),
+) -> @(no_state(b, r, mix(weak(x), f))) {
+    no_state_of(
+        b,
+        r,
+        mix(weak(x), f),
+        |i: Info| |p: Option<Nat>| |n: Nat| |m: Nat| weak_not(x, b, r, f, l, nb, e, i, p, n, m),
+    )
+}
+
+logic fn weak_not(
+    x: Info,
+    b: Block,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    l: Loc,
+    nb: @(same(x.value, l) === false),
+    e: @(r(l) !== (x.recs)(l)),
+    i: Info,
+    p: Option<Nat>,
+    n: Nat,
+    m: Nat,
+) -> @(!state(b, r, mix(weak(x), f), i, p, n, m)) {
+    if s: classical!(state(b, r, mix(weak(x), f), i, p, n, m)) {
+        unreachable(e(weak_rest(x, l, nb, b, r, f, i, p, n, m, s)))
+    } else {
+        s
+    }
+}
+
+logic fn weak_keeps(
+    x: Info,
+    b: Option<Block>,
+    r: Loc -> Option<Rec>,
+    f: Part,
+    l: Loc,
+    nb: @(same(x.value, l) === false),
+    h: @(Part::keeps(b, r, mix(weak(x), f))),
+) -> @(r(l) === (x.recs)(l)) {
+    match b {
+        Option::None => {
+            let w: @(mix(weak(x), f) === blank() && r === no_recs()) = h;
+            let not = filled(weak(x), f, weak_claims(x));
+            unreachable(_)
+        },
+        Option::Some(c) => weak_some(x, c, r, f, l, nb, h),
+    }
+}
+
+logic fn weak_reads(
+    v: View,
+    x: Info,
+    b: Nat,
+    rest: Parts,
+    l: Loc,
+    h: @(all_keep(v, merge(one(b, weak(x)), rest))),
+    o: @(has(one(b, weak(x)), l)),
+) -> @((v.recs)(l) === (x.recs)(l) && same(x.value, l) === false) {
+    let w = one_owns(b, weak(x), l, o);
+    let e: @(b === l.addr().blk) = _;
+    let nb = weak_owning(x, l, _);
+    let h1 = subst(e, |k: Nat| all_keep(v, merge(one(k, weak(x)), rest)), h);
+    let k = block_books(v, weak(x), rest, l, h1);
+    let y =
+        weak_keeps(
+            x,
+            (v.blocks)(l.addr().blk),
+            inside(v.recs, l.addr().blk),
+            (rest.at)(l.addr().blk),
+            l,
+            nb,
+            k,
+        );
+    let z = trans(sym(inside_in(v.recs, l.addr().blk, l, _)), y);
+    _
+}
+
+logic fn weak_owning(x: Info, l: Loc, h: @(owning(weak(x), l))) -> @(same(x.value, l) === false) {
+    let op: @(
+        !(Lying::None === Lying::None && Many::None === Many::None && 0 === 0)
+            || same(x.value, l) === false
+    ) = h;
+    match op {
+        Or::Left @ n => {
+            let y: @(Lying::None === Lying::None && Many::None === Many::None && 0 === 0) = _;
+            unreachable(n(y))
+        },
+        Or::Right @ y => y,
+    }
+}
+
+// ---- Which records are in the block. ----
+
+logic fn got(o: Option<Rec>, d: Rec) -> Rec {
+    match o {
+        Option::Some(r) => r,
+        Option::None => d,
+    }
+}
+
+logic fn none_some(r: Rec, e: @(Option::None === Option::Some(r))) -> @(true === false) {
+    unreachable(_)
+}
+
+logic fn some_rec(a: Rec, b: Rec, e: @(Option::Some(a) === Option::Some(b))) -> @(a === b) {
+    let x: @(got(Option::Some(a), a) === got(Option::Some(b), a)) = congr(e, |o: Option<Rec>| got(o, a));
+    let y: @(got(Option::Some(a), a) === a) = _;
+    let z: @(got(Option::Some(b), a) === b) = _;
+    trans(sym(y), trans(x, z))
+}
+
+// Two counts, the value and the right to give the block back.
+logic fn set_is(f: Loc -> Option<Rec>, a: Loc, x: Option<Rec>, l: Loc, e: @(a === l)) -> @(
+    set(f, a, x)(l) === x
+) {
+    subst(e, |z: Loc| set(f, a, x)(z) === x, set_here(f, a, x))
+}
+
+logic fn which(k: Plan, v: Option<Rec>, l: Loc, r: Rec, at: @(complete(k, v)(l) === Option::Some(r))) -> @(
+    (Option::Some(r) === count_rec() || Option::Some(r) === v) || r === k.mark
+) {
+    if a: classical!(k.start === l) {
+        let s = set_is(halfway(k, v), k.start, count_rec(), l, a);
+        let y: @(Option::Some(r) === count_rec()) = trans(sym(at), s);
+        let z: @(Option::Some(r) === count_rec() || Option::Some(r) === v) = Or::Left @ (y);
+        Or::Left @ (z)
+    } else {
+        let at1: @(halfway(k, v)(l) === Option::Some(r)) =
+            trans(sym(set_there(halfway(k, v), k.start, count_rec(), l, a)), at);
+        which_half(k, v, l, r, at1)
+    }
+}
+
+logic fn which_half(k: Plan, v: Option<Rec>, l: Loc, r: Rec, at: @(halfway(k, v)(l) === Option::Some(r))) -> @(
+    (Option::Some(r) === count_rec() || Option::Some(r) === v) || r === k.mark
+) {
+    if a: classical!(second(k.start) === l) {
+        let s = set_is(marked(k, v), second(k.start), count_rec(), l, a);
+        let y: @(Option::Some(r) === count_rec()) = trans(sym(at), s);
+        let z: @(Option::Some(r) === count_rec() || Option::Some(r) === v) = Or::Left @ (y);
+        Or::Left @ (z)
+    } else {
+        let at1: @(marked(k, v)(l) === Option::Some(r)) =
+            trans(sym(set_there(marked(k, v), second(k.start), count_rec(), l, a)), at);
+        which_mark(k, v, l, r, at1)
+    }
+}
+
+logic fn which_mark(k: Plan, v: Option<Rec>, l: Loc, r: Rec, at: @(marked(k, v)(l) === Option::Some(r))) -> @(
+    (Option::Some(r) === count_rec() || Option::Some(r) === v) || r === k.mark
+) {
+    if a: classical!(tag(k) === l) {
+        let s = set_is(set(no_recs(), spot(k), v), tag(k), Option::Some(k.mark), l, a);
+        let y: @(Option::Some(r) === Option::Some(k.mark)) = trans(sym(at), s);
+        let z = some_rec(r, k.mark, y);
+        Or::Right @ (z)
+    } else {
+        let at1: @(set(no_recs(), spot(k), v)(l) === Option::Some(r)) =
+            trans(sym(set_there(set(no_recs(), spot(k), v), tag(k), Option::Some(k.mark), l, a)), at);
+        which_value(k, v, l, r, at1)
+    }
+}
+
+logic fn value_there(k: Plan, v: Option<Rec>, l: Loc, b: @(spot(k) !== l)) -> @(
+    set(no_recs(), spot(k), v)(l) === Option::None
+) {
+    trans(set_there(no_recs(), spot(k), v, l, b), no_recs_at(l))
+}
+
+logic fn which_value(
+    k: Plan,
+    v: Option<Rec>,
+    l: Loc,
+    r: Rec,
+    at: @(set(no_recs(), spot(k), v)(l) === Option::Some(r)),
+) -> @((Option::Some(r) === count_rec() || Option::Some(r) === v) || r === k.mark) {
+    if b: classical!(spot(k) === l) {
+        let s = set_is(no_recs(), spot(k), v, l, b);
+        let y: @(Option::Some(r) === v) = trans(sym(at), s);
+        let z: @(Option::Some(r) === count_rec() || Option::Some(r) === v) = Or::Right @ (y);
+        Or::Left @ (z)
+    } else {
+        let n = value_there(k, v, l, b);
+        let no = none_some(r, trans(sym(n), at));
+        unreachable(_)
+    }
+}
+
+logic fn not_count(r: Rec, s: @(r.steps === false), e: @(Option::Some(r) === count_rec())) -> @(
+    true === false
+) {
+    let w: @(Option::Some(r) === Option::Some(atomic_rec<usize>())) = e;
+    let q = some_rec(r, atomic_rec<usize>(), w);
+    let y: @(atomic_rec<usize>().steps === true) = _;
+    let z: @(r.steps === true) = subst(sym(q), |x: Rec| x.steps === true, y);
+    trans(sym(z), s)
+}
+
+// ---- The claims of an `Arc` and of a `Weak`. ----
+
+pub logic fn arc_reads(
+    v: View,
+    k: Plan,
+    rest: Parts,
+    l: Loc,
+    h: @(all_keep(v, merge(own(k, owner(lent(k))), rest))),
+    way: @(!away<Counted>(own(k, owner(lent(k))), l)),
+) -> @((v.recs)(l) === complete(k, Option::Some(k.held))(l)) {
+    let o = way_owns(own(k, owner(lent(k))), l, way);
+    owner_reads(v, lent(k), k.start.addr().blk, rest, l, h, o)
+}
+
+pub logic fn weak_reads_of(
+    v: View,
+    k: Plan,
+    rest: Parts,
+    l: Loc,
+    h: @(all_keep(v, merge(own(k, weak(left(k))), rest))),
+    way: @(!away<Counted>(own(k, weak(left(k))), l)),
+) -> @((v.recs)(l) === complete(k, Option::None)(l)) {
+    let o = way_owns(own(k, weak(left(k))), l, way);
+    let w = weak_reads(v, left(k), k.start.addr().blk, rest, l, h, o);
+    _
+}
+
+pub logic fn arc_has(
+    k: Plan,
+    l: Loc,
+    r: Rec,
+    at: @(complete(k, Option::Some(k.held))(l) === Option::Some(r)),
+    s: @(r.steps === false),
+) -> @(r === k.held || r === k.mark) {
+    match which(k, Option::Some(k.held), l, r, at) {
+        Or::Left @ a => match a {
+            Or::Left @ c => {
+                let no = not_count(r, s, c);
+                unreachable(_)
+            },
+            Or::Right @ y => {
+                let z = some_rec(r, k.held, y);
+                Or::Left @ (z)
+            },
+        },
+        Or::Right @ m => Or::Right @ (m),
+    }
+}
+
+pub logic fn weak_has(
+    k: Plan,
+    l: Loc,
+    r: Rec,
+    at: @(complete(k, Option::None)(l) === Option::Some(r)),
+    s: @(r.steps === false),
+) -> @(r === k.mark) {
+    match which(k, Option::None, l, r, at) {
+        Or::Left @ a => match a {
+            Or::Left @ c => {
+                let no = not_count(r, s, c);
+                unreachable(_)
+            },
+            Or::Right @ y => {
+                let no = none_some(r, sym(y));
+                unreachable(_)
+            },
+        },
+        Or::Right @ m => m,
+    }
+}

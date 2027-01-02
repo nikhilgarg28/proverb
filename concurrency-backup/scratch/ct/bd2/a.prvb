@@ -1,0 +1,16 @@
+struct Sent<T: Copy> {
+    x: T,
+}
+
+struct Loud {
+    n: u32,
+}
+
+fn twice<T: Copy>(s: Sent<T>) -> (T, T) {
+    (s.x, s.x)
+}
+
+fn main() {
+    let s = Sent { x: Loud { n: 1 } };
+    let _ = twice(s);
+}

@@ -1,0 +1,13 @@
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::sync::mutex::Mutex;
+
+pub struct Ring { len: u32, room: u32 }
+
+fn wait<k: Lifetime>(ring: Ref<k, Mutex<Ring>>, extra: u32) -> () needs(&Alive<k>, &mut Suspend) {
+    let w = ring.lock_when([extra] |r| (r.len as u64) + (extra as u64) < (r.room as u64));
+    using w as _r {
+        ()
+    }
+}
+
+fn main() -> u32 { 42 }

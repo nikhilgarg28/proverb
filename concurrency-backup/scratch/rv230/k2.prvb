@@ -1,0 +1,12 @@
+#[derive(Phantom)]
+struct Token { _seal: () }
+trait Show { fn show(&self) -> u32; }
+impl Show for Token { fn show(&self) -> u32 { 7 } }
+#[derive(Phantom)]
+union Lies<D: Phantom> { Here(D), Away }
+impl<D: Phantom> Show for Lies<D> { fn show(&self) -> u32 { 8 } }
+fn call<T: Show>(t: T) -> u32 { t.show() }
+fn main() -> u32 {
+    let l: Lies<Token> = Lies::Away;
+    call(Token { _seal: () }) + call(l) - 7
+}

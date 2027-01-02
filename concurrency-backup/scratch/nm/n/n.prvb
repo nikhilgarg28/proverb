@@ -1,0 +1,6 @@
+use std::perm::Globals;
+use std::sync::Atomic;
+struct S { a: Atomic<u64>, b: u64 }
+static NEXT: S = S { a: Atomic::new(0), b: 0 };
+fn h() needs(&Globals) { let t = NEXT.b; prove!(t === 0u64); }
+fn main() -> u32 { 0 }

@@ -1,0 +1,282 @@
+// The bodies of mutex.prvb.
+
+use foundation::corp::Claim;
+use foundation::mem::{Loc, Ptr, layout_size, size_of};
+use std::lifetime::lend_exclusive;
+use std::sync::latched::Latched;
+use std::sync::latching::Full;
+use std::sync::lock::{Lock, Owned, end, free, hold};
+
+// A value of no size with a byte beside it: a place in memory holds one value
+// only if it takes room.
+#[derive(!Discard)]
+struct Seat<T: ?Discard> {
+    value: T,
+    mark: u8,
+}
+
+// What the lock at `a` owns. Which of the two it is follows from the size of a
+// `T`.
+#[derive(!Discard)]
+union Body<T: ?Discard, a: Loc> {
+    Plain(Owned<T, a>),
+    Seated(Owned<Seat<T>, a>),
+}
+
+open logic fn seated<T: ?Discard, a: Loc>(b: Body<T, a>) -> Prop {
+    matches!(b, Body::Seated(_))
+}
+
+open logic fn plain<T: ?Discard, a: Loc>(b: Body<T, a>) -> Prop {
+    matches!(b, Body::Plain(_))
+}
+
+struct Mutex<T: ?Discard> {
+    inner: Locking<T>,
+}
+
+struct Locking<T: ?Discard> {
+    ptr: Ptr<u32>,
+    a: Loc,
+    at: @(ptr.loc() === a),
+    owned: Chosen<T, a>,
+}
+
+#[derive(!Discard)]
+struct Chosen<T: ?Discard, a: Loc> {
+    body: Body<T, a>,
+    which: @(
+        (seated<T, a>(body) && layout_size<T>() === 0)
+            || (plain<T, a>(body) && layout_size<T>() > 0)
+    ),
+}
+
+// The right to free the lock at `a`.
+#[derive(!Discard)]
+union Key<T: ?Discard, a: Loc> {
+    Plain(Claim<Latched, Loc, Full<T>, a>),
+    Seated(Claim<Latched, Loc, Full<Seat<T>>, a>),
+}
+
+open logic fn key_seated<T: ?Discard, a: Loc>(k: Key<T, a>) -> Prop {
+    matches!(k, Key::Seated(_))
+}
+
+open logic fn key_plain<T: ?Discard, a: Loc>(k: Key<T, a>) -> Prop {
+    matches!(k, Key::Plain(_))
+}
+
+struct Unlock<T: ?Discard> {
+    a: Loc,
+    right: Right<T, a>,
+}
+
+#[derive(!Discard)]
+struct Right<T: ?Discard, a: Loc> {
+    key: Key<T, a>,
+    which: @(
+        (key_seated<T, a>(key) && layout_size<T>() === 0)
+            || (key_plain<T, a>(key) && layout_size<T>() > 0)
+    ),
+}
+
+fn hold_seated<T: ?Discard, a: Loc, k: Lifetime>(p: Ptr<u32>, b: &Body<T, a>) -> (
+    x: RefMut<k, T>,
+    key: Key<T, a>,
+)
+    needs(at: @(p.loc() === a), @(matches!(b, Body::Seated(_))), &mut Suspend, &Alive<k>)
+    gives(@(matches!(key, Key::Seated(_))))
+{
+    match b {
+        Body::Seated(own) => {
+            let (seat, key) = hold<Seat<T>, a, k>(p, &own);
+            let mut seat = seat;
+            let x = lend_exclusive<k, T>(&mut seat.value);
+            (x, Key::Seated(key))
+        },
+        Body::Plain(_) => unreachable(_),
+    }
+}
+
+fn hold_plain<T: ?Discard, a: Loc, k: Lifetime>(p: Ptr<u32>, b: &Body<T, a>) -> (
+    x: RefMut<k, T>,
+    key: Key<T, a>,
+)
+    needs(at: @(p.loc() === a), @(matches!(b, Body::Plain(_))), &mut Suspend, &Alive<k>)
+    gives(@(matches!(key, Key::Plain(_))))
+{
+    match b {
+        Body::Plain(own) => {
+            let (x, key) = hold<T, a, k>(p, &own);
+            (x, Key::Plain(key))
+        },
+        Body::Seated(_) => unreachable(_),
+    }
+}
+
+fn free_seated<T: ?Discard, a: Loc, b: Loc>(p: Ptr<u32>, body: &Body<T, a>, key: Key<T, b>)
+    needs(
+        at: @(p.loc() === a),
+        is: @(b === a),
+        @(matches!(body, Body::Seated(_))),
+        @(matches!(key, Key::Seated(_))),
+    )
+{
+    match body {
+        Body::Seated(own) => match key {
+            Key::Seated(key) => free<Seat<T>, a, b>(p, &own, key),
+            Key::Plain(_) => unreachable(_),
+        },
+        Body::Plain(_) => unreachable(_),
+    }
+}
+
+fn free_plain<T: ?Discard, a: Loc, b: Loc>(p: Ptr<u32>, body: &Body<T, a>, key: Key<T, b>)
+    needs(
+        at: @(p.loc() === a),
+        is: @(b === a),
+        @(matches!(body, Body::Plain(_))),
+        @(matches!(key, Key::Plain(_))),
+    )
+{
+    match body {
+        Body::Plain(own) => match key {
+            Key::Plain(key) => free<T, a, b>(p, &own, key),
+            Key::Seated(_) => unreachable(_),
+        },
+        Body::Seated(_) => unreachable(_),
+    }
+}
+
+fn end_seated<T: ?Discard, a: Loc>(p: Ptr<u32>, b: Body<T, a>) -> T
+    needs(at: @(p.loc() === a), &Heap, m: &mut Malloc, @(matches!(b, Body::Seated(_))))
+{
+    match b {
+        Body::Seated(owned) => {
+            let Seat { value, mark: _ } = end<Seat<T>, a>(p, owned);
+            value
+        },
+        Body::Plain(_) => unreachable(_),
+    }
+}
+
+fn end_plain<T: ?Discard, a: Loc>(p: Ptr<u32>, b: Body<T, a>) -> T
+    needs(at: @(p.loc() === a), &Heap, m: &mut Malloc, @(matches!(b, Body::Plain(_))))
+{
+    match b {
+        Body::Plain(owned) => {
+            end<T, a>(p, owned)
+        },
+        Body::Seated(_) => unreachable(_),
+    }
+}
+
+impl<T: ?Discard> Mutex<T> {
+    fn new(value: T) -> (r: Result<Mutex<T>, T>) needs(&Heap, m: &mut Malloc) {
+        let size = size_of<T>();
+        let is: @(size === layout_size<T>()) = _;
+        if size > 0 {
+            let some: @(layout_size<T>() > 0) = _;
+            return match Lock::new(value) {
+                Result::Ok(l) => {
+                    let Lock { ptr, a, at, owned } = l;
+                    let body: Body<T, a> = Body::Plain(owned);
+                    let it: @(plain<T, a>(body)) = _;
+                    Result::Ok(Mutex { inner: Locking { ptr, a, at, owned: Chosen { body, which: _ } } })
+                },
+                Result::Err(value) => Result::Err(value),
+            };
+        }
+        let none: @(layout_size<T>() === 0) = _;
+        let seat = Seat { value, mark: 0 };
+        if size_of<Seat<T>>() == 0 {
+            let Seat { value, mark: _ } = seat;
+            return Result::Err(value);
+        }
+        match Lock::new(seat) {
+            Result::Ok(l) => {
+                let Lock { ptr, a, at, owned } = l;
+                let body: Body<T, a> = Body::Seated(owned);
+                let it: @(seated<T, a>(body)) = _;
+                Result::Ok(Mutex { inner: Locking { ptr, a, at, owned: Chosen { body, which: _ } } })
+            },
+            Result::Err(seat) => {
+                let Seat { value, mark: _ } = seat;
+                Result::Err(value)
+            },
+        }
+    }
+
+    fn lock(&self) -> (scope: &Locking<T>) {
+        &self.inner
+    }
+
+    fn into_inner(self) -> T needs(&Heap, m: &mut Malloc) {
+        let size = size_of<T>();
+        let is: @(size === layout_size<T>()) = _;
+        let Mutex { inner } = self;
+        let Locking { ptr, a, at, owned } = inner;
+        let Chosen { body, which } = owned;
+        if size == 0 {
+            let it: @(seated<T, a>(body)) = _;
+            end_seated<T, a>(ptr, body)
+        } else {
+            let it: @(plain<T, a>(body)) = _;
+            end_plain<T, a>(ptr, body)
+        }
+    }
+}
+
+impl<A: ?Discard> Fungible for Locked<A> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+impl<T: ?Discard> During for Locking<T> {
+    logic fn kept(s: ModelOf<Self>, v: ModelOf<Unlock<T>>) -> Prop {
+        v.a === s.a
+    }
+
+    fn enter<k: Lifetime>(&self) -> (x: RefMut<k, T>, kept: Unlock<T>)
+        needs(&Alive<k>, &(), &mut (), &mut Suspend)
+        gives(Locked<T>, @(Self::entered<{ k }>(self, x)), @(Self::kept(self, kept)))
+    {
+        let size = size_of<T>();
+        let is: @(size === layout_size<T>()) = _;
+        let which = self.owned.which;
+        let held: Locked<T> = Locked { _stays: OneThread {} };
+        if size == 0 {
+            let it: @(seated<T, { self.a }>(self.owned.body)) = _;
+            let (x, key) = hold_seated<T, { self.a }, k>(self.ptr, &self.owned.body) # (self.at, _, _, _);
+            let it: @(key_seated<T, { self.a }>(key)) = _;
+            (x, Unlock { a: self.a, right: Right { key, which: _ } }) # (held, _, _)
+        } else {
+            let it: @(plain<T, { self.a }>(self.owned.body)) = _;
+            let (x, key) = hold_plain<T, { self.a }, k>(self.ptr, &self.owned.body) # (self.at, _, _, _);
+            let it: @(key_plain<T, { self.a }>(key)) = _;
+            (x, Unlock { a: self.a, right: Right { key, which: _ } }) # (held, _, _)
+        }
+    }
+
+    fn exit<k: Lifetime>(&self, kept: Unlock<T>)
+        needs(held: Locked<T>, @Dead(k), fits: @(Self::kept(self, kept)), &(), &mut (), &mut Suspend)
+    {
+        let Locked { _stays: _ } = held;
+        let size = size_of<T>();
+        let is: @(size === layout_size<T>()) = _;
+        let which = self.owned.which;
+        let there: @(kept.a === self.a) = fits;
+        let Unlock { a: b, right } = kept;
+        let Right { key, which: other } = right;
+        if size == 0 {
+            let it: @(seated<T, { self.a }>(self.owned.body)) = _;
+            let too: @(key_seated<T, b>(key)) = _;
+            free_seated<T, { self.a }, b>(self.ptr, &self.owned.body, key) # (self.at, there, _, _)
+        } else {
+            let it: @(plain<T, { self.a }>(self.owned.body)) = _;
+            let too: @(key_plain<T, b>(key)) = _;
+            free_plain<T, { self.a }, b>(self.ptr, &self.owned.body, key) # (self.at, there, _, _)
+        }
+    }
+}

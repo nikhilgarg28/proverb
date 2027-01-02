@@ -1,0 +1,20 @@
+use foundation::corp::Holding;
+use foundation::typed::Loc;
+use std::heap::{Grant, HeapStake, Slot, cell_of};
+use foundation::mem::FULL;
+use std::marker::OneThread;
+use std::perm::Heap;
+
+struct Local {
+    n: u32,
+    here: OneThread,
+}
+
+// Its parameter has no `?Send`, so it takes only what may go to another thread.
+fn sent<T: ?Discard>(_x: &T) {}
+
+fn by_name<a: Loc>(g: &Grant<Local, a, FULL>) {
+    sent(&g);
+}
+
+fn main() {}

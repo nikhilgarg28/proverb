@@ -1,0 +1,28 @@
+use std::sync::{Acquire, Atomic, Relaxed};
+
+pub struct Stats {
+    hits: Atomic<u64>,
+    misses: Atomic<u32>,
+}
+
+fn record(s: &Stats, hit: bool) {
+    if hit {
+        let _ = s.hits.fetch_add(1, Relaxed {});
+    } else {
+        let _ = s.misses.fetch_add(1, Relaxed {});
+    }
+}
+
+fn rec(s: &Stats, n: u32) {
+    if n > 0 {
+        record(&s, n & 1 == 0);
+        rec(&s, n.wrapping_sub(1));
+    }
+}
+
+fn main() -> u32 {
+    let s = Stats { hits: Atomic::new(0), misses: Atomic::new(0) };
+    rec(&s, 40);
+    let t = s;
+    t.misses.load(Acquire {})
+}

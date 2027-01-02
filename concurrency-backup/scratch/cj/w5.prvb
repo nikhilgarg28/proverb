@@ -1,0 +1,4 @@
+use std::perm::Abort;
+use std::thread::{Thread, ThreadId, spawn};
+fn call(f: || -> u32) -> u32 { f() } fn go(n: u32) -> u32 { call([n]<t> || n) }
+fn main() -> u32 { 42 }

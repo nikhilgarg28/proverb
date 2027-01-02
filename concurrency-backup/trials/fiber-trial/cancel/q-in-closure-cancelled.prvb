@@ -1,0 +1,25 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::logical::snap;
+#[derive(Phantom)]
+pub struct Suspend { _seal: () }
+impl Fungible for Suspend { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+pub enum Stop { Closed, Cancelled }
+// must be finished, never dropped
+#[derive(!Discard)]
+struct Job { id: u32 }
+impl Job { fn finish(self) -> u32 { let Job { id } = self; id } }
+// stand-ins for waits: 3 plays a cancelled one
+fn recv(x: u32) -> Result<Job, Stop> needs(&mut Suspend) { if x == 3 { Err(Stop::Cancelled) } else { Ok(Job { id: x }) } }
+fn pause(x: u32) -> Result<u32, Stop> needs(&mut Suspend) { if x == 3 { Err(Stop::Cancelled) } else { Ok(x) } }
+fn send(j: Job) -> Result<(), Job> needs(&mut Suspend) { if j.id == 2 { Err(j) } else { let _n = j.finish(); Ok(()) } }
+// stands in for a fiber handle whose result may be an error
+#[derive(!Discard)]
+struct Fiber { x: u32 }
+fn spawn(x: u32) -> Fiber { Fiber { x } }
+impl Fiber { fn join(self) -> Result<u32, Stop> needs(&mut Suspend) { let Fiber { x } = self; pause(x) } }
+use std::ops::Invoke;
+fn run<F: Invoke<Result<u32, Stop>>>(mut f: F) -> Result<u32, Stop> { f.invoke() }
+fn quick(x: u32) -> Result<u32, Stop> { if x == 3 { Err(Stop::Cancelled) } else { Ok(x) } }
+fn go(a: u32) -> Result<u32, Stop> needs(&mut Suspend) { let n = run([a] || { let y = quick(a)?; let z = quick(y ^ 2)?; Ok(z) })?; Ok(n) }
+fn main() -> u32 { let mut s = Suspend { _seal: () }; match go(3) { Ok(n) => n, Err(_) => 9 } }

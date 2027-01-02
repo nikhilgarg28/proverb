@@ -1,0 +1,6 @@
+use foundation::mem::IntoBytes;
+use std::cell::PrimitiveCell;
+#[repr(transparent)]
+struct W { v: PrimitiveCell<u32> }
+impl IntoBytes for W {}
+fn main() {}

@@ -1,0 +1,10 @@
+use std::sync::{Atomic, Relaxed};
+use std::thread::spawn_scoped;
+
+fn count(hits: &Atomic<u64>) needs(&Spawn, &mut Suspend, &Abort) {
+    using<k> hits.lend() as h {
+        let other = spawn_scoped([h] || needs(&Alive<k>) { let _ = h.fetch_add(1, Relaxed); }).or_abort();
+        let _ = hits.fetch_add(1, Relaxed);
+        other.join();
+    }
+}

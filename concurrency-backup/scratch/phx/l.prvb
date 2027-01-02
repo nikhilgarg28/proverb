@@ -1,0 +1,4 @@
+#[derive(Phantom)]
+struct Token { _seal: () }
+fn pass<D: Phantom>(d: D) {}
+fn main() -> u32 { let t = Token { _seal: () }; pass(&t); 3 }

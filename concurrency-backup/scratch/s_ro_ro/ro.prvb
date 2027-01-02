@@ -1,0 +1,28 @@
+//~ exit 42
+use std::sync::cell::{CellId, PrimitiveCell, Right};
+
+fn read<i: CellId>(c: &PrimitiveCell<u32>, r: &Right<i, u32>) -> (n: u32)
+    needs(@(c.id === i))
+    gives(@(snap!(n) === r.value()))
+{
+    c.get(&r)
+}
+
+// Two loans of one cell: a write through `b` shows through `a`, and is proven to.
+fn both<i: CellId>(a: &PrimitiveCell<u32>, b: &PrimitiveCell<u32>, r: &mut Right<i, u32>, n: u32) -> (x: u32, y: u32)
+    needs(@(a.id === i), @(b.id === i))
+    gives(@(y === n))
+{
+    let x = read(&a, &r);
+    b.get_mut(&mut r) = n;
+    let y = read(&a, &r);
+    (x, y)
+}
+
+fn main() -> u32 {
+    let (_i, c, mut r) = PrimitiveCell<u32>::new(7);
+    let (x, y) = both(&c, &c, &mut r, 35);
+    r.end();
+    let end = c.into_inner();
+    if end == 35 { x.wrapping_add(y) } else { 1 }
+}

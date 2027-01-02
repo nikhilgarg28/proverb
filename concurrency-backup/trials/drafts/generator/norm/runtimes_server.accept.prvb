@@ -1,0 +1,19 @@
+use std::fiber;
+use std::io::{IoError, Read, Write};
+use std::net::{TcpListener, TcpStream};
+
+fn handle(mut conn: TcpStream) -> Result<(), IoError> needs(&mut Suspend) {
+    let mut buf = [0u8; 512];
+    let n = conn.read(&mut buf[..])?;
+    conn.write_all(&buf[0..n])
+}
+
+pub fn serve(port: u16) -> Result<(), IoError> needs(&mut Suspend, &Schedule, &Net, &Abort) {
+    let mut listener = TcpListener::bind(port)?;
+    using fiber::group() as mut g {
+        loop {
+            let conn = listener.accept()?;
+            let _ = g.spawn([conn] || needs(&mut Suspend) { handle(conn) }).or_abort();
+        }
+    }
+}

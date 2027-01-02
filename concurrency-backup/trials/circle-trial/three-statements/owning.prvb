@@ -1,0 +1,121 @@
+// What a claim to a state owns (RFC 0193): of which types, whether alone, and
+// whether it can change while the claim is lent.
+
+use foundation::corp::{Corp};
+use foundation::logical::{Snap, congr, subst};
+use foundation::option::Option;
+use foundation::perm::Charter;
+use foundation::typed::{Loc, Rec, Word, rec_of};
+
+// The stake `x` has no way to what is stored at `l`: it doesn't own it, and
+// neither does what may lie at a place that it owns.
+pub logic fn away<K: ?Send + Corp>(x: <K as Corp>::Stake, l: Loc) -> Prop {
+    !K::owns(x, l)
+        && (
+            forall |b: Loc|
+                forall |u: Word|
+                    forall |d: <K as Corp>::Stake|
+                        K::owns(x, b) ==> K::brings(b, u, d) ==> !K::owns(d, l)
+        )
+}
+
+// A stake has no way to a place if it doesn't own it and only bare stakes lie
+// where it does.
+pub logic fn away_of<K: ?Send + Corp>(
+    x: <K as Corp>::Stake,
+    l: Loc,
+    h: @(!K::owns(x, l)),
+    k: @(
+        forall |b: Loc|
+            forall |u: Word|
+                forall |d: <K as Corp>::Stake|
+                    K::owns(x, b) ==> K::brings(b, u, d) ==> !K::owns(d, l)
+    ),
+) -> @(away<K>(x, l)) {
+    let all: @(unfold!(away<K>(x, l))) = _;
+    all
+}
+
+// `r` is the record of a `T` that may not be lost.
+pub logic fn is_a<T: ?Discard + ?Send>(r: Rec) -> Prop {
+    !(forall |v: Snap<T>| r !== rec_of<T>(v, false))
+}
+
+pub logic fn is_record<T: ?Discard + ?Send>(
+    r: Rec,
+    x: Snap<T>,
+    cp: bool,
+    o: Option<Rec>,
+    at: @(o === Option::Some(r)),
+    is: @(o === Option::Some(rec_of<T>(x, cp))),
+    linear: @(r.copyable === false),
+) -> @(is_a<T>(r)) {
+    let e: @(r === rec_of<T>(x, cp)) = _;
+    let c: @(rec_of<T>(x, cp).copyable === cp) = _;
+    let f: @(cp === false) = _;
+    let g: @(r === rec_of<T>(x, false)) = subst(f, |q: bool| r === rec_of<T>(x, q), e);
+    let not: @(!(forall |v: Snap<T>| r !== rec_of<T>(v, false))) = {
+        |none: @(forall |v: Snap<T>| r !== rec_of<T>(v, false))| {
+            let no: @(r !== rec_of<T>(x, false)) = none(x);
+            no(g)
+        }
+    };
+    not
+}
+
+pub logic fn is_of<T: ?Discard + ?Send>(
+    r: Rec,
+    x: Snap<T>,
+    cp: bool,
+    e: @(r === rec_of<T>(x, cp)),
+    linear: @(r.copyable === false),
+) -> @(is_a<T>(r)) {
+    let some: @(Option::Some(r) === Option::Some(rec_of<T>(x, cp))) = congr(e, |q: Rec| Option::Some(q));
+    is_record<T>(r, x, cp, Option::Some(r), _, some, linear)
+}
+
+// A few types.
+pub trait Types: ?Send {
+    logic fn have(r: Rec) -> Prop;
+}
+
+impl Types for () {
+    logic fn have(_r: Rec) -> Prop {
+        true === false
+    }
+}
+
+impl<A: ?Discard + ?Send> Types for (A,) {
+    logic fn have(r: Rec) -> Prop {
+        is_a<A>(r)
+    }
+}
+
+impl<A: ?Discard + ?Send, B: ?Discard + ?Send> Types for (A, B) {
+    logic fn have(r: Rec) -> Prop {
+        is_a<A>(r) || is_a<B>(r)
+    }
+}
+
+
+pub logic fn one_of<A: ?Discard + ?Send, B: ?Discard + ?Send>(
+    r: Rec,
+    x: Snap<A>,
+    cp: bool,
+    y: Snap<B>,
+    cq: bool,
+    w: @(r === rec_of<A>(x, cp) || r === rec_of<B>(y, cq)),
+    linear: @(r.copyable === false),
+) -> @(<(A, B) as Types>::have(r)) {
+    let z: @(is_a<A>(r) || is_a<B>(r)) = match w {
+        Or::Left @ a => {
+            let u: @(is_a<A>(r)) = is_of<A>(r, x, cp, a, linear);
+            Or::Left @ (u)
+        },
+        Or::Right @ b => {
+            let u: @(is_a<B>(r)) = is_of<B>(r, y, cq, b, linear);
+            Or::Right @ (u)
+        },
+    };
+    z
+}

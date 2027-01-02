@@ -1,0 +1,158 @@
+// Trial for RFC 0217: a `RefCell` whose borrows are checked when compiled.
+// The cell names a key, a permission of which there is one: `borrow` holds
+// `&K` and `borrow_mut` holds `&mut K`. `Group<g>` is a key for the cells of
+// one owner, `Local` one for all cells of a thread. What is `trial_` is what
+// the RFC would trust or prove.
+
+use foundation::corp::{Turn, trial_opened, trial_opened_mut, trial_turn};
+use foundation::logical::{Nat, Snap};
+use foundation::marker::OneThread;
+use foundation::mem::{Loc, Ptr};
+use std::lifetime::{lend_shared, trial_alive, trial_dead};
+use std::perm::Fungible;
+use std::sync::latched::Latched;
+use std::sync::housing::value_at;
+use std::sync::latching::{Full, value_of, value_of_mut};
+
+pub trait Key: ?Send {
+    fn turn(&self) -> (t: &Turn);
+
+    fn turn_mut(&mut self) -> (t: &mut Turn);
+}
+
+impl<g: GroupId> Key for Group<g> {
+    fn turn(&self) -> (t: &Turn) {
+        &self.turn
+    }
+
+    fn turn_mut(&mut self) -> (t: &mut Turn) {
+        &mut self.turn
+    }
+}
+
+impl Key for Local {
+    fn turn(&self) -> (t: &Turn) {
+        &self.turn
+    }
+
+    fn turn_mut(&mut self) -> (t: &mut Turn) {
+        &mut self.turn
+    }
+}
+
+#[derive(Logical, Copy)]
+pub struct GroupId {
+    number: Nat,
+}
+
+#[derive(Phantom)]
+pub struct Group<g: GroupId> {
+    turn: Turn,
+}
+
+impl<g: GroupId> Fungible for Group<g> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+#[derive(Phantom)]
+pub struct Local {
+    turn: Turn,
+    _stays: OneThread,
+}
+
+impl Fungible for Local {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+#[attr(Erase)]
+trusted "Trial: a number that no group had before"
+fn trial_group() -> (g: GroupId, ok: @(g === g));
+
+pub fn group() -> (g: GroupId, key: Group<g>) {
+    let (n, _) = trial_group();
+    let key: Group<n> = Group { turn: trial_turn() };
+    (n, key)
+}
+
+// A group whose cells never change again (`Group::freeze`): nobody has its
+// `Group<g>` by value or with `&mut` any more. Trial: `again` is what is
+// trusted, since it makes a second one that is only ever lent with `&`.
+#[derive(Phantom)]
+pub struct ReadOnly<g: GroupId> {
+    key: Group<g>,
+}
+
+impl<g: GroupId> ReadOnly<g> {
+    pub fn key(&self) -> (key: &Group<g>) {
+        &self.key
+    }
+
+    pub fn again(&self) -> ReadOnly<g> {
+        ReadOnly { key: Group { turn: trial_turn() } }
+    }
+}
+
+impl<g: GroupId> Group<g> {
+    pub fn freeze(self) -> ReadOnly<g> {
+        ReadOnly { key: self }
+    }
+}
+
+// The cell's right, deposited under the key.
+#[derive(Phantom)]
+struct Kept<K: ?Send + ?Discard, T, a: Loc> {
+    _seal: (),
+}
+
+pub struct RefCell<K: ?Send + ?Discard, T> {
+    value: T,
+    a: Loc,
+    right: Kept<K, T, a>,
+}
+
+#[attr(Erase)]
+trusted "Trial"
+fn trial_right<K: ?Send + ?Discard, T>() -> (a: Loc, r: Kept<K, T, a>);
+
+#[attr(Erase)]
+trusted "Trial: a cell lies where its id says"
+fn trial_at<T, l: Loc, a: Loc>() -> (s: Snap<Full<T>>, ok: @(l === value_at<T>(a)));
+
+fn spot<K: ?Send + ?Discard, T>(c: &RefCell<K, T>) -> (p: Ptr<T>) {
+    let (k, alive) = trial_alive();
+    let r = lend_shared<k, T>(&c.value) # (&alive);
+    let p = r.address();
+    trial_dead<k>(alive);
+    p
+}
+
+impl<K: ?Send + ?Discard + Fungible + Key, T> RefCell<K, T> {
+    pub fn new(value: T) -> RefCell<K, T> {
+        let (a, right) = trial_right<K, T>();
+        RefCell { value, a, right }
+    }
+
+    pub fn into_inner(self) -> T {
+        let RefCell { value, a: _, right: _ } = self;
+        value
+    }
+
+    pub fn borrow(&self) -> (place: &T) needs(key: &K) {
+        let p = spot<K, T>(&self);
+        let (s, _ok) = trial_at<T, { p.loc() }, { self.a }>();
+        value_of<T, { self.a }>(p, &trial_opened<Latched, Loc, Full<T>, { self.a }>(&key.turn(), s))
+    }
+
+    pub fn borrow_mut(&self) -> (place: &mut T) needs(key: &mut K) {
+        let p = spot<K, T>(&self);
+        let (s, _ok) = trial_at<T, { p.loc() }, { self.a }>();
+        value_of_mut<T, { self.a }>(
+            p,
+            &mut trial_opened_mut<Latched, Loc, Full<T>, { self.a }>(&mut key.turn_mut(), s),
+        )
+    }
+}

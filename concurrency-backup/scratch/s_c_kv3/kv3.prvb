@@ -1,0 +1,165 @@
+// One shard of a key-value store, with no groups: the shard owns the table.
+use std::alloc::Malloc;
+use std::ops::abort;
+use std::perm::{Abort, Heap};
+use std::sync::{Arc, Free, RefCell};
+use std::thread::Suspend;
+
+struct Map { rows: [u64; 256], used: u64 }
+
+impl Map {
+    fn new() -> Map { Map { rows: [0; 256], used: 0 } }
+    fn put(&mut self, k: u64, v: u64) { self.rows[(k & 255) as usize] = v; self.used = self.used.wrapping_add(1); }
+    fn get(&self, k: u64) -> u64 { self.rows[(k & 255) as usize] }
+}
+
+#[derive(!Discard)]
+struct Active { map: Map }
+
+#[derive(!Discard)]
+struct Old { map: Arc<Map> }
+
+#[derive(!Discard)]
+struct Shard { active: Active, writes: u64 }
+
+fn begin() -> Result<Active, ()> { Ok(Active { map: Map::new() }) }
+
+impl Active {
+    fn some(&self, from: u64) -> u64 {
+        let mut sum = 0u64;
+        let map = &self.map;
+        let mut i = 0u64;
+        while i < 64 {
+            sum = sum.wrapping_add(map.get(from.wrapping_add(i)));
+            i = i.wrapping_add(1);
+        }
+        sum
+    }
+
+    fn put(&mut self, k: u64, v: u64) { self.map.put(k, v) }
+    fn get(&self, k: u64) -> u64 { self.map.get(k) }
+    fn freeze(self) -> Old needs(&Heap, &Abort, m: &mut Malloc) {
+        let Active { map } = self;
+        match Arc::new(map) { Ok(map) => Old { map }, Err(_) => abort() }
+    }
+}
+
+impl Old {
+    fn end(self) needs(&Heap, m: &mut Malloc) {
+        let Old { map } = self;
+        let _ = map.into_inner();
+    }
+}
+
+fn slow() needs(&mut Suspend) {}
+
+// Reads the whole table and waits after every 64 rows, with its own handle.
+fn flush(o: &Old) -> u64 needs(&mut Suspend) {
+    let mut sum = 0u64;
+    let map = &o.map.get();
+    let mut i = 0u64;
+    while i < 256 {
+        sum = sum.wrapping_add(map.get(i));
+        if i & 63 == 63 { slow(); }
+        i = i.wrapping_add(1);
+    }
+    sum
+}
+
+// One per core. `gets` has no key, so it can be counted while the shard is
+// borrowed, in functions that list no permission.
+#[derive(!Discard)]
+struct Core { shard: RefCell<Suspend, Shard>, gets: RefCell<Free, u64> }
+
+fn count(c: &Core) { c.gets.set(c.gets.get().wrapping_add(1)); }
+
+fn batch(c: &Core, from: u64) -> u64 needs(&Suspend) { c.shard.borrow().active.some(from) }
+
+fn put(c: &Core, k: u64, v: u64) needs(&mut Suspend) { c.shard.borrow_mut().active.put(k, v) }
+
+fn get(c: &Core, k: u64) -> u64 needs(&Suspend) {
+    let s = &c.shard.borrow();
+    count(&c);
+    s.active.get(k)
+}
+
+fn rotate(c: &Core, next: Active) -> Old needs(&mut Suspend, &Abort, &Heap, m: &mut Malloc) {
+    let full = std::mem::replace(&mut c.shard.borrow_mut().active, next);
+    full.freeze()
+}
+
+import c "time.h" {
+    trusted "clock(3): processor time in microseconds"
+    fn clock() -> i64;
+}
+
+import c "stdio.h" {
+    trusted "putchar(3)"
+    fn putchar(c: i32) -> i32;
+}
+
+fn digits(v: i64) {
+    if v >= 10 { digits(v / 10); }
+    let _ = putchar(48 + (v % 10) as i32);
+}
+
+fn show(label: i32, v: i64) {
+    let _ = putchar(label);
+    digits(v);
+    let _ = putchar(10);
+}
+
+fn mixed(c: &Core, n: u64) -> u64 needs(&mut Suspend) {
+    let mut x = 88172645463325252u64;
+    let mut sum = 0u64;
+    let mut i = 0u64;
+    while i < n {
+        x = x ^ x.wrapping_mul(8192);
+        x = x ^ (x >> 7);
+        x = x ^ x.wrapping_mul(131072);
+        put(&c, x, i);
+        sum = sum.wrapping_add(get(&c, x >> 9));
+        i = i.wrapping_add(1);
+    }
+    sum
+}
+
+fn run(first: Active, next: Active) -> u32 needs(&Heap, &Abort, m: &mut Malloc, &mut Suspend) {
+    let shard = Core { shard: RefCell::new(Shard { active: first, writes: 0 }), gets: RefCell::new(0) };
+    let mut i = 0u64;
+    while i < 256 { put(&shard, i, i); i = i.wrapping_add(1); }
+    let mut seen = 0u64;
+    i = 0;
+    while i < 256 { seen = seen.wrapping_add(batch(&shard, i)); i = i.wrapping_add(64); }
+    let old = rotate(&shard, next);
+    put(&shard, 0, 1000);
+    let flushed = flush(&old);
+    let fresh = batch(&shard, 0);
+    old.end();
+    let start = clock();
+    let sum = mixed(&shard, 200000000);
+    show(109, clock().wrapping_sub(start));
+    show(115, (sum & 65535) as i64);
+    let Core { shard, gets } = shard;
+    let counted = gets.into_inner();
+    let Shard { active, writes: _ } = shard.into_inner();
+    active.freeze().end();
+    if seen == 32640 && flushed == 32640 && fresh == 1000 && counted == 200000000 { 42 } else { 1 }
+}
+
+fn start() -> u32 needs(&Heap, &Abort, &mut Suspend) {
+    let mut _m = Malloc {};
+    match begin() {
+        Ok(a) => match begin() {
+            Ok(b) => run(a, b),
+            Err(_) => { a.freeze().end(); 2 },
+        },
+        Err(_) => 3,
+    }
+}
+
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut _s = std::sync::trial_suspend();
+    start()
+}

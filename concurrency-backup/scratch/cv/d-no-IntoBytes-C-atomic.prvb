@@ -1,0 +1,7 @@
+use foundation::mem::{IntoBytes};
+use std::cell::{Cell, PrimitiveCell};
+use std::sync::Atomic;
+#[repr(C)]
+#[derive(IntoBytes)]
+struct S { c: Atomic<u32> }
+fn main() {}

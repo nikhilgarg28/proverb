@@ -1,0 +1,3 @@
+use std::sync::InMutex;
+fn f(a: &InMutex<u32>, b: &InMutex<u32>) -> bool { a == b }
+fn main() -> u32 { 1 }

@@ -1,0 +1,34 @@
+use std::lifetime::{Alive, Lifetime, Ref};
+use foundation::perm::Fungible;
+
+// generic inside: works for a loan of any lifetime, and its own type names none
+pub trait Handler { fn call<k: Lifetime>(&self, x: Ref<k, u32>) -> u32 needs(&Alive<k>); }
+pub struct AddTen { ten: u32 }
+impl Handler for AddTen {
+    fn call<k: Lifetime>(&self, x: Ref<k, u32>) -> u32 needs(&Alive<k>) { x.get().wrapping_add(self.ten) }
+}
+pub struct Button<H: Handler> { on_click: H }          // no lifetime here
+fn click<H: Handler>(b: &Button<H>, n: &u32) -> u32 {
+    using<k> n.lend() as r { b.on_click.call<k>(r) }
+}
+
+// a lifetime from outside: the stored value names it
+pub trait Step { type Needs: ?Discard + Fungible; fn step(&self, x: u32) -> u32 needs(&Self::Needs); }
+pub struct AddLent<k: Lifetime> { by: Ref<k, u32> }
+impl<k: Lifetime> Step for AddLent<k> {
+    type Needs = Alive<k>;
+    fn step(&self, x: u32) -> u32 needs(&Alive<k>) { x.wrapping_add(self.by.get()) }
+}
+pub struct Row<S: Step> { f: S }
+fn total(n: &u32) -> u32 {
+    using<k> n.lend() as r {
+        let row = Row { f: AddLent { by: r } };        // stays in this block
+        row.f.step(1).wrapping_add(row.f.step(2))
+    }
+}
+
+fn main() -> u32 {
+    let five = 5u32; let four = 4u32;
+    let b = Button { on_click: AddTen { ten: 10 } };
+    if click(&b, &five) == 15 && total(&four) == 11 { 0 } else { 1 }
+}

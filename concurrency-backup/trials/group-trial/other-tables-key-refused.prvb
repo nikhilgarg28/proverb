@@ -1,0 +1,16 @@
+use std::sync::Arc;
+use std::sync::{Group, GroupId, RefCell, group};
+
+struct Table<t: GroupId> { n: RefCell<Group<t>, u64> }
+
+#[derive(!Discard)]
+struct Active { t: GroupId, key: Group<t>, table: Arc<Table<t>> }
+
+#[derive(!Discard)]
+struct Cursor { t: GroupId, table: Arc<Table<t>>, at: u64 }
+
+fn next<t: GroupId, u: GroupId>(c: &Arc<Table<t>>, key: &Group<u>) -> u64 {
+    c.get().n.borrow() # (&key)
+}
+
+fn main() {}

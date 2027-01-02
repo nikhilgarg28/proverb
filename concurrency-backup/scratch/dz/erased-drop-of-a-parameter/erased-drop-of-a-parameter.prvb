@@ -1,0 +1,3 @@
+#[attr(Erase)]
+fn lose<D: Phantom>(_d: D) {}
+

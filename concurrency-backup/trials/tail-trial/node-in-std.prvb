@@ -1,0 +1,354 @@
+// Trial of RFC 0217: a pointer to a block whose layout a type spells out, out
+// of constants, atomic cells, arrays, pairs and rows of any length. What is
+// `conjured` is what the RFC has to prove or trust.
+
+use foundation::corp::atomic::{Atom, Handle, LoadOrder, Release, StoreOrder, trial_load, trial_store};
+use foundation::corp::atomic::known::Known;
+use foundation::logical::{Nat, Snap};
+use foundation::marker::Copy;
+use foundation::mem::{FULL, Loc, Ptr, align_of, layout_size, size_of};
+use foundation::typed::Word;
+use std::heap::{Grant, Slot, conjured_bytes, conjured_cell, init, trial_gone_cell, trial_lost_bytes};
+use std::lifetime::{Alive, Lifetime, Ref, lend_shared};
+
+// What a block, or a part of one, looks like.
+pub trait Shape: ?Send {
+    fn size() -> usize;
+
+    fn align() -> usize;
+}
+
+// A value that never changes.
+pub struct Const<T> { t: T }
+
+// One atomic place.
+pub struct Cell<A> { a: A }
+
+// The cells 0 to `top` of a row. There may be more.
+pub struct Row<R: ?Send, top: Nat> { r: R }
+
+// The type of each cell of a row, by its place.
+pub trait Cells: ?Send {
+    type At<i: Nat>: Atom + Copy;
+
+    // What a cell holds at first.
+    fn first(i: usize) -> Self::At<{ i }>;
+}
+
+impl<T> Shape for Const<T> {
+    fn size() -> usize { size_of<T>() }
+
+    fn align() -> usize { align_of<T>() }
+}
+
+impl<A> Shape for Cell<A> {
+    fn size() -> usize { size_of<A>() }
+
+    fn align() -> usize { align_of<A>() }
+}
+
+impl<S: Shape, const N: usize> Shape for [S; N] {
+    fn size() -> usize { S::size().wrapping_mul(N) }
+
+    fn align() -> usize { S::align() }
+}
+
+impl<A: Shape, B: Shape> Shape for (A, B) {
+    fn size() -> usize { up(second<A, B>().wrapping_add(B::size()), most(A::align(), B::align())) }
+
+    fn align() -> usize { most(A::align(), B::align()) }
+}
+
+// A row of the trial has cells of one word, and says the size of one of them.
+impl<R: Cells, top: Nat> Shape for Row<R, top> {
+    fn size() -> usize { 8 }
+
+    fn align() -> usize { 8 }
+}
+
+fn most(a: usize, b: usize) -> usize { if a < b { b } else { a } }
+
+fn up(n: usize, align: usize) -> usize {
+    let m = align.wrapping_sub(1);
+    n.wrapping_add(m) & !m
+}
+
+// Where the second part of a pair starts.
+fn second<A: Shape, B: Shape>() -> usize { up(A::size(), B::align()) }
+
+// The part of a block with the shape `S`, there until `k` ends. One word.
+#[derive(Copy)]
+pub struct Place<k: Lifetime, S: ?Send> {
+    at: Ptr<u8>,
+    leads: Word,
+}
+
+impl<k: Lifetime, S: ?Send> Known for Place<k, S> {}
+
+impl<k: Lifetime, S: ?Send> Handle for Place<k, S> {
+    logic fn place(v: Snap<Self>) -> Word {
+        v.leads
+    }
+}
+
+#[attr(Erase)]
+trusted "Trial"
+fn one_byte() gives(@(layout_size<u8>() === 1));
+
+fn beside(p: Ptr<u8>, k: usize) -> Ptr<u8> {
+    let b = conjured_bytes<{ p.loc().byte(k) }, 1>();
+    one_byte();
+    let q = p.step_to<{ p.loc().byte(k) }, 1>(&b, k);
+    trial_lost_bytes(b);
+    q
+}
+
+fn part<k: Lifetime, S: ?Send>(p: Ptr<u8>, by: usize) -> Place<k, S> {
+    let s: Place<k, S> = Place { at: beside(p, by), leads: Word::Bits(0) };
+    s
+}
+
+impl<k: Lifetime, A: Shape, B: Shape> Place<k, (A, B)> {
+    pub fn first(self) -> Place<k, A> { part<k, A>(self.at, 0) }
+
+    pub fn second(self) -> Place<k, B> { part<k, B>(self.at, second<A, B>()) }
+}
+
+impl<k: Lifetime, S: Shape, const N: usize> Place<k, [S; N]> {
+    pub fn at(self, i: usize) -> Place<k, S> needs(@(i < N)) {
+        part<k, S>(self.at, i.wrapping_mul(S::size()))
+    }
+}
+
+impl<k: Lifetime, T> Place<k, Const<T>> {
+    pub fn get(self) -> Ref<k, T> needs(&Alive<k>) {
+        let q = self.at.cast<T>();
+        there<k, T, { q.loc() }>(q)
+    }
+}
+
+impl<k: Lifetime, A: Atom + Copy> Place<k, Cell<A>> {
+    pub fn load<O: LoadOrder>(self, order: O) -> A needs(&Alive<k>) {
+        trial_load<A, O>(self.at.cast<A>(), order)
+    }
+
+    pub fn store<O: StoreOrder>(self, v: A, order: O) needs(&Alive<k>) {
+        trial_store<A, O>(self.at.cast<A>(), v, order)
+    }
+}
+
+impl<k: Lifetime, R: Cells, top: Nat> Place<k, Row<R, top>> {
+    pub fn cell(self, i: usize) -> Place<k, Cell<R::At<{ i }>>> needs(@(i <= top)) {
+        part<k, Cell<R::At<{ i }>>>(self.at, i.wrapping_mul(8))
+    }
+}
+
+// A block that ends in a row is one with a shorter row too.
+impl<k: Lifetime, A: Shape, R: Cells, top: Nat> Place<k, (A, Row<R, top>)> {
+    pub fn lower<m: Nat>(self) -> Place<k, (A, Row<R, m>)> needs(@(m <= top)) {
+        let n: Place<k, (A, Row<R, m>)> = Place { at: self.at, leads: self.leads };
+        n
+    }
+}
+
+#[attr(Erase)]
+trusted "Trial"
+fn some_value<T>() -> (s: Snap<Slot<T>>, ok: @(matches!(s, Slot::Init(_))));
+
+fn there<k: Lifetime, T, a: Loc>(q: Ptr<T>) -> Ref<k, T>
+    needs(@(q.loc() === a), &Alive<k>)
+{
+    let (s, ok) = some_value<T>();
+    let g = conjured_cell<T, a>(s);
+    let at = lent<k, T, a>(&g, q);
+    trial_gone_cell(g);
+    at
+}
+
+fn lent<k: Lifetime, T, a: Loc>(g: &Grant<T, a, FULL>, q: Ptr<T>) -> Ref<k, T>
+    needs(@(q.loc() === a), @(matches!(g.slot(), Slot::Init(_))), &Alive<k>)
+{
+    lend_shared<k, T>(&g.get(q))
+}
+
+// Blocks out of one large one after the other, as LevelDB's arena does. The
+// trial never gives them back.
+pub struct Pool {
+    at: Ptr<u8>,
+    left: usize,
+}
+
+impl Pool {
+    // One block of `left` bytes from the caller.
+    pub fn over(at: Ptr<u8>, left: usize) -> Pool { Pool { at, left } }
+
+    fn take(&mut self, size: usize) -> Option<Ptr<u8>> {
+        if size > self.left {
+            return Option::None;
+        }
+        let p = self.at;
+        self.at = beside(p, size);
+        self.left = self.left.wrapping_sub(size);
+        Option::Some(p)
+    }
+
+    // A block for `value` and the cells 0 to `top`.
+    pub fn make<k: Lifetime, T, R: Cells>(&mut self, value: T, top: usize) -> Option<
+        Place<k, (Const<T>, Row<R, { top }>)>,
+    >
+        needs(&Alive<k>)
+    {
+        let start = second<Const<T>, Row<R, 0>>();
+        let taken = self.take(start.wrapping_add(top.wrapping_mul(8)).wrapping_add(8));
+        if let Option::Some(p) = taken {
+            clear<R>(beside(p, start), top);
+            let q = p.cast<T>();
+            place<T, { q.loc() }>(q, value);
+            let n: Place<k, (Const<T>, Row<R, { top }>)> = Place { at: p, leads: Word::Bits(0) };
+            return Option::Some(n);
+        }
+        let none: Option<Place<k, (Const<T>, Row<R, { top }>)>> = Option::None;
+        none
+    }
+}
+
+fn begin<R: Cells>(p: Ptr<u8>, i: usize) {
+    trial_store<R::At<{ i }>, Release>(p.cast<R::At<{ i }>>(), R::first(i), Release {})
+}
+
+fn clear<R: Cells>(p: Ptr<u8>, top: usize) {
+    let mut i: usize = 0;
+    while i <= top {
+        begin<R>(beside(p, i.wrapping_mul(8)), i);
+        i = i.wrapping_add(1);
+    }
+}
+
+fn place<T, a: Loc>(q: Ptr<T>, value: T) needs(@(q.loc() === a)) {
+    let g = init(q, conjured_cell<T, a>(snap!(Slot::Uninit)), value);
+    trial_gone_cell(g);
+}
+
+// ---------------------------------------------------------------------
+// The other form: a row of cells as a field of any struct
+// ---------------------------------------------------------------------
+
+// The cells 0 to `top` as the last field of a struct. The struct's size counts
+// the first cell; the others lie behind it.
+pub struct Links<R: ?Send, top: Nat> { zero: u64 }
+
+impl<k: Lifetime, T> Known for Ref<k, T> {}
+
+impl<k: Lifetime, T> Handle for Ref<k, T> {
+    logic fn place(_v: Snap<Self>) -> Word {
+        Word::Bits(0)
+    }
+}
+
+// Where a borrowed row lies.
+fn spot<k: Lifetime, R: Cells, top: Nat>(row: &Links<R, top>) -> Ptr<u8> needs(&Alive<k>) {
+    lend_shared<k, Links<R, top>>(&row).address().cast<u8>()
+}
+
+impl<R: Cells, top: Nat> Links<R, top> {
+    pub fn empty() -> Links<R, top> { Links { zero: 0 } }
+
+    pub fn load<k: Lifetime, O: LoadOrder>(&self, i: usize, order: O) -> R::At<{ i }>
+        needs(@(i <= top), &Alive<k>)
+    {
+        trial_load<R::At<{ i }>, O>(
+            beside(spot<k, R, top>(&self), i.wrapping_mul(8)).cast<R::At<{ i }>>(),
+            order,
+        )
+    }
+
+    pub fn store<k: Lifetime, O: StoreOrder>(&self, i: usize, v: R::At<{ i }>, order: O)
+        needs(@(i <= top), &Alive<k>)
+    {
+        trial_store<R::At<{ i }>, O>(
+            beside(spot<k, R, top>(&self), i.wrapping_mul(8)).cast<R::At<{ i }>>(),
+            v,
+            order,
+        )
+    }
+}
+
+// The same node, known to have fewer links. Which `B` are right is open.
+pub fn shorter<k: Lifetime, A, B>(r: Ref<k, A>) -> Ref<k, B> needs(&Alive<k>) {
+    let q = r.address().cast<B>();
+    there<k, B, { q.loc() }>(q)
+}
+
+impl Pool {
+    // A block for a struct that ends in the cells 0 to `top`.
+    pub fn put<k: Lifetime, T, R: Cells>(&mut self, value: T, top: usize) -> Option<Ref<k, T>>
+        needs(&Alive<k>)
+    {
+        let start = size_of<T>().wrapping_sub(8);
+        let taken = self.take(size_of<T>().wrapping_add(top.wrapping_mul(8)));
+        if let Option::Some(p) = taken {
+            let q = p.cast<T>();
+            place<T, { q.loc() }>(q, value);
+            clear<R>(beside(p, start), top);
+            return Option::Some(there<k, T, { q.loc() }>(q));
+        }
+        Option::None
+    }
+}
+
+// ---------------------------------------------------------------------
+// RFC 0221: a reference to a head with a tail behind it, as a std type
+// ---------------------------------------------------------------------
+
+// Leads to an `H` and to `n` places behind it, there until `k` ends. One word.
+#[derive(Copy)]
+pub struct TailRef<k: Lifetime, H, R: ?Send, n: Nat> { at: Ref<k, H> }
+
+impl<k: Lifetime, H, R: ?Send, n: Nat> Known for TailRef<k, H, R, n> {}
+
+impl<k: Lifetime, H, R: ?Send, n: Nat> Handle for TailRef<k, H, R, n> {
+    logic fn place(_v: Snap<Self>) -> Word {
+        Word::Bits(0)
+    }
+}
+
+impl<k: Lifetime, H, R: Cells, n: Nat> TailRef<k, H, R, n> {
+    pub fn head(self) -> Ref<k, H> { self.at }
+
+    pub fn load<O: LoadOrder>(self, i: usize, order: O) -> R::At<{ i }>
+        needs(@(i < n), &Alive<k>)
+    {
+        let p = beside(self.at.address().cast<u8>(), size_of<H>().wrapping_add(i.wrapping_mul(8)));
+        trial_load<R::At<{ i }>, O>(p.cast<R::At<{ i }>>(), order)
+    }
+
+    pub fn store<O: StoreOrder>(self, i: usize, v: R::At<{ i }>, order: O)
+        needs(@(i < n), &Alive<k>)
+    {
+        let p = beside(self.at.address().cast<u8>(), size_of<H>().wrapping_add(i.wrapping_mul(8)));
+        trial_store<R::At<{ i }>, O>(p.cast<R::At<{ i }>>(), v, order)
+    }
+}
+
+impl Pool {
+    // A block for `head` and `n` places.
+    pub fn tailed<k: Lifetime, H, R: Cells>(&mut self, head: H, n: usize) -> Option<TailRef<k, H, R, { n }>>
+        needs(&Alive<k>)
+    {
+        let start = size_of<H>();
+        let taken = self.take(start.wrapping_add(n.wrapping_mul(8)));
+        if let Option::Some(p) = taken {
+            let q = p.cast<H>();
+            place<H, { q.loc() }>(q, head);
+            let mut i: usize = 0;
+            while i < n {
+                begin<R>(beside(p, start.wrapping_add(i.wrapping_mul(8))), i);
+                i = i.wrapping_add(1);
+            }
+            let t: TailRef<k, H, R, { n }> = TailRef { at: there<k, H, { q.loc() }>(q) };
+            return Option::Some(t);
+        }
+        let none: Option<TailRef<k, H, R, { n }>> = Option::None;
+        none
+    }
+}

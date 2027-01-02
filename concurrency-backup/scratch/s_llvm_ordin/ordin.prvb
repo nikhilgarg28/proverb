@@ -1,0 +1,207 @@
+//~ exit 42
+use std::lifetime::{Alive, Lend, Lifetime, Ref};
+use std::logical::Nat;
+use std::alloc::Malloc;
+use std::perm::{Abort, Heap};
+use std::ffi::c_void;
+use std::mem::Ptr;
+use std::vec::Vec;
+use std::sync::{Acquire, Cells, Links, Pool, Relaxed, Release, shorter};
+
+import c "time.h" {
+    trusted "clock(3): processor time in microseconds"
+    fn clock() -> i64;
+}
+
+import c "stdlib.h" {
+    trusted "malloc(3)"
+    fn malloc(size: usize) -> Option<Ptr<c_void>>;
+}
+
+import c "stdio.h" {
+    trusted "putchar(3)"
+    fn putchar(c: i32) -> i32;
+}
+
+pub struct Entry { key: u64, value: u64 }
+
+#[derive(Phantom)]
+pub struct Next<k: Lifetime> {}
+
+// An ordinary struct. Its links change behind a `&`, and no proof sees them.
+pub struct Node<k: Lifetime, top: Nat> { entry: Entry, next: Links<Next<k>, top> }
+
+impl<k: Lifetime> Cells for Next<k> {
+    type At<i: Nat> = Option<Ref<k, Node<k, i>>>;
+    fn first(i: usize) -> Option<Ref<k, Node<k, { i }>>> {
+        let none: Option<Ref<k, Node<k, { i }>>> = Option::None;
+        none
+    }
+}
+
+type Head<k: Lifetime> = Ref<k, Node<k, 11>>;
+
+// The same node, known to have fewer links.
+fn cut<k: Lifetime, a: Nat, b: Nat>(n: Ref<k, Node<k, a>>) -> Ref<k, Node<k, b>>
+    needs(@(b <= a), &Alive<k>)
+{
+    shorter<k, Node<k, a>, Node<k, b>>(n)
+}
+
+struct Random { r: u64 }
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        let mut r = self.r;
+        r = r ^ r.wrapping_mul(8192);
+        r = r ^ (r >> 7);
+        r = r ^ r.wrapping_mul(131072);
+        self.r = r;
+        r
+    }
+
+    // The highest level of a new node: 0 for three in four.
+    fn top(&mut self) -> (t: usize) gives(@(t <= 11)) {
+        let mut t: usize = 0;
+        while t < 11 && self.next() & 3 == 0 {
+            t = t.wrapping_add(1);
+        }
+        if t <= 11 { t } else { 11 }
+    }
+}
+
+// A node that is known to have a link on level `i`.
+struct Step<k: Lifetime> { i: usize, x: Ref<k, Node<k, { i }>> }
+
+// The first node whose key isn't smaller.
+fn find<k: Lifetime>(head: Ref<k, Node<k, 11>>, top: usize, key: u64) -> Option<Ref<k, Node<k, 0>>>
+    needs(@(top <= 11), &Alive<k>)
+{
+    let mut at: Step<k> = Step { i: top, x: cut<k, 11, { top }>(head) };
+    loop {
+        let i = at.i;
+        let x: Ref<k, Node<k, { i }>> = at.x;
+        match x.next.load<k, Acquire>(i, Acquire {}) {
+            Option::Some(n) => {
+                if n.entry.key < key {
+                    at = Step { i, x: n };
+                    continue;
+                }
+                if i == 0 { return Option::Some(cut<k, { i }, 0>(n)); }
+            }
+            Option::None => { if i == 0 { return Option::None; } }
+        }
+        let j = i - 1;
+        at = Step { i: j, x: cut<k, { i }, { j }>(x) };
+    }
+}
+
+// Puts a node with the links 0 to `top` behind the smaller ones, the lowest
+// link first.
+fn insert<k: Lifetime>(pool: &mut Pool, i: usize, from: Ref<k, Node<k, { i }>>, key: u64, top: usize) -> Option<Ref<k, Node<k, { top }>>>
+    needs(&Heap, &Alive<k>)
+{
+    let mut x: Ref<k, Node<k, { i }>> = from;
+    loop {
+        match x.next.load<k, Acquire>(i, Acquire {}) {
+            Option::Some(n) => { if n.entry.key < key { x = n; } else { break; } }
+            Option::None => break,
+        }
+    }
+    let made: Option<Ref<k, Node<k, { top }>>> = if i == 0 {
+        pool.put<k, Node<k, { top }>, Next<k>>(Node { entry: Entry { key, value: key }, next: Links::empty() }, top)
+    } else {
+        let j = i - 1;
+        insert<k>(&mut pool, j, cut<k, { i }, { j }>(x), key, top)
+    };
+    match made {
+        Option::Some(n) => {
+            if i <= top {
+                let low = cut<k, { top }, { i }>(n);
+                low.next.store<k, Relaxed>(i, x.next.load<k, Acquire>(i, Acquire {}), Relaxed {});
+                x.next.store<k, Release>(i, Option::Some(low), Release {});
+            }
+            made
+        }
+        Option::None => made,
+    }
+}
+
+fn show(label: i32, total: i64, c: i64) {
+    let _ = putchar(label);
+    if c > 0 { digits(total.wrapping_mul(10000) / c); }
+    let _ = putchar(10);
+}
+
+fn digits(v: i64) {
+    if v >= 10 { digits(v / 10); }
+    let _ = putchar(48 + (v % 10) as i32);
+}
+
+fn run<k: Lifetime>(_r: Ref<k, u8>, n: usize, c: i64) -> u32 needs(&Heap, &Abort, &Alive<k>) {
+    let mut pool = match malloc(33554432) {
+        Option::Some(p) => Pool::over(p.cast<u8>(), 33554432),
+        Option::None => return 1,
+    };
+    let highest: usize = 11;
+    let first: Option<Ref<k, Node<k, { highest }>>> =
+        pool.put<k, Node<k, { highest }>, Next<k>>(Node { entry: Entry { key: 0, value: 0 }, next: Links::empty() }, highest);
+    let head: Ref<k, Node<k, 11>> = match first {
+        Option::Some(h) => cut<k, { highest }, 11>(h),
+        Option::None => return 2,
+    };
+    let mut random = Random { r: 88172645463325252 };
+    let mut keys: Vec<u64, Malloc> = Vec::new();
+    for _i in 0..n { keys.push(random.next() | 1).or_abort(); }
+    let mut top: usize = 0;
+    let start = clock();
+    for j in 0..n {
+        if j >= keys.len() { break; }
+        let key = keys.at(j);
+        let t = random.top();
+        if t > top { top = t; }
+        if top > 11 { return 4; }
+        let from: Ref<k, Node<k, { top }>> = cut<k, 11, { top }>(head);
+        let made: Option<Ref<k, Node<k, { t }>>> = insert<k>(&mut pool, top, from, key, t);
+        match made {
+            Option::Some(_n) => {}
+            Option::None => return 3,
+        }
+    }
+    let inserted = clock();
+    if top > 11 { return 4; }
+    let mut sum: u64 = 0;
+    let mut at: usize = 0;
+    for _i in 0..300000 {
+        if at < keys.len() {
+            match find<k>(head, top, keys.at(at)) {
+                Option::Some(e) => { sum = sum.wrapping_add(e.entry.value); }
+                Option::None => {}
+            }
+        }
+        at = at.wrapping_add(7919);
+        while at >= n { at = at.wrapping_sub(n); if n == 0 { break; } }
+    }
+    let found = clock();
+    let mut x = cut<k, 11, 0>(head);
+    let mut walked: usize = 0;
+    let mut last: u64 = 0;
+    let mut sorted = true;
+    while let Option::Some(e) = x.next.load<k, Acquire>(0, Acquire {}) {
+        walked = walked.wrapping_add(1);
+        sum = sum.wrapping_add(e.entry.value);
+        if e.entry.key < last { sorted = false; }
+        last = e.entry.key;
+        x = e;
+    }
+    let done = clock();
+    show(105, inserted.wrapping_sub(start), c);
+    show(108, found.wrapping_sub(inserted), 300000);
+    show(115, done.wrapping_sub(found), c);
+    if walked == n && sorted { 42 } else { (sum & 1) as u32 }
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let one: u8 = 1;
+    using one.lend() as r { run(r, 30000, 30000) }
+}

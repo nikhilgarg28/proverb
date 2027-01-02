@@ -1,0 +1,9 @@
+use std::thread::{spawn, spawn_scoped};
+
+fn hide(a: &[u32]) needs(&Spawn, &mut Suspend, &Abort) {
+    using<k> a.lend() as xs {
+        let inner = spawn_scoped([xs] || needs(&Alive<k>) { xs.len() }).or_abort();
+        let outer = spawn([inner] || inner).or_abort();
+        outer.join().join();
+    }
+}

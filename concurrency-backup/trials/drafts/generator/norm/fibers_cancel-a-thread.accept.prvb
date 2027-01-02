@@ -1,0 +1,8 @@
+use std::sync::{Receiver, Stop};
+use std::thread::spawn;
+
+fn start_and_stop(mut inbox: Receiver<u32>) -> Result<u32, Stop> needs(&mut Suspend, &Spawn, &Abort) {
+    let mut worker = spawn([inbox] || needs(&mut Suspend) { inbox.recv() }).or_abort();
+    worker.cancel();
+    worker.join()
+}

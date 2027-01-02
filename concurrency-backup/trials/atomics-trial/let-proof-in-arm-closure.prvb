@@ -1,0 +1,11 @@
+use std::marker::{Logical, Copy};
+use std::logical::Nat;
+#[derive(Logical, Copy)]
+enum E { A, B }
+logic fn eq(n: Nat, t: Nat, o: @(t === n)) -> @(t + 1 === n + 1) { _ }
+logic fn use_it(n: Nat, t: Nat, h: @(t + 1 === n + 1)) -> @(n + 1 === t + 1) { _ }
+logic fn q(e: E, n: Nat, t: Nat, o: @(t === n)) -> @(e === E::A ==> n + 1 === t + 1) {
+    let k: @(t + 1 === n + 1) = eq(n, t, _);
+    match e { E::A => |_h: @(E::A === E::A)| use_it(n, t, k), E::B => |_h: @(E::B === E::A)| use_it(n, t, k) }
+}
+fn main() {}

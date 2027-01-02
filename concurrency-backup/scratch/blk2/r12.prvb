@@ -1,0 +1,8 @@
+use std::logical::Nat;
+trait Row: ?Send { type At: Copy; }
+#[derive(Phantom)]
+struct Links<i: Nat> {}
+impl<i: Nat> Row for Links<i> { type At = Option<Node<i>>; }
+#[derive(Copy)]
+struct Node<level: Nat> { tall: @(level < 7), x: u32 }
+fn main() -> u32 { 42 }

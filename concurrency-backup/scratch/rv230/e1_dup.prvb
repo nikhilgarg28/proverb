@@ -1,0 +1,7 @@
+trait Tr { fn go<D>(&self, d: D) -> (D, D); }
+struct W { n: u32 }
+impl Tr for W { fn go<D: Copy>(&self, d: D) -> (D, D) { (d, d) } }
+#[derive(Phantom)]
+struct Token { _seal: () }
+fn call<T: Tr>(t: &T, k: Token) -> (Token, Token) { t.go(k) }
+fn main() -> u32 { let t = W { n: 5 }; let (_a, _b) = call(&t, Token { _seal: () }); 0 }

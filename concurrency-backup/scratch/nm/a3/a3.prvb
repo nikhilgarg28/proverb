@@ -1,0 +1,7 @@
+use std::perm::{Abort, Globals};
+use std::sync::{Atomic, Relaxed};
+static PAIR: (Atomic<u32>, u8) = (Atomic::new(0), 0);
+fn main() -> u32 needs(Globals) {
+    let _ = PAIR.0.fetch_add(42, Relaxed {});
+    if PAIR.1 == 0 { PAIR.0.load(Relaxed {}) } else { 1 }
+}

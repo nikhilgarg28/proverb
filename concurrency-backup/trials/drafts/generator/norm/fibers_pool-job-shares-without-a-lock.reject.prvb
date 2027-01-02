@@ -1,0 +1,8 @@
+use std::fiber;
+use std::sync::LocalMutex;
+
+fn wrong(hits: LocalMutex<u32>) needs(&mut Suspend, &Spawn, &Abort) {
+    using fiber::pool(8) as mut p {
+        let _ = p.spawn([hits] || needs(&mut Suspend) { hits.set(1) }).or_abort();
+    }
+}

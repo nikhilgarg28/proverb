@@ -1,0 +1,13 @@
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::sync::mutex::Mutex;
+
+fn ready(n: &u32) -> (r: bool) gives(@(r === true <==> n > 3)) { n > 3 }
+
+fn wait<k: Lifetime>(a: Ref<k, Mutex<u32>>) -> () needs(&Alive<k>, &mut Suspend) {
+    let w = a.lock_when(|n| ready(&n));
+    using w as _n {
+        ()
+    }
+}
+
+fn main() -> u32 { 42 }

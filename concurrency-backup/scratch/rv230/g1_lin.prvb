@@ -1,0 +1,8 @@
+#[derive(Phantom, !Discard)]
+struct Lin { _seal: () }
+fn eat(l: Lin) { let Lin { _seal: _ } = l; }
+trait Tr { fn go<D: ?Discard>(&self, d: D); }
+struct W { n: u32 }
+impl Tr for W { fn go<D: Phantom>(&self, d: D) { let _x = d; } }
+fn call<T: Tr>(t: &T, k: Lin) { t.go(k) }
+fn main() -> u32 { let t = W { n: 5 }; call(&t, Lin { _seal: () }); 0 }

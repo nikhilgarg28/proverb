@@ -1,0 +1,1 @@
+Reviews: two of the first versions, on 2026-12-10, and two of this text, on 2026-12-26. The issue lists the findings and the answers. The answers to the last review were checked by its author only for form, not by another reader.

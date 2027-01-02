@@ -1,0 +1,7 @@
+use std::thread::{spawn, Thread};
+
+fn check(n: u32) needs(&Abort) { assert!(n < 9); }
+
+fn start(n: u32) -> Thread<()> needs(&Spawn, &Abort) {
+    spawn([n] || needs(&Abort) { check(n) }).or_abort()
+}

@@ -1,0 +1,9 @@
+#[derive(Phantom)]
+struct Token { _seal: () }
+#[derive(Phantom)]
+union Lies<D: Phantom> { Here(D), Away }
+#[attr(Erase)]
+fn drop_it<D: Phantom>(d: D) { let _x = d; }
+#[attr(Erase)]
+fn lose(p: Lies<Token>) {}
+fn main() {}

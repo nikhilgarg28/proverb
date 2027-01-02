@@ -1,0 +1,7 @@
+use std::perm::Fungible;
+trait Iter { type Needs: ?Discard; type NeedsMut: ?Discard; fn next(&mut self) -> u32 needs(&Self::Needs, &mut Self::NeedsMut); }
+struct Down { at: u32 }
+impl Iter for Down { type Needs = (); type NeedsMut = (); fn next(&mut self) -> u32 needs(&(), &mut ()) { self.at = self.at ^ 1u32; self.at } }
+fn twice<I: Iter>(it: &mut I) -> u32 needs(n: &I::Needs, m: &mut I::NeedsMut) where I::Needs: Fungible, I::NeedsMut: Fungible { it.next() ^ it.next() }
+fn thrice<I: Iter>(it: &mut I) -> u32 needs(n: &I::Needs, m: &mut I::NeedsMut) { it.next() # (&n, &mut m) }
+fn main() -> u32 { let mut d = Down { at: 4u32 }; twice(&mut d) ^ thrice(&mut d) }

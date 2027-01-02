@@ -1,0 +1,3 @@
+use std::perm::Abort;
+fn a(x: u32) -> u32 needs(Abort) { assert(x < 9u32); x }
+fn main() -> u32 needs(Abort) { a(3u32) ^ a(4u32) }

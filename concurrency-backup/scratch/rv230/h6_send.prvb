@@ -1,0 +1,11 @@
+#[derive(Phantom)]
+union Lies<D: Phantom + ?Discard> { Here(D), Away }
+#[attr(Erase)]
+fn put<D: Phantom + ?Discard>(d: D) -> (r: Lies<D>) gives(@(matches!(r, Lies::Here(_)))) { Lies::Here(d) }
+#[attr(Erase)]
+fn unwrap<D: Phantom + ?Discard>(p: Lies<D>) -> D needs(@(matches!(p, Lies::Here(_)))) {
+    match p { Lies::Here(d) => d, Lies::Away => unreachable(_) }
+}
+#[derive(Phantom, !Discard)]
+struct Lin { _seal: () }
+fn main() -> u32 { let l = unwrap(put(Lin { _seal: () })); let Lin { _seal: _ } = l; 3 }

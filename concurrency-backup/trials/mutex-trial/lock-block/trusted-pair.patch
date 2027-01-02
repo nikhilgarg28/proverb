@@ -1,0 +1,107 @@
+diff --git a/std/lifetime/api.prvb b/std/lifetime/api.prvb
+index 31d89fed5c..2c5dda5ceb 100644
+--- a/std/lifetime/api.prvb
++++ b/std/lifetime/api.prvb
+@@ -105,7 +105,7 @@ fn lend_shared<k: Lifetime, T: ?Discard + ?Send>(place: &T) -> (reference: Ref<k
+     needs(&Alive<k>)
+     gives(@(reference === place));
+ 
+-trusted "Lend held borrows the place exclusively for a lifetime that ends before the hold"
++pub(crate) trusted "Lend held borrows the place exclusively for a lifetime that ends before the hold"
+ fn lend_exclusive<k: Lifetime, T: ?Discard + ?Send>(place: &mut T) -> (reference: RefMut<k, T>)
+     needs(&Alive<k>)
+     gives(@(reference === place));
+diff --git a/std/sync/lock.prvb b/std/sync/lock.prvb
+index d8c8b6bd6c..a34bb59052 100644
+--- a/std/sync/lock.prvb
++++ b/std/sync/lock.prvb
+@@ -29,7 +29,10 @@ use foundation::mem::{
+ };
+ use foundation::perm::Charter;
+ use std::alloc::{Allocator, Malloc, Raw, SYS};
++use std::lifetime::{Alive, Dead, Lifetime, RefMut, lend_exclusive};
+ use std::perm::Heap;
++use std::sync::kept::{Locked, keep, kept};
++use std::thread::in_order;
+ use std::sync::housing::{
+     front,
+     front_high,
+@@ -322,6 +325,21 @@ impl<T: ?Discard> Lock<T> {
+         replace_in(self.ptr, &self.half, &self.spare, value) # (self.at, _, _)
+     }
+ 
++    // Takes the lock for a block and lends the value for `k`, which ends
++    // before `exit`.
++    pub fn enter<k: Lifetime, A: ?Discard>(&self) -> RefMut<k, T>
++        needs(&Alive<k>, &mut Suspend)
++        gives(Locked<A>)
++    {
++        enter_in<A, T, { self.a }, k>(self.ptr, &self.half, &self.spare) # (self.at, _, _)
++    }
++
++    // Gives the lock back at the end of the block.
++    pub fn exit<k: Lifetime, A: ?Discard>(&self) needs(l: Locked<A>, @Dead(k)) {
++        let key = kept<A, T, { self.a }>(l);
++        give_back(self.ptr, &self.half, key) # (self.at)
++    }
++
+     // Ends the lock and gives its value. Nobody can have it borrowed.
+     pub fn into_inner(self) -> T needs(&Heap, m: &mut Malloc) {
+         let id = Malloc::id_is();
+@@ -391,6 +409,21 @@ impl<T: ?Discard> Lock<T> {
+     }
+ }
+ 
++fn enter_in<A: ?Discard, T: ?Discard, a: Loc, k: Lifetime>(
++    p: Ptr<u32>,
++    mine: &Claim<Latched, Loc, Half<T>, a>,
++    left: &Claim<Latched, Loc, Spare<T>, a>,
++) -> RefMut<k, T>
++    needs(at: @(p.loc() === a), &Alive<k>, &mut Suspend)
++    gives(Locked<A>)
++{
++    let right = in_order();
++    let mut key = take<T, a>(p, &mine);
++    let v = value_ptr<T, a>(p, &left);
++    let r = lend_exclusive<k, T>(&mut value_of_mut<T, a>(v, &mut key));
++    r # (keep<A, T, a>(key))
++}
++
+ impl Lock<u64> {
+     // For trials: adds `n` to the number under the lock.
+     pub fn add(&self, n: u64) needs(&mut Suspend, &Deadlock) {
+diff --git a/std/sync/mod.prvb b/std/sync/mod.prvb
+index 875312f1f2..9969309c00 100644
+--- a/std/sync/mod.prvb
++++ b/std/sync/mod.prvb
+@@ -5,6 +5,7 @@ pub use foundation::corp::atomic::{AcqRel, Acquire, Relaxed, Release, SeqCst};
+ 
+ pub use std::sync::arc::{Arc, Weak};
+ pub use std::sync::atomic::Atomic;
++pub use std::sync::kept::Locked;
+ pub use std::sync::mutex::Mutex;
+ 
+ #[path = "atomic.prvb"]
+@@ -69,3 +70,6 @@ mod making;
+ mod guarding;
+ 
+ mod lock;
++
++// The key while a block holds it.
++mod kept;
+diff --git a/std/thread.prvb b/std/thread.prvb
+index 29552d18ca..2959e11d83 100644
+--- a/std/thread.prvb
++++ b/std/thread.prvb
+@@ -78,6 +78,11 @@ impl Deadlock {
+     pub fn duplicate(&mut self) -> Self;
+ }
+ 
++// For the lock blocks of std alone.
++#[attr(Erase)]
++pub(crate) trusted "Who holds locks by blocks waits only for a lock whose type comes after theirs"
++fn in_order() -> Deadlock;
++
+ // What a thread runs, once. It is given the thread's own `Current` and its
+ // right to wait.
+ pub trait Job {

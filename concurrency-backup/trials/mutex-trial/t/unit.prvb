@@ -1,0 +1,29 @@
+use std::alloc::Malloc;
+use std::perm::Heap;
+use std::sync::mutex::Mutex;
+
+struct Mark {}
+
+fn work() -> u32 needs(&Heap, m: &mut Malloc, &mut Suspend, &Deadlock) {
+    match Mutex::new(Mark {}) {
+        Result::Ok(l) => {
+            let Mark {} = l.replace(Mark {});
+            let Mark {} = l.into_inner();
+            42
+        },
+        Result::Err(v) => { let Mark {} = v; 1 },
+    }
+}
+
+fn unit() -> u32 needs(&Heap, m: &mut Malloc, &mut Suspend, &Deadlock) {
+    match Mutex::new(()) {
+        Result::Ok(l) => { let () = l.replace(()); let () = l.into_inner(); 0 },
+        Result::Err(v) => { let () = v; 1 },
+    }
+}
+
+fn main() -> u32 needs(Heap, Deadlock, &mut Suspend) {
+    let mut _m = Malloc {};
+    let a = work();
+    a.wrapping_add(unit())
+}

@@ -1,0 +1,9 @@
+use foundation::mem::{IntoBytes, layout_align, layout_size, reinterpret, view_as};
+use std::cell::Cell;
+use std::sync::Atomic;
+
+fn wrap(n: u32, y: Snap<Cell<u32>>) -> Cell<u32> {
+    reinterpret(n, y)
+}
+
+fn main() {}

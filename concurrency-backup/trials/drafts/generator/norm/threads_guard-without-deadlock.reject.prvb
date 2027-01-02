@@ -1,0 +1,10 @@
+use std::sync::Mutex;
+
+fn read(total: &Mutex<u32>) -> Option<u32> needs(&mut Suspend) {
+    using<k> total.lend() as total {
+        let Some(guard) = total.try_acquire() else { return None; };
+        let n = guard.*;
+        guard.release();
+        Some(n)
+    }
+}

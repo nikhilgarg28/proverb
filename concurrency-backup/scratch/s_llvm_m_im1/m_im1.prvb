@@ -1,0 +1,20 @@
+//~ exit 42
+use std::sync::cellmutex::CellMutex;
+use std::thread::Suspend;
+
+#[derive(!Discard)]
+struct Pair { a: u8, m: CellMutex<u64>, z: u16 }
+
+fn add(p: &Pair, n: u64) needs(&mut Suspend) {
+    using p.m.lock() as mut v { v.* = v.*.wrapping_add(n); }
+}
+
+fn main() -> u32 needs(&mut Suspend) {
+    let p = Pair { a: 7, m: CellMutex::new(30), z: 9 };
+    add(&p, 5);
+    let q = p;
+    add(&q, 7);
+    let Pair { a, m, z } = q;
+    let v = m.into_inner();
+    if a == 7 && z == 9 { (v & 255) as u32 } else { 1 }
+}

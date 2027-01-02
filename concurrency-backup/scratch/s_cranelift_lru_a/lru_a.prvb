@@ -1,0 +1,165 @@
+// An LRU list of nodes that one `Vec` owns, with `Weak` links in cells of one group.
+use std::alloc::Malloc;
+use std::ops::abort;
+use std::perm::{Abort, Heap};
+use std::sync::{Arc, Group, GroupId, RefCell, Weak, group};
+use std::vec::Vec;
+
+import c "time.h" {
+    trusted "clock(3): processor time in microseconds"
+    fn clock() -> i64;
+}
+
+import c "stdio.h" {
+    trusted "putchar(3)"
+    fn putchar(c: i32) -> i32;
+}
+
+fn digits(v: i64) {
+    if v >= 10 { digits(v / 10); }
+    let _ = putchar(48 + (v % 10) as i32);
+}
+
+// Hundredths of a nanosecond each.
+fn show(label: i32, total: i64, c: i64) {
+    let _ = putchar(label);
+    if c > 0 { digits(total.wrapping_mul(100000) / c); }
+    let _ = putchar(10);
+}
+
+fn next(r: u64) -> u64 {
+    let mut x = r ^ r.wrapping_mul(8192);
+    x = x ^ (x >> 7);
+    x ^ x.wrapping_mul(131072)
+}
+
+#[derive(!Discard)]
+struct Ends<g: GroupId> { prev: Option<Weak<Node<g>>>, next: Option<Weak<Node<g>>> }
+
+#[derive(!Discard)]
+struct Node<g: GroupId> { key: u64, value: u64, ends: RefCell<Group<g>, Ends<g>> }
+
+fn let_go<g: GroupId>(w: Option<Weak<Node<g>>>) needs(&Heap, m: &mut Malloc) {
+    match w { Some(w) => w.release(), None => {} }
+}
+
+fn up<g: GroupId>(w: &Option<Weak<Node<g>>>) -> Option<Arc<Node<g>>> needs(&Abort) {
+    match &w { Some(w) => w.upgrade(), None => None }
+}
+
+fn end<g: GroupId>(n: Node<g>) needs(&Heap, m: &mut Malloc) {
+    let Node { key: _, value: _, ends } = n;
+    let Ends { prev, next } = ends.into_inner();
+    let_go(prev);
+    let_go(next);
+}
+
+fn drop_one<g: GroupId>(a: Option<Arc<Node<g>>>) needs(&Heap, m: &mut Malloc) {
+    match a {
+        Some(a) => match a.into_inner() { Some(n) => end(n), None => {} },
+        None => {},
+    }
+}
+
+// Puts `w` in the place of the link and gives the old one back.
+fn after<g: GroupId>(a: &Option<Arc<Node<g>>>, w: Option<Weak<Node<g>>>) -> Option<Weak<Node<g>>> needs(key: &mut Group<g>) {
+    match &a { Some(a) => std::mem::replace(&mut a.get().ends.borrow_mut().next, w), None => w }
+}
+
+fn before<g: GroupId>(a: &Option<Arc<Node<g>>>, w: Option<Weak<Node<g>>>) -> Option<Weak<Node<g>>> needs(key: &mut Group<g>) {
+    match &a { Some(a) => std::mem::replace(&mut a.get().ends.borrow_mut().prev, w), None => w }
+}
+
+// The six links change places, so no count of a `Weak` changes; each
+// neighbour is held by an `Arc` while its links are written.
+fn touch<g: GroupId>(start: &Node<g>, x: &Node<g>) -> u64
+    needs(&Heap, &Abort, m: &mut Malloc, key: &mut Group<g>)
+{
+    let wp = std::mem::replace(&mut x.ends.borrow_mut().prev, None);
+    let wn = std::mem::replace(&mut x.ends.borrow_mut().next, None);
+    let p = up(&wp);
+    let n = up(&wn);
+    let x1 = after(&p, wn);
+    let x2 = before(&n, wp);
+    let wf = std::mem::replace(&mut start.ends.borrow_mut().next, x1);
+    let f = up(&wf);
+    let ws = before(&f, x2);
+    let_go(std::mem::replace(&mut x.ends.borrow_mut().prev, ws));
+    let_go(std::mem::replace(&mut x.ends.borrow_mut().next, wf));
+    drop_one(p);
+    drop_one(n);
+    drop_one(f);
+    x.value
+}
+
+fn at<T: ?Discard>(v: &Vec<T, Malloc>, i: usize) -> (e: &T) needs(&Abort) {
+    if i < v.len() { v.at(i) } else { abort() }
+}
+
+fn close<T: ?Discard>(v: Vec<T, Malloc>) needs(&Heap, &Abort, m: &mut Malloc) {
+    let mut v = v;
+    match v.pop() { Some(x) => { let _y = x; abort() }, None => v.deinit() }
+}
+
+fn some<g: GroupId>(a: &Arc<Node<g>>) -> Option<Weak<Node<g>>> needs(&Abort) { Some(a.downgrade()) }
+
+fn run(n: usize, times: u64, c: i64) -> u64 needs(&Heap, &Abort, m: &mut Malloc) {
+    let (g, key) = group();
+    let mut key = key;
+    let mut nodes: Vec<Arc<Node<g>>, Malloc> = Vec::new();
+    for i in 0..n {
+        let none: Option<Weak<Node<g>>> = None;
+        let non2: Option<Weak<Node<g>>> = None;
+        let ends: RefCell<Group<g>, Ends<g>> = RefCell::new(Ends { prev: none, next: non2 });
+        let x: Node<g> = Node { key: i as u64, value: i as u64, ends };
+        match Arc::new(x) {
+            Ok(a) => match nodes.push(a) { Ok(_) => {}, Err(a) => drop_one(Some(a)) },
+            Err(x) => end(x),
+        }
+    }
+    let mut sum = 0u64;
+    if nodes.len() > 0 {
+        for i in 0..n {
+            let j = if i.wrapping_add(1) == n { 0 } else { i.wrapping_add(1) };
+            if i < nodes.len() && j < nodes.len() {
+                let a = &at(&nodes, i);
+                let b = &at(&nodes, j);
+                let wb = some(&b);
+                let wa = some(&a);
+                let_go(std::mem::replace(&mut a.get().ends.borrow_mut() # (&mut key).next, wb));
+                let_go(std::mem::replace(&mut b.get().ends.borrow_mut() # (&mut key).prev, wa));
+            }
+        }
+        let start = &at(&nodes, 0);
+        let mut r = 88172645463325252u64;
+        let mut j = 0u64;
+        let mask = n.wrapping_sub(1);
+        let began = clock();
+        while j < times {
+            r = next(r);
+            let i = (r as usize) & mask;
+            if i != 0 && i < nodes.len() {
+                sum = sum.wrapping_add(touch(&start.get(), &at(&nodes, i).get()));
+            }
+            j = j.wrapping_add(1);
+        }
+        show(108, clock().wrapping_sub(began), c);
+        let o = up(&start.get().ends.borrow().prev);
+        match &o { Some(o) => { sum = sum.wrapping_mul(31).wrapping_add(o.get().key); }, None => {} }
+        drop_one(o);
+    }
+    loop {
+        match nodes.pop() { Some(a) => drop_one(Some(a)), None => break }
+    }
+    close(nodes);
+    sum
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut _m = Malloc {};
+    let a = run(1024, 50000000, 50000000);
+    let b = run(1048576, 10000000, 10000000);
+    show(35, (a & 65535) as i64, 100000);
+    show(35, (b & 65535) as i64, 100000);
+    42
+}

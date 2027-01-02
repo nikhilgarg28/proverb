@@ -1,0 +1,39 @@
+struct Pair<T: Copy + ?Send> {
+    x: T,
+}
+
+fn end<T>(_x: T) {}
+
+impl<T: Copy + ?Send> Drop for Pair<T> {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {
+        let a = self.x;
+        let b = self.x;
+        let _ = a;
+        let _ = b;
+    }
+}
+
+struct Loud {
+    n: u32,
+}
+
+impl Drop for Loud {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {}
+}
+
+fn main() {
+    let s = Pair { x: Loud { n: 1 } };
+    let _ = s;
+}

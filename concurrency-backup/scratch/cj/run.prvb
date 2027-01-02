@@ -1,0 +1,81 @@
+//~ exit 42
+// Closures as the jobs of threads (`fn.closure.generics`, `thread.start`).
+use std::alloc::Malloc;
+use std::perm::{Abort, Heap};
+use std::sync::Arc;
+use std::thread::{Current, Job, Thread, ThreadId, spawn};
+
+#[derive(!Discard)]
+pub struct Ticket { id: u32 }
+fn redeem(t: Ticket) -> u32 { let Ticket { id } = t; id }
+
+fn on<t: ThreadId>(n: u32) -> u32 needs(&Current<t>) { n }
+fn check(n: u32) needs(&Abort) { assert!(n < 9); }
+fn square(n: u32) -> u32 { n.wrapping_mul(n) }
+
+fn named(n: u32) -> Thread<u32> needs(&Spawn, &Abort) {
+    spawn([n]<t> || on<t>(n)).or_abort()
+}
+fn bounded(n: u32) -> Thread<u32> needs(&Spawn, &Abort) {
+    spawn([n]<u: ThreadId> || { let m = on<u>(n); m.wrapping_add(1) }).or_abort()
+}
+fn owns(n: u32) -> Thread<()> needs(&Spawn, abort: &mut Abort) {
+    let own = abort.duplicate();
+    spawn([n, own] || { check(n) # (&own) }).or_abort()
+}
+fn linear<t: ThreadId>(ticket: Ticket) -> Result<Thread<u32>, u32>
+    needs(&Spawn, &Current<t>, &mut Suspend)
+{
+    match spawn([ticket] || redeem(ticket)) {
+        Ok(handle) => Ok(handle),
+        Err(job) => Err(job.run<t>()),
+    }
+}
+fn finish(shared: Arc<Ticket>) -> u32 needs(&Heap, &mut Malloc) {
+    match shared.into_inner() { Some(t) => redeem(t), None => 0 }
+}
+fn shared(t: Ticket) -> u32 needs(&Spawn, &mut Suspend, heap: &mut Heap, &Abort) {
+    let mut m = Malloc {};
+    let own = heap.duplicate();
+    match Arc::new(t) {
+        Err(t) => redeem(t),
+        Ok(mine) => {
+            let yours = mine.clone();
+            let other = spawn([yours, own] || { let mut m = Malloc {}; finish(yours) # (&own, &mut m) });
+            let here = finish(mine);
+            here.wrapping_add(other.or_abort().join())
+        },
+    }
+}
+// A job that starts and joins another: it owns a `Spawn`, and waits by itself.
+fn nested(n: u32) -> u32 needs(spawns: &mut Spawn, &mut Suspend, abort: &mut Abort) {
+    let (own, stop) = (spawns.duplicate(), abort.duplicate());
+    let outer = spawn([n, own, stop] || {
+        let inner = spawn([n] || square(n)) # (&own).or_abort() # (&stop);
+        inner.join()
+    }).or_abort();
+    outer.join()
+}
+fn counted(n: u32) -> u32 needs(&Spawn, &mut Suspend, &Abort) {
+    spawn([mut n] || { n = n.wrapping_add(1); n }).or_abort().join()
+}
+// An entry names what the method is given (`fn.closure.needs.method`).
+fn wait(n: u32) -> u32 needs(&mut Suspend) { n }
+fn repeats(n: u32) -> u32 needs(&Spawn, &mut Suspend, &Abort) {
+    let one = spawn([n] || needs(s: &mut Suspend) { wait(n) # (&mut s) }).or_abort();
+    let two = spawn([n]<t> || needs(c: &Current<t>, &mut Suspend) { on<t>(wait(n)) # (&c) });
+    one.join().wrapping_add(two.or_abort().join())
+}
+fn here<t: ThreadId>() -> u32 needs(&Spawn, &Current<t>, &mut Suspend) {
+    match linear<t>(Ticket { id: 3 }) { Ok(h) => h.join(), Err(n) => n }
+}
+
+fn main<t: ThreadId>() -> u32 needs(mut spawns: Spawn, mut abort: Abort, mut heap: Heap, &Current<t>, &mut Suspend) {
+    owns(4).join();
+    let a = named(1).join().wrapping_add(bounded(1).join());   // 3
+    let b = here<t>();                                          // 3
+    let c = shared(Ticket { id: 5 });                           // 5
+    let d = nested(5);                                          // 25
+    let e = counted(3).wrapping_add(repeats(1));                // 6
+    a.wrapping_add(b).wrapping_add(c).wrapping_add(d).wrapping_add(e)
+}

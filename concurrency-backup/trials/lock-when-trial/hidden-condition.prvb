@@ -1,0 +1,55 @@
+//~ exit 42
+use std::lifetime::{Alive, Lifetime, Ref};
+
+pub trait Check<T> {
+    fn holds(&self, v: &T) -> bool;
+}
+
+// What one sleeper waits for: its closure stays where it is, on its own stack.
+pub struct Sleeper<k: Lifetime, T> {
+    cond: Any<|C: Check<T>| -> Ref<k, C>>,
+}
+
+pub fn hide<k: Lifetime, T, C: Check<T> + Closed>(c: Ref<k, C>) -> Any<|C: Check<T>| -> Ref<k, C>> {
+    Any(c)
+}
+
+pub fn sleeper<k: Lifetime, T, C: Check<T> + Closed>(c: Ref<k, C>) -> Sleeper<k, T> {
+    Sleeper { cond: hide(c) }
+}
+
+fn first<j: Lifetime, k: Lifetime, T>(a: &Sleeper<j, T>, b: &Sleeper<k, T>, v: &T) -> u32
+    needs(&Alive<j>, &Alive<k>) {
+    if asks(&a.cond, &v) { 1 } else if asks(&b.cond, &v) { 2 } else { 0 }
+}
+
+fn asks<k: Lifetime, T>(c: &Any<|C: Check<T>| -> Ref<k, C>>, v: &T) -> bool needs(&Alive<k>) {
+    let Any::<C>(r) = c;
+    r.holds(&v)
+}
+
+struct More { than: u32 }
+impl Check<u32> for More {
+    fn holds(&self, v: &u32) -> bool { v > self.than }
+}
+struct Even {}
+impl Check<u32> for Even {
+    fn holds(&self, v: &u32) -> bool { v % 2 == 0 }
+}
+
+fn main() -> u32 {
+    let m = More { than: 10 };
+    let e = Even {};
+    let mut out = 0u32;
+    let (p, q, r) = (11u32, 4u32, 3u32);
+    using m.lend() as x {
+        using e.lend() as y {
+            let a = sleeper(x);
+            let b = sleeper(y);
+            out = first(&a, &b, &p).wrapping_mul(20);
+            out = out.wrapping_add(first(&a, &b, &q).wrapping_mul(11));
+            out = out.wrapping_add(first(&a, &b, &r));
+        };
+    };
+    out
+}

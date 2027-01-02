@@ -1,0 +1,6 @@
+use std::lifetime::Lend;
+use std::perm::Abort;
+fn count(limit: u32) -> usize needs(&Abort) {
+    using limit.lend() as r { (0u32..6u32).filter([r] |x| x < r.get()).count() }
+}
+fn main() -> u32 needs(Abort) { if count(3u32) == 3usize { 7 } else { 1 } }

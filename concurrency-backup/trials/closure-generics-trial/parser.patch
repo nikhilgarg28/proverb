@@ -1,0 +1,34 @@
+diff --git a/compiler/crates/syntax/src/exprs.rs b/compiler/crates/syntax/src/exprs.rs
+index d273b86986..d93774f46f 100644
+--- a/compiler/crates/syntax/src/exprs.rs
++++ b/compiler/crates/syntax/src/exprs.rs
+@@ -798,6 +798,9 @@ impl P<'_> {
+                         p.close(entry, Capture);
+                     },
+                 );
++                if self.at(Lt) {
++                    self.generics();
++                }
+                 self.closure();
+                 ClosureExpr
+             }
+@@ -1203,11 +1206,18 @@ impl P<'_> {
+         let toks = self.toks;
+         let tables = self.generic.get_or_insert_with(|| GenericTables::new(toks));
+         let close = tables.pairs[self.pos];
+-        if close == NO_PAIR || toks[close as usize + 1].kind != Pipe {
++        if close == NO_PAIR || !matches!(toks[close as usize + 1].kind, Pipe | Lt) {
+             return false;
+         }
+         let before = self.save();
+         self.pos = close as usize + 1;
++        if self.at(Lt) {
++            self.generics();
++            if !self.at(Pipe) {
++                self.restore(before);
++                return false;
++            }
++        }
+         self.closure_params();
+         let complete = !self.errors_since(&before);
+         self.restore(before);

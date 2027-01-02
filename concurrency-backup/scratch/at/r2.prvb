@@ -1,0 +1,7 @@
+use foundation::logical::Nat;
+trait Ranked { fn rank(&self) -> u32; }
+struct Mark<n: Nat> { v: u32 }
+trait Family { type At<n: Nat>: Ranked; }
+struct Marks {}
+impl Family for Marks { type At<n: Nat> = Mark<n>; }
+fn main() -> u32 { 1 }

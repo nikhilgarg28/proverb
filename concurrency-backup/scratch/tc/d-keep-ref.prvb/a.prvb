@@ -1,0 +1,15 @@
+use foundation::mem::view_as;
+use std::sync::Atomic;
+
+#[repr(C)]
+struct Entry { key: u32, hits: Atomic<u32> }
+#[repr(transparent)]
+struct Row { all: Entry }
+
+fn change(e: &Entry) -> &Row
+{
+    let y: Snap<Row> = Row { all: snap!(e) };
+    view_as(&e, y)
+}
+
+fn main() {}

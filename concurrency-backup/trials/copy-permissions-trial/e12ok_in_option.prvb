@@ -1,0 +1,3 @@
+use std::perm::Abort;
+fn f(x: Option<Abort>) -> u32 { match x { Some(a) => { assert(true); 1u32 } None => 0u32 } }
+fn main() -> u32 needs(a: Abort) { f(Some(a)) ^ f(None) ^ 1u32 }

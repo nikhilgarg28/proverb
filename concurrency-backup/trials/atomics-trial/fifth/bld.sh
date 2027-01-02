@@ -1,0 +1,2 @@
+cd /tmp/m4atom2; export PROVERB_LLVM_LIBRARY=/root/.rustup/toolchains/1.101.0-x86_64-unknown-linux-gnu/lib/libLLVM.so.23.1-rust-1.101.0-stable
+for b in ${1:-llvm c}; do timeout 100 /home/user/m4/compiler/target/debug/proverb build --profile release --backend $b --std std demo/d.prvb -o out/d-$b 2>&1 | head -20; out/d-$b; echo "$b exit $?"; objdump -d --no-show-raw-insn -M intel out/d-$b | grep -A3 "lock"; done

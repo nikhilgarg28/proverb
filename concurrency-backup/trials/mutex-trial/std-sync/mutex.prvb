@@ -1,0 +1,31 @@
+// A value that one thread at a time may use (`std.sync.own`): the spec. The
+// bodies are in mutex_impl.prvb.
+//
+// A `Mutex<T>` is a handle to a block from `Malloc` that holds a `T` and a
+// lock. A thread that finds the lock taken sleeps until it is woken.
+
+use std::alloc::Malloc;
+use std::perm::Heap;
+
+// Linear until `Drop` may take `needs` (RFC 0049).
+#[derive(!Discard)]
+pub struct Mutex<T: ?Discard> {
+    ..,
+}
+
+impl<T: ?Discard> Mutex<T> {
+    // A lock that guards `value`. Without memory for it, it gives the value
+    // back.
+    pub fn new(value: T) -> (r: Result<Mutex<T>, T>) needs(&Heap, m: &mut Malloc);
+
+    // For trials: puts `value` in and gives what was there.
+    pub fn replace(&self, value: T) -> T needs(&mut Suspend, &Deadlock);
+
+    // Ends the lock and gives its value. Nobody can have it borrowed.
+    pub fn into_inner(self) -> T needs(&Heap, m: &mut Malloc);
+}
+
+impl Mutex<u64> {
+    // For trials: adds `n` to the number under the lock.
+    pub fn add(&self, n: u64) needs(&mut Suspend, &Deadlock);
+}

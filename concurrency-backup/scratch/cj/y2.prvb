@@ -1,0 +1,9 @@
+use std::thread::{spawn, Current, Thread, ThreadId};
+use std::perm::Abort;
+
+fn draw<t: ThreadId>() needs(&Current<t>) {}
+
+fn start<t: ThreadId>() -> Thread<()> needs(&Spawn, &Abort, &Current<t>) {
+    spawn(|| draw<t>()).or_abort()
+}
+fn main() -> u32 { 42 }

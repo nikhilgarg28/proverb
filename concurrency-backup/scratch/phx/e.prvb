@@ -1,0 +1,5 @@
+trait Rule { type Kept: Phantom; }
+trait Named { fn id(&self) -> u32; }
+struct Holder<D: Phantom> { d: D, n: u32 }
+fn hold() -> Holder<u32> { Holder { d: 1, n: 2 } }
+fn main() {}

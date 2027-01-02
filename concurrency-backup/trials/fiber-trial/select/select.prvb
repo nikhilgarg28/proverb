@@ -1,0 +1,33 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::logical::snap;
+#[derive(Phantom)]
+pub struct Suspend { _seal: () }
+impl Fungible for Suspend { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+pub enum Stop { Closed, Cancelled }
+pub enum First<A, B> { A(A), B(B) }
+// anything a fiber can wait on
+pub trait Source { type Item; fn try_take(&mut self) -> Option<Self::Item>; }
+fn sleep_until_woken() -> Result<(), Stop> needs(&mut Suspend) { Err(Stop::Cancelled) }
+fn select<X: Source, Y: Source>(x: &mut X, y: &mut Y) -> Result<First<X::Item, Y::Item>, Stop> needs(&mut Suspend) {
+    loop {
+        if let Some(v) = x.try_take() { return Ok(First::A(v)); }
+        if let Some(v) = y.try_take() { return Ok(First::B(v)); }
+        sleep_until_woken()?;
+    }
+}
+pub struct Inbox { left: u32 }
+impl Source for Inbox { type Item = u32; fn try_take(&mut self) -> Option<u32> { if self.left > 0 { let n = self.left; self.left = n - 1; Some(n) } else { None } } }
+pub struct Timer { due: bool }
+impl Source for Timer { type Item = (); fn try_take(&mut self) -> Option<()> { if self.due { self.due = false; Some(()) } else { None } } }
+fn session(inbox: &mut Inbox, tick: &mut Timer) -> Result<u32, Stop> needs(&mut Suspend) {
+    let mut sum = 0u32;
+    let mut i = 0u32;
+    while i < 3 {
+        match select(&mut inbox, &mut tick)? { First::A(m) => { sum = sum ^ m; } First::B(_) => { sum = sum ^ 8; } }
+        i = i + 1;
+    }
+    Ok(sum)
+}
+fn main() -> u32 { let mut s = Suspend { _seal: () }; let mut inbox = Inbox { left: 2 }; let mut t = Timer { due: true };
+    match session(&mut inbox, &mut t) { Ok(n) => n, Err(_) => 99 } }

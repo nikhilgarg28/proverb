@@ -1,0 +1,13 @@
+use std::marker::{Phantom, Copy};
+use std::perm::Fungible;
+use std::logical::Snap;
+#[derive(Phantom, Copy)] pub struct Stop { _seal: () }
+impl Fungible for Stop { logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ } }
+fn stop(x: u32) -> u32 needs(Stop) { x ^ 1u32 }
+fn plain(x: u32, s: Stop) -> u32 { x ^ 1u32 }
+fn root() -> Stop { Stop { _seal: () } }
+trait T { type N: ?Discard + Fungible; fn go(&self, x: u32) -> u32 needs(&Self::N); }
+struct A {}
+impl T for A { type N = Stop; fn go(&self, x: u32) -> u32 needs(s: &Stop) { stop(x) # (s) } }
+fn run<X: T>(a: X) -> u32 needs(&X::N) { a.go(6u32) }
+fn main() -> u32 { let s = root(); run(A {}) }

@@ -1,0 +1,6 @@
+#[derive(Phantom, !Discard)]
+struct Lin { _seal: () }
+#[derive(Phantom)]
+union Lies<D: Phantom + ?Discard> { Here(D), Away }
+fn lose(_p: Lies<Lin>) {}
+fn main() {}

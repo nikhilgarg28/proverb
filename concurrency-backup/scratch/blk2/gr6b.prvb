@@ -1,0 +1,17 @@
+use std::sync::{Group, GroupId, RefCell, group};
+
+struct Inner<g: GroupId> { n: RefCell<Group<g>, u64> }
+
+fn read_both<g: GroupId>(o: &RefCell<Group<g>, Inner<g>>) -> u64 needs(key: &Group<g>) {
+    let i = &mut o.borrow_mut();
+    let n = &i.n.borrow();
+    n
+}
+
+fn write_inner<g: GroupId>(o: &RefCell<Group<g>, Inner<g>>) needs(key: &mut Group<g>) {
+    let i = &mut o.borrow_mut();
+    let n = &mut i.n.get_mut();
+    n = 3;
+}
+
+fn main() {}

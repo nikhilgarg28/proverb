@@ -1,0 +1,17 @@
+//~ exit 42
+use std::logical::Nat;
+trait Row: ?Send { type At<i: Nat>: Copy; }
+#[derive(Phantom)]
+struct Links {}
+impl Row for Links { type At<i: Nat> = Option<Node<i>>; }
+#[derive(Copy)]
+struct Node<level: Nat> { tall: @(level < 7), x: u32 }
+fn pick<R: Row, i: Nat>(o: R::At<i>) -> R::At<i> { o }
+fn at(i: usize, o: Option<Node<{ i }>>) -> Option<Node<{ i }>> { pick<Links, { i }>(o) }
+fn walk(o: Option<Node<{ 3 }>>) -> u32 {
+    match at(3, o) { Option::Some(n) => n.x, Option::None => 0 }
+}
+fn main() -> u32 { 
+    let n: Node<{ 3 }> = Node { tall: _, x: 42 };
+    walk(Option::Some(n))
+ }

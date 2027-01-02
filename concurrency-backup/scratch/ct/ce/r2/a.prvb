@@ -1,0 +1,10 @@
+use std::cell::Cell;
+
+struct Loud {
+    n: u32,
+}
+
+fn main() {
+    let c = Cell::new(Loud { n: 1 });
+    let _ = c.get();
+}

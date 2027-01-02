@@ -1,0 +1,9 @@
+use std::thread::spawn_scoped;
+
+fn both(n: &mut u32) needs(&Spawn, &mut Suspend, &Abort) {
+    using<k> n.lend_mut() as mut r {
+        let other = spawn_scoped([r] || needs(&Alive<k>) { r.* = 1; }).or_abort();
+        r.* = 2;                       // the job has `r`
+        other.join();
+    }
+}

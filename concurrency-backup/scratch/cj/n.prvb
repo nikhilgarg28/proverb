@@ -1,0 +1,3 @@
+struct R { n: u32, k: u32 }
+fn g(r: R) -> u32 { let R { mut n, k, } = r; n = n.wrapping_add(k); n }
+fn main() -> u32 { g(R { n: 40, k: 2 }) }

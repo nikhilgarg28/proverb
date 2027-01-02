@@ -1,0 +1,12 @@
+use std::sync::{Free, RefCell};
+
+struct Stats { reads: RefCell<Free, u64> }
+
+fn bump(s: &Stats) { s.reads.set(s.reads.get().wrapping_add(1)); }
+
+fn main() -> u32 {
+    let s = Stats { reads: RefCell::new(40) };
+    bump(&s);
+    bump(&s);
+    let r = &s.reads.borrow(); if r == 42 { 42 } else { 1 }
+}

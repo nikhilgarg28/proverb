@@ -1,0 +1,5 @@
+use std::thread::{spawn, Thread};
+
+fn start(n: u32) -> Thread<u32> needs(&Spawn, &Abort) {
+    spawn([n] || n).or_abort()
+}

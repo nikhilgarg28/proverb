@@ -1,0 +1,13 @@
+use std::marker::Phantom;
+use std::logical::snap;
+use foundation::perm::Fungible;
+#[derive(Phantom)] pub struct A { _seal: () }
+#[derive(Phantom)] pub struct B { _seal: () }
+
+impl Fungible for A { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+impl Fungible for B { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+pub trait Alloc: Fungible { fn take(&self) -> u32; }
+impl Alloc for A { fn take(&self) -> u32 { 1 } }
+impl Alloc for B { fn take(&self) -> u32 { 2 } }
+fn round<T: Alloc>() -> u32 needs(t: &T) { t.take() }
+fn main() -> u32 { let a = A { _seal: () }; let b = B { _seal: () }; round<A>().wrapping_add(round<B>().wrapping_mul(10)) }

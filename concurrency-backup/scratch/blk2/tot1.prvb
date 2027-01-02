@@ -1,0 +1,4 @@
+struct S { n: u64 }
+trait Law { fn law(a: &Self) -> @(false); }
+impl Law for S { fn law(a: &S) -> @(false) { loop {} } }
+fn main() {}

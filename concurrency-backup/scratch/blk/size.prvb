@@ -1,0 +1,23 @@
+use std::lifetime::{Lifetime, Ref};
+use std::mem::size_of;
+
+trait Cells { type Item: Copy; }
+struct Row<A: Copy> { a: A }
+impl<A: Copy> Cells for Row<A> { type Item = A; }
+struct Entry { key: u64, value: u64 }
+#[derive(Copy)]
+struct Node<k: Lifetime> { at: Ref<k, Entry> }
+
+struct Lent { v: u64 }
+
+fn sizes<k: Lifetime>(_r: Ref<k, Entry>) -> u32 {
+    let a = size_of<Ref<k, Entry>>();
+    let b = size_of<Option<Ref<k, Entry>>>();
+    let c = size_of<Option<Node<k>>>();
+    if a == 8 && b == 8 && c == 8 { 42 } else { (a + b + c) as u32 }
+}
+
+fn main() -> u32 {
+    let e = Entry { key: 1, value: 2 };
+    using e.lend() as r { sizes(r) }
+}

@@ -1,0 +1,12 @@
+use std::ops::abort;
+#[derive(Phantom)]
+struct Loud { _seal: () }
+impl Drop for Loud {
+    type Needs = Abort;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) { abort() }
+}
+#[attr(Erase)]
+fn eat<D: Phantom>(_d: D) {}
+fn main() needs(&Abort) { eat(Loud { _seal: () }); }

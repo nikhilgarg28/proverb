@@ -1,0 +1,5 @@
+use std::cell::{CellId, PrimitiveCell, Right};
+fn bump<i: CellId>(c: &PrimitiveCell<u32>, right: &Right<i, u32>) needs(@(c.id() === i)) {
+    c.get_mut(&mut right) = 6;
+}
+fn main() {}

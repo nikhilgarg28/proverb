@@ -1,0 +1,29 @@
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::mem::{Ptr, size_of};
+use std::sync::{Acquire, Release};
+
+// What the changing part of a block looks like.
+trait Cells { type Item: Copy; }
+struct One<A: Copy> { a: A }
+struct Row<A: Copy> { a: A }
+impl<A: Copy> Cells for One<A> { type Item = A; }
+impl<A: Copy> Cells for Row<A> { type Item = A; }
+
+// Stand-in for the std type: a constant `T` and its atomics in one block.
+#[derive(Copy)]
+struct Block<k: Lifetime, T, C: Cells> { at: Ref<k, T>, n: Ptr<C> }
+
+impl<k: Lifetime, T, C: Cells> Block<k, T, C> {
+    fn value(&self) -> &T needs(&Alive<k>) { self.at.deref() }
+}
+
+struct Entry { key: u64, value: u64 }
+
+#[derive(Copy)]
+struct Node<k: Lifetime> { block: Block<k, Entry, Row<Option<Node<k>>>> }
+
+fn key<k: Lifetime>(n: Node<k>) -> u64 needs(&Alive<k>) { n.block.value().key }
+
+fn main() -> u32 {
+    if size_of<Option<Ptr<u64>>>() == 8 { 42 } else { 16 }
+}

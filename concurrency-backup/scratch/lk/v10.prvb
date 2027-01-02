@@ -1,0 +1,8 @@
+use std::lifetime::{Lifetime, Ref};
+use std::cell::PrimitiveCell;
+use std::sync::Atomic;
+use foundation::mem::Ptr;
+struct W<T: Copy> { v: T }
+struct Node<k: Lifetime> { key: u64, next: W<Ref<k, Node<k>>> }
+
+fn main() -> u32 { 42 }

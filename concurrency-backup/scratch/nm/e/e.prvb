@@ -1,0 +1,6 @@
+use std::perm::{Abort, Globals};
+use std::sync::Relaxed;
+use std::sync::Atomic;
+static NEXT: Atomic<u64> = Atomic::new(0);
+fn f() needs(&Globals) { let _ = NEXT.into_inner(); }
+fn main() -> u32 { 0 }

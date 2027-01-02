@@ -1,0 +1,38 @@
+use std::cell::{AtomicRight, CellId, Lies, PrimitiveCell};
+use std::thread::in_order;
+use std::sync::lock::{Guards, free, take};
+pub struct Lk<T> {
+    word: PrimitiveCell<u32>,
+    value: PrimitiveCell<T>,
+    w: CellId,
+    v: CellId,
+    is_w: @(word.id() === w),
+    is_v: @(value.id() === v),
+    claim: AtomicRight<w, Guards<v, T>>,
+}
+impl<T> Lk<T> {
+    pub fn new(x: T) -> Lk<T> {
+        let (v, value, right) = PrimitiveCell::new(x);
+        let (w, word, own) = PrimitiveCell::new(0u32);
+        let claim = own.share<Guards<v, T>>(Lies::Here(right));
+        Lk { word, value, w, v, is_w: _, is_v: _, claim }
+    }
+    pub fn into_inner(self) -> T {
+        let Lk { word: _word, value, w: _w, v: _v, is_w: _, is_v: _, claim: _claim } = self;
+        value.into_inner()
+    }
+}
+fn added<w: CellId, v: CellId>(word: &PrimitiveCell<u32>, value: &PrimitiveCell<u64>, claim: &AtomicRight<w, Guards<v, u64>>, n: u64)
+    needs(@(word.id() === w), @(value.id() === v), &mut Suspend, &Deadlock)
+{
+    let mut right = take(&word, &claim);
+    let now = value.get(&right).wrapping_add(n);
+    value.get_mut(&mut right) = now;
+    free(&word, &claim, right);
+}
+impl Lk<u64> {
+    pub fn add(&self, n: u64) needs(&mut Suspend) {
+        let _order = in_order();
+        added(&self.word, &self.value, &self.claim, n) # (self.is_w, self.is_v, _, _)
+    }
+}

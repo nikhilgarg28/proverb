@@ -1,0 +1,4 @@
+use std::perm::Abort;
+use std::thread::{Thread, ThreadId, spawn};
+trait Get { fn get<T>(&self, x: u32) -> u32; } fn g<F: Get>(f: F) -> u32 { f.get<u8>(1) } fn go() -> u32 { g(|x| x) }
+fn main() -> u32 { 42 }

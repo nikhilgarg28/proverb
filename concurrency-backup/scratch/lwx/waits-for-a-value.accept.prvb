@@ -1,0 +1,12 @@
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::sync::mutex::Mutex;
+
+fn take<k: Lifetime>(count: Ref<k, Mutex<u32>>) -> u32 needs(&Alive<k>, &mut Suspend) {
+    let w = count.lock_when(|n| n > 0);
+    using w as mut n {
+        n.* = n.*.wrapping_sub(1);
+        n.*
+    }
+}
+
+fn main() -> u32 { 42 }

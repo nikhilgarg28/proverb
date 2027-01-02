@@ -1,0 +1,7 @@
+#[derive(Phantom)]
+struct Claim<D: Phantom> { kept: D }
+
+trait Q<D: Phantom> { fn go(&self, d: D) -> D; }
+struct W { n: u32 }
+impl Q<u32> for W { fn go(&self, d: u32) -> u32 { d } }
+fn main() -> u32 { let w = W { n: 1 }; w.go(3) }

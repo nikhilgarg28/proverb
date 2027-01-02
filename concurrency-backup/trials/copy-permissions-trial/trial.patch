@@ -1,0 +1,613 @@
+diff --git a/compiler/crates/core/src/chapter13/check.rs b/compiler/crates/core/src/chapter13/check.rs
+index 5bfb10282..8e0ba081b 100644
+--- a/compiler/crates/core/src/chapter13/check.rs
++++ b/compiler/crates/core/src/chapter13/check.rs
+@@ -5961,7 +5961,7 @@ pub fn intrinsic_ok(i: super::Intrinsic, sig: &FnSig) -> bool {
+     if i == I::Abort {
+         return sig.type_params.is_empty()
+             && sig.generic.is_empty()
+-            && matches!(sig.params.as_slice(), [(_, (Mode::Shr, _))])
++            && matches!(sig.params.as_slice(), [(_, (Mode::Val, _))])
+             && sig.needs.is_empty()
+             && sig.gives.is_empty()
+             && !sig.erased
+diff --git a/compiler/crates/elab/src/entry.rs b/compiler/crates/elab/src/entry.rs
+index db3ba16c5..ca7e4d158 100644
+--- a/compiler/crates/elab/src/entry.rs
++++ b/compiler/crates/elab/src/entry.rs
+@@ -115,7 +115,7 @@ fn granting(
+         .iter()
+         .filter_map(|(_, (_, ty))| roots.iter().position(|root| root == ty))
+         .map(|i| c::Arg::Val {
+-            o: c::Operand::Move {
++            o: c::Operand::Copy {
+                 p: c::Place::Field {
+                     p: Box::new(granted.clone()),
+                     f: i.to_string(),
+diff --git a/compiler/crates/elab/src/from_typed.rs b/compiler/crates/elab/src/from_typed.rs
+index ddab935d2..bac9ad094 100644
+--- a/compiler/crates/elab/src/from_typed.rs
++++ b/compiler/crates/elab/src/from_typed.rs
+@@ -14863,12 +14863,15 @@ impl<'a> Body<'a> {
+             let Some(local) = local else {
+                 return Err(self.tys.missing_entry(node, *ty));
+             };
+-            used.push((local, *m));
+             let p = self.entry_place(local);
+             let copied = *m == t::Mode::Val && {
+                 let cty = self.tys.ty(self.st, node, *ty)?;
+                 self.copy(&cty)
+             };
++            // TRIAL RFC 0137: a copy takes nothing from the place
++            if !copied {
++                used.push((local, *m));
++            }
+             out[slot] = Some(match m {
+                 // a Copy entry is copied, as any argument of its type
+                 t::Mode::Val if copied => c::Arg::Val {
+@@ -14899,7 +14902,7 @@ impl<'a> Body<'a> {
+         let (t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)) = &self.tys.d.kind else {
+             return None;
+         };
+-        for root in self.usable_entries(t::Mode::Shr, used) {
++        for root in self.usable_entries(t::Mode::Shr, false, used) {
+             if !f
+                 .needs
+                 .iter()
+@@ -14962,7 +14965,15 @@ impl<'a> Body<'a> {
+         mode: t::Mode,
+         used: &[(t::LocalId, t::Mode)],
+     ) -> R<Option<t::LocalId>> {
+-        let eligible = self.eligible_entries(node, ty, mode, used)?;
++        let mut eligible = self.eligible_entries(node, ty, mode, used)?;
++        // TRIAL RFC 0137: owned ones first, and of those the unnamed one
++        let borrowed = |me: &Self, l: &t::LocalId| {
++            me.aliases.contains_key(l)
++                || matches!(me.param_mode(*l), Some(t::Mode::Shr | t::Mode::Mut))
++        };
++        if mode == t::Mode::Val && eligible.iter().any(|l| !borrowed(self, l)) {
++            eligible.retain(|l| !borrowed(self, l));
++        }
+         Ok(eligible
+             .iter()
+             .find(|l| self.locals[l.0 as usize].name == "_")
+@@ -14998,7 +15009,12 @@ impl<'a> Body<'a> {
+         mode: t::Mode,
+         used: &[(t::LocalId, t::Mode)],
+     ) -> R<Vec<t::LocalId>> {
+-        let candidates: Vec<_> = self.usable_entries(mode, used).collect();
++        // TRIAL RFC 0137: a value of a Copy type is read through a borrow
++        let copied = mode == t::Mode::Val && {
++            let cty = self.tys.ty(self.st, node, ty)?;
++            self.copy(&cty)
++        };
++        let candidates: Vec<_> = self.usable_entries(mode, copied, used).collect();
+         let mut out = Vec::new();
+         let mut wanted = None;
+         for local in candidates {
+@@ -15036,6 +15052,7 @@ impl<'a> Body<'a> {
+     fn usable_entries<'s>(
+         &'s self,
+         mode: t::Mode,
++        copied: bool,
+         used: &'s [(t::LocalId, t::Mode)],
+     ) -> impl Iterator<Item = t::LocalId> + 's {
+         self.locals
+@@ -15046,7 +15063,9 @@ impl<'a> Body<'a> {
+                 let local = t::LocalId(i as u32);
+                 let x = &self.names[i];
+                 let free = used.iter().all(|(other, m)| {
+-                    *other != local || (mode == t::Mode::Shr && *m == t::Mode::Shr)
++                    *other != local
++                        || (mode == t::Mode::Shr && *m == t::Mode::Shr)
++                        || (copied && *m != t::Mode::Mut)
+                 });
+                 // an exclusive loan only of a binding that allows one, under
+                 // the ordinary call rules (`fn.contract.find.choice`)
+@@ -15056,8 +15075,8 @@ impl<'a> Body<'a> {
+                 // a borrowed parameter is not owned: it serves only a use its
+                 // borrow allows (`fn.contract.find.choice`)
+                 let owned = match self.param_mode(local) {
+-                    Some(t::Mode::Shr) => mode == t::Mode::Shr,
+-                    Some(t::Mode::Mut) => mode != t::Mode::Val,
++                    Some(t::Mode::Shr) => copied || mode == t::Mode::Shr,
++                    Some(t::Mode::Mut) => copied || mode != t::Mode::Val,
+                     _ => true,
+                 };
+                 // a name of a part of another local, such as the `Alive` a
+@@ -15065,7 +15084,7 @@ impl<'a> Body<'a> {
+                 // shared: it stands while that local is in scope
+                 let present = match self.aliases.get(&local) {
+                     Some(p) => {
+-                        mode == t::Mode::Shr
++                        (copied || mode == t::Mode::Shr)
+                             && root(p)
+                                 .is_some_and(|base| self.seg.flow.scope.iter().any(|y| y == base))
+                     }
+diff --git a/compiler/crates/sysroot/src/lib.rs b/compiler/crates/sysroot/src/lib.rs
+index d7c66cd0c..674ac652b 100644
+--- a/compiler/crates/sysroot/src/lib.rs
++++ b/compiler/crates/sysroot/src/lib.rs
+@@ -302,6 +302,16 @@ fn checked_source(
+     // Reuse the same signatures as a client. A cold sysroot must still
+     // type-check every library body before it can be stored.
+     let checked = proverb_types::check_with_prefix(&prefix.types, &resolved, 0, true, target);
++    if std::env::var_os("PROVERB_TRIAL_SHOW_STD").is_some() {
++        for (f, t) in resolved.world.files.iter().zip(&checked.files) {
++            for d in t.diags.iter().filter(|d| !d.is_warning()) {
++                let at = d.primary.span.start as usize;
++                let line = f.text[..at].matches('\n').count() + 1;
++                let src = f.text.lines().nth(line - 1).unwrap_or("").trim();
++                eprintln!("STD {}:{line} {} || {src}", f.path, d.message);
++            }
++        }
++    }
+     if resolved.errors() > 0 || checked.errors() > 0 {
+         return Err("the standard library does not resolve and type check".into());
+     }
+diff --git a/compiler/crates/types/src/check.rs b/compiler/crates/types/src/check.rs
+index 8de95609c..7ba8b5d91 100644
+--- a/compiler/crates/types/src/check.rs
++++ b/compiler/crates/types/src/check.rs
+@@ -705,6 +705,7 @@ struct Fcx<'c, 'r> {
+     /// Only this call receives the written evidence. Calls nested in
+     /// its arguments still have to determine their own contract indices.
+     contract_call: Option<(u32, Node<'r>)>,
++    trial_written: std::collections::HashSet<u32>,
+     /// The call whose outputs the `let` being checked names, kept for
+     /// [`Self::bind_given_outputs`].
+     named_call: Option<u32>,
+@@ -1080,6 +1081,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
+             calls: Vec::new(),
+             call_values: FastMap::default(),
+             contract_call: None,
++            trial_written: Default::default(),
+             named_call: None,
+             for_iterator: None,
+             mutable_place: None,
+@@ -4051,6 +4053,83 @@ impl<'c, 'r> Fcx<'c, 'r> {
+             } else {
+                 call_impls.push(None);
+             }
++            if std::env::var_os("PROVERB_TRIAL_COUNT").is_some() && !callee.needs.is_empty() {
++                let proofs = callee.needs.iter().filter(|q| q.proof).count();
++                let mut unit = 0;
++                let mut other = Vec::new();
++                for need in callee.needs.iter().filter_map(|q| q.permission.map(|i| &callee.contract_tys[i])) {
++                    let ty = self.tys.subst(need.ty, arguments);
++                    let ty = self.resolved_type(ty);
++                    let shown = self.show(ty);
++                    if shown == "()" { unit += 1 } else { other.push(shown) }
++                }
++                let site = self.cx.reader.node(self.file, *node);
++                eprintln!(
++                    "COUNT\t{}\t{}\t{:?}\t{proofs}\t{unit}\t{}\t{}\t{}",
++                    if self.trial_written.contains(node) { "written" } else { "omitted" },
++                    if callee.logic { "logic" } else { "run" },
++                    site.kind(), other.len(), callee.name, other.join(";")
++                );
++            }
++            // TRIAL: a call may leave out only what is known to be `Fungible`.
++            if std::env::var_os("PROVERB_TRIAL_CALL_RULE").is_some()
++                && let Some(interface) = self.cx.reader.unrecorded().world.lang_item("fungible")
++            {
++                let site = self.cx.reader.node(self.file, *node);
++                let written = self.trial_written.contains(node);
++                for need in callee
++                    .needs
++                    .iter()
++                    .filter_map(|q| q.permission.map(|i| &callee.contract_tys[i]))
++                {
++                    if written {
++                        break;
++                    }
++                    let ty = self.tys.subst(need.ty, arguments);
++                    let ty = self.resolved_type(ty);
++                    if matches!(self.tys.kind(ty), Kind::Unknown | Kind::Error | Kind::Proof) {
++                        continue;
++                    }
++                    if let Kind::Associated(owner, token, ..) = self.tys.kind(ty)
++                        && let Some(member) = self
++                            .cx
++                            .sigs
++                            .traits
++                            .get(&owner)
++                            .and_then(|tr| tr.associated.iter().find(|a| a.token == token))
++                        && crate::queries::fungible_projection(
++                            &self.cx.reader,
++                            self.cx.sigs,
++                            owner,
++                            member,
++                        )
++                    {
++                        continue;
++                    }
++                    let goal = TraitApplication {
++                        interface,
++                        receiver: ty,
++                        arguments: vec![],
++                    };
++                    if !crate::founded::known_fungible(
++                        &self.cx.reader,
++                        self.cx.sigs,
++                        &mut self.tys,
++                        &self.f,
++                        &goal,
++                    ) {
++                        let shown = self.show(ty);
++                        let d = Diagnostic::new(
++                            codes::NOT_FUNGIBLE,
++                            format!("`{}` needs a `{shown}`, which this call leaves out", callee.name),
++                            site.span(),
++                            format!("`{shown}` is not known to be `Fungible` here"),
++                        )
++                        .help("write it after `#`");
++                        self.report(d);
++                    }
++                }
++            }
+             if callee.generics.is_empty()
+                 || self.diags.iter().any(|(file, d)| {
+                     *file == self.file
+@@ -7288,6 +7367,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
+             K::WithPerms => {
+                 // the runtime part is the first expression; the rest is logic
+                 if let Some(e) = first_expr(n) {
++                    self.trial_written.insert(e.index());
+                     let was = self.contract_call.replace((e.index(), n));
+                     let t = self.check(e, None);
+                     self.contract_call = was;
+diff --git a/compiler/crates/types/src/founded.rs b/compiler/crates/types/src/founded.rs
+index d5f4b633d..7089213bb 100644
+--- a/compiler/crates/types/src/founded.rs
++++ b/compiler/crates/types/src/founded.rs
+@@ -962,6 +962,25 @@ pub(crate) fn contract_requirement(
+     })
+ }
+ 
++/// TRIAL: whether a type is known to be `Fungible` in the body `scope`.
++pub(crate) fn known_fungible(
++    reader: &Reader<'_>,
++    sigs: &Sigs,
++    store: &mut crate::ty::Types<'_>,
++    scope: &crate::items::FnSig,
++    goal: &TraitApplication,
++) -> bool {
++    let mut solver = Solver {
++        sigs,
++        own: scope.owner,
++        assumed: Vec::new(),
++    };
++    solver.assume(store, &scope.bounds);
++    solver.requirement(reader, store, goal, &|store, root| {
++        crate::queries::contract_classes(reader, sigs, store, scope, root)
++    })
++}
++
+ /// Logical relations can have structural models as receivers. Resolve
+ /// those by the same rules as the trait's model requirements.
+ pub(crate) fn relation_evidence(
+diff --git a/compiler/crates/types/src/lib.rs b/compiler/crates/types/src/lib.rs
+index 0e736bf86..6bd20f913 100644
+--- a/compiler/crates/types/src/lib.rs
++++ b/compiler/crates/types/src/lib.rs
+@@ -1276,6 +1276,10 @@ fn contract_permissions(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagno
+         if f.contract_tys.is_empty() || sigs.done(f.file) {
+             continue;
+         }
++        // TRIAL: any type may stand in `needs`/`gives`.
++        if std::env::var_os("PROVERB_TRIAL_ANY_NEEDS").is_some() {
++            continue;
++        }
+         for entry in &f.contract_tys {
+             if !matches!(
+                 sigs.interner.global_kind(entry.ty),
+diff --git a/std/iter/api.prvb b/std/iter/api.prvb
+index 88770d9c3..87ab07233 100644
+--- a/std/iter/api.prvb
++++ b/std/iter/api.prvb
+@@ -44,7 +44,7 @@ pub trait Iterator {
+         count_items(self)
+     }
+ 
+-    fn count(self) -> usize where Self: Discard needs(&Self::Needs, &Abort) {
++    fn count(self) -> usize where Self: Discard needs(&Self::Needs, Abort) {
+         match count_items(self) {
+             Some(n) => n,
+             None => abort(),
+@@ -136,7 +136,7 @@ pub trait Iterator {
+ 
+     fn step_by(self, step: usize) -> Iter<StepBy<Self, Self::Item>, Self::Item>
+     where Self: Discard
+-        needs(&Abort)
++        needs(Abort)
+     {
+         let it: Iter<Self, Self::Item> = Iter { source: self };
+         it.step_by(step)
+@@ -314,7 +314,7 @@ pub trait Iterator {
+         }
+     }
+ 
+-    fn position(&mut self, f: |&Self::Item| -> bool) -> Option<usize> needs(&Self::Needs, &Abort) {
++    fn position(&mut self, f: |&Self::Item| -> bool) -> Option<usize> needs(&Self::Needs, Abort) {
+         let mut n = 0usize;
+         loop {
+             match self.next() {
+@@ -347,7 +347,7 @@ pub trait Iterator {
+         }
+     }
+ 
+-    fn sum<S: SumItem<Self::Item>>(self) -> S where Self: Discard needs(&Self::Needs, &Abort) {
++    fn sum<S: SumItem<Self::Item>>(self) -> S where Self: Discard needs(&Self::Needs, Abort) {
+         match self.checked_sum<S>() {
+             Some(x) => x,
+             None => abort(),
+@@ -363,7 +363,7 @@ pub trait Iterator {
+ 
+     fn product<S: ProductItem<Self::Item>>(self) -> S
+     where Self: Discard
+-        needs(&Self::Needs, &Abort)
++        needs(&Self::Needs, Abort)
+     {
+         match self.checked_product<S>() {
+             Some(x) => x,
+@@ -658,7 +658,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
+ 
+     pub fn fold<B = A>(self, initial: B, f: |B, A| -> B) -> B needs(&I::Needs);
+ 
+-    pub fn sum<S: SumItem<A>>(self) -> S needs(&I::Needs, &Abort);
++    pub fn sum<S: SumItem<A>>(self) -> S needs(&I::Needs, Abort);
+ 
+     pub fn checked_sum(self) -> Option<A> where A: SumItem needs(&I::Needs);
+ 
+@@ -672,7 +672,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
+ 
+     pub fn inspect<F: Visit<A>>(self, f: F) -> Iter<Inspect<I, A, F>, A>;
+ 
+-    pub fn step_by(self, step: usize) -> Iter<StepBy<I, A>, A> needs(&Abort);
++    pub fn step_by(self, step: usize) -> Iter<StepBy<I, A>, A> needs(Abort);
+ 
+     pub fn size_hint(&self) -> (usize, Option<usize>);
+ 
+@@ -696,7 +696,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
+ 
+     pub fn find_map<B>(&mut self, f: |A| -> Option<B>) -> Option<B> needs(&I::Needs);
+ 
+-    pub fn position(&mut self, f: |&A| -> bool) -> Option<usize> needs(&I::Needs, &Abort);
++    pub fn position(&mut self, f: |&A| -> bool) -> Option<usize> needs(&I::Needs, Abort);
+ 
+     pub fn min_by<R>(self, f: |&A, &A| -> R) -> Option<A> where R: Comparison needs(&I::Needs);
+ 
+@@ -704,7 +704,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
+ 
+     pub fn is_sorted_by<R>(self, f: |&A, &A| -> R) -> bool where R: Comparison needs(&I::Needs);
+ 
+-    pub fn product<S: ProductItem<A>>(self) -> S needs(&I::Needs, &Abort);
++    pub fn product<S: ProductItem<A>>(self) -> S needs(&I::Needs, Abort);
+ 
+     pub fn checked_product(self) -> Option<A> where A: ProductItem needs(&I::Needs);
+ 
+diff --git a/std/iter/body.prvb b/std/iter/body.prvb
+index 18c2f3629..3e6e92992 100644
+--- a/std/iter/body.prvb
++++ b/std/iter/body.prvb
+@@ -74,7 +74,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
+         }
+     }
+ 
+-    fn sum<S: SumItem<A>>(self) -> S needs(&I::Needs, &Abort) {
++    fn sum<S: SumItem<A>>(self) -> S needs(&I::Needs, Abort) {
+         match sum_items<I, S>(self.source) {
+             Some(x) => x,
+             None => abort(),
+@@ -105,7 +105,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
+         Iter { source: Inspect { source: self.source, visitor: f } }
+     }
+ 
+-    fn step_by(self, step: usize) -> Iter<StepBy<I, A>, A> needs(&Abort) {
++    fn step_by(self, step: usize) -> Iter<StepBy<I, A>, A> needs(Abort) {
+         if step == 0usize {
+             abort();
+         }
+@@ -244,7 +244,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
+         }
+     }
+ 
+-    fn position(&mut self, f: |&A| -> bool) -> Option<usize> needs(&I::Needs, &Abort) {
++    fn position(&mut self, f: |&A| -> bool) -> Option<usize> needs(&I::Needs, Abort) {
+         let mut n = 0usize;
+         loop {
+             match self.source.next() {
+@@ -317,7 +317,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
+         }
+     }
+ 
+-    fn product<S: ProductItem<A>>(self) -> S needs(&I::Needs, &Abort) {
++    fn product<S: ProductItem<A>>(self) -> S needs(&I::Needs, Abort) {
+         match product_items<I, S>(self.source) {
+             Some(x) => x,
+             None => abort(),
+diff --git a/std/ops.prvb b/std/ops.prvb
+index 4eef856f1..2d5d49a32 100644
+--- a/std/ops.prvb
++++ b/std/ops.prvb
+@@ -29,11 +29,11 @@ pub fn unreachable(p: @False) -> ! {
+ // other than returning from its entry.
+ #[attr(Lang { item: "abort" })]
+ pub trusted "Abort ends the run"
+-fn abort() -> ! needs(&Abort);
++fn abort() -> ! needs(Abort);
+ 
+ // Aborts when `c` is false: a run-time test turned into a fact
+-// (`ops.assert`). It calls `abort`, so it needs `&Abort`.
+-pub fn assert(c: bool) needs(&Abort) gives(@c) {
++// (`ops.assert`). It calls `abort`, so it needs `Abort`.
++pub fn assert(c: bool) needs(Abort) gives(@c) {
+     if !c {
+         abort()
+     }
+diff --git a/std/perm.prvb b/std/perm.prvb
+index 6727a45ba..3c5a6e6c4 100644
+--- a/std/perm.prvb
++++ b/std/perm.prvb
+@@ -7,19 +7,19 @@ use std::logical::{Nat, Snap};
+ // heap, and to use globals. Each is `Phantom` and sealed: only this module
+ // builds one, and `start` builds them once for the entry (RFC 0080 D7).
+ #[attr(Lang { item: "root.abort" })]
+-#[derive(Phantom)]
++#[derive(Phantom, Copy)]
+ pub struct Abort {
+     _seal: (),
+ }
+ 
+ #[attr(Lang { item: "root.heap" })]
+-#[derive(Phantom)]
++#[derive(Phantom, Copy)]
+ pub struct Heap {
+     _seal: (),
+ }
+ 
+ #[attr(Lang { item: "root.globals" })]
+-#[derive(Phantom)]
++#[derive(Phantom, Copy)]
+ pub struct Globals {
+     _seal: (),
+ }
+diff --git a/std/prim.prvb b/std/prim.prvb
+index 4a360672d..dbfebc1d5 100644
+--- a/std/prim.prvb
++++ b/std/prim.prvb
+@@ -725,7 +725,7 @@ impl Ord for i128 {
+ 
+ // The operator traits for `i128` (`ops.trait.prim`, RFC 0037). Their members
+ // are also RFC 0003's methods with an assurance (`ops.assurance`):
+-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
++// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
+ // an operation with a bound are the primitive in the operation's mode, so
+ // code generic in `T: Add` compiles, at `T = i128`, to the primitive. An operator on two `i128`s is the primitive itself and
+ // never calls these. Each implementation's logic bodies are opaque outside
+@@ -1948,7 +1948,7 @@ impl Ord for i16 {
+ 
+ // The operator traits for `i16` (`ops.trait.prim`, RFC 0037). Their members
+ // are also RFC 0003's methods with an assurance (`ops.assurance`):
+-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
++// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
+ // an operation with a bound are the primitive in the operation's mode, so
+ // code generic in `T: Add` compiles, at `T = i16`, to the primitive. An operator on two `i16`s is the primitive itself and
+ // never calls these. Each implementation's logic bodies are opaque outside
+@@ -3178,7 +3178,7 @@ impl Ord for i32 {
+ 
+ // The operator traits for `i32` (`ops.trait.prim`, RFC 0037). Their members
+ // are also RFC 0003's methods with an assurance (`ops.assurance`):
+-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
++// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
+ // an operation with a bound are the primitive in the operation's mode, so
+ // code generic in `T: Add` compiles, at `T = i32`, to the primitive. An operator on two `i32`s is the primitive itself and
+ // never calls these. Each implementation's logic bodies are opaque outside
+@@ -4426,7 +4426,7 @@ impl Ord for i64 {
+ 
+ // The operator traits for `i64` (`ops.trait.prim`, RFC 0037). Their members
+ // are also RFC 0003's methods with an assurance (`ops.assurance`):
+-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
++// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
+ // an operation with a bound are the primitive in the operation's mode, so
+ // code generic in `T: Add` compiles, at `T = i64`, to the primitive. An operator on two `i64`s is the primitive itself and
+ // never calls these. Each implementation's logic bodies are opaque outside
+@@ -5613,7 +5613,7 @@ impl Ord for i8 {
+ 
+ // The operator traits for `i8` (`ops.trait.prim`, RFC 0037). Their members
+ // are also RFC 0003's methods with an assurance (`ops.assurance`):
+-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
++// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
+ // an operation with a bound are the primitive in the operation's mode, so
+ // code generic in `T: Add` compiles, at `T = i8`, to the primitive. An operator on two `i8`s is the primitive itself and
+ // never calls these. Each implementation's logic bodies are opaque outside
+@@ -6861,7 +6861,7 @@ impl Ord for isize {
+ 
+ // The operator traits for `isize` (`ops.trait.prim`, RFC 0037). Their members
+ // are also RFC 0003's methods with an assurance (`ops.assurance`):
+-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
++// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
+ // an operation with a bound are the primitive in the operation's mode, so
+ // code generic in `T: Add` compiles, at `T = isize`, to the primitive. An operator on two `isize`s is the primitive itself and
+ // never calls these. Each implementation's logic bodies are opaque outside
+@@ -8025,7 +8025,7 @@ impl Ord for u128 {
+ 
+ // The operator traits for `u128` (`ops.trait.prim`, RFC 0037). Their members
+ // are also RFC 0003's methods with an assurance (`ops.assurance`):
+-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
++// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
+ // an operation with a bound are the primitive in the operation's mode, so
+ // code generic in `T: Add` compiles, at `T = u128`, to the primitive. An operator on two `u128`s is the primitive itself and
+ // never calls these. Each implementation's logic bodies are opaque outside
+@@ -9147,7 +9147,7 @@ impl Ord for u16 {
+ 
+ // The operator traits for `u16` (`ops.trait.prim`, RFC 0037). Their members
+ // are also RFC 0003's methods with an assurance (`ops.assurance`):
+-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
++// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
+ // an operation with a bound are the primitive in the operation's mode, so
+ // code generic in `T: Add` compiles, at `T = u16`, to the primitive. An operator on two `u16`s is the primitive itself and
+ // never calls these. Each implementation's logic bodies are opaque outside
+@@ -10193,7 +10193,7 @@ impl Ord for u32 {
+ 
+ // The operator traits for `u32` (`ops.trait.prim`, RFC 0037). Their members
+ // are also RFC 0003's methods with an assurance (`ops.assurance`):
+-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
++// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
+ // an operation with a bound are the primitive in the operation's mode, so
+ // code generic in `T: Add` compiles, at `T = u32`, to the primitive. An operator on two `u32`s is the primitive itself and
+ // never calls these. Each implementation's logic bodies are opaque outside
+@@ -11248,7 +11248,7 @@ impl Ord for u64 {
+ 
+ // The operator traits for `u64` (`ops.trait.prim`, RFC 0037). Their members
+ // are also RFC 0003's methods with an assurance (`ops.assurance`):
+-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
++// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
+ // an operation with a bound are the primitive in the operation's mode, so
+ // code generic in `T: Add` compiles, at `T = u64`, to the primitive. An operator on two `u64`s is the primitive itself and
+ // never calls these. Each implementation's logic bodies are opaque outside
+@@ -12333,7 +12333,7 @@ impl Ord for u8 {
+ 
+ // The operator traits for `u8` (`ops.trait.prim`, RFC 0037). Their members
+ // are also RFC 0003's methods with an assurance (`ops.assurance`):
+-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
++// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
+ // an operation with a bound are the primitive in the operation's mode, so
+ // code generic in `T: Add` compiles, at `T = u8`, to the primitive. An operator on two `u8`s is the primitive itself and
+ // never calls these. Each implementation's logic bodies are opaque outside
+@@ -13388,7 +13388,7 @@ impl Ord for usize {
+ 
+ // The operator traits for `usize` (`ops.trait.prim`, RFC 0037). Their members
+ // are also RFC 0003's methods with an assurance (`ops.assurance`):
+-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
++// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
+ // an operation with a bound are the primitive in the operation's mode, so
+ // code generic in `T: Add` compiles, at `T = usize`, to the primitive. An operator on two `usize`s is the primitive itself and
+ // never calls these. Each implementation's logic bodies are opaque outside
+diff --git a/std/prim.template b/std/prim.template
+index 988241224..264c2c8c5 100644
+--- a/std/prim.template
++++ b/std/prim.template
+@@ -400,7 +400,7 @@ impl Ord for {T} {
+ 
+ // The operator traits for `{T}` (`ops.trait.prim`, RFC 0037). Their members
+ // are also RFC 0003's methods with an assurance (`ops.assurance`):
+-// `a.add<Asserted>(b)` tests the bound, and needs `&Abort`. The members of
++// `a.add<Asserted>(b)` tests the bound, and needs `Abort`. The members of
+ // an operation with a bound are the primitive in the operation's mode, so
+ // code generic in `T: Add` compiles, at `T = {T}`, to the primitive. An operator on two `{T}`s is the primitive itself and
+ // never calls these. Each implementation's logic bodies are opaque outside
+diff --git a/std/result.prvb b/std/result.prvb
+index 1b8c5e69b..bb98204cd 100644
+--- a/std/result.prvb
++++ b/std/result.prvb
+@@ -56,7 +56,7 @@ impl<T: ?Discard, E: ?Discard> Result<T, E> {
+ 
+     // the value, or an abort: for a type bound to the system allocator
+     // (`mem.alloc.failure`)
+-    pub fn or_abort(self) -> (x: T) needs(&Abort) gives(@(self === Ok(x))) {
++    pub fn or_abort(self) -> (x: T) needs(Abort) gives(@(self === Ok(x))) {
+         match self {
+             Ok(x) => x,
+             Err(_) => abort(),

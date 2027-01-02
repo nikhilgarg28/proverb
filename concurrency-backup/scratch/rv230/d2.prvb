@@ -1,0 +1,31 @@
+use std::mem::{cell_mut, cell_ref};
+static mut COUNT: u32 = 0;
+fn bump() {
+    match COUNT.acquire() {
+        Some(p) => { let v = cell_ref(p); cell_mut(p) = if v < 100 { v + 1 } else { v }; COUNT.release(p); },
+        None => {},
+    }
+}
+fn count() -> u32 {
+    match COUNT.acquire() {
+        Some(p) => { let n = cell_ref(p); COUNT.release(p); n },
+        None => 99,
+    }
+}
+#[derive(Phantom)]
+struct Loud { _seal: () }
+impl Drop for Loud {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) { bump() }
+}
+#[attr(Erase)]
+fn plain<D: Phantom>(_d: D) {}
+fn plain_t<D>(_d: D) {}
+fn main() -> u32 {
+    plain(Loud { _seal: () });
+    plain_t(Loud { _seal: () });
+    { let _l = Loud { _seal: () }; }
+    count()
+}

@@ -1,0 +1,6 @@
+use std::cell::PrimitiveCell;
+fn differ(a: &PrimitiveCell<u32>, b: &PrimitiveCell<u32>) {
+    apart(a.id(), b.id())
+}
+logic fn no() -> Nat { 0 }
+fn main() {}

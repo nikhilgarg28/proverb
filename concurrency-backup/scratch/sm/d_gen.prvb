@@ -1,0 +1,5 @@
+use std::lifetime::{Lifetime, Ref};
+#[derive(!Discard)]
+struct Lin { x: u32 }
+struct Q<k: Lifetime, T: ?Discard> { r: Ref<k, T> }
+fn main() -> u32 { 42 }

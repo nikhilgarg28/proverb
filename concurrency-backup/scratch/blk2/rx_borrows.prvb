@@ -1,0 +1,17 @@
+use std::sync::{Group, GroupId, RefCell};
+
+struct Stats<g: GroupId> {
+    reads: RefCell<g, u64>,
+    writes: RefCell<g, u64>,
+}
+
+fn settle<g: GroupId>(s: &Stats<g>) -> u64 needs(&mut Group<g>) {
+    let total = {
+        let a = &s.reads.borrow();
+        let b = &s.writes.borrow();
+        a.wrapping_add(b)
+    };
+    let reads = &mut s.reads.borrow_mut();
+    reads = 0;
+    total
+}

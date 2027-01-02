@@ -1,0 +1,10 @@
+use std::logical::ModelOf;
+use std::boxed::Box;
+use std::vec::Vec;
+use std::alloc::Malloc;
+#[derive(!Discard)] pub struct Node { pub value: u32, pub next: Option<Box<Node, Malloc>> }
+#[derive(!Discard)] pub enum E { A(u32, Node), B(bool), C }
+#[derive(!Discard)] pub struct S { pub head: Node, pub count: u32, pub e: E, pub s: T }
+#[derive(!Discard)] pub struct T { pub head: Node, pub count: u32 }
+pub open logic fn c(v: ModelOf<S>) -> Prop { match v.e { E::A(_, n) => n.value > 2, _ => false } }
+fn main() -> u32 { 42 }

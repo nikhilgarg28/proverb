@@ -1,0 +1,6 @@
+use std::sync::{Group, GroupId, RefCell};
+
+fn peek<g: GroupId, h: GroupId>(c: &RefCell<g, u64>, key: &Group<h>) -> u64 {
+    let v = &c.borrow() # (&key);
+    v
+}

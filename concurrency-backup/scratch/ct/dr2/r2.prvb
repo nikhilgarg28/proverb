@@ -1,0 +1,7 @@
+use std::cell::PrimitiveCell;
+fn main() -> u32 {
+    let (_, c, mut right) = PrimitiveCell::new(1u32);
+    let seven = 7u32;
+    right.value = snap!(seven);
+    c.get(&right).wrapping_add(0)
+}

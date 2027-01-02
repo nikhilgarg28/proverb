@@ -1,0 +1,48 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::logical::{snap, ModelOf};
+use std::lifetime::ScopeMut;
+
+#[derive(Phantom)]
+pub struct Suspend { _seal: () }
+impl Fungible for Suspend { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+
+// inside a lock's block: "I hold the lock on a `T`, and nothing below it"
+#[derive(Phantom)]
+pub struct Holding<T> { _seal: () }
+
+// `T: Above<U>`: a `Mutex<U>` may be taken while a `Mutex<T>` is held.
+// Written by hand here; the compiler would work it out from what `T` owns.
+pub trait Above<U> {}
+impl<T> Fungible for Holding<T> { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+
+// a held lock: entering gives the value's key and `Holding<T>`
+pub struct Held<T> { v: T }
+impl<T> ScopeMut for Held<T> {
+    type Key = ();
+    type Inside<k: ()> = u32;
+    type Held<k: ()> = Holding<T>;
+    logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === x }
+    fn enter(&mut self) -> (k: (), x: u32) gives(Holding<T>, @(x === x)) { let p: Holding<T> = Holding { _seal: () }; ((), 0) # (p, _) }
+    fn exit<k: ()>(&mut self) needs(h: Holding<T>) {}
+}
+pub struct Lock<T> { held: Held<T> }
+impl<T> Lock<T> {
+    fn lock(&mut self) -> (h: &mut Held<T>) needs(&mut Suspend) { self.held }
+    fn lock_in<O: Above<T>>(&mut self) -> (h: &mut Held<T>) needs(&mut Holding<O>) { self.held }
+}
+struct Users { n: u32 } struct User { n: u32 } struct Log { n: u32 }
+impl Above<User> for Users {}
+impl Above<Log> for Users {}
+impl Above<Log> for User {}
+fn recv(x: u32) -> u32 needs(&mut Suspend) { x ^ 1u32 }
+fn go(users: &mut Lock<Users>, user: &mut Lock<User>, log: &mut Lock<Log>) -> u32 needs(&mut Suspend) {
+    using log.lock() as mut l {
+        using user.lock_in<Log>() as mut x { 3 }
+    }
+}
+fn main() -> u32 {
+    let mut s = Suspend { _seal: () };
+    let mut a = Lock { held: Held { v: Users { n: 1 } } }; let mut b = Lock { held: Held { v: User { n: 1 } } }; let mut c = Lock { held: Held { v: Log { n: 1 } } };
+    go(&mut a, &mut b, &mut c)
+}

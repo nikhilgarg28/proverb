@@ -1,0 +1,17 @@
+use std::thread::Suspend;
+use std::sync::InMutex;
+use std::sync::{Group, GroupId, RefCell, group};
+
+fn slow() needs(&mut Suspend) {}
+
+fn ok<g: GroupId>(c: &RefCell<Group<g>, u64>) needs(key: &mut Group<g>, &mut Suspend) {
+    let v = &mut c.borrow_mut();
+    slow();
+    v = 3;
+}
+
+fn bad(m: &InMutex<u64>) needs(&mut Suspend) {
+    using m.lock() as mut v { slow(); v.* = 1; }
+}
+
+fn main() {}

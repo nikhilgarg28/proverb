@@ -1,0 +1,3 @@
+#[derive(Phantom)] struct Tok {}
+impl Drop for Tok { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {} }
+fn main() -> u32 { let _t = Tok {}; 42 }

@@ -1,0 +1,33 @@
+//~ exit 42
+use std::logical::ModelOf;
+use std::sync::mutex::Mutex;
+use std::sync::ring::Condition;
+
+pub struct Positive {}
+
+impl Condition<u32> for Positive {
+    open logic fn answer(_c: ModelOf<Self>, v: ModelOf<u32>) -> Prop {
+        v > 0
+    }
+
+    fn holds(&self, v: &u32) -> (r: bool) gives(@(r === true <==> Self::answer(self, v))) {
+        v > 0
+    }
+}
+
+fn take(m: &Mutex<u32>) needs(&mut Suspend) {
+    using m.lend() as r {
+        let w = r.lock_when(Positive {});
+        using w as mut n {
+            let known: @(model!(n) > 0) = _;
+            let now = n.*;
+            if now > 0 { n.* = now - 1; }
+        }
+    }
+}
+
+fn main() -> u32 needs(&mut Suspend) {
+    let m = Mutex::new(43u32);
+    take(&m);
+    m.into_inner()
+}

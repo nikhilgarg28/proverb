@@ -1,0 +1,12 @@
+use std::sync::cell::{CellId, PrimitiveCell, Right};
+
+// The two cells are equal to a proof, so the contents are the same: false, and must not be provable.
+fn same<i: CellId>(a: &PrimitiveCell<u32>, b: &PrimitiveCell<u32>, r: &Right<i, u32>, n: u32) -> (m: u32)
+    needs(@(a.id === i), @(snap!(a) === snap!(b)))
+    gives(@(m === n))
+{
+    let k: u32 = a.get(&r);
+    k
+}
+
+fn main() {}

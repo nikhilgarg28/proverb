@@ -1,0 +1,3 @@
+struct Holder<D: Phantom> { d: D, n: u32 }
+fn size<D: Phantom>() -> usize { size_of<Holder<D>>() }
+fn main() -> u32 { let h = Holder { d: (), n: 7 }; if size<()>() == 4 { h.n } else { 0 } }

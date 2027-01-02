@@ -1,0 +1,6 @@
+trait Q<D: Copy> { fn go(&self, d: D) -> (D, D) { (d, d) } }
+#[derive(Phantom)]
+struct Token { _seal: () }
+struct W { n: u32 }
+impl Q<Token> for W { }
+fn main() -> u32 { let w = W { n: 1 }; let (_a, _b) = w.go(Token { _seal: () }); 0 }

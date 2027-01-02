@@ -1,0 +1,5 @@
+trait Tr<D: Phantom> { fn go(&self, d: D) -> D; }
+fn f(a: &Any<|S: Tr<u32>| -> S>) -> u32 { a.go(3u32) }
+struct W { n: u32 }
+impl Tr<u32> for W { fn go(&self, d: u32) -> u32 { d } }
+fn main() -> u32 { let a: Any<|S: Tr<u32>| -> S> = Any(W { n: 1 }); f(&a) }

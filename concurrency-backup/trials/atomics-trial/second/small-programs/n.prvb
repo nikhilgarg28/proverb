@@ -1,0 +1,7 @@
+use std::logical::Nat;
+use std::marker::{Copy, Logical};
+pub trait A { type S: Logical + Copy; logic fn p(_n: Nat, _s: Self::S) -> Prop { true === false } }
+#[derive(Copy)]
+struct B {}
+impl A for B { type S = Nat; }
+fn main() {}

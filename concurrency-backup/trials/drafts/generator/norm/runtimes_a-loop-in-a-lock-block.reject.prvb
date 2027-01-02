@@ -1,0 +1,10 @@
+use std::fiber::{Fifo, ReadyFiber, Runtime, System};
+use std::sync::Mutex;
+use std::time::Duration;
+
+fn frame(rt: &mut Runtime<Fifo<ReadyFiber>, System>, score: &Mutex<u32>) needs(&mut Suspend) {
+    using score.lock() as mut n {
+        rt.run_for(Duration::millis(2));
+        n.* = 0;
+    }
+}

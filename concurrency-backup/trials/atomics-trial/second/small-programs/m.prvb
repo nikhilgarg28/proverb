@@ -1,0 +1,7 @@
+use std::logical::{Nat, Snap};
+use std::marker::{Copy, Logical};
+pub trait Counter { logic fn number(v: Snap<Self>) -> Nat; logic fn modulus() -> Nat; }
+logic fn found<S: Logical + Copy>(f: Nat -> S -> S, v: Nat, d: S) -> S { f(v)(d) }
+logic fn holds(f: Nat -> Nat) -> Prop { forall |v: Nat| f(v) === f(v) }
+fn one<n: Nat>(d0: u32) needs(ok: @(found<Nat>(|v: Nat| |w: Nat| v + n, n, 1) === 0)) { }
+fn main() {}

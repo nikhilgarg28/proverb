@@ -1,0 +1,5 @@
+struct Step<T> { value: T, next: fn(&T) -> u32, count: u32 }
+fn count<T>(s: &Step<T>) -> u32 { s.count }
+fn run<T>(s: Step<T>) -> u32 { let b = Box::new(s).or_abort(); let f = b.*.next; f(&b.*.value).wrapping_add(count(&b)) }
+fn more(x: &u32) -> u32 { x }
+fn main() -> u32 needs(&mut Heap, &Abort) { run(Step { value: 37u32, next: more, count: 5 }) }

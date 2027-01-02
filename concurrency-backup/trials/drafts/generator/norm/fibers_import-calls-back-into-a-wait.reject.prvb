@@ -1,0 +1,9 @@
+use "each.h" {
+    trusted "calls f with each number below n"
+    fn each(n: u32, f: extern fn(u32));
+}
+
+fn rest() needs(&mut Suspend) {}
+extern fn slow(n: u32) needs(&mut Suspend) { rest() }
+
+fn all() { each(3, slow) }

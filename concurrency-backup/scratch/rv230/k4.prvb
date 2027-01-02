@@ -1,0 +1,4 @@
+trait Rule { type Kept: Phantom; }
+fn go<R: Rule<Kept = u32>>(n: u32) -> u32 { n }
+fn keep<R: Rule>(k: <R as Rule>::Kept, n: u32) -> u32 { n }
+fn main() -> u32 { 0 }

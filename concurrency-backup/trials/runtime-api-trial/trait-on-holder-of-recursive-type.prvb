@@ -1,0 +1,15 @@
+//~ question: Can a trait be implemented for a struct that holds a type which contains itself?
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+
+#[derive(!Discard)]
+struct Node { value: u32, next: Option<Box<Node>> }
+
+trait Count { fn count(&self) -> u32; }
+
+#[derive(!Discard)]
+struct Queue { first: Node }
+
+impl Count for Queue { fn count(&self) -> u32 { 3 } }
+
+fn main() -> u32 needs(Heap, Abort) { 4 }

@@ -1,0 +1,14 @@
+use std::fiber;
+use std::fs::File;
+use std::io::IoError;
+
+fn count(f: &File) -> Result<usize, IoError> needs(&mut Suspend) {
+    let mut buf = [0u8; 16];
+    f.read_at(&mut buf[..], 0)
+}
+
+fn twice(f: File) -> Result<usize, IoError> needs(&mut Suspend, &Spawn) {
+    let here = count(&f)?;
+    let there = fiber::run([f] || needs(&mut Suspend) { count(&f) })?;
+    Ok(here.wrapping_add(there))
+}

@@ -1,0 +1,19 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::logical::snap;
+use std::ops::Invoke;
+#[derive(Phantom)]
+pub struct Net { _seal: () }
+impl Fungible for Net { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+impl Net { fn split(&mut self) -> Net { Net { _seal: () } } }
+fn send(x: u32) -> u32 needs(&Net) { x ^ 1u32 }
+// stands in for a thread: owns the job, runs it at `join`
+
+
+fn spawn<F: Invoke<u32>>(job: F) -> u32 { let mut j = job; j.invoke() }
+fn start(x: u32) -> u32 needs(net: &Net) {
+    let n = net.split();
+    let t = spawn([n, x] || send(x));
+    t
+}
+fn main() -> u32 { let net = Net { _seal: () }; start(4) }

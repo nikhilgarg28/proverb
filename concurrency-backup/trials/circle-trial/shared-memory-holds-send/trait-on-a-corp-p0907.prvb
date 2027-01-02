@@ -1,0 +1,17 @@
+use foundation::corp::{Corp, View};
+use foundation::perm::Charter;
+use foundation::option::Option;
+use foundation::typed::{Loc, Rec, Word};
+use std::heap::{HeapStake, brings_owns_none};
+use std::perm::Heap;
+
+pub trait Alone: Corp {
+    logic fn alone(b: Loc, u: Word, d: <Self as Corp>::Stake, l: Loc, h: @(<Self as Corp>::brings(b, u, d))) -> @(!<Self as Corp>::owns(d, l));
+}
+
+impl Alone for Heap {
+    logic fn alone(b: Loc, u: Word, d: HeapStake, l: Loc, h: @(<Heap as Corp>::brings(b, u, d))) -> @(!<Heap as Corp>::owns(d, l)) {
+        brings_owns_none(b, u, d, l, h)
+    }
+}
+fn main() {}

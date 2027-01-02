@@ -1,0 +1,11 @@
+use std::cell::{CellId, PrimitiveCell, Right};
+
+struct Slot<i: CellId> {
+    cell: PrimitiveCell<u32>,
+    is: @(cell.id() === i),
+}
+
+fn read<i: CellId>(s: Slot<i>, right: &Right<i, u32>) -> u32 {
+    let moved = s;
+    moved.cell.get(right) by moved.is
+}

@@ -1,0 +1,645 @@
+// Memory whose rules go block by block. A type `P` says what a claim may know
+// and do of one block (`OneBlock`), and `ByBlock<P>` is the Corp of all blocks
+// that follow these rules. What it takes from one block to all of memory is
+// proved here once.
+
+use foundation::bytes::{Addr, Block, fresh_bytes, ne_decide};
+use foundation::corp::{
+    Access,
+    Corp,
+    SendOnly,
+    View,
+    clash,
+    drop_block,
+    drop_block_other,
+    drop_block_same,
+    nothing,
+    put_fresh,
+    put_fresh_other,
+    put_fresh_same,
+    sends,
+};
+use foundation::logical::{Nat, congr, funext, subst, sym, trans};
+use foundation::marker::{Copy, Logical, Phantom, Typed};
+use foundation::option::Option;
+use foundation::perm::Charter;
+use foundation::typed::{Loc, Rec, Word, eq_decide};
+use std::sync::blocks::{dropped_beside, dropped_inside, inside, inside_in, no_recs, nothing_inside};
+use std::proof::Goal;
+use std::sync::sending::{all_send, drop_send, none_send, one_sends};
+
+// What claims say of one block, and what holds of it.
+pub trait OneBlock: Charter {
+    // The block `b` with the records `r` is as all claims together say.
+    logic fn keeps(b: Option<Block>, r: Loc -> Option<Rec>, x: Self) -> Prop;
+
+    // All rights to a new block of `n` bytes.
+    logic fn born(n: Nat, al: Nat) -> Self;
+
+    // What lies at `l`, for whoever takes a step there, while it holds `w`.
+    logic fn lies(l: Loc, w: Word, x: Self) -> Prop;
+
+    logic fn owns(x: Self, l: Loc) -> Prop;
+
+    logic fn allows(x: Self, b: Addr, a: Access) -> Prop;
+
+    logic fn keeps_empty() -> @(Self::keeps(Option::None, no_recs(), <Self as Charter>::empty()));
+
+    logic fn keeps_valid(
+        b: Option<Block>,
+        r: Loc -> Option<Rec>,
+        x: Self,
+        h: @(Self::keeps(b, r, x)),
+    ) -> @(<Self as Charter>::valid(x));
+
+    logic fn born_ok(
+        r: Loc -> Option<Rec>,
+        x: Self,
+        n: Nat,
+        al: Nat,
+        h: @(Self::keeps(Option::None, r, x)),
+    ) -> @(
+        Self::keeps(
+            Option::Some(Block { size: n, align: al, live: true, bytes: fresh_bytes() }),
+            r,
+            <Self as Charter>::join(x, Self::born(n, al)),
+        )
+    );
+
+    logic fn retire_ok(
+        b: Option<Block>,
+        r: Loc -> Option<Rec>,
+        x: Self,
+        n: Nat,
+        al: Nat,
+        h: @(Self::keeps(b, r, <Self as Charter>::join(x, Self::born(n, al)))),
+    ) -> @(Self::keeps(Option::None, no_recs(), x));
+
+    logic fn born_live(
+        r: Loc -> Option<Rec>,
+        x: Self,
+        n: Nat,
+        al: Nat,
+        h: @(Self::keeps(Option::None, r, <Self as Charter>::join(x, Self::born(n, al)))),
+    ) -> @(false);
+
+    logic fn owns_empty(l: Loc) -> @(!Self::owns(<Self as Charter>::empty(), l));
+
+    logic fn owns_join(
+        x: Self,
+        y: Self,
+        l: Loc,
+        v: @(<Self as Charter>::valid(<Self as Charter>::join(x, y))),
+    ) -> @(
+        Self::owns(<Self as Charter>::join(x, y), l) <==> (Self::owns(x, l) || Self::owns(y, l))
+    );
+
+    logic fn owns_stored(
+        b: Option<Block>,
+        r: Loc -> Option<Rec>,
+        x: Self,
+        l: Loc,
+        c: Rec,
+        h: @(Self::keeps(b, r, x)),
+        at: @(r(l) === Option::Some(c)),
+        linear: @(c.copyable === false),
+    ) -> @(Self::owns(x, l));
+
+    logic fn allows_there(
+        b: Option<Block>,
+        r: Loc -> Option<Rec>,
+        x: Self,
+        at: Addr,
+        a: Access,
+        h: @(Self::keeps(b, r, x)),
+        k: @(Self::allows(x, at, a)),
+    ) -> @(matches!(b, Option::Some(_)));
+
+    logic fn allows_apart(
+        b: Option<Block>,
+        r: Loc -> Option<Rec>,
+        x: Self,
+        y: Self,
+        at: Addr,
+        a: Access,
+        c: Access,
+        h: @(Self::keeps(b, r, <Self as Charter>::join(x, y))),
+        k: @(Self::allows(x, at, a)),
+        l: @(Self::allows(y, at, c)),
+    ) -> @(clash(a, c) === false);
+
+    logic fn allows_born(n: Nat, al: Nat, b: Addr) -> @(
+        Self::allows(Self::born(n, al), b, Access::Write)
+    );
+}
+
+// What a claim says of each block.
+#[derive(Logical, Copy)]
+pub struct Parts<P> {
+    pub at: Nat -> P,
+}
+
+pub logic fn parts<P: OneBlock>(f: Nat -> P) -> Parts<P> {
+    Parts { at: f }
+}
+
+pub logic fn parts_at<P: OneBlock>(f: Nat -> P, i: Nat) -> @((parts(f).at)(i) === f(i)) {
+    _
+}
+
+pub logic fn made<P: OneBlock>(f: Nat -> P, g: Nat -> P, e: @(f === g)) -> @(
+    Parts { at: f } === Parts { at: g }
+) {
+    _
+}
+
+pub logic fn whole<P: OneBlock>(x: Parts<P>) -> @(Parts { at: x.at } === x) {
+    match x {
+        Parts { at: _a } => _,
+    }
+}
+
+// Two are one if they say the same of each block.
+pub logic fn same_parts<P: OneBlock>(x: Parts<P>, y: Parts<P>, e: @(forall |i: Nat| (x.at)(i) === (y.at)(i))) -> @(
+    x === y
+) {
+    let m: @(Parts { at: x.at } === Parts { at: y.at }) = made(x.at, y.at, funext(x.at, y.at, e));
+    let a = whole(x);
+    let b = whole(y);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+pub logic fn merge<P: OneBlock>(x: Parts<P>, y: Parts<P>) -> Parts<P> {
+    Parts { at: |i: Nat| <P as Charter>::join((x.at)(i), (y.at)(i)) }
+}
+
+pub logic fn merge_at<P: OneBlock>(x: Parts<P>, y: Parts<P>, i: Nat) -> @(
+    (merge(x, y).at)(i) === <P as Charter>::join((x.at)(i), (y.at)(i))
+) {
+    _
+}
+
+pub logic fn none<P: OneBlock>() -> Parts<P> {
+    Parts { at: |_i: Nat| <P as Charter>::empty() }
+}
+
+pub logic fn none_at<P: OneBlock>(i: Nat) -> @((none<P>().at)(i) === <P as Charter>::empty()) {
+    _
+}
+
+pub logic fn sound<P: OneBlock>(x: Parts<P>) -> Prop {
+    forall |i: Nat| <P as Charter>::valid((x.at)(i))
+}
+
+pub logic fn merge_comm<P: OneBlock>(x: Parts<P>, y: Parts<P>) -> @(merge(x, y) === merge(y, x)) {
+    same_parts(merge(x, y), merge(y, x), |i: Nat| <P as Charter>::comm((x.at)(i), (y.at)(i)))
+}
+
+pub logic fn merge_assoc<P: OneBlock>(x: Parts<P>, y: Parts<P>, z: Parts<P>) -> @(
+    merge(merge(x, y), z) === merge(x, merge(y, z))
+) {
+    same_parts(
+        merge(merge(x, y), z),
+        merge(x, merge(y, z)),
+        |i: Nat| <P as Charter>::assoc((x.at)(i), (y.at)(i), (z.at)(i)),
+    )
+}
+
+pub logic fn merge_none<P: OneBlock>(x: Parts<P>) -> @(merge(x, none<P>()) === x) {
+    same_parts(merge(x, none<P>()), x, |i: Nat| <P as Charter>::unit((x.at)(i)))
+}
+
+pub logic fn sound_part<P: OneBlock>(x: Parts<P>, y: Parts<P>, v: @(sound(merge(x, y)))) -> @(sound(x)) {
+    let all: @(
+        forall |i: Nat| <P as Charter>::valid(<P as Charter>::join((x.at)(i), (y.at)(i)))
+    ) = v;
+    let out: @(forall |i: Nat| <P as Charter>::valid((x.at)(i))) =
+        |i: Nat| <P as Charter>::valid_part((x.at)(i), (y.at)(i), all(i));
+    out
+}
+
+pub logic fn sound_none<P: OneBlock>() -> @(sound(none<P>())) {
+    let out: @(forall |_i: Nat| <P as Charter>::valid(<P as Charter>::empty())) =
+        |_i: Nat| <P as Charter>::valid_empty();
+    out
+}
+
+impl<P: OneBlock> Charter for Parts<P> {
+    logic fn empty() -> Parts<P> {
+        none<P>()
+    }
+
+    logic fn join(x: Parts<P>, y: Parts<P>) -> Parts<P> {
+        merge(x, y)
+    }
+
+    logic fn valid(x: Parts<P>) -> Prop {
+        sound(x)
+    }
+
+    logic fn comm(x: Parts<P>, y: Parts<P>) -> @(Self::join(x, y) === Self::join(y, x)) {
+        merge_comm(x, y)
+    }
+
+    logic fn assoc(x: Parts<P>, y: Parts<P>, z: Parts<P>) -> @(
+        Self::join(Self::join(x, y), z) === Self::join(x, Self::join(y, z))
+    ) {
+        merge_assoc(x, y, z)
+    }
+
+    logic fn unit(x: Parts<P>) -> @(Self::join(x, Self::empty()) === x) {
+        merge_none(x)
+    }
+
+    logic fn valid_part(x: Parts<P>, y: Parts<P>, v: @(Self::valid(Self::join(x, y)))) -> @(
+        Self::valid(x)
+    ) {
+        sound_part(x, y, v)
+    }
+
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) {
+        sound_none<P>()
+    }
+}
+
+pub logic fn each_keep<P: OneBlock>(v: View, x: Parts<P>) -> Prop {
+    forall |i: Nat| P::keeps((v.blocks)(i), inside(v.recs, i), (x.at)(i))
+}
+
+// The books: each block follows the rules, and all that is stored has `Send`.
+pub logic fn all_keep<P: OneBlock>(v: View, x: Parts<P>) -> Prop {
+    each_keep(v, x) && all_send(v.recs)
+}
+
+pub logic fn opened<P: OneBlock>(v: View, x: Parts<P>, h: @(all_keep(v, x))) -> @(each_keep(v, x)) {
+    let b: @(each_keep(v, x) && all_send(v.recs)) = h;
+    _
+}
+
+pub logic fn sending<P: OneBlock>(v: View, x: Parts<P>, h: @(all_keep(v, x))) -> @(all_send(v.recs)) {
+    let b: @(each_keep(v, x) && all_send(v.recs)) = h;
+    _
+}
+
+pub logic fn closed<P: OneBlock>(v: View, x: Parts<P>, h: @(each_keep(v, x)), s: @(all_send(v.recs))) -> @(
+    all_keep(v, x)
+) {
+    let b: @(each_keep(v, x) && all_send(v.recs)) = _;
+    b
+}
+
+pub logic fn all_empty<P: OneBlock>() -> @(all_keep(nothing(), none<P>())) {
+    let out: @(
+        forall |i: Nat|
+            P::keeps((nothing().blocks)(i), inside(nothing().recs, i), (none<P>().at)(i))
+    ) =
+        |i: Nat| {
+            let e = nothing_inside(i);
+            let k = P::keeps_empty();
+            let m: @(
+                P::keeps(Option::None, inside(nothing().recs, i), <P as Charter>::empty())
+            ) =
+                subst(
+                    sym(e),
+                    |q: Loc -> Option<Rec>| P::keeps(
+                        Option::None,
+                        q,
+                        <P as Charter>::empty(),
+                    ),
+                    k,
+                );
+            let nb = foundation::corp::nothing_blocks(i);
+            let na = none_at<P>(i);
+            keeps_same(
+                Option::None,
+                (nothing().blocks)(i),
+                inside(nothing().recs, i),
+                inside(nothing().recs, i),
+                <P as Charter>::empty(),
+                (none<P>().at)(i),
+                sym(nb),
+                _,
+                sym(na),
+                m,
+            )
+        };
+    closed(nothing(), none<P>(), out, none_send())
+}
+
+pub logic fn all_valid<P: OneBlock>(v: View, x: Parts<P>, h: @(all_keep(v, x))) -> @(sound(x)) {
+    let all: @(forall |i: Nat| P::keeps((v.blocks)(i), inside(v.recs, i), (x.at)(i))) =
+        opened(v, x, h);
+    let out: @(forall |i: Nat| <P as Charter>::valid((x.at)(i))) =
+        |i: Nat| P::keeps_valid((v.blocks)(i), inside(v.recs, i), (x.at)(i), all(i));
+    out
+}
+
+// Two states of one block are the same for its rules.
+pub logic fn keeps_same<P: OneBlock>(
+    b: Option<Block>,
+    c: Option<Block>,
+    r: Loc -> Option<Rec>,
+    s: Loc -> Option<Rec>,
+    x: P,
+    y: P,
+    e: @(b === c),
+    f: @(r === s),
+    g: @(x === y),
+    h: @(P::keeps(b, r, x)),
+) -> @(P::keeps(c, s, y)) {
+    let h1: @(P::keeps(c, r, x)) = subst(e, |q: Option<Block>| P::keeps(q, r, x), h);
+    let h2: @(P::keeps(c, s, x)) = subst(f, |q: Loc -> Option<Rec>| P::keeps(c, q, x), h1);
+    let h3: @(P::keeps(c, s, y)) = subst(g, |q: P| P::keeps(c, s, q), h2);
+    h3
+}
+
+pub logic fn only<P: OneBlock>(i: Nat, p: P, j: Nat) -> P {
+    if decide!(i === j) {
+        p
+    } else {
+        <P as Charter>::empty()
+    }
+}
+
+pub logic fn only_same<P: OneBlock>(i: Nat, p: P) -> @(only(i, p, i) === p) {
+    let d = eq_decide(i, i, _);
+    prove!(_) by |g: Goal| g.simplify(names!(only)).check()
+}
+
+pub logic fn only_other<P: OneBlock>(i: Nat, p: P, j: Nat, e: @(i !== j)) -> @(
+    only(i, p, j) === <P as Charter>::empty()
+) {
+    let d = ne_decide(i, j, e);
+    prove!(_) by |g: Goal| g.simplify(names!(only)).check()
+}
+
+pub logic fn one<P: OneBlock>(i: Nat, p: P) -> Parts<P> {
+    Parts { at: |j: Nat| only(i, p, j) }
+}
+
+pub logic fn one_same<P: OneBlock>(i: Nat, p: P) -> @((one(i, p).at)(i) === p) {
+    only_same(i, p)
+}
+
+pub logic fn one_other<P: OneBlock>(i: Nat, p: P, j: Nat, d: @(i !== j)) -> @(
+    (one(i, p).at)(j) === <P as Charter>::empty()
+) {
+    only_other(i, p, j, d)
+}
+
+// Beside a claim to block `i`, the claims to another block stay.
+pub logic fn beside<P: OneBlock>(x: Parts<P>, i: Nat, p: P, j: Nat, d: @(i !== j)) -> @(
+    (merge(x, one(i, p)).at)(j) === (x.at)(j)
+) {
+    let a = merge_at(x, one(i, p), j);
+    let b = one_other(i, p, j, d);
+    let c = <P as Charter>::unit((x.at)(j));
+    trans(a, trans(congr(b, |q: P| <P as Charter>::join((x.at)(j), q)), c))
+}
+
+pub logic fn within<P: OneBlock>(x: Parts<P>, i: Nat, p: P) -> @(
+    (merge(x, one(i, p)).at)(i) === <P as Charter>::join((x.at)(i), p)
+) {
+    let a = merge_at(x, one(i, p), i);
+    let b = one_same(i, p);
+    trans(a, congr(b, |q: P| <P as Charter>::join((x.at)(i), q)))
+}
+
+pub logic fn all_born<P: OneBlock>(
+    v: View,
+    x: Parts<P>,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    h: @(all_keep(v, x)),
+    f: @((v.blocks)(i) === Option::None),
+) -> @(all_keep(put_fresh(v, i, n, al), merge(x, one(i, P::born(n, al))))) {
+    let all: @(forall |j: Nat| P::keeps((v.blocks)(j), inside(v.recs, j), (x.at)(j))) =
+        opened(v, x, h);
+    let recs = foundation::corp::put_fresh_recs(v, i, n, al);
+    let out: @(
+        forall |j: Nat|
+            P::keeps(
+                (put_fresh(v, i, n, al).blocks)(j),
+                inside(put_fresh(v, i, n, al).recs, j),
+                (merge(x, one(i, P::born(n, al))).at)(j),
+            )
+    ) =
+        |j: Nat| {
+            let r: @(inside(v.recs, j) === inside(put_fresh(v, i, n, al).recs, j)) =
+                congr(sym(recs), |q: Loc -> Option<Rec>| inside(q, j));
+            let got: @(
+                P::keeps(
+                    (put_fresh(v, i, n, al).blocks)(j),
+                    inside(put_fresh(v, i, n, al).recs, j),
+                    (merge(x, one(i, P::born(n, al))).at)(j),
+                )
+            ) = if d: decide!(i === j) {
+                let k0: @(P::keeps((v.blocks)(i), inside(v.recs, i), (x.at)(i))) = all(i);
+                let k1: @(P::keeps(Option::None, inside(v.recs, i), (x.at)(i))) =
+                    subst(f, |q: Option<Block>| P::keeps(q, inside(v.recs, i), (x.at)(i)), k0);
+                let k2 = P::born_ok(inside(v.recs, i), (x.at)(i), n, al, k1);
+                let b = sym(put_fresh_same(v, i, n, al));
+                let c = sym(within(x, i, P::born(n, al)));
+                let k3 =
+                    keeps_same(
+                        Option::Some(
+                            Block { size: n, align: al, live: true, bytes: fresh_bytes() },
+                        ),
+                        (put_fresh(v, i, n, al).blocks)(i),
+                        inside(v.recs, i),
+                        inside(put_fresh(v, i, n, al).recs, i),
+                        <P as Charter>::join((x.at)(i), P::born(n, al)),
+                        (merge(x, one(i, P::born(n, al))).at)(i),
+                        b,
+                        _,
+                        c,
+                        k2,
+                    );
+                let ij: @(i === j) = _;
+                subst(
+                    ij,
+                    |q: Nat| P::keeps(
+                        (put_fresh(v, i, n, al).blocks)(q),
+                        inside(put_fresh(v, i, n, al).recs, q),
+                        (merge(x, one(i, P::born(n, al))).at)(q),
+                    ),
+                    k3,
+                )
+            } else {
+                keeps_same(
+                    (v.blocks)(j),
+                    (put_fresh(v, i, n, al).blocks)(j),
+                    inside(v.recs, j),
+                    inside(put_fresh(v, i, n, al).recs, j),
+                    (x.at)(j),
+                    (merge(x, one(i, P::born(n, al))).at)(j),
+                    sym(put_fresh_other(v, i, n, al, j, _)),
+                    r,
+                    sym(beside(x, i, P::born(n, al), j, _)),
+                    all(j),
+                )
+            };
+            got
+        };
+    let sr: @(all_send(put_fresh(v, i, n, al).recs)) =
+        subst(sym(recs), |q: Loc -> Option<Rec>| all_send(q), sending(v, x, h));
+    closed(put_fresh(v, i, n, al), merge(x, one(i, P::born(n, al))), out, sr)
+}
+
+pub logic fn all_retire<P: OneBlock>(
+    v: View,
+    x: Parts<P>,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    h: @(all_keep(v, merge(x, one(i, P::born(n, al))))),
+) -> @(all_keep(drop_block(v, i), x)) {
+    let all: @(
+        forall |j: Nat|
+            P::keeps(
+                (v.blocks)(j),
+                inside(v.recs, j),
+                (merge(x, one(i, P::born(n, al))).at)(j),
+            )
+    ) =
+        opened(v, merge(x, one(i, P::born(n, al))), h);
+    let out: @(
+        forall |j: Nat|
+            P::keeps((drop_block(v, i).blocks)(j), inside(drop_block(v, i).recs, j), (x.at)(j))
+    ) =
+        |j: Nat| {
+            let got: @(
+                P::keeps(
+                    (drop_block(v, i).blocks)(j),
+                    inside(drop_block(v, i).recs, j),
+                    (x.at)(j),
+                )
+            ) = if d: decide!(i === j) {
+                let k1 =
+                    keeps_same(
+                        (v.blocks)(i),
+                        (v.blocks)(i),
+                        inside(v.recs, i),
+                        inside(v.recs, i),
+                        (merge(x, one(i, P::born(n, al))).at)(i),
+                        <P as Charter>::join((x.at)(i), P::born(n, al)),
+                        _,
+                        _,
+                        within(x, i, P::born(n, al)),
+                        all(i),
+                    );
+                let k2 = P::retire_ok((v.blocks)(i), inside(v.recs, i), (x.at)(i), n, al, k1);
+                let k3 =
+                    keeps_same(
+                        Option::None,
+                        (drop_block(v, i).blocks)(i),
+                        no_recs(),
+                        inside(drop_block(v, i).recs, i),
+                        (x.at)(i),
+                        (x.at)(i),
+                        sym(drop_block_same(v, i)),
+                        sym(dropped_inside(v, i)),
+                        _,
+                        k2,
+                    );
+                let ij: @(i === j) = _;
+                subst(
+                    ij,
+                    |q: Nat| P::keeps(
+                        (drop_block(v, i).blocks)(q),
+                        inside(drop_block(v, i).recs, q),
+                        (x.at)(q),
+                    ),
+                    k3,
+                )
+            } else {
+                keeps_same(
+                    (v.blocks)(j),
+                    (drop_block(v, i).blocks)(j),
+                    inside(v.recs, j),
+                    inside(drop_block(v, i).recs, j),
+                    (merge(x, one(i, P::born(n, al))).at)(j),
+                    (x.at)(j),
+                    sym(drop_block_other(v, i, j, _)),
+                    sym(dropped_beside(v, i, j, _)),
+                    beside(x, i, P::born(n, al), j, _),
+                    all(j),
+                )
+            };
+            got
+        };
+    closed(
+        drop_block(v, i),
+        x,
+        out,
+        drop_send(v, i, sending(v, merge(x, one(i, P::born(n, al))), h)),
+    )
+}
+
+pub logic fn all_live<P: OneBlock>(
+    v: View,
+    x: Parts<P>,
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    h: @(all_keep(v, merge(x, one(i, P::born(n, al))))),
+) -> @(matches!((v.blocks)(i), Option::Some(_))) {
+    let all: @(
+        forall |j: Nat|
+            P::keeps(
+                (v.blocks)(j),
+                inside(v.recs, j),
+                (merge(x, one(i, P::born(n, al))).at)(j),
+            )
+    ) =
+        opened(v, merge(x, one(i, P::born(n, al))), h);
+    let k: @(
+        P::keeps(
+            (v.blocks)(i),
+            inside(v.recs, i),
+            <P as Charter>::join((x.at)(i), P::born(n, al)),
+        )
+    ) =
+        subst(
+            within(x, i, P::born(n, al)),
+            |q: P| P::keeps((v.blocks)(i), inside(v.recs, i), q),
+            all(i),
+        );
+    some_of(
+        (v.blocks)(i),
+        |gone: @((v.blocks)(i) === Option::None)| P::born_live(
+            inside(v.recs, i),
+            (x.at)(i),
+            n,
+            al,
+            subst(
+                gone,
+                |q: Option<Block>| P::keeps(
+                    q,
+                    inside(v.recs, i),
+                    <P as Charter>::join((x.at)(i), P::born(n, al)),
+                ),
+                k,
+            ),
+        ),
+    )
+}
+
+pub logic fn some_of(b: Option<Block>, no: @(b === Option::None ==> false)) -> @(
+    matches!(b, Option::Some(_))
+) {
+    match b {
+        Option::Some(_c) => _,
+        Option::None => unreachable(foundation::logical::refute(no(_))),
+    }
+}
+
+pub logic fn has<P: OneBlock>(x: Parts<P>, l: Loc) -> Prop {
+    P::owns((x.at)(l.addr().blk), l)
+}
+
+// What lies at `l` is a claim to its block, as the rules of one block say.
+pub logic fn lies_at<P: OneBlock>(l: Loc, w: Word, d: Parts<P>) -> Prop {
+    !(forall |p: P| !(d === one(l.addr().blk, p) && P::lies(l, w, p)))
+}

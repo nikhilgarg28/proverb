@@ -1,0 +1,51 @@
+// An LRU list of nodes in an arena, linked by references, with cells of one group.
+use foundation::mem::Ptr;
+use std::alloc::Malloc;
+use std::ffi::c_void;
+use std::lifetime::{Alive, Lend, Lifetime, Ref};
+use std::logical::Nat;
+use std::perm::{Abort, Heap};
+use std::sync::{Cells, Far, Group, GroupId, Pool, RefCell, group};
+use std::vec::Vec;
+
+import c "time.h" {
+    trusted "clock(3): processor time in microseconds"
+    fn clock() -> i64;
+}
+
+import c "stdio.h" {
+    trusted "putchar(3)"
+    fn putchar(c: i32) -> i32;
+}
+
+fn digits(v: i64) {
+    if v >= 10 { digits(v / 10); }
+    let _ = putchar(48 + (v % 10) as i32);
+}
+
+// Hundredths of a nanosecond each.
+fn show(label: i32, total: i64, c: i64) {
+    let _ = putchar(label);
+    if c > 0 { digits(total.wrapping_mul(100000) / c); }
+    let _ = putchar(10);
+}
+
+fn next(r: u64) -> u64 {
+    let mut x = r ^ r.wrapping_mul(8192);
+    x = x ^ (x >> 7);
+    x ^ x.wrapping_mul(131072)
+}
+
+import c "stdlib.h" {
+    trusted "malloc(3)"
+    fn malloc(size: usize) -> Option<Ptr<c_void>>;
+}
+
+type Link<k: Lifetime, g: GroupId> = Option<Far<k, u8>>;
+
+struct Ends<k: Lifetime, g: GroupId> { prev: Link<k, g>, next: Link<k, g> }
+
+struct Node<k: Lifetime, g: GroupId> { key: u64, value: u64, ends: RefCell<Group<g>, Ends<k, g>> }
+
+
+fn main() {}

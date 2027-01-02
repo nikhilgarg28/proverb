@@ -1,0 +1,84 @@
+// The same graph as one `Vec`, with indexes for the neighbours and no cells.
+use std::alloc::Malloc;
+use std::perm::{Abort, Heap};
+use std::vec::Vec;
+
+import c "time.h" {
+    trusted "clock(3): processor time in microseconds"
+    fn clock() -> i64;
+}
+
+import c "stdio.h" {
+    trusted "putchar(3)"
+    fn putchar(c: i32) -> i32;
+}
+
+fn digits(v: i64) {
+    if v >= 10 { digits(v / 10); }
+    let _ = putchar(48 + (v % 10) as i32);
+}
+
+// Hundredths of a nanosecond each.
+fn show(label: i32, total: i64, c: i64) {
+    let _ = putchar(label);
+    if c > 0 { digits(total.wrapping_mul(100000) / c); }
+    let _ = putchar(10);
+}
+
+fn next(r: u64) -> u64 {
+    let mut x = r ^ r.wrapping_mul(8192);
+    x = x ^ (x >> 7);
+    x ^ x.wrapping_mul(131072)
+}
+
+#[derive(Copy)]
+struct Node { value: u64, near: [u32; 4] }
+
+fn spread(nodes: &mut Vec<Node, Malloc>, x: usize, turn: usize) -> usize {
+    if x >= nodes.len() { return 0; }
+    let mine = nodes[x].value;
+    let near = nodes[x].near;
+    for i in 0..4 {
+        let y = near[i] as usize;
+        if y < nodes.len() { nodes[y].value = nodes[y].value.wrapping_add(mine); }
+    }
+    near[turn & 3] as usize
+}
+
+fn run(n: usize, times: u64, c: i64) -> u64 needs(&Heap, &Abort, m: &mut Malloc) {
+    let mut nodes: Vec<Node, Malloc> = Vec::new();
+    for i in 0..n { nodes.push(Node { value: i as u64, near: [0; 4] }).or_abort(); }
+    let mut r = 88172645463325252u64;
+    for i in 0..n {
+        for e in 0..4 {
+            r = next(r);
+            let to = r & (n.wrapping_sub(1) as u64) & 1048575;
+            if i < nodes.len() { nodes[i].near[e] = to as u32; }
+        }
+    }
+    let mut at = 0usize;
+    let mut j = 0u64;
+    let began = clock();
+    while j < times {
+        r = next(r);
+        at = spread(&mut nodes, at, r as usize);
+        j = j.wrapping_add(1);
+    }
+    show(108, clock().wrapping_sub(began), c);
+    let mut sum = 0u64;
+    for i in 0..n {
+        if i < nodes.len() { sum = sum.wrapping_mul(31).wrapping_add(nodes[i].value); }
+    }
+    nodes.clear();
+    nodes.deinit();
+    sum
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut _m = Malloc {};
+    let a = run(1024, 20000000, 20000000);
+    let b = run(1048576, 5000000, 5000000);
+    show(35, (a & 65535) as i64, 100000);
+    show(35, (b & 65535) as i64, 100000);
+    42
+}

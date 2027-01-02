@@ -1,0 +1,9 @@
+use foundation::arch::aarch64::ldxr;
+use std::sync::Atomic;
+
+fn read(flag: &Atomic<u64>) -> u64 {
+    asm aarch64 [x1 = flag.ptr()] {
+        ldxr(&mut x0, x1.mem(&flag));
+        x0.get()
+    }
+}

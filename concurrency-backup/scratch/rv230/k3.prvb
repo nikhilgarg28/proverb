@@ -1,0 +1,11 @@
+trait Show { fn show(&self) -> u32; }
+#[derive(Phantom)]
+struct Token { _seal: () }
+#[derive(Phantom)]
+union Lies<D: Phantom> { Here(D), Away }
+impl<D: Phantom> Show for Lies<D> { fn show(&self) -> u32 { 8 } }
+fn dynshow(a: &Any<|S: Show| -> S>) -> u32 { a.show() }
+fn main() -> u32 needs(Heap, Abort) {
+    let l: Lies<Token> = Lies::Away;
+    let a: Any<|S: Show| -> S> = Any(l); dynshow(&a)
+}

@@ -1,0 +1,9 @@
+use foundation::logical::{Nat, witness};
+
+// Nothing says that `n` is even.
+#[attr(Erase)]
+fn half(n: Nat) -> (k: Nat, is: @(n === k + k)) {
+    witness(|k: Nat| n === k + k, _)
+}
+
+fn main() -> u32 { 0 }

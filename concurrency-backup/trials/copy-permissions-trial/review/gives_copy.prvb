@@ -1,0 +1,3 @@
+use std::perm::Abort;
+fn keep() needs(&Abort) gives(Abort) {}
+fn main() -> u32 needs(Abort) { keep(); 0 }

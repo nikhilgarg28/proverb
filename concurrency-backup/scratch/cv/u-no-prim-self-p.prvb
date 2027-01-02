@@ -1,0 +1,8 @@
+use std::cell::{Cell, PrimitiveCell};
+use std::sync::Atomic;
+#[repr(C)]
+struct P { c: PrimitiveCell<u32>, z: u32 }
+#[repr(C)]
+union U { A(PrimitiveCell<u32>), B(PrimitiveCell<u32>) }
+fn go(x: &U) -> PrimitiveCell<u32> { x.common(0) }
+fn main() {}

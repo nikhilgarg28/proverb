@@ -1,0 +1,105 @@
+// An LRU list as a `Vec` of nodes with index links, no cells.
+use std::alloc::Malloc;
+use std::perm::{Abort, Heap};
+use std::vec::Vec;
+
+import c "time.h" {
+    trusted "clock(3): processor time in microseconds"
+    fn clock() -> i64;
+}
+
+import c "stdio.h" {
+    trusted "putchar(3)"
+    fn putchar(c: i32) -> i32;
+}
+
+fn digits(v: i64) {
+    if v >= 10 { digits(v / 10); }
+    let _ = putchar(48 + (v % 10) as i32);
+}
+
+// Hundredths of a nanosecond each.
+fn show(label: i32, total: i64, c: i64) {
+    let _ = putchar(label);
+    if c > 0 { digits(total.wrapping_mul(100000) / c); }
+    let _ = putchar(10);
+}
+
+fn next(r: u64) -> u64 {
+    let mut x = r ^ r.wrapping_mul(8192);
+    x = x ^ (x >> 7);
+    x ^ x.wrapping_mul(131072)
+}
+
+struct Node { key: u64, value: u64, prev: usize, next: usize }
+
+// Node 0 is the ring's start: the newest is after it, the oldest before it.
+#[derive(!Discard)]
+struct Lru { nodes: Vec<Node, Malloc>, table: Vec<usize, Malloc> }
+
+impl Lru {
+    fn link(&mut self, a: usize, b: usize) {
+        if a < self.nodes.len() { self.nodes.at_mut(a).next = b; }
+        if b < self.nodes.len() { self.nodes.at_mut(b).prev = a; }
+    }
+
+    fn get(&mut self, key: usize) -> u64 {
+        if key >= self.table.len() { return 0; }
+        let i = self.table.at(key);
+        if i >= self.nodes.len() || self.nodes.len() == 0 { return 0; }
+        let value = self.nodes.at(i).value;
+        let first = self.nodes.at(0).next;
+        if first == i { return value; }
+        let (p, n) = { let x = &self.nodes.at(i); (x.prev, x.next) };
+        self.link(p, n);
+        self.link(0, i);
+        self.link(i, first);
+        value
+    }
+
+    fn oldest(&self) -> u64 {
+        if self.nodes.len() == 0 { return 0; }
+        let i = self.nodes.at(0).prev;
+        if i < self.nodes.len() { self.nodes.at(i).key } else { 0 }
+    }
+}
+
+fn run(n: usize, times: u64, c: i64) -> u64 needs(&Heap, &Abort, m: &mut Malloc) {
+    let mut l = Lru { nodes: Vec::new(), table: Vec::new() };
+    for i in 0..n {
+        let last = if i == 0 { n.wrapping_sub(1) } else { i.wrapping_sub(1) };
+        let after = if i.wrapping_add(1) == n { 0 } else { i.wrapping_add(1) };
+        l.nodes.push(Node { key: i as u64, value: i as u64, prev: last, next: after }).or_abort();
+        l.table.push(i).or_abort();
+    }
+    let mut r = 88172645463325252u64;
+    let mut sum = 0u64;
+    let mut j = 0u64;
+    let mask = n.wrapping_sub(1);
+    let start = clock();
+    while j < times {
+        r = next(r);
+        let i = (r as usize) & mask;
+        if i != 0 { sum = sum.wrapping_add(l.get(i)); }
+        j = j.wrapping_add(1);
+    }
+    show(108, clock().wrapping_sub(start), c);
+    sum = sum.wrapping_mul(31).wrapping_add(l.oldest());
+    let Lru { nodes, table } = l;
+    let mut table = table;
+    table.clear();
+    table.deinit();
+    let mut nodes = nodes;
+    nodes.clear();
+    nodes.deinit();
+    sum
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut _m = Malloc {};
+    let a = run(1024, 50000000, 50000000);
+    let b = run(1048576, 10000000, 10000000);
+    show(35, (a & 65535) as i64, 100000);
+    show(35, (b & 65535) as i64, 100000);
+    42
+}

@@ -1,0 +1,8 @@
+use std::sync::Relaxed;
+use std::perm::Globals;
+use std::sync::Atomic;
+static NEXT: Atomic<u64> = Atomic::new(0);
+fn eat(g: Globals) { let _g = g; }
+fn change(g: &mut Globals) { let _ = g; }
+fn h(g: &mut Globals) -> u64 { let x = &NEXT; change(g); x.load(Relaxed {}) }
+fn main() -> u32 { 0 }

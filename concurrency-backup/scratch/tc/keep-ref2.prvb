@@ -1,0 +1,16 @@
+use foundation::mem::{IntoBytes, layout_align, layout_size, reinterpret, view_as};
+use std::cell::Cell;
+use std::sync::Atomic;
+
+#[repr(C)]
+struct Entry { key: u32, hits: Atomic<u32> }
+#[repr(C)]
+struct Row { key: u32, hits: Atomic<u32> }
+
+fn change(e: &Entry) -> &Row
+{
+    let y: Snap<Row> = Row { key: snap!(e).key, hits: snap!(e).hits };
+    view_as(&e, y)
+}
+
+fn main() {}

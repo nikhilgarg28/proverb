@@ -1,0 +1,7 @@
+use std::sync::{Group, GroupId, RefCell};
+
+fn copy<g: GroupId>(from: &RefCell<g, u64>, to: &RefCell<g, u64>) needs(key: &mut Group<g>) {
+    let a = &from.borrow() # (&key);
+    let b = &mut to.borrow_mut() # (&mut key);
+    b = a;
+}

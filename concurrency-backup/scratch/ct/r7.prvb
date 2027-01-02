@@ -1,0 +1,5 @@
+use std::cell::PrimitiveCell;
+fn differ(a: &PrimitiveCell<u32>, b: &PrimitiveCell<u32>) {
+    let _ : @(!(a.id() === b.id())) = _;
+}
+fn main() {}

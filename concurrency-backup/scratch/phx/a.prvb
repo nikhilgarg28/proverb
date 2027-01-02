@@ -1,0 +1,32 @@
+//~ question: May a union of permissions have two variants and still take no bytes?
+//~ spec: types.class.phantom
+
+#[derive(Phantom)]
+struct Token { _seal: () }
+
+// A token that lies here, or is away.
+#[derive(Phantom)]
+union Place<D: Phantom> {
+    Here(D),
+    Away,
+}
+
+fn take<D: Phantom>(p: Place<D>) -> D
+    needs(@(matches!(p, Place::Here(_))))
+{
+    match p {
+        Place::Here(d) => d,
+        Place::Away => unreachable(_),
+    }
+}
+
+struct Word { value: u32, lies: Place<Token> }
+
+fn main() -> u32 {
+    let p: Place<Token> = Place::Here(Token { _seal: () });
+    let _token = take(p);
+    let _away: Place<Token> = Place::Away;
+    if size_of<Word>() == 4 { 4 } else { 0 }
+}
+
+//~ run: main() => 4

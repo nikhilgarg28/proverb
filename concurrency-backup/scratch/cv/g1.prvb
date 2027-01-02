@@ -1,0 +1,6 @@
+use foundation::mem::IntoBytes;
+#[repr(transparent)]
+#[derive(IntoBytes)]
+struct W<T: IntoBytes> { v: T }
+fn has<T: IntoBytes + ?Discard + ?Send>() {}
+fn main() { has<W<u32>>() }

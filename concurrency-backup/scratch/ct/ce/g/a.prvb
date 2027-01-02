@@ -1,0 +1,26 @@
+use std::cell::Cell;
+
+pub struct Counts {
+    a: Cell<u64>,
+    b: Cell<u64>,
+}
+
+fn bump(c: &Counts, n: u64) {
+    c.a.set(c.a.get().wrapping_add(n));
+    c.b.set(c.b.get().wrapping_add(c.a.get()));
+}
+
+fn go(c: &Counts, n: u64) {
+    if n > 0 {
+        bump(&c, n);
+        c.a.swap(&c.b);
+        go(&c, n.wrapping_sub(1));
+    }
+}
+
+
+fn main() -> u32 {
+    let c = Counts { a: Cell::new(1), b: Cell::new(2) };
+    go(&c, 1000000);
+    if c.a.get() & 1 == 0 { 42 } else { 43 }
+}

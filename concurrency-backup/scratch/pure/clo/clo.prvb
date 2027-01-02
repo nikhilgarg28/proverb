@@ -1,0 +1,2 @@
+// The same as a rule for a plain function: `answer` is what a caller names.
+pub fn is_empty(v: &[u8]) -> (r: bool) gives(@(snap!(r) === true <==> v.len() === 0)) { v.len() == 0 }

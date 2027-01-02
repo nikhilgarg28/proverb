@@ -1,0 +1,3 @@
+union U { A(u32), B(u32) }
+fn lose(_p: U) {}
+fn main() {}

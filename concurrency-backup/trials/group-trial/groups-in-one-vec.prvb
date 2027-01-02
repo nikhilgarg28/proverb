@@ -1,0 +1,32 @@
+use std::alloc::Malloc;
+use std::perm::Heap;
+use std::vec::Vec;
+use std::sync::{Group, GroupId, RefCell, group};
+
+struct Table { t: GroupId, key: Group<t>, n: RefCell<Group<t>, u64> }
+
+impl Table {
+    fn new(v: u64) -> Table {
+        let (t, key) = group();
+        let n: RefCell<Group<t>, u64> = RefCell::new(v);
+        Table { t, key, n }
+    }
+    fn add(&mut self, by: u64) {
+        let v = &mut self.n.borrow_mut() # (&mut self.key);
+        v = v.wrapping_add(by);
+    }
+    fn get(&self) -> u64 { self.n.borrow() # (&self.key) }
+}
+
+fn main() -> u32 needs(Heap) {
+    let mut _m = Malloc {};
+    let mut all: Vec<Table, Malloc> = Vec::new();
+    let _ = all.push(Table::new(1));
+    let _ = all.push(Table::new(30));
+    let mut sum = 0u64;
+    let mut i = 0usize;
+    while i < all.len() { all.at_mut(i).add(5); sum = sum.wrapping_add(all.at(i).get()); i = i.wrapping_add(1); }
+    all.clear();
+    all.deinit();
+    if sum == 41 { 42 } else { 1 }
+}

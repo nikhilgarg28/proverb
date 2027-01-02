@@ -1,0 +1,7 @@
+use std::sync::{Group, GroupId, RefCell};
+
+fn late<g: GroupId>(c: &RefCell<g, u64>, mut key: Group<g>) {
+    let _all = key.freeze();
+    let v = &mut c.borrow_mut() # (&mut key);
+    v = 1;
+}

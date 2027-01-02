@@ -1,0 +1,25 @@
+use foundation::corp::Holding;
+use foundation::typed::Loc;
+use std::heap::{Grant, HeapStake, Slot, cell_of};
+use foundation::mem::FULL;
+use std::marker::OneThread;
+use std::perm::Heap;
+
+struct Local {
+    n: u32,
+    here: OneThread,
+}
+
+// Its parameter has no `?Send`, so it takes only what may go to another thread.
+fn sent<T: ?Discard>(_x: &T) {}
+
+#[derive(!Discard)]
+struct Parcel<a: Loc, s: Snap<Slot<Local>>> {
+    h: Holding<HeapStake, Heap, { cell_of<Local>(a, s) }>,
+}
+
+fn by_claim<a: Loc, s: Snap<Slot<Local>>>(p: &Parcel<a, s>) {
+    sent(&p);
+}
+
+fn main() {}

@@ -1,0 +1,8 @@
+use std::perm::Abort;
+use std::thread::{Current, ThreadId, spawn};
+fn on<t: ThreadId>(n: u64) -> u64 needs(&Current<t>) { n.wrapping_mul(n) }
+fn main() -> u32 needs(mut spawns: Spawn, mut abort: Abort, &mut Suspend) { 
+    let n = 7u64;
+    let h = spawn([n]<t> || on<t>(n)).or_abort();
+    if h.join() == 49 { 42 } else { 1 }
+}

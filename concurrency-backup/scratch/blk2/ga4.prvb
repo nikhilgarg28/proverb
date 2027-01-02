@@ -1,0 +1,13 @@
+use std::lifetime::{Alive, Lend, Lifetime, Ref};
+#[derive(!Discard)]
+struct Owns<k: Lifetime> { r: Ref<k, u64>, alive: Alive<k> }
+fn f<k: Lifetime>(o: &mut Owns<k>) -> u64 { o.r.get() # (&o.alive) }
+fn main() -> u32 {
+    let x: u64 = 42;
+    let mut y = 0u64;
+    using<k> x.lend() as r # a {
+        let mut o: Owns<k> = Owns { r, alive: a };
+        y = f(&mut o);
+    }
+    y as u32
+}

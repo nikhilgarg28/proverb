@@ -1,0 +1,613 @@
+// Taking a lock and giving it back, on the word itself (RFC 0134,
+// `std.lock.block`). 0 is a free lock, with the right to the value there.
+
+use foundation::corp::atomic::{
+    Acquire,
+    Atom,
+    Release,
+    StepOrder,
+    acquired,
+    step_from,
+    step_from_of,
+    steps_at,
+    steps_at_of,
+    steps_at_seen,
+    steps_at_use,
+    swap,
+};
+use foundation::corp::{
+    borrow,
+    borrow_mut,
+    may_read,
+    may_read_of,
+    may_write,
+    may_write_of,
+    reads,
+    writes,
+    Access,
+    Claim,
+    Corp,
+    Holding,
+    State,
+    View,
+    valid,
+    claim as claim_of,
+    end_claim,
+    exchanges_equal,
+    holding,
+    holding_of,
+    no_claim,
+};
+use foundation::logical::{Nat, Snap, congr, subst, sym, trans, witness};
+use foundation::marker::Typed;
+use foundation::mem::{Loc, Ptr, layout_size};
+use foundation::perm::Charter;
+use foundation::typed::{Word, copyable};
+use std::heap::{HeapStake, may_more, shared_cell, shared_steps};
+use std::marker::Logical;
+use std::perm::Heap;
+use std::sync::housing::{full, full_far, full_fits, spot, value_at};
+use std::sync::latched::{Latch, latch, Latched, key, open_word};
+use std::sync::locking::{
+    brought,
+    brought_key,
+    brought_none,
+    half,
+    key_left,
+    lock_step,
+    no_late,
+
+    nothing_kept,
+    pick,
+    picked_holds,
+    unlock_step,
+};
+use std::sync::tie::{Spot, join_all, second, tie_of};
+use std::sync::lifting::{reads_beside, writes_beside};
+use std::sync::tying::steps_beside;
+
+// The mutex's own claim: it may make steps on the word. `seed` is some value
+// that was there once, so that there is one to speak of.
+pub struct Half<T: ?Discard> {
+    seed: T,
+}
+
+impl<T: ?Discard> State<Latch, Loc> for Half<T> {
+    logic fn holds(self: Snap<Self>, a: Loc) -> Prop {
+        a.addr().off === 0 && layout_size<T>() !== 0
+    }
+
+    logic fn stake(self: Snap<Self>, a: Loc) -> Latch {
+        half(spot<T>(a))
+    }
+}
+
+// The claim of whoever has the lock: the value, and the right to free it.
+pub struct Full<T: ?Discard> {
+    pub value: T,
+}
+
+impl<T: ?Discard> State<Latch, Loc> for Full<T> {
+    logic fn holds(self: Snap<Self>, a: Loc) -> Prop {
+        a.addr().off === 0
+    }
+
+    logic fn stake(self: Snap<Self>, a: Loc) -> Latch {
+        key(spot<T>(a), full<T>(a, self.value))
+    }
+}
+
+pub logic fn full_of<T: ?Discard>(x: Snap<T>) -> Snap<Full<T>> {
+    Full { value: x }
+}
+
+pub logic fn half_of<T: ?Discard>(x: Snap<T>) -> Snap<Half<T>> {
+    Half { seed: x }
+}
+
+// A mutex knows that its value takes room.
+pub logic fn half_holds<T: ?Discard>(
+    x: Snap<T>,
+    a: Loc,
+    zero: @(a.addr().off === 0),
+    some: @(layout_size<T>() > 0),
+) -> @(<Half<T> as State<Latch, Loc>>::holds(half_of<T>(x), a)) {
+    let both: @(a.addr().off === 0 && layout_size<T>() !== 0) = _;
+    both
+}
+
+// ---- Steps on the word. ----
+
+
+logic fn heap_steps<T: Typed>(x: HeapStake, y: HeapStake, a: Loc, h: @(steps_at<Heap, T>(x, a))) -> @(
+    steps_at<Heap, T>(<HeapStake as Charter>::join(x, y), a)
+) {
+    steps_at_of<Heap, T>(
+        <HeapStake as Charter>::join(x, y),
+        a,
+        may_more(x, y, a, layout_size<T>(), Access::Atomic, steps_at_use<Heap, T>(x, a, h)),
+        |v: View| |rest: HeapStake| |
+            k: @(
+                <Heap as Corp>::books(
+                    v,
+                    <HeapStake as Charter>::join(<HeapStake as Charter>::join(x, y), rest),
+                )
+            ),
+        | steps_at_seen<Heap, T>(
+            x,
+            a,
+            h,
+            v,
+            <HeapStake as Charter>::join(y, rest),
+            subst(
+                <HeapStake as Charter>::assoc(x, y, rest),
+                |q: HeapStake| <Heap as Corp>::books(v, q),
+                k,
+            ),
+        ),
+    )
+}
+
+// The step on the word may be made with any claim in hand.
+logic fn joined_steps(x: Latch, y: Latch, a: Loc, h: @(steps_at<Heap, u32>(x.heap, a))) -> @(
+    steps_at<Latched, u32>(<Latch as Charter>::join(x, y), a)
+) {
+    let whole: @(
+        latch(<HeapStake as Charter>::join(x.heap, y.heap), join_all(x.ties, y.ties))
+            === <Latch as Charter>::join(x, y)
+    ) = _;
+    subst(
+        whole,
+        |q: Latch| steps_at<Latched, u32>(q, a),
+        steps_beside<u32>(
+            <HeapStake as Charter>::join(x.heap, y.heap),
+            join_all(x.ties, y.ties),
+            a,
+            heap_steps<u32>(x.heap, y.heap, a, h),
+        ),
+    )
+}
+
+pub logic fn half_steps(s: Spot, y: Latch, l: Loc, at: @(l === s.word)) -> @(
+    steps_at<Latched, u32>(<Latch as Charter>::join(half(s), y), l)
+) {
+    subst(
+        sym(at),
+        |q: Loc| steps_at<Latched, u32>(<Latch as Charter>::join(half(s), y), q),
+        joined_steps(half(s), y, s.word, shared_steps<u32>(s.word)),
+    )
+}
+
+pub logic fn one_word() -> @(<u32 as Atom>::word(snap!(1u32)) !== open_word()) {
+    let one: @(<u32 as Atom>::word(snap!(1u32)) === Word::Bits(1)) = _;
+    let zero: @(open_word() === Word::Bits(0)) = _;
+    let two: @(Word::Bits(1) !== Word::Bits(0)) = _;
+    _
+}
+
+logic fn zero_word() -> @(<u32 as Atom>::word(snap!(0u32)) === open_word()) {
+    _
+}
+
+logic fn opens(v: Snap<u32>, h: @(v === snap!(0u32))) -> @(<u32 as Atom>::word(v) === open_word()) {
+    let zero: @(<u32 as Atom>::word(snap!(0u32)) === open_word()) = zero_word();
+    subst(sym(h), |q: Snap<u32>| <u32 as Atom>::word(q) === open_word(), zero)
+}
+
+logic fn number_in(w: Word) -> Nat {
+    match w {
+        Word::Bits(n) => n,
+        _ => 1,
+    }
+}
+
+logic fn busy(v: Snap<u32>, h: @(v !== snap!(0u32))) -> @(<u32 as Atom>::word(v) !== open_word()) {
+    |e: @(<u32 as Atom>::word(v) === open_word())| {
+        let n: @(number_in(<u32 as Atom>::word(v)) === number_in(open_word())) =
+            congr(e, |w: Word| number_in(w));
+        let l: @(number_in(<u32 as Atom>::word(v)) === u32::model(v)) = _;
+        let r: @(number_in(open_word()) === 0) = _;
+        let z: @(u32::model(v) === 0) = _;
+        let same: @(v === snap!(0u32)) = _;
+        h(same)
+    }
+}
+
+logic fn hands() -> @(<Latch as Charter>::empty() === nothing_kept()) {
+    _
+}
+
+#[attr(Erase)]
+pub fn nothing_held() -> Holding<
+    Latch,
+    Latched,
+    {
+        nothing_kept()
+    },
+> {
+    let (z, zt, h) = no_claim<Latch, Latched>();
+    let e: @(z === nothing_kept()) = zt;
+    Holding::exchange(h, nothing_kept(), exchanges_equal<Latched>(z, nothing_kept(), e))
+}
+
+logic fn lock_from<T: ?Discard>(a: Loc, l: Loc, x: Snap<T>, z: @(a.addr().off === 0), at: @(l === a), u: Word) -> @(
+    step_from<Latched>(
+        l,
+        half(spot<T>(a)),
+        nothing_kept(),
+        nothing_kept(),
+        brought(spot<T>(a), full<T>(a, x)),
+        no_late(),
+        no_late(),
+        u,
+        <u32 as Atom>::word(snap!(1u32)),
+    )
+) {
+    step_from_of<Latched>(
+        l,
+        half(spot<T>(a)),
+        nothing_kept(),
+        nothing_kept(),
+        brought(spot<T>(a), full<T>(a, x)),
+        no_late(),
+        no_late(),
+        u,
+        <u32 as Atom>::word(snap!(1u32)),
+        |d: Latch| |v: View| |rest: Latch| |b: @(<Latched as Corp>::brings(l, u, d))| |
+            k: @(
+                <Latched as Corp>::books(
+                    v,
+                    <Latch as Charter>::join(
+                        <Latch as Charter>::join(
+                            <Latch as Charter>::join(half(spot<T>(a)), nothing_kept()),
+                            d,
+                        ),
+                        rest,
+                    ),
+                )
+            ),
+        | lock_step(
+            l,
+            spot<T>(a),
+            full<T>(a, x),
+            u,
+            <u32 as Atom>::word(snap!(1u32)),
+            nothing_kept(),
+            sym(at),
+            subst(sym(at), |q: Loc| q.addr().off === 0, z),
+            one_word(),
+            d,
+            v,
+            rest,
+            b,
+            k,
+        ),
+    )
+}
+
+logic fn unlock_from<T: ?Discard>(a: Loc, l: Loc, x: Snap<T>, z: @(a.addr().off === 0), at: @(l === a), u: Word) -> @(
+    step_from<Latched>(
+        l,
+        half(spot<T>(a)),
+        key(spot<T>(a), full<T>(a, x)),
+        nothing_kept(),
+        no_late(),
+        key_left(spot<T>(a), full<T>(a, x)),
+        no_late(),
+        u,
+        open_word(),
+    )
+) {
+    step_from_of<Latched>(
+        l,
+        half(spot<T>(a)),
+        key(spot<T>(a), full<T>(a, x)),
+        nothing_kept(),
+        no_late(),
+        key_left(spot<T>(a), full<T>(a, x)),
+        no_late(),
+        u,
+        open_word(),
+        |d: Latch| |v: View| |rest: Latch| |b: @(<Latched as Corp>::brings(l, u, d))| |
+            k: @(
+                <Latched as Corp>::books(
+                    v,
+                    <Latch as Charter>::join(
+                        <Latch as Charter>::join(
+                            <Latch as Charter>::join(
+                                half(spot<T>(a)),
+                                key(spot<T>(a), full<T>(a, x)),
+                            ),
+                            d,
+                        ),
+                        rest,
+                    ),
+                )
+            ),
+        | unlock_step(
+            l,
+            spot<T>(a),
+            full<T>(a, x),
+            u,
+            nothing_kept(),
+            sym(at),
+            subst(sym(at), |q: Loc| q.addr().off === 0, z),
+            full_fits<T>(a, x),
+            full_far<T>(a, x),
+            d,
+            v,
+            rest,
+            b,
+            k,
+        ),
+    )
+}
+
+logic fn key_named<T: ?Discard>(
+    a: Loc,
+    l: Latch,
+    seed: Snap<T>,
+    g: HeapStake,
+    x: Snap<T>,
+    is: @(l === key(spot<T>(a), pick(spot<T>(a), full<T>(a, seed), g))),
+    found: @(pick(spot<T>(a), full<T>(a, seed), g) === full<T>(a, x)),
+) -> @(l === key(spot<T>(a), full<T>(a, x))) {
+    subst(found, |q: HeapStake| l === key(spot<T>(a), q), is)
+}
+
+// Tries to take the lock.
+pub fn try_take<T: ?Discard, a: Loc>(p: Ptr<u32>, mine: &Claim<Latched, Loc, Half<T>, a>) -> Option<
+    Claim<Latched, Loc, Full<T>, a>,
+>
+    needs(at: @(p.loc() === a))
+{
+    let held: @(a.addr().off === 0 && layout_size<T>() !== 0) = valid(&mine);
+    let z: @(a.addr().off === 0) = _;
+    let q: @(
+        forall |u: Snap<u32>|
+            step_from<Latched>(
+                p.loc(),
+                half(spot<T>(a)),
+                nothing_kept(),
+                nothing_kept(),
+                brought(spot<T>(a), full<T>(a, mine.state.seed)),
+                no_late(),
+                no_late(),
+                <u32 as Atom>::word(u),
+                <u32 as Atom>::word(snap!(1u32)),
+            )
+    ) =
+        |u: Snap<u32>| lock_from<T>(a, p.loc(), mine.state.seed, z, at, <u32 as Atom>::word(u));
+    let here = half_steps(spot<T>(a), nothing_kept(), p.loc(), at);
+    let hand = nothing_held();
+    let (l, d, old, got, more) # (came, seen) =
+        swap(
+            p,
+            1u32,
+            Acquire {},
+            &holding_of<
+                Latch,
+                Latched,
+                Loc,
+                Half<T>,
+                {
+                    half(spot<T>(a))
+                },
+                a,
+            >(&mine),
+            hand,
+            nothing_kept(),
+            brought(spot<T>(a), full<T>(a, mine.state.seed)),
+            no_late(),
+            no_late(),
+        );
+    end_claim(got);
+    let c: @(
+        l
+            === brought(spot<T>(a), full<T>(a, mine.state.seed))(<u32 as Atom>::word(snap!(old)))(d)
+    ) = came;
+    if old == 0 {
+        let e: @(<u32 as Atom>::word(snap!(old)) === open_word()) = opens(snap!(old), _);
+        let k = brought_key(
+            spot<T>(a),
+            full<T>(a, mine.state.seed),
+            <u32 as Atom>::word(snap!(old)),
+            d,
+            e,
+        );
+        let is: @(l === key(spot<T>(a), pick(spot<T>(a), full<T>(a, mine.state.seed), d.heap))) = _;
+        let some =
+            picked_holds(
+                spot<T>(a),
+                full<T>(a, mine.state.seed),
+                d.heap,
+                full_fits<T>(a, mine.state.seed),
+            );
+        let (x, same) =
+            witness(
+                |x: Snap<T>| pick(spot<T>(a), full<T>(a, mine.state.seed), d.heap) === full<T>(a, x),
+                some,
+            );
+        let found: @(
+            pick(spot<T>(a), full<T>(a, mine.state.seed), d.heap) === full<T>(a, x)
+        ) = same;
+        let as_key = key_named<T>(a, l, mine.state.seed, d.heap, x, is, found);
+        Some(claim_of<Latch, Latched, Loc, Full<T>, l, a>(acquired(more), full_of<T>(x)))
+    } else {
+        let e: @(<u32 as Atom>::word(snap!(old)) !== open_word()) = busy(snap!(old), _);
+        let k = brought_none(
+            spot<T>(a),
+            full<T>(a, mine.state.seed),
+            <u32 as Atom>::word(snap!(old)),
+            d,
+            e,
+        );
+        let is: @(l === nothing_kept()) = _;
+        let none: @(l === <Latch as Charter>::empty()) = is;
+        end_claim(acquired(more));
+        None
+    }
+}
+
+// Gives the lock back with the value.
+pub fn give_back<T: ?Discard, a: Loc>(
+    p: Ptr<u32>,
+    mine: &Claim<Latched, Loc, Half<T>, a>,
+    taken: Claim<Latched, Loc, Full<T>, a>,
+)
+    needs(at: @(p.loc() === a))
+{
+    let held: @(a.addr().off === 0 && layout_size<T>() !== 0) = valid(&mine);
+    let z: @(a.addr().off === 0) = _;
+    let x = taken.state.value;
+    let q: @(
+        forall |u: Snap<u32>|
+            step_from<Latched>(
+                p.loc(),
+                half(spot<T>(a)),
+                key(spot<T>(a), full<T>(a, x)),
+                nothing_kept(),
+                no_late(),
+                key_left(spot<T>(a), full<T>(a, x)),
+                no_late(),
+                <u32 as Atom>::word(u),
+                <u32 as Atom>::word(snap!(0u32)),
+            )
+    ) = |u: Snap<u32>| unlock_from<T>(a, p.loc(), x, z, at, <u32 as Atom>::word(u));
+    let here = half_steps(spot<T>(a), key(spot<T>(a), full<T>(a, x)), p.loc(), at);
+    let hand =
+        holding<
+            Latch,
+            Latched,
+            Loc,
+            Full<T>,
+            {
+                key(spot<T>(a), full<T>(a, x))
+            },
+            a,
+        >(taken);
+    let (l, _d, _old, got, more) # (came, seen) =
+        swap(
+            p,
+            0u32,
+            Release {},
+            &holding_of<
+                Latch,
+                Latched,
+                Loc,
+                Half<T>,
+                {
+                    half(spot<T>(a))
+                },
+                a,
+            >(&mine),
+            hand,
+            nothing_kept(),
+            no_late(),
+            key_left(spot<T>(a), full<T>(a, x)),
+            no_late(),
+        );
+    end_claim(got);
+    let none: @(l === <Latch as Charter>::empty()) = came;
+    end_claim(acquired(more));
+}
+
+// ---- The value, for whoever has the lock. ----
+
+logic fn full_reads<T: ?Discard>(a: Loc, l: Loc, at: @(l === value_at<T>(a)), s: Snap<Full<T>>) -> @(
+    may_read<T, Latch, Latched, Loc, Full<T>>(s, a, l, s.value)
+) {
+    let f = tie_of(a.addr().blk, second(spot<T>(a)));
+    let r: @(
+        reads<Latched, T>(
+            latch(full<T>(a, s.value), f),
+            value_at<T>(a),
+            s.value,
+            copyable<T>(),
+        )
+    ) = reads_beside<T>(value_at<T>(a), f, s.value);
+    let k: @(
+        reads<Latched, T>(<Full<T> as State<Latch, Loc>>::stake(s, a), l, s.value, copyable<T>())
+    ) =
+        subst(
+            sym(at),
+            |q: Loc| reads<Latched, T>(
+                <Full<T> as State<Latch, Loc>>::stake(s, a),
+                q,
+                s.value,
+                copyable<T>(),
+            ),
+            r,
+        );
+    may_read_of<T, Latch, Latched, Loc, Full<T>>(s, a, l, s.value, k)
+}
+
+pub logic fn next_full<T: ?Discard>() -> Snap<T> -> Snap<Full<T>> {
+    |v: Snap<T>| full_of<T>(v)
+}
+
+pub logic fn now_full<T: ?Discard>() -> Snap<Full<T>> -> Snap<T> -> Prop {
+    |s: Snap<Full<T>>| |v: Snap<T>| s === full_of<T>(v)
+}
+
+logic fn full_writes<T: ?Discard>(
+    a: Loc,
+    l: Loc,
+    at: @(l === value_at<T>(a)),
+    s: Snap<Full<T>>,
+    z: @(a.addr().off === 0),
+) -> @(may_write<T, Latch, Latched, Loc, Full<T>>(s, a, l, s.value, next_full<T>())) {
+    let f = tie_of(a.addr().blk, second(spot<T>(a)));
+    may_write_of<T, Latch, Latched, Loc, Full<T>>(
+        s,
+        a,
+        l,
+        s.value,
+        next_full<T>(),
+        |_v: Snap<T>| z,
+        |v: Snap<T>| {
+            let r: @(
+                writes<Latched, T>(
+                    latch(full<T>(a, s.value), f),
+                    value_at<T>(a),
+                    s.value,
+                    v,
+                    copyable<T>(),
+                    latch(full<T>(a, v), f),
+                )
+            ) = writes_beside<T>(value_at<T>(a), f, s.value, v);
+            subst(
+                sym(at),
+                |q: Loc| writes<Latched, T>(
+                    <Full<T> as State<Latch, Loc>>::stake(s, a),
+                    q,
+                    s.value,
+                    v,
+                    copyable<T>(),
+                    <Full<T> as State<Latch, Loc>>::stake(next_full<T>()(v), a),
+                ),
+                r,
+            )
+        },
+    )
+}
+
+pub fn value_of<T: ?Discard, a: Loc>(v: Ptr<T>, c: &Claim<Latched, Loc, Full<T>, a>) -> (e: &T)
+    needs(at: @(v.loc() === value_at<T>(a)))
+    gives(@(snap!(e) === c.state.value))
+{
+    let ok = full_reads<T>(a, v.loc(), at, c.state);
+    borrow(v, &c, c.state.value)
+}
+
+pub fn value_of_mut<T: ?Discard, a: Loc>(
+    v: Ptr<T>,
+    c: &mut Claim<Latched, Loc, Full<T>, a>,
+) -> (e: &mut T)
+    needs(at: @(v.loc() === value_at<T>(a)))
+    gives(@(snap!(e) === c.state.value), @(final!(c).state === full_of<T>(snap!(final!(e)))))
+{
+    let z: @(a.addr().off === 0) = valid(&c);
+    let ok = full_writes<T>(a, v.loc(), at, c.state, z);
+    borrow_mut(v, &mut c, c.state.value, next_full<T>(), now_full<T>())
+}

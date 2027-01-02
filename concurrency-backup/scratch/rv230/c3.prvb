@@ -1,0 +1,7 @@
+#[derive(Phantom, !Discard)]
+struct Lin { _seal: () }
+#[derive(Phantom)]
+union P { Here(Lin), Away }
+
+fn eat<D: Phantom>(_t: D) {}
+fn main() { eat(Lin { _seal: () }); }

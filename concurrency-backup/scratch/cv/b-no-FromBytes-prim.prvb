@@ -1,0 +1,5 @@
+use foundation::mem::FromBytes;
+use std::cell::{Cell, PrimitiveCell};
+use std::sync::Atomic;
+fn has<T: FromBytes + ?Discard + ?Send>() {}
+fn main() { has<PrimitiveCell<u32>>() }

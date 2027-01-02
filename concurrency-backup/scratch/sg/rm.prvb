@@ -1,0 +1,6 @@
+fn f(x: &mut u32) needs(@(x > 0)) {
+    using x.lend_mut() as mut n {
+        n.* = n.* - 1;
+    }
+}
+fn main() -> u32 { let mut a = 43u32; f(&mut a); a }

@@ -1,0 +1,17 @@
+use std::fiber;
+
+fn sum(xs: &[u32]) -> u32 {
+    let mut n = 0u32;
+    for i in 0..xs.len() { n = n.wrapping_add(xs[i]); }
+    n
+}
+
+fn twice(xs: &[u32]) -> u32 needs(&mut Suspend, &Schedule, &Abort) {
+    using<k> xs.lend() as r {
+        using fiber::scoped_group() as mut g {
+            let a = g.spawn([r] || needs(&Alive<k>) { sum(&r.*) }).or_abort();
+            let b = g.spawn([r] || needs(&Alive<k>) { sum(&r.*) }).or_abort();
+            a.join().wrapping_add(b.join())
+        }
+    }
+}

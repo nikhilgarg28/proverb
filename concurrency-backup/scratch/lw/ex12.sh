@@ -1,0 +1,1 @@
+cd /home/user/cells; for f in litmus-packages/lock-when/*.json; do echo "=== $(basename $f) :: $(python3 -c "import json,sys;print(json.load(open('$f')).get('error',{}).get('contains',''))")"; timeout 60 python3 /tmp/w10/one.py $PWD/compiler/target/debug/proverb $f | grep -E "^error|Checked|-->" | head -${1:-3}; done

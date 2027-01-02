@@ -1,0 +1,7 @@
+use foundation::mem::Coerce;
+use std::alloc::Malloc;
+use std::vec::Vec;
+#[repr(transparent)]
+struct W<T: ?Discard + ?Send> { v: T }
+fn go(x: W<Vec<u32, Malloc>>) -> Vec<u32, Malloc> { x.coerce() }
+fn main() {}

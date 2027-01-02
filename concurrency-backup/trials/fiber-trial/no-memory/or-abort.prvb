@@ -1,0 +1,28 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::perm::Abort;
+use std::logical::snap;
+pub trait Job { fn run(self) -> u32; }
+#[derive(Phantom)]
+pub struct Suspend { _seal: () }
+impl Fungible for Suspend { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+#[derive(!Discard)]
+pub struct Conn { id: u32 }
+fn finish(c: Conn) -> u32 { let Conn { id } = c; id }
+#[derive(!Discard)]
+pub struct Fiber { r: u32 }
+impl Fiber { fn join(self) -> u32 needs(&mut Suspend) { let Fiber { r } = self; r } }
+// stands in for a start that has no memory when `room` is false
+fn spawn<F: ?Discard + Job>(room: bool, f: F) -> Result<Fiber, F> {
+    if room { Ok(Fiber { r: f.run() }) } else { Err(f) }
+}
+// what the closure `[c] || finish(c)` stands for (the compiler doesn't mark it linear yet)
+#[derive(!Discard)]
+pub struct ConnJob { c: Conn }
+impl Job for ConnJob { fn run(self) -> u32 { let ConnJob { c } = self; finish(c) } }
+fn go() -> u32 needs(&mut Suspend, &Abort) {
+    let c = Conn { id: 7 };
+    let f = spawn(true, ConnJob { c }).or_abort();
+    f.join()
+}
+fn main() -> u32 needs(a: Abort) { let mut s = Suspend { _seal: () }; go() }

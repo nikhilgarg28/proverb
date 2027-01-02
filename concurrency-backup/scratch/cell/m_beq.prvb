@@ -1,0 +1,5 @@
+use std::sync::cellmutex::CellMutex;
+use std::cmp::PartialEquiv;
+#[derive(PartialEquiv, !Discard)]
+struct S { m: CellMutex<u32> }
+fn main() -> u32 { 1 }

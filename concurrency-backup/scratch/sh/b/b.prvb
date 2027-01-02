@@ -1,0 +1,11 @@
+use std::sync::mutex::Mutex;
+use std::thread::Suspend;
+// Can an accessor take a second borrowed argument and lead to a place in the first?
+struct Holder<T: ?Discard> { m: Mutex<T>, n: u32 }
+fn pick<T: ?Discard, C>(h: &Holder<T>, c: &C) -> (scope: &Mutex<T>) { &h.m }
+fn main() -> u32 needs(&mut Suspend) {
+    let h = Holder { m: Mutex::new(42u32), n: 0 };
+    let lim = 3u32;
+    let r = using pick(&h, &lim).lock() as mut n { n.* };
+    r
+}

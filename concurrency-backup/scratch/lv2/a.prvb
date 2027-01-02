@@ -1,0 +1,7 @@
+use std::logical::ModelOf;
+use std::boxed::Box;
+use std::alloc::Malloc;
+#[derive(!Discard)] pub struct Node { value: u32, next: Option<Box<Node, Malloc>> }
+#[derive(!Discard)] pub struct S { head: Node, pub count: u32 }
+pub open logic fn c(v: ModelOf<S>) -> Prop { v.count > 0 }
+fn main() -> u32 { 42 }

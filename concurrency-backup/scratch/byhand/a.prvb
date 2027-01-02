@@ -1,0 +1,13 @@
+use std::alloc::Malloc;
+use std::lifetime::{Alive, During, Lifetime, RefMut};
+use std::perm::Heap;
+use std::sync::Mutex;
+use std::sync::mutex::Unlock;
+
+fn twice<k: Lifetime>(l: &Mutex<u32>) -> (a: Unlock<u32>) needs(&Alive<k>, &mut Suspend) {
+    let (x, one) = l.lock().enter<k>();
+    let _y = x;
+    one
+}
+
+fn main() -> u32 { 42 }

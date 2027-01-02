@@ -1,0 +1,12 @@
+#[derive(!Discard)]
+union Body<T: ?Discard> { Plain(In<T>), Other(In<u8>) }
+#[derive(!Discard)]
+struct In<S: ?Discard> { v: S, at: u32 }
+open logic fn at_of<T: ?Discard>(b: Body<T>) -> u32 { match b { Body::Plain(l) => l.at, Body::Other(l) => l.at } }
+fn endu<T: ?Discard>(b: &Body<T>) -> (r: u32) needs(@(matches!(b, Body::Plain(_)))) gives(@(r === at_of<T>(b))) {
+    match b {
+        Body::Plain(l) => l.at,
+        Body::Other(_) => unreachable(_),
+    }
+}
+fn main() {}

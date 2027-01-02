@@ -1,0 +1,6 @@
+use std::perm::Globals;
+use std::sync::Atomic;
+static NEXT: Atomic<u64> = Atomic::new(0);
+fn whole() -> (r: &Atomic<u64>) needs(&Globals) { &NEXT }
+fn h() needs(&Globals) { let x = &NEXT; prove!(snap!(x) === snap!(x)); }
+fn main() -> u32 { 0 }

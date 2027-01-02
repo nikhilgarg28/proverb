@@ -1,0 +1,14 @@
+// What a `Mutex` doesn't let a caller do (`std.cell.lock`).
+use std::sync::Mutex;
+
+#[derive(!Discard)]
+struct Must {}
+
+fn a_locked_mutex_stays_where_it_is(a: Mutex<u32>) needs(&mut Suspend) {
+    using a.lock() as mut x {
+        x.* = 1;
+        let _b = a; //~ error[P0307]
+    }
+}
+
+fn main() {}

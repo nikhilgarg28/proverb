@@ -1,0 +1,5 @@
+use std::lifetime::Lifetime;
+use std::sync::Far;
+type L<k: Lifetime> = Option<Far<k>>;
+struct E<k: Lifetime> { p: L<k> }
+fn main() {}

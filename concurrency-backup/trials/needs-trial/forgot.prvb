@@ -1,0 +1,3 @@
+trait Iter { type NeedsMut: ?Discard; fn next(&mut self) -> u32 needs(&mut Self::NeedsMut); }
+fn both<I: Iter>(a: &mut I, b: &mut I, x: &mut I::NeedsMut, y: &mut I::NeedsMut) -> u32 { a.next() ^ b.next() }
+fn main() {}

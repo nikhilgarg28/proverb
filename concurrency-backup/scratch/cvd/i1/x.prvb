@@ -1,0 +1,8 @@
+use foundation::mem::Coerce;
+use std::cell::PrimitiveCell;
+use std::alloc::Malloc;
+use std::vec::Vec;
+#[repr(transparent)]
+struct W { v: PrimitiveCell<u32> }
+fn go(x: Vec<W, Malloc>) -> Vec<u32, Malloc> { x.coerce_inner() }
+fn main() {}

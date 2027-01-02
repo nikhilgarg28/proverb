@@ -1,0 +1,20 @@
+use std::vec::Vec;
+use std::alloc::Global;
+use std::perm::{Heap, Abort};
+
+// A buffer whose `drop` asks for no permission: `Global` may always be used.
+struct Scratch { v: Vec<u8, Global> }
+
+impl Drop for Scratch {
+    fn drop(&mut self) { self.v.clear(); self.v.deinit(); }
+}
+
+
+fn fill() -> usize needs(&Heap, &Abort) {
+    let mut s = Scratch { v: Vec::new() };
+    s.v.push(7);
+    s.v.push(9);
+    s.v.len()
+}
+
+fn main() -> u32 needs(Heap, Abort) { if fill() == 2 { 0 } else { 3 } }

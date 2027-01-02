@@ -1,0 +1,9 @@
+use std::thread::spawn_scoped;
+
+fn chain(a: &u32) -> u32 needs(&Spawn, &mut Suspend, &Abort) {
+    using<k> a.lend() as x {
+        let inner = spawn_scoped([x] || needs(&Alive<k>) { x.* }).or_abort();
+        let outer = spawn_scoped([inner] || needs(&Alive<k>, &mut Suspend) { inner.join() }).or_abort();
+        outer.join()
+    }
+}

@@ -1,0 +1,11 @@
+#[derive(Phantom, !Discard)]
+struct Lin { _seal: () }
+#[derive(Phantom)]
+union P { Here(Lin), Away }
+
+trait R { type Kept: Phantom; }
+struct X {}
+impl R for X { type Kept = P; }
+#[attr(Erase)]
+fn eat<A: R>(_t: <A as R>::Kept) {}
+fn main() { eat<X>(P::Here(Lin { _seal: () })); }

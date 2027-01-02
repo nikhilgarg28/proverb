@@ -1,0 +1,26 @@
+//~ exit 42
+// Closures as the jobs of threads (`fn.closure.generics`, `thread.start`).
+use std::alloc::Malloc;
+use std::perm::{Abort, Heap};
+use std::sync::Arc;
+use std::thread::{Current, Thread, ThreadId, spawn};
+
+#[derive(!Discard)]
+pub struct Ticket { id: u32 }
+fn redeem(t: Ticket) -> u32 { let Ticket { id } = t; id }
+
+fn on<t: ThreadId>(n: u32) -> u32 needs(&Current<t>) { n }
+fn check(n: u32) needs(&Abort) { assert!(n < 9); }
+fn square(n: u32) -> u32 { n.wrapping_mul(n) }
+
+// A job that starts and joins another: it owns a `Spawn`, and waits by itself.
+fn nested(n: u32) -> u32 needs(spawns: &mut Spawn, &mut Suspend, abort: &mut Abort) {
+    let (own, stop) = (spawns.duplicate(), abort.duplicate());
+    let outer = spawn([n, own, stop] || {
+        let inner = spawn([n] || square(n)) # (&own).or_abort() # (&stop);
+        inner.join()
+    }).or_abort();
+    outer.join()
+}
+
+fn main() -> u32 { 42 }

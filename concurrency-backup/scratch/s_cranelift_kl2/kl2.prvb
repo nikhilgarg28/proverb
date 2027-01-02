@@ -1,0 +1,30 @@
+use std::sync::{GroupId, KeyLock, RefCell, group};
+
+struct Slot<g: GroupId> { sum: RefCell<g, u64>, lock: KeyLock<g>, missed: RefCell<g, u64> }
+
+fn bump<g: GroupId>(s: &Slot<g>, by: u64) -> u64 {
+    match s.lock.try_acquire() {
+        Some(mut held) => {
+            let now = {
+                let v = &mut s.sum.borrow_mut() # (&mut held.key);
+                v = (v ^ by).wrapping_mul(6364136223846793005);
+                v
+            };
+            s.lock.release(held);
+            now
+        },
+        None => 0,
+    }
+}
+
+fn main() -> u32 {
+    let (g, k) = group();
+    let s: Slot<g> = Slot { sum: RefCell::new(1), lock: KeyLock::new(k), missed: RefCell::new(0) };
+    let mut i = 0u64;
+    let mut x = 0u64;
+    while i < 300000000 {
+        x = bump(&s, i);
+        i = i.wrapping_add(1);
+    }
+    if x == 0 { 1 } else { 42 }
+}

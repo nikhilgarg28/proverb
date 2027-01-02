@@ -1,0 +1,6 @@
+
+use std::sync::cell::PrimitiveCell;
+
+fn same(a: &PrimitiveCell<u32>, b: &PrimitiveCell<u32>) -> bool { a == b }
+
+fn main() {}

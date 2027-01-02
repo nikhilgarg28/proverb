@@ -1,0 +1,3 @@
+cd /home/user/cells/compiler/crates/core; for b in proverb-core/d8aa9d1269c9e70b/out/proverb_core-d8aa9d1269c9e70b proverb-core/e6dd68f2e675d394/out/edited_declarations-e6dd68f2e675d394; do /home/user/cells/compiler/target/debug/build/$b 2>&1 | grep -a "test result\|FAILED\|panicked" ; done
+cd ../erase; for b in proverb-erase/f9d9ee37e33145a5/out/proverb_erase-f9d9ee37e33145a5 proverb-erase/c7e88f97eb17a959/out/chapter13-c7e88f97eb17a959 proverb-erase/a87e85fe9be555fe/out/edited_declarations-a87e85fe9be555fe; do /home/user/cells/compiler/target/debug/build/$b 2>&1 | grep -a "test result\|FAILED\|panicked"; done
+echo done

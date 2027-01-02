@@ -1,0 +1,7 @@
+use "db.h" {
+    pub trusted "a connection may be used on any thread" struct db;
+    trusted "waits for the server's answer"
+    fn db_query(c: &mut db, n: u32) -> i32 needs(&mut Suspend, &Host);
+}
+
+fn ask(c: &mut db) -> i32 needs(&mut Suspend, &Host) { db_query(&mut c, 7) }

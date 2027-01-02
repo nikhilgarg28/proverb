@@ -1,0 +1,16 @@
+use std::cell::{CellId, PrimitiveCell, Right};
+
+#[derive(Phantom)]
+struct Token {
+    n: Nat,
+}
+
+#[attr(Erase)]
+fn swap_them<i: CellId, T>(a: Option<Right<i, T>>) -> Option<Right<i, T>> {
+    match a {
+        Some(r) => Some(r),
+        None => None,
+    }
+}
+
+fn main() {}

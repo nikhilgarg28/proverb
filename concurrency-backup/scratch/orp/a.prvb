@@ -1,0 +1,7 @@
+use std::sync::Relaxed;
+use std::convert::From;
+struct Mine { n: u32 }
+impl From<Mine> for Relaxed {
+    fn from(x: Mine) -> Self { let _ = x; Relaxed {} }
+}
+fn main() -> u32 { 42 }

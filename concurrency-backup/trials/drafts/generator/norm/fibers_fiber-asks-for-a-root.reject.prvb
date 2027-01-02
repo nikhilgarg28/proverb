@@ -1,0 +1,8 @@
+use std::fiber;
+
+fn check(n: u32) needs(&Abort) { assert!(n < 9); }
+
+fn start(n: u32) needs(&mut Suspend, &Schedule, &Abort) {
+    let f = fiber::spawn([n] || needs(&Abort) { check(n) }).or_abort();
+    f.join()
+}

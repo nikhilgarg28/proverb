@@ -1,0 +1,7 @@
+use foundation::mem::TryFromBytes;
+use std::cell::PrimitiveCell;
+#[repr(transparent)]
+#[derive(TryFromBytes)]
+struct W<T> { v: T }
+fn has<T: TryFromBytes + ?Discard + ?Send>() {}
+fn main() { has<W<PrimitiveCell<u32>>>() }

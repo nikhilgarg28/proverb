@@ -1,0 +1,48 @@
+//~ exit 42
+// Two threads count in a `Mutex` and in an `Atomic` that lie on the stack of
+// the thread that started them (`thread.scoped`).
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::perm::Abort;
+use std::sync::mutex::Mutex;
+use std::sync::{Atomic, Relaxed};
+use std::thread::{Current, ScopedJob, ThreadId, spawn_scoped};
+
+pub struct Counts {
+    slow: Mutex<u32>,
+    fast: Atomic<u32>,
+}
+
+pub struct Add {
+    times: u32,
+}
+
+impl ScopedJob for Add {
+    type Given<k: Lifetime> = Ref<k, Counts>;
+    type Output<k: Lifetime> = u32;
+
+    fn run<k: Lifetime, t: ThreadId>(self, given: Ref<k, Counts>) -> u32
+        needs(&Alive<k>, &Current<t>, &mut Suspend)
+    {
+        add(&given.*, self.times);
+        self.times
+    }
+}
+
+fn add(counts: &Counts, times: u32) needs(&mut Suspend) {
+    let mut left = times;
+    while left > 0 {
+        using counts.slow.lock() as mut n {
+            n.* = n.*.wrapping_add(1);
+        };
+        let _ = counts.fast.fetch_add(1, Relaxed {});
+        left = left - 1;
+    }
+}
+
+fn go<k: Lifetime>(r: Ref<k, Counts>) -> u32 needs(&Alive<k>, &Spawn, &mut Suspend) {
+    match spawn_scoped<k, Add>(Add { times: 5 }, r) {
+        Ok(t) => t.join(),
+        Err(_back) => 0,
+    }
+}
+fn main() -> u32 { 42 }

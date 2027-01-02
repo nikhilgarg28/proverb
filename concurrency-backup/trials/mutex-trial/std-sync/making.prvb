@@ -1,0 +1,441 @@
+// A lock's block while the lock is made, and while it ends.
+
+use foundation::corp::atomic::{Atom, bare_may, begin, begins, ends, finish};
+use foundation::corp::{
+    Corp,
+    Holding,
+    exchanges,
+    exchanges_equal,
+    stores,
+    store_at,
+    takes,
+    take_at,
+};
+use foundation::logical::{Nat, Snap, congr, subst, sym, trans};
+use foundation::mem::{Loc, Ptr};
+use foundation::perm::Charter;
+use foundation::typed::{Word, copyable};
+use std::heap::{HeapStake, cell_stored, cell_taken, shared_cell, shared_steps};
+use std::sync::housing::{full, part, spot, value_at};
+use std::sync::latched::{Latch, Latched, key, latch};
+use std::sync::latching::{one_word};
+use std::sync::lifting::{store_beside, take_beside};
+use std::sync::locking::{empty_bare, half, nothing_kept};
+use std::sync::moving::{bare_cell, loose, room};
+use std::sync::tie::{Tie, all_comm, all_unit, first, join_all, no_ties, second, tie_of};
+use std::sync::tying::{begins_beside, ends_beside, tie_down, tie_up};
+
+logic fn value_stores<T: ?Discard>(a: Loc, l: Loc, at: @(l === value_at<T>(a)), w: Snap<T>) -> @(
+    stores<Latched, T>(part(room<T>(a)), l, w, copyable<T>(), part(full<T>(a, w)))
+) {
+    subst(
+        sym(at),
+        |q: Loc| stores<Latched, T>(part(room<T>(a)), q, w, copyable<T>(), part(full<T>(a, w))),
+        store_beside<T>(
+            room<T>(a),
+            no_ties(),
+            value_at<T>(a),
+            w,
+            copyable<T>(),
+            full<T>(a, w),
+            cell_stored<T>(value_at<T>(a), w),
+        ),
+    )
+}
+
+logic fn value_takes<T: ?Discard>(a: Loc, l: Loc, at: @(l === value_at<T>(a)), w: Snap<T>) -> @(
+    takes<Latched, T>(part(full<T>(a, w)), l, w, copyable<T>(), part(room<T>(a)))
+) {
+    subst(
+        sym(at),
+        |q: Loc| takes<Latched, T>(part(full<T>(a, w)), q, w, copyable<T>(), part(room<T>(a))),
+        take_beside<T>(
+            full<T>(a, w),
+            no_ties(),
+            value_at<T>(a),
+            w,
+            copyable<T>(),
+            room<T>(a),
+            cell_taken<T>(value_at<T>(a), w),
+        ),
+    )
+}
+
+logic fn word_begins(a: Loc, l: Loc, at: @(l === a), start: @(a.addr().off === 0)) -> @(
+    begins<Latched, u32>(
+        latch(bare_cell(a), loose(a)),
+        l,
+        <u32 as Atom>::word(snap!(1u32)),
+        nothing_kept(),
+        latch(shared_cell<u32>(a), loose(a)),
+    )
+) {
+    subst(
+        sym(at),
+        |q: Loc| begins<Latched, u32>(
+            latch(bare_cell(a), loose(a)),
+            q,
+            <u32 as Atom>::word(snap!(1u32)),
+            nothing_kept(),
+            latch(shared_cell<u32>(a), loose(a)),
+        ),
+        begins_beside(
+            loose(a),
+            a,
+            <u32 as Atom>::word(snap!(1u32)),
+            start,
+            one_word(),
+            bare_may<Latched>(nothing_kept(), empty_bare()),
+        ),
+    )
+}
+
+pub logic fn bare_left(a: Loc) -> Word -> Latch -> Latch {
+    |_w: Word| |_d: Latch| latch(bare_cell(a), loose(a))
+}
+
+logic fn word_ends(a: Loc, l: Loc, at: @(l === a)) -> @(
+    ends<Latched, u32>(latch(shared_cell<u32>(a), loose(a)), l, bare_left(a))
+) {
+    let h: @(ends<Latched, u32>(latch(shared_cell<u32>(a), loose(a)), a, bare_left(a))) =
+        ends_beside(a);
+    subst(
+        sym(at),
+        |q: Loc| ends<Latched, u32>(latch(shared_cell<u32>(a), loose(a)), q, bare_left(a)),
+        h,
+    )
+}
+
+// The value goes into its place.
+pub fn put_value<T: ?Discard, a: Loc>(
+    v: Ptr<T>,
+    value: T,
+    place: Holding<
+        Latch,
+        Latched,
+        {
+            part(room<T>(a))
+        },
+    >,
+) -> Holding<
+    Latch,
+    Latched,
+    {
+        part(full<T>(a, snap!(value)))
+    },
+>
+    needs(at: @(v.loc() === value_at<T>(a)))
+{
+    let ok = value_stores<T>(a, v.loc(), at, snap!(value));
+    store_at<
+        T,
+        Latch,
+        Latched,
+        {
+            part(room<T>(a))
+        },
+        {
+            part(full<T>(a, snap!(value)))
+        },
+    >(v, value, place)
+}
+
+// The word begins as that of a lock which is taken.
+pub fn begin_word<a: Loc>(
+    p: Ptr<u32>,
+    word: Holding<
+        Latch,
+        Latched,
+        {
+            latch(bare_cell(a), loose(a))
+        },
+    >,
+) -> Holding<
+    Latch,
+    Latched,
+    {
+        latch(shared_cell<u32>(a), loose(a))
+    },
+>
+    needs(at: @(p.loc() === a), start: @(a.addr().off === 0))
+{
+    let ok = word_begins(a, p.loc(), at, start);
+    begin<
+        u32,
+        Latch,
+        Latched,
+        {
+            latch(bare_cell(a), loose(a))
+        },
+        {
+            latch(shared_cell<u32>(a), loose(a))
+        },
+    >(p, 1u32, nothing_kept(), word)
+}
+
+logic fn ties_apart(x: HeapStake, f: Nat -> Tie, g: Nat -> Tie) -> @(
+    latch(x, join_all(f, g))
+        === <Latch as Charter>::join(latch(x, f), latch(<HeapStake as Charter>::empty(), g))
+) {
+    congr(sym(<HeapStake as Charter>::unit(x)), |q: HeapStake| latch(q, join_all(f, g)))
+}
+
+logic fn tied_part(x: HeapStake, g: Nat -> Tie) -> @(
+    <Latch as Charter>::join(part(x), latch(<HeapStake as Charter>::empty(), g)) === latch(x, g)
+) {
+    let a: @(join_all(no_ties(), g) === g) = trans(all_comm(no_ties(), g), all_unit(g));
+    let b: @(<HeapStake as Charter>::join(x, <HeapStake as Charter>::empty()) === x) =
+        <HeapStake as Charter>::unit(x);
+    let c: @(
+        <Latch as Charter>::join(part(x), latch(<HeapStake as Charter>::empty(), g))
+            === latch(
+                <HeapStake as Charter>::join(x, <HeapStake as Charter>::empty()),
+                join_all(no_ties(), g),
+            )
+    ) = _;
+    let d: @(
+        latch(
+            <HeapStake as Charter>::join(x, <HeapStake as Charter>::empty()),
+            join_all(no_ties(), g),
+        )
+            === latch(x, join_all(no_ties(), g))
+    ) =
+        congr(b, |q: HeapStake| latch(q, join_all(no_ties(), g)));
+    let e: @(latch(x, join_all(no_ties(), g)) === latch(x, g)) =
+        congr(a, |q: Nat -> Tie| latch(x, q));
+    trans(c, trans(d, e))
+}
+
+logic fn one_tie<T: ?Discard>(a: Loc) -> Nat -> Tie {
+    tie_of(a.addr().blk, first(spot<T>(a)))
+}
+
+logic fn two_tie<T: ?Discard>(a: Loc) -> Nat -> Tie {
+    tie_of(a.addr().blk, second(spot<T>(a)))
+}
+
+// The tie to the vacant block becomes the lock's half and the key's.
+#[attr(Erase)]
+pub fn tie_lock<T: ?Discard, a: Loc>(
+    word: Holding<
+        Latch,
+        Latched,
+        {
+            latch(shared_cell<u32>(a), loose(a))
+        },
+    >,
+    value: Snap<T>,
+    place: Holding<
+        Latch,
+        Latched,
+        {
+            part(full<T>(a, value))
+        },
+    >,
+) -> (
+    h: Holding<
+        Latch,
+        Latched,
+        {
+            half(spot<T>(a))
+        },
+    >,
+    k: Holding<
+        Latch,
+        Latched,
+        {
+            key(spot<T>(a), full<T>(a, value))
+        },
+    >,
+) {
+    let up: @(
+        exchanges<Latched>(
+            latch(shared_cell<u32>(a), loose(a)),
+            latch(shared_cell<u32>(a), join_all(one_tie<T>(a), two_tie<T>(a))),
+        )
+    ) =
+        tie_up(shared_cell<u32>(a), spot<T>(a), shared_steps<u32>(a));
+    let both =
+        Holding::exchange(
+            word,
+            latch(shared_cell<u32>(a), join_all(one_tie<T>(a), two_tie<T>(a))),
+            up,
+        );
+    let (h, t) = Holding::split(
+        half(spot<T>(a)),
+        latch(<HeapStake as Charter>::empty(), two_tie<T>(a)),
+        both,
+    )
+        # (ties_apart(shared_cell<u32>(a), one_tie<T>(a), two_tie<T>(a)));
+    let (j, jt, k) = Holding::join(place, t);
+    let e1: @(
+        j
+            === <Latch as Charter>::join(
+                part(full<T>(a, value)),
+                latch(<HeapStake as Charter>::empty(), two_tie<T>(a)),
+            )
+    ) = jt;
+    let e2 = tied_part(full<T>(a, value), two_tie<T>(a));
+    let e: @(j === key(spot<T>(a), full<T>(a, value))) = _;
+    let k =
+        Holding::exchange(
+            k,
+            key(spot<T>(a), full<T>(a, value)),
+            exchanges_equal<Latched>(j, key(spot<T>(a), full<T>(a, value)), e),
+        );
+    (h, k)
+}
+
+// And back: then nobody else can use the lock any more.
+#[attr(Erase)]
+pub fn untie_lock<T: ?Discard, a: Loc>(
+    h: Holding<
+        Latch,
+        Latched,
+        {
+            half(spot<T>(a))
+        },
+    >,
+    value: Snap<T>,
+    k: Holding<
+        Latch,
+        Latched,
+        {
+            key(spot<T>(a), full<T>(a, value))
+        },
+    >,
+) -> (
+    word: Holding<
+        Latch,
+        Latched,
+        {
+            latch(shared_cell<u32>(a), loose(a))
+        },
+    >,
+    place: Holding<
+        Latch,
+        Latched,
+        {
+            part(full<T>(a, value))
+        },
+    >,
+) {
+    let e2 = sym(tied_part(full<T>(a, value), two_tie<T>(a)));
+    let (place, t) = Holding::split(
+        part(full<T>(a, value)),
+        latch(<HeapStake as Charter>::empty(), two_tie<T>(a)),
+        k,
+    )
+        # (e2);
+    let (j, jt, both) = Holding::join(h, t);
+    let e1: @(
+        j
+            === <Latch as Charter>::join(
+                half(spot<T>(a)),
+                latch(<HeapStake as Charter>::empty(), two_tie<T>(a)),
+            )
+    ) = jt;
+    let e3: @(
+        latch(shared_cell<u32>(a), join_all(one_tie<T>(a), two_tie<T>(a)))
+            === <Latch as Charter>::join(
+                half(spot<T>(a)),
+                latch(<HeapStake as Charter>::empty(), two_tie<T>(a)),
+            )
+    ) =
+        ties_apart(shared_cell<u32>(a), one_tie<T>(a), two_tie<T>(a));
+    let e: @(j === latch(shared_cell<u32>(a), join_all(one_tie<T>(a), two_tie<T>(a)))) = _;
+    let both =
+        Holding::exchange(
+            both,
+            latch(shared_cell<u32>(a), join_all(one_tie<T>(a), two_tie<T>(a))),
+            exchanges_equal<Latched>(
+                j,
+                latch(shared_cell<u32>(a), join_all(one_tie<T>(a), two_tie<T>(a))),
+                e,
+            ),
+        );
+    let down: @(
+        exchanges<Latched>(
+            latch(shared_cell<u32>(a), join_all(one_tie<T>(a), two_tie<T>(a))),
+            latch(shared_cell<u32>(a), loose(a)),
+        )
+    ) =
+        tie_down(shared_cell<u32>(a), spot<T>(a));
+    (Holding::exchange(both, latch(shared_cell<u32>(a), loose(a)), down), place)
+}
+
+// The value leaves its place,
+pub fn take_value<T: ?Discard, a: Loc>(
+    v: Ptr<T>,
+    value: Snap<T>,
+    k: Holding<
+        Latch,
+        Latched,
+        {
+            part(full<T>(a, value))
+        },
+    >,
+) -> (
+    w: T,
+    place: Holding<
+        Latch,
+        Latched,
+        {
+            part(room<T>(a))
+        },
+    >,
+)
+    needs(at: @(v.loc() === value_at<T>(a)))
+    gives(@(snap!(w) === value))
+{
+    let ok = value_takes<T>(a, v.loc(), at, value);
+    take_at<
+        T,
+        Latch,
+        Latched,
+        {
+            part(full<T>(a, value))
+        },
+        value,
+        {
+            part(room<T>(a))
+        },
+    >(v, k)
+}
+
+// and the word ends.
+pub fn end_word<a: Loc>(
+    p: Ptr<u32>,
+    word: Holding<
+        Latch,
+        Latched,
+        {
+            latch(shared_cell<u32>(a), loose(a))
+        },
+    >,
+) -> Holding<
+    Latch,
+    Latched,
+    {
+        latch(bare_cell(a), loose(a))
+    },
+>
+    needs(at: @(p.loc() === a))
+{
+    let ok = word_ends(a, p.loc(), at);
+    let (d, y, _v, got) # (came, seen) =
+        finish<
+            u32,
+            Latch,
+            Latched,
+            {
+                latch(shared_cell<u32>(a), loose(a))
+            },
+        >(p, word, bare_left(a));
+    let e: @(y === latch(bare_cell(a), loose(a))) = came;
+    Holding::exchange(
+        got,
+        latch(bare_cell(a), loose(a)),
+        exchanges_equal<Latched>(y, latch(bare_cell(a), loose(a)), e),
+    )
+}

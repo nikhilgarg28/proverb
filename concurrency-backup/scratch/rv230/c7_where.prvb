@@ -1,0 +1,2 @@
+fn pass<D>(d: D) -> D where D: Phantom { d }
+fn main() { let _ = pass(3u32); }

@@ -1,0 +1,12 @@
+use std::sync::{Atomic, Relaxed};
+
+static NEXT: Atomic<u64> = 0;
+
+fn fresh() -> u64 needs(&Globals) {
+    NEXT.fetch_add(1, Relaxed {})
+}
+
+fn main() -> u32 needs(&Globals) {
+    let _ = fresh();
+    if fresh() == 1 { 42 } else { 1 }
+}

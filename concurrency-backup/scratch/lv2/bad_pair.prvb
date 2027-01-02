@@ -1,0 +1,104 @@
+//~ exit 42
+// A condition on a struct is stated over `ModelOf<S>` and decided by code that
+// reads a `&S`. The structs here hold a `Vec`, and a list whose nodes contain
+// themselves, which has no model of its own.
+use std::alloc::Malloc;
+use foundation::mem::Ptr;
+use std::logical::ModelOf;
+use std::vec::Vec;
+
+pub trait Condition<T: ?Discard> {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;
+    fn holds(&self, v: &T) -> (r: bool)
+        gives(@(r === true <==> Self::answer(self, v)));
+}
+
+#[derive(!Discard)]
+pub struct Jobs {
+    line: Vec<u32, Malloc>,
+    pub count: u32,
+}
+
+pub struct Node {
+    pub value: u32,
+    pub next: Option<Ptr<Node>>,
+}
+
+pub enum Last {
+    Seen(u32, bool),
+    Head(Node),
+    Nothing,
+}
+
+pub struct Tree {
+    pub head: Node,
+    pub last: Last,
+    pub count: u32,
+    pub low: i32,
+    pub open: bool,
+    pub pair: (u32, bool),
+}
+
+pub struct More {
+    than: u32,
+}
+
+impl Condition<Jobs> for More {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<Jobs>) -> Prop {
+        v.count > 2
+    }
+    fn holds(&self, v: &Jobs) -> (r: bool)
+        gives(@(r === true <==> Self::answer(self, v)))
+    {
+        v.count > 2
+    }
+}
+
+impl Condition<Tree> for More {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<Tree>) -> Prop {
+        v.count > 2 && v.head.value > 4 && v.low < 0 && v.open === true && v.pair.0 > 1
+    }
+    fn holds(&self, v: &Tree) -> (r: bool)
+        gives(@(r === true <==> Self::answer(self, v)))
+    {
+        v.count > 2 && v.head.value > 4 && v.low < 0 && v.open && v.pair.0 > 0
+    }
+}
+
+pub struct SeenMore {}
+
+impl Condition<Tree> for SeenMore {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<Tree>) -> Prop {
+        match v.last {
+            Last::Seen(n, kept) => n > 6 && kept === true,
+            Last::Head(node) => node.value > 7,
+            Last::Nothing => false,
+        }
+    }
+    fn holds(&self, v: &Tree) -> (r: bool)
+        gives(@(r === true <==> Self::answer(self, v)))
+    {
+        match &v.last {
+            Last::Seen(n, kept) => n > 6 && kept,
+            Last::Head(node) => node.value > 7,
+            Last::Nothing => false,
+        }
+    }
+}
+
+fn main() -> u32 {
+    let mut t = Tree {
+        head: Node { value: 5, next: None },
+        last: Last::Seen(7, true),
+        count: 3,
+        low: -1,
+        open: true,
+        pair: (2, false),
+    };
+    let more = More { than: 2 };
+    let seen = SeenMore {};
+    let first = more.holds(&t) && seen.holds(&t);
+    t.last = Last::Nothing;
+    t.low = 1;
+    if first && !more.holds(&t) && !seen.holds(&t) { 42 } else { 1 }
+}

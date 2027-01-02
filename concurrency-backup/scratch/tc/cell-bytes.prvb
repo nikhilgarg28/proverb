@@ -1,0 +1,9 @@
+use foundation::mem::{IntoBytes, layout_align, layout_size, reinterpret, view_as};
+use std::cell::Cell;
+use std::sync::Atomic;
+
+fn out(c: Cell<u32>) -> u32 {
+    c.transmute()
+}
+
+fn main() {}

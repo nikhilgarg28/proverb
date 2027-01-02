@@ -1,0 +1,11 @@
+// rejected: the bound holds at the type's own parameter only
+use foundation::logical::Nat;
+trait Ranked<n: Nat> { fn rank(&self) -> u32; }
+struct Mark<n: Nat> { v: u32 }
+impl<n: Nat> Ranked<n> for Mark<n> { fn rank(&self) -> u32 { self.v } }
+trait Family { type At<n: Nat>: Ranked<n>; }
+struct Marks {}
+impl Family for Marks { type At<n: Nat> = Mark<n>; }
+fn needs_other<F: Family, n: Nat, m: Nat>(x: &F::At<n>) -> u32 { rank_of<F::At<n>, m>(&x) }
+fn rank_of<T: Ranked<m>, m: Nat>(x: &T) -> u32 { x.rank() }
+fn main() -> u32 { let one: Mark<1> = Mark { v: 1 }; needs_other<Marks, 1, 2>(&one) }

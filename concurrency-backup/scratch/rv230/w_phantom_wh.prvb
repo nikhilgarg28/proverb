@@ -1,0 +1,6 @@
+trait R { type K; }
+fn need<D: Phantom>(_d: &D) {}
+fn go<T: R>(k: &<T as R>::K) where <T as R>::K: Phantom { need(&k) }
+struct X {}
+impl R for X { type K = u32; }
+fn main() { let n = 3u32; go<X>(&n) }

@@ -1,0 +1,10 @@
+use std::lifetime::LendMut;
+struct Queue { len: u32 }
+fn push(q: &mut Queue, limit: u32) -> bool {
+    using q.lend_mut() as mut r {
+        if r.deref_mut().len >= limit { return false; }
+        r.deref_mut().len = limit;
+        true
+    }
+}
+fn main() -> u32 { let mut q = Queue { len: 1 }; if push(&mut q, 3) { if push(&mut q, 2) { 1 } else { q.len } } else { 2 } }

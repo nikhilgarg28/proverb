@@ -1,0 +1,8 @@
+use std::sync::{GroupId, ReadOnly, RefCell};
+
+fn sum<g: GroupId>(a: &RefCell<g, u64>, b: &RefCell<g, u64>, all: &ReadOnly<g>) -> u64 {
+    let mine = all.again();
+    let x = &a.borrow() # (&mine.key());
+    let y = &b.borrow() # (&all.key());
+    x.wrapping_add(y)
+}

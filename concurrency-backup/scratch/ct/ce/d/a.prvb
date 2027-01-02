@@ -1,0 +1,20 @@
+use std::cell::Cell;
+
+struct Loud {
+    n: u32,
+}
+
+impl Drop for Loud {
+    type Needs = Abort;
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {}
+}
+
+fn main() needs(&Abort) {
+    let c = Cell::new(Loud { n: 1 });
+    c.set(Loud { n: 2 });
+}

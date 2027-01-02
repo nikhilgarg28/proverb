@@ -1,0 +1,4 @@
+use std::lifetime::Lifetime;
+use std::sync::{Far, GroupId};
+struct E<k: Lifetime> { p: Far<k, u8> }
+fn main() {}

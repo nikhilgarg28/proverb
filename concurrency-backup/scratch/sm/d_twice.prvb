@@ -1,0 +1,5 @@
+use std::lifetime::{Lifetime, Ref};
+#[derive(!Discard)]
+struct Lin { x: u32 }
+fn g<k: Lifetime>(r: Ref<k, Lin>) -> (Ref<k, Lin>, Ref<k, Lin>) { (r, r) }
+fn main() -> u32 { 42 }

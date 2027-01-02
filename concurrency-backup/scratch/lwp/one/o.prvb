@@ -1,0 +1,17 @@
+use std::logical::ModelOf;
+use std::sync::mutex::{Mutex, lock_when};
+use std::sync::ring::Condition;
+
+pub struct Yes {}
+impl Condition<u32> for Yes {
+    open logic fn answer(_c: ModelOf<Self>, v: ModelOf<u32>) -> Prop { v > 0 }
+    fn holds(&self, v: &u32) -> (r: bool) gives(@(r === true <==> Self::answer(self, v))) { v > 0 }
+}
+fn main() -> u32 needs(&mut Suspend) {
+    let m = Mutex::new(41u32);
+    using m.lend() as r {
+        let w = lock_when(r, Yes {});
+        using w as mut q { q.* = q.*.wrapping_add(1); }
+    }
+    m.into_inner()
+}

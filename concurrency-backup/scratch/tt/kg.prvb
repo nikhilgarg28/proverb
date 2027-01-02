@@ -1,0 +1,14 @@
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::logical::ModelOf;
+use std::sync::Mutex;
+use std::task::Cancelled;
+pub struct Turn { pub whose: u32 }
+open logic fn mine(t: ModelOf<Turn>, me: ModelOf<u32>) -> Prop { t.whose === me }
+fn f<k: Lifetime>(m: Ref<k, Mutex<Turn>>, me: u32) -> Result<u32, Cancelled> needs(&Alive<k>, &mut Suspend) {
+    let w = m.lock_when([me] |t| t.whose == me);
+    using w as t {
+        let t = t?; let _m: @(mine(t, me)) = _;
+        Ok(1)
+    }
+}
+fn main() {}

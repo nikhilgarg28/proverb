@@ -1,0 +1,4 @@
+use std::sync::InMutex;
+#[derive(Copy, !Discard)]
+struct S { m: InMutex<u32> }
+fn main() -> u32 { 1 }

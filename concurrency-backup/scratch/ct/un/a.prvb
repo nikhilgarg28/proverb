@@ -1,0 +1,30 @@
+use std::cell::{CellId, PrimitiveCell, Right};
+
+// What lies at the word of a lock: the right to the value, or nothing.
+#[derive(Phantom)]
+pub union Lies<D: Phantom> {
+    Here(D),
+    Away,
+}
+
+open logic fn there<D: Phantom>(d: Lies<D>) -> Prop {
+    matches!(d, Lies::Here(_))
+}
+
+fn leave<D: Phantom>(r: D) -> (d: Lies<D>) gives(@(there(d))) {
+    Lies::Here(r)
+}
+
+fn pick<D: Phantom>(d: Lies<D>) -> D needs(@(there(d))) {
+    match d {
+        Lies::Here(r) => r,
+        Lies::Away => unreachable(_),
+    }
+}
+
+fn main() -> u32 {
+    let (_, c, right) = PrimitiveCell::new(42u32);
+    let d = leave(right);
+    let right = pick(d);
+    c.get(&right).wrapping_add(0)
+}

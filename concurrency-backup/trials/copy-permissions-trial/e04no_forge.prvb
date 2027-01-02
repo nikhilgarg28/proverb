@@ -1,0 +1,2 @@
+use std::perm::Abort;
+fn main() -> u32 { let a = Abort { _seal: () }; assert(false); 0u32 }

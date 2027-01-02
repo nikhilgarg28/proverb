@@ -1,0 +1,8 @@
+#[derive(Phantom)]
+union Place<D: Phantom> {
+    Here(D),
+    Away,
+}
+
+fn lose<D: Phantom>(_p: Place<D>) {}
+

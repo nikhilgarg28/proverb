@@ -1,0 +1,21 @@
+#[derive(!Discard)]
+struct In<S: ?Discard> { v: S, at: u32 }
+#[derive(!Discard)]
+struct Seat<T: ?Discard> { value: T, mark: u8 }
+#[derive(!Discard)]
+union Body<T: ?Discard> { Plain(In<T>), Seated(In<Seat<T>>) }
+#[derive(!Discard)]
+enum Bodi<T: ?Discard> { Plain(In<T>), Seated(In<Seat<T>>) }
+fn ends<T: ?Discard>(b: &Bodi<T>) -> (r: u32) {
+    match b {
+        is: Bodi::Seated(l) => { let k: @(b === Bodi::Seated(l)) = is; l.at },
+        Bodi::Plain(l) => l.at,
+    }
+}
+fn endu<T: ?Discard>(b: &Body<T>) -> (r: u32) needs(@(matches!(b, Body::Seated(_)))) {
+    match b {
+        is: Body::Seated(l) => { let k: @(b === Body::Seated(l)) = is; l.at },
+        Body::Plain(_) => unreachable(_),
+    }
+}
+fn main() {}

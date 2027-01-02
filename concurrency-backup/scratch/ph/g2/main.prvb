@@ -1,0 +1,8 @@
+use foundation::corp::atomic::{Atom, StepOrder};
+use foundation::mem::Ptr;
+#[derive(Phantom)] struct By<P> { _s: () }
+trait Pr<T> { type D: Phantom; }
+trait Re<T>: Pr<T> { logic fn x() -> Prop; }
+#[attr(Lang { item: "atomic.swap" })]
+trusted "a" fn s2<T: Atom + Copy, O: StepOrder, P: Pr<T>>(p: Ptr<T>, v: T, o: O, by: &By<P>, d: <P as Pr<T>>::D) -> T;
+fn main() -> u32 { 42 }

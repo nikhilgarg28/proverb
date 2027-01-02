@@ -1,0 +1,16 @@
+use std::logical::ModelOf;
+use std::boxed::Box;
+use std::alloc::Malloc;
+
+pub trait Cond<T: ?Discard> {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;
+    
+}
+#[derive(!Discard)] pub struct S { head: Option<Box<Node, Malloc>>, pub count: u32 }
+#[derive(!Discard)] pub struct Node { value: u32, next: Option<Box<Node, Malloc>> }
+pub struct C {}
+impl Cond<S> for C {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<S>) -> Prop { v.count > 0 }
+    
+}
+fn main() -> u32 { 42 }

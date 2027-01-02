@@ -1,0 +1,4 @@
+trait Tr: Phantom { fn go(&self) -> u32; }
+struct W { n: u32 }
+impl Tr for W { fn go(&self) -> u32 { self.n } }
+fn main() -> u32 { let t = W { n: 5 }; t.go() }

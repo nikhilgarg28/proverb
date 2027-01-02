@@ -1,0 +1,6 @@
+struct Entry<T> { next: fn(&T) -> u32, count: u32 }
+struct Step<T> { entry: Entry<T>, value: T, last: u32 }
+fn bump<T>(s: &mut Step<T>) { s.last = s.last.wrapping_add(1); s.entry.count = s.entry.count.wrapping_add(1); }
+fn run<T>(s: Step<T>) -> u32 { let mut s = s; bump(&mut s); let f = s.entry.next; f(&s.value).wrapping_add(s.last).wrapping_add(s.entry.count) }
+fn more(x: &u32) -> u32 { x }
+fn main() -> u32 { run(Step { entry: Entry { next: more, count: 1 }, value: 37u32, last: 1 }) }

@@ -1,0 +1,3 @@
+use std::perm::{Abort, start};
+fn mk() gives(Abort) { let (a, h, g) = start(); }
+fn main() -> u32 { mk(); assert(true); 0 }

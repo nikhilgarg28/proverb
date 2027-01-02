@@ -1,0 +1,16 @@
+use std::sync::{Mutex, Sender};
+
+pub struct Session { out: Sender<u32> }
+impl Drop for Session {
+    type Needs = ();
+    type NeedsMut = Suspend;
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _ = self.out.send(0); }
+}
+
+fn wrong(total: &Mutex<u32>, out: Sender<u32>) needs(&mut Suspend) {
+    using total.lock() as mut n {
+        let s = Session { out };
+        n.* = 0;
+    }
+}

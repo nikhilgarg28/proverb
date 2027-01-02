@@ -1,0 +1,7 @@
+pub trait Alloc { fn take(&self) -> u32; }
+pub struct A { x: u32 }
+impl Alloc for A { fn take(&self) -> u32 { 1 } }
+pub struct B { x: u32 }
+impl Alloc for B { fn take(&self) -> u32 { 2 } }
+fn round<T: Alloc>(t: &T) -> u32 { t.take() }
+fn main() -> u32 { let a = A { x: 0 }; let b = B { x: 0 }; round(&a).wrapping_add(round(&b).wrapping_mul(10)) }

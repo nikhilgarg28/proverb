@@ -1,0 +1,42 @@
+use std::sync::{GroupId, KeyLock, RefCell, group};
+use std::thread::Suspend;
+
+fn slow() needs(&mut Suspend) {}
+
+// Written as two tasks by hand, since there are no fibers yet: the first holds the
+// key and a borrow across a wait, and the second finds the key taken.
+fn second<g: GroupId>(c: &RefCell<g, u64>, l: &KeyLock<g>) -> bool {
+    match l.try_acquire() {
+        Some(mut held) => {
+            {
+                let v = &mut c.borrow_mut() # (&mut held.key);
+                v = v.wrapping_add(2);
+            }
+            l.release(held);
+            true
+        },
+        None => false,
+    }
+}
+
+fn main() -> u32 needs(&mut Suspend) {
+    let (g, k) = group();
+    let c: RefCell<g, u64> = RefCell::new(0);
+    let l = KeyLock::new(k);
+    let mut early = true;
+    match l.try_acquire() {
+        Some(mut held) => {
+            {
+                let v = &mut c.borrow_mut() # (&mut held.key);
+                v = 40;
+                slow();
+                early = second(&c, &l);
+                v = v.wrapping_add(0);
+            }
+            l.release(held);
+        },
+        None => {},
+    }
+    let late = second(&c, &l);
+    if early { 1 } else if late { if c.into_inner() == 42 { 42 } else { 2 } } else { 3 }
+}

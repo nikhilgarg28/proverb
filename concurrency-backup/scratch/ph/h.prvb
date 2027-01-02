@@ -1,0 +1,4 @@
+//~ exit 42
+trait Rule<T> { type Deposit: Phantom; }
+#[derive(Phantom)] struct Held<R: Rule<u32>> { d: <R as Rule<u32>>::Deposit }
+fn main() -> u32 { 42 }

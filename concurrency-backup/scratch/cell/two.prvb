@@ -1,0 +1,12 @@
+use std::sync::cell::PrimitiveCell;
+
+fn main() -> u32 {
+    let (_i, a, r) = PrimitiveCell<u32>::new(1);
+    let (_j, b, q) = PrimitiveCell<u32>::new(2);
+    let x: u32 = b.get(&r);
+    r.end();
+    q.end();
+    let _ = a.into_inner();
+    let _ = b.into_inner();
+    x
+}

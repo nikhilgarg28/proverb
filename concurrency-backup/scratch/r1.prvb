@@ -1,0 +1,13 @@
+//~ exit 42
+use std::cell::PrimitiveCell;
+use std::sync::{Acquire, Relaxed, Release};
+fn main() -> u32 {
+    let (_, c, right) = PrimitiveCell::new(5u32);
+    let claim = right.into_atomic();
+    let _ = c.fetch_add(&claim, 1, Relaxed {});
+    c.store(&claim, 30, Release {});
+    let got = c.load(&claim, Acquire {});
+    let (mut right, _) = claim.into_right(&c);
+    c.get_mut(&mut right) = got.wrapping_add(12);
+    c.into_inner()
+}

@@ -1,0 +1,9 @@
+use std::lifetime::Lifetime;
+trait Rule { type Out<k: Lifetime>; fn make<k: Lifetime>(&self) -> Self::Out<k>; }
+struct One {}
+impl Rule for One { type Out<k: Lifetime> = u32; fn make<k: Lifetime>(&self) -> u32 { 42 } }
+struct Of<k: Lifetime> {}
+struct Held<k: Lifetime, R: Rule> { of: Of<k>, tag: R, d: <R as Rule>::Out<k> }
+fn hold<k: Lifetime, R: Rule>(tag: R) -> Held<k, R> { let of: Of<k> = Of {}; let d = tag.make<k>(); Held { of, tag, d } }
+fn open<k: Lifetime, R: Rule>(h: Held<k, R>) -> <R as Rule>::Out<k> { let Held { of: _, tag: _, d } = h; d }
+fn main() -> u32 { let x = 1u32; using<k> x.lend() as _r { open<k, One>(hold<k, One>(One {})) } }

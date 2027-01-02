@@ -1,0 +1,35 @@
+// What threads share (RFC 0134, `std.sync.own`).
+
+// The orders of atomic steps.
+pub use foundation::corp::atomic::{AcqRel, Acquire, Relaxed, Release, SeqCst};
+
+pub use std::sync::arc::{Arc, Weak};
+pub use std::sync::atomic::Atomic;
+
+#[path = "atomic.prvb"]
+pub spec mod atomic;
+
+#[path = "atomic_impl.prvb"]
+impl mod atomic;
+
+#[path = "arc.prvb"]
+pub spec mod arc;
+
+#[path = "arc_impl.prvb"]
+impl mod arc;
+
+// Below: the proof behind `Arc`. From the single block up to all of memory:
+// what each kind of claim says of a block with two counts,
+mod handles;
+
+// the Corp of all such blocks,
+mod counted;
+
+// each step on a count and each write to such a block,
+mod counting;
+
+// and what they share.
+mod blocks;
+
+// what each claim owns,
+mod owned;

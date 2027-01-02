@@ -1,0 +1,15 @@
+use std::sync::Mutex;
+use std::alloc::Malloc;
+use std::perm::Heap;
+use std::thread::Suspend;
+fn work(m: &Mutex<u64>, n: u64) needs(&mut Suspend) {
+    let mut i = 0u64;
+    while i < n { using m.lock() as mut v { v.* = v.*.wrapping_add(i); } i = i.wrapping_add(1); }
+}
+fn all() -> u64 needs(&Heap, m: &mut Malloc, &mut Suspend) {
+    match Mutex::new(0u64) { Result::Err(v) => v, Result::Ok(l) => { work(&l, 50000000); l.into_inner() }, }
+}
+fn main() -> u32 needs(Heap, &mut Suspend) {
+    let mut _m = Malloc {};
+    if all() == 1249999975000000 { 42 } else { 1 }
+}

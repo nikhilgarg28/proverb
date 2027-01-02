@@ -1,0 +1,4 @@
+trait Tr { fn go<D: Phantom>(&self, d: D) -> D; }
+struct W { n: u32 }
+impl Tr for W { fn go<D: Phantom>(&self, d: D) -> D { d } }
+fn main() -> u32 { let t = W { n: 5 }; t.go(3u32) }

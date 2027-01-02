@@ -1,0 +1,5 @@
+use std::logical::{Nat, Snap};
+use std::marker::{Copy, Logical};
+pub trait Counter { logic fn number(v: Snap<Self>) -> Nat; logic fn modulus() -> Nat; }
+fn one<S: Logical + Copy, late: (Nat -> S -> S)>(d0: S) -> (d: S, old: u32, lt: @(d === late(0)(d0))) { loop {} }
+fn main() {}

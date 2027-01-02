@@ -1,0 +1,30 @@
+//~ exit 42
+use foundation::logical::Nat;
+
+trait Ranked { fn rank(&self) -> u32; }
+
+#[derive(Copy)]
+struct Mark<n: Nat> { v: u32 }
+
+impl<n: Nat> Ranked for Mark<n> { fn rank(&self) -> u32 { self.v } }
+
+trait Family {
+    type At<n: Nat>: Copy + Ranked;
+    fn make(n: usize) -> Self::At<{ n }>;
+}
+
+struct Marks {}
+impl Family for Marks {
+    type At<n: Nat> = Mark<n>;
+    fn make(n: usize) -> Mark<{ n }> { let m: Mark<{ n }> = Mark { v: 21 }; m }
+}
+
+fn show<T: Ranked>(x: &T) -> u32 { x.rank() }
+
+fn twice<F: Family>(n: usize) -> u32 {
+    let k = n.wrapping_add(1);
+    let x = F::make(k);
+    show(&x).wrapping_add(show<F::At<{ k }>>(&x))
+}
+
+fn main() -> u32 { twice<Marks>(2) }

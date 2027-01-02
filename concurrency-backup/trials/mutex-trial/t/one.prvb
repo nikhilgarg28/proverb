@@ -1,0 +1,24 @@
+use std::alloc::Malloc;
+use std::perm::Heap;
+use std::sync::mutex::Mutex;
+
+fn swap(l: &Mutex<u32>, v: u32) -> u32 needs(&mut Suspend, &Deadlock) {
+    l.replace(v)
+}
+
+fn work() -> u32 needs(&Heap, m: &mut Malloc, &mut Suspend, &Deadlock) {
+    match Mutex::new(5u32) {
+        Result::Ok(l) => {
+            let a = swap(&l, 30);
+            let b = swap(&l, 7);
+            let c = l.into_inner();
+            a.wrapping_add(b).wrapping_add(c)
+        },
+        Result::Err(v) => v,
+    }
+}
+
+fn main() -> u32 needs(Heap, Deadlock, &mut Suspend) {
+    let mut _m = Malloc {};
+    work()
+}

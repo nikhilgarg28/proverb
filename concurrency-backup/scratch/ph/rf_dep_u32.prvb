@@ -1,0 +1,10 @@
+use std::cell::Protocol;
+use std::logical::Snap;
+#[derive(!Discard, Phantom)]
+pub struct Must {}
+pub struct Rule {}
+impl Protocol<u32> for Rule {
+    type Deposit = u32; //~ error[P0225]
+    open logic fn brings(v: Snap<u32>, d: u32) -> Prop { v === v }
+}
+fn main() {}

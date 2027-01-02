@@ -1,0 +1,10 @@
+use std::logical::Nat;
+use std::marker::{Copy, Logical};
+use foundation::typed::Rec;
+pub trait A { type S: Logical + Copy; logic fn p(_n: Nat, _s: Self::S) -> Prop { true === false } }
+#[derive(Copy)]
+struct B {}
+#[derive(Logical, Copy)]
+pub struct R { r: Rec }
+impl A for B { type S = R; logic fn p(_n: Nat, _s: R) -> Prop { true === false } }
+fn main() {}

@@ -1,0 +1,7 @@
+use std::thread::{spawn, Current, Thread, ThreadId};
+
+fn on<t: ThreadId>(n: u32) -> u32 needs(&Current<t>) { n }
+
+fn start(n: u32) -> Thread<u32> needs(&Spawn, &Abort) {
+    spawn([n] || on(n)).or_abort()          // the new thread's `t`, not the starter's
+}

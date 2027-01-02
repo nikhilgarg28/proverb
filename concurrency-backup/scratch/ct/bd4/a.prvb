@@ -1,0 +1,41 @@
+//~ exit 0
+trait Eat {
+    fn eat(self);
+}
+
+struct Key {
+    n: u32,
+}
+
+#[derive(!Discard)]
+struct Once {
+    n: u32,
+}
+
+impl Eat for Once {
+    fn eat(self) {
+        let Once { n: _n } = self;
+    }
+}
+
+struct Pair<T: Copy + Eat> {
+    x: T,
+}
+
+impl<T: Copy + Eat> Drop for Pair<T> {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {
+        let a = self.x;
+        a.eat();
+        a.eat();
+    }
+}
+
+fn main() {
+    let _s = Pair { x: Once { n: 1 } };
+}

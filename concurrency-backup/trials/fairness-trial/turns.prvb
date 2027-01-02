@@ -1,0 +1,45 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::logical::snap;
+#[derive(Phantom)]
+pub struct Suspend { _seal: () }
+impl Fungible for Suspend { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+pub enum Stop { Closed, Cancelled }
+pub enum First<A, B> { A(A), B(B) }
+pub trait Source { type Item; fn try_take(&mut self) -> Option<Self::Item>; }
+fn sleep_until_woken() -> Result<(), Stop> needs(&mut Suspend) { Err(Stop::Cancelled) }
+fn select_in_order<X: Source, Y: Source>(x: &mut X, y: &mut Y) -> Result<First<X::Item, Y::Item>, Stop> needs(&mut Suspend) {
+    loop {
+        if let Some(v) = x.try_take() { return Ok(First::A(v)); }
+        if let Some(v) = y.try_take() { return Ok(First::B(v)); }
+        sleep_until_woken()?;
+    }
+}
+// remembers whose turn it is: the one after the last that was taken from
+pub struct Turns { second: bool }
+impl Turns {
+    fn select<X: Source, Y: Source>(&mut self, x: &mut X, y: &mut Y) -> Result<First<X::Item, Y::Item>, Stop> needs(&mut Suspend) {
+        loop {
+            if self.second { if let Some(v) = y.try_take() { self.second = false; return Ok(First::B(v)); } }
+            if let Some(v) = x.try_take() { self.second = true; return Ok(First::A(v)); }
+            if let Some(v) = y.try_take() { self.second = false; return Ok(First::B(v)); }
+            sleep_until_woken()?;
+        }
+    }
+}
+pub struct Busy { left: u32 }
+impl Source for Busy { type Item = u32; fn try_take(&mut self) -> Option<u32> { if self.left > 0 { let n = self.left; self.left = n - 1; Some(n) } else { None } } }
+// how many of the first 100 came from the second source
+fn ordered() -> u32 needs(&mut Suspend) {
+    let mut a = Busy { left: 1000 }; let mut b = Busy { left: 1000 }; let mut from_b = 0u32; let mut i = 0u32;
+    while i < 100 { match select_in_order(&mut a, &mut b) { Ok(First::A(_)) => {} Ok(First::B(_)) => { from_b = from_b.wrapping_add(1); } Err(_) => {} } i = i + 1; }
+    from_b
+}
+fn by_turns(size_a: u32) -> u32 needs(&mut Suspend) {
+    let mut a = Busy { left: size_a }; let mut b = Busy { left: 1000 }; let mut from_b = 0u32; let mut i = 0u32;
+    let mut turns = Turns { second: false };
+    while i < 100 { match turns.select(&mut a, &mut b) { Ok(First::A(_)) => {} Ok(First::B(_)) => { from_b = from_b.wrapping_add(1); } Err(_) => {} } i = i + 1; }
+    from_b
+}
+fn main() -> u32 { let mut s = Suspend { _seal: () };
+    if ordered() == 0 && by_turns(1000) == 50 && by_turns(3) == 97 { 0 } else { 1 } }

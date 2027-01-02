@@ -1,0 +1,49 @@
+//~ exit 42
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::logical::Nat;
+
+// A row of atomic places, each with the type that its index has.
+trait Row: ?Send {
+    type At<i: Nat>: Copy;
+}
+
+// Stand-in for the std type: a constant `T` and a row of `n` places behind it.
+#[derive(Copy)]
+struct Block<k: Lifetime, T, R: Row, n: Nat> {
+    at: Ref<k, T>,
+}
+
+impl<k: Lifetime, T, R: Row, n: Nat> Block<k, T, R, n> {
+    fn value(&self) -> &T needs(&Alive<k>) {
+        self.at.deref()
+    }
+}
+
+struct Entry {
+    key: u64,
+    value: u64,
+}
+
+// The link at level `i` leads to a node that has a link at level `i` too.
+#[derive(Phantom)]
+struct Links<k: Lifetime> {}
+
+impl<k: Lifetime> Row for Links<k> {
+    type At<i: Nat> = Option<Node<k, i>>;
+}
+
+// A node with a link at `level`, and so at every level below.
+#[derive(Copy)]
+struct Node<k: Lifetime, level: Nat> {
+    n: Nat,
+    block: Block<k, Entry, Links<k>, n>,
+    tall: @(level < n),
+}
+
+fn key<k: Lifetime, level: Nat>(n: Node<k, level>) -> u64 needs(&Alive<k>) {
+    n.block.value().key
+}
+
+fn main() -> u32 {
+    42
+}

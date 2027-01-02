@@ -1,0 +1,3 @@
+use std::perm::{Abort, Heap, Globals};
+fn f() needs(Abort, Heap, Globals) {}
+fn main() -> u32 needs(Abort, Heap, Globals) { f(); f(); 0u32 }

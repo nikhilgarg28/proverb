@@ -1,0 +1,11 @@
+use std::lifetime::LendMut;
+
+fn main() -> u32 {
+    let mut n = 0u32;
+    let mut out = 0u32;
+    using n.lend_mut() as r {
+        let mut it = (0u32..5u32).map([mut r] |x| { r.deref_mut() = x; x });
+        while let Some(x) = it.next() { out = out ^ x; }
+    }
+    n ^ out ^ 16u32
+}

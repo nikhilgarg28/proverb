@@ -1,0 +1,11 @@
+use std::perm::{Abort, Heap};
+use std::sync::RefCell;
+use std::thread::{Current, Job, Spawn, Suspend, ThreadId, spawn};
+pub struct Away { c: RefCell<std::sync::Free, u64> }
+impl Job for Away {
+    type Output = u64;
+    fn run<t: ThreadId>(self) -> u64 needs(&Current<t>, &mut Suspend) { self.c.get() }
+}
+fn main() -> u32 needs(Heap, Abort, Spawn, &mut Suspend) {
+    match spawn(Away { c: RefCell::new(1) }) { Ok(t) => { let _ = t.join(); 1 }, Err(_) => 2 }
+}

@@ -1,0 +1,33 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::logical::{snap, ModelOf};
+
+#[derive(Phantom)]
+pub struct Net { _seal: () }
+impl Fungible for Net { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+#[derive(Phantom)]
+pub struct Clock { _seal: () }
+impl Fungible for Clock { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+#[derive(Phantom)]
+pub struct Host { _seal: () }
+impl Fungible for Host { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+
+// ---- std: these go through the driver, so a simulator can answer them
+pub fn now() -> u32 needs(&Clock) { 3 }
+pub fn receive() -> u32 needs(&Net) { 4 }
+// ---- a C library that asks the real machine: it goes around the driver, so it also lists `Host`
+pub fn c_now() -> u32 needs(&Clock, &Host) { 9 }
+
+// ---- std::sim: hands the program every simulated permission, and never `Host`
+pub trait Program { fn run(&mut self) -> u32 needs(&Net, &Clock); }
+pub fn check<P: Program>(p: &mut P) -> u32 {
+    let net = Net { _seal: () }; let clock = Clock { _seal: () };
+    p.run()
+}
+
+// ---- the program under test
+fn serve() -> u32 needs(&Net, &Clock) { now() ^ receive() }
+struct Server { n: u32 }
+fn stamped() -> u32 needs(&Net, &Clock, &Host) { serve() ^ c_now() }   // a library that says so
+impl Program for Server { fn run(&mut self) -> u32 needs(&Net, &Clock) { stamped() } }
+fn main() -> u32 { let mut s = Server { n: 0 }; if check(&mut s) == 7 { 7 } else { 1 } }

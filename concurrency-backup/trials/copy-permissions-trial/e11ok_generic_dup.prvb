@@ -1,0 +1,3 @@
+use std::marker::Copy; use std::perm::Abort;
+fn dup<T: Copy>(x: T) -> (T, T) { (x, x) }
+fn main() -> u32 needs(a: Abort) { let (b, c) = dup(a); assert(true); 0u32 }

@@ -1,0 +1,72 @@
+//~ exit 42
+use std::cell::{AtomicRight, CellId, Lies, PrimitiveCell, Protocol, Rests, Right, there};
+use std::logical::Snap;
+use std::sync::{Acquire, Release};
+
+// The rule of a lock's word: with 0 lies the right to the cell `j`.
+struct LockOf<j: CellId, T> { _t: Snap<T> }
+
+impl<j: CellId, T> Protocol<u32> for LockOf<j, T> {
+    type Deposit = Lies<Right<j, T>>;
+    open logic fn brings(v: Snap<u32>, d: Lies<Right<j, T>>) -> Prop { v === 0 ==> there(d) }
+}
+
+impl<j: CellId, T> Rests<u32> for LockOf<j, T> {
+    open logic fn resting(v: Snap<u32>) -> Prop { v !== 0 }
+    #[attr(Erase)]
+    fn rest<v: Snap<u32>>() -> (d: <Self as Protocol<u32>>::Deposit)
+        needs(@(v !== 0))
+        gives(@(v === 0 ==> there(d)))
+    { Lies::Away }
+}
+
+struct Lock<T> {
+    word: PrimitiveCell<u32>,
+    value: PrimitiveCell<T>,
+    w: CellId,
+    v: CellId,
+    is_w: @(word.id() === w),
+    is_v: @(value.id() === v),
+    claim: AtomicRight<w, LockOf<v, T>>,
+}
+
+impl<T> Lock<T> {
+    fn new(x: T) -> Lock<T> {
+        let (v, value, right) = PrimitiveCell::new(x);
+        let (w, word, own) = PrimitiveCell::new(0u32);
+        let d = Lies::Here(right);
+        let claim = own.share<LockOf<v, T>>(d);
+        Lock { word, value, w, v, is_w: _, is_v: _, claim }
+    }
+
+    // Puts `x` in the lock and gives what was there.
+    fn replace(&self, x: T) -> T {
+        exchange(&self.word, &self.value, &self.claim, x) # (self.is_w, self.is_v)
+    }
+}
+
+fn exchange<w: CellId, v: CellId, T>(
+    word: &PrimitiveCell<u32>,
+    value: &PrimitiveCell<T>,
+    claim: &AtomicRight<w, LockOf<v, T>>,
+    x: T,
+) -> T
+    needs(is_w: @(word.id() === w), is_v: @(value.id() === v))
+{
+    loop {
+        let (old, d) = word.take(&claim, 1, Acquire {});
+        if old == 0 {
+            let mut right = d.unwrap();
+            let was = std::mem::replace(&mut value.get_mut(&mut right), x);
+            let _ = word.put(&claim, 0, Release {}, Lies::Here(right));
+            return was;
+        }
+    }
+}
+
+fn main() -> u32 {
+    let l = Lock::new(40u64);
+    let a = l.replace(1);
+    let b = l.replace(5);
+    (a.wrapping_add(b).wrapping_add(1)) as u32
+}

@@ -1,0 +1,6 @@
+use std::thread::{Current, ThreadId, spawn};
+use std::perm::Abort;
+fn two<t: ThreadId>() -> u32 needs(c: &Current<t>, d: &Current<t>) { 3 }
+fn start(a: u32) needs(&Spawn, &Abort) {
+}
+fn main() -> u32 { 42 }

@@ -1,0 +1,9 @@
+use std::cell::PrimitiveCell;
+#[repr(C)]
+#[derive(!Discard)]
+struct P { c: PrimitiveCell<u32>, z: u32 }
+#[repr(C)]
+#[derive(!Discard)]
+union U { A(P), B(P) }
+fn beside(x: &U) -> u32 { x.common(4) }
+fn main() {}

@@ -1,0 +1,9 @@
+use std::lifetime::{Lifetime, Ref};
+use std::cell::PrimitiveCell;
+use std::sync::Atomic;
+use foundation::mem::Ptr;
+use std::cell::CellId;
+struct W<T: Copy> { cell: PrimitiveCell<T>, i: CellId, is: @(snap!(cell).id() === i) }
+struct Node<k: Lifetime> { key: u64, next: W<Ref<k, Node<k>>> }
+
+fn main() -> u32 { 42 }

@@ -1,0 +1,17 @@
+//~ question: Does the caller know what a closure says that stands for a condition?
+//~ spec: fn.closure.function
+
+use std::logical::ModelOf;
+
+trait Condition<T: ?Discard> {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;
+    fn holds(&self, v: &T) -> (r: bool) gives(@(r === true <==> Self::answer(self, v)));
+}
+fn told<T, C: Condition<T>>(c: C, v: &T) -> (r: bool) gives(@(r === true <==> C::answer(c, v))) {
+    c.holds(&v)
+}
+
+fn small(n: u32) -> (r: u32) needs(@(n < 9)) gives(@(r === n)) { n }
+fn low(n: &u32) -> (r: bool) gives(@(r === true <==> n < 10)) { n < 10 }
+fn user(n: u32) -> u32 { if told(|v| low(&v), &n) { small(n) } else { 1 } }
+fn main() -> u32 { user(8) }

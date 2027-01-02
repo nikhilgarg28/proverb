@@ -1,0 +1,9 @@
+use foundation::arch::x86_64::xchg;
+use std::sync::Atomic;
+
+fn take(flag: &Atomic<u64>) -> u64 {
+    asm x86_64 [rax = 1u64, rdi = flag.ptr()] {
+        xchg(rdi.mem(&flag), &mut rax);        // flag.swap(1, SeqCst)
+        rax.get()
+    }
+}

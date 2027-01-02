@@ -1,0 +1,11 @@
+use std::mem::{Ptr, size_of};
+use std::sync::Atomic;
+struct E<T> { next: Ptr<E<T>>, word: Ptr<u32>, cond: Ptr<u8>, ask: fn(Ptr<u8>, &T) -> bool }
+struct H<T> { last: Option<Ptr<E<T>>>, v: T }
+fn main() -> u32 {
+    let a = size_of<H<u32>>();
+    let b = size_of<Option<Ptr<u32>>>();
+    if a == 16 && b == 8 { 42 } else { if b == 16 { 16 } else { 1 } }
+}
+fn yes<C, T>(_p: Ptr<C>, _v: &T) -> bool { true }
+fn get<C, T>(p: Ptr<C>, v: &T) -> bool { let f: fn(Ptr<C>, &T) -> bool = yes; f(p, &v) }

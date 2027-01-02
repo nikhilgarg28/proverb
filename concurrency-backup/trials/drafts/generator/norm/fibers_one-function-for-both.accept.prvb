@@ -1,0 +1,9 @@
+use std::fiber;
+use std::sync::{Receiver, Stop};
+
+fn next(inbox: &mut Receiver<u32>) -> Result<u32, Stop> needs(&mut Suspend) { inbox.recv() }
+
+fn in_a_thread(mut inbox: Receiver<u32>) -> Result<u32, Stop> needs(&mut Suspend) { next(&mut inbox) }
+fn in_a_fiber(mut inbox: Receiver<u32>) -> Result<u32, Stop> needs(&mut Suspend, &Spawn) {
+    fiber::run([inbox] || needs(&mut Suspend) { next(&mut inbox) })
+}

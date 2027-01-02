@@ -1,0 +1,8 @@
+struct Stats { hits: u64 }
+fn twice(s: &Stats) -> u64 {
+    let a = s.hits;
+    let b = s.hits;
+    let _same: @(snap!(a) === snap!(b)) = _;
+    10u64 / (a - b + 1)
+}
+fn main() -> u32 { let s = Stats { hits: 3 }; if twice(&s) == 10 { 42 } else { 1 } }

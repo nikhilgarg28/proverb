@@ -1,0 +1,182 @@
+diff --git a/std/lifetime/api.prvb b/std/lifetime/api.prvb
+index 2b1b8db460..12613edc77 100644
+--- a/std/lifetime/api.prvb
++++ b/std/lifetime/api.prvb
+@@ -99,6 +99,18 @@ fn new() -> (key: Lifetime) gives(alive: Alive<key>);
+ trusted "End consumes the capability, and nothing is lent for the lifetime any more"
+ fn end<k: Lifetime>() needs(alive: Alive<k>) gives(@Dead(k));
+ 
++// A thread started for a lifetime (`thread.scoped`) uses what is lent for it
++// until it is joined, and the lifetime can't end before that.
++#[attr(Erase)]
++pub(
++    crate
++) trusted "A thread of a lifetime is joined before the lifetime ends"
++fn share_alive<k: Lifetime>() gives(alive: Alive<k>);
++
++#[attr(Erase)]
++pub(crate) trusted "A thread of a lifetime gives its share back before it ends"
++fn rejoin<k: Lifetime>() needs(alive: Alive<k>);
++
+ // The place is held until its scope is exited, which takes `Dead(k)`.
+ trusted "Lend held borrows the place for a lifetime that ends before the hold"
+ fn lend_shared<k: Lifetime, T: ?Discard + ?Send>(place: &T) -> (reference: Ref<k, T>)
+diff --git a/std/thread.prvb b/std/thread.prvb
+index 37fe8e1101..e38b329a4c 100644
+--- a/std/thread.prvb
++++ b/std/thread.prvb
+@@ -6,6 +6,7 @@
+ // result.
+ 
+ use foundation::marker::OneThread;
++use std::lifetime::{Alive, Lifetime};
+ use std::marker::{Copy, Logical, Phantom};
+ use std::perm::{Fungible, Heap};
+ 
+@@ -117,6 +118,39 @@ impl<R: ?Discard> Thread<R> {
+     pub fn join(self) -> R needs(&mut Suspend);
+ }
+ 
++// What a thread runs that may use what is lent for a lifetime `k`
++// (`thread.scoped`). The job's own type is `Closed`, so what it is given and
++// what it leaves behind mention `k` and no other open name.
++pub trait ScopedJob {
++    // What the thread is given.
++    type Given<k: Lifetime>: ?Discard;
++
++    type Output<k: Lifetime>: ?Discard;
++
++    fn run<k: Lifetime, t: ThreadId>(self, given: Self::Given<k>) -> Self::Output<k>
++        needs(&Alive<k>, &Current<t>, &mut Suspend);
++}
++
++// A thread that may use what is lent for `k`. It has to be joined by the
++// thread that started it, while `k` is alive.
++#[derive(!Discard)]
++pub struct ScopedThread<k: Lifetime, R: ?Discard> {
++    ..,
++}
++
++// Starts a thread that runs `job` on `given`, or gives both back if the
++// system has no thread or no memory for it.
++pub fn spawn_scoped<k: Lifetime, J: ?Discard + Closed + ScopedJob>(
++    job: J,
++    given: <J as ScopedJob>::Given<k>,
++) -> Result<ScopedThread<k, <J as ScopedJob>::Output<k>>, (J, <J as ScopedJob>::Given<k>)>
++    needs(&Alive<k>, spawn: &Spawn);
++
++impl<k: Lifetime, R: ?Discard> ScopedThread<k, R> {
++    // Waits until the thread has ended, and gives its job's result.
++    pub fn join(self) -> R needs(&Alive<k>, &mut Suspend);
++}
++
+ // A thread that runs, as the system sees it: at run time, its handle.
+ #[derive(!Discard)]
+ struct Running<R: ?Discard> {
+diff --git a/std/thread_impl.prvb b/std/thread_impl.prvb
+index 1100386add..f2469db002 100644
+--- a/std/thread_impl.prvb
++++ b/std/thread_impl.prvb
+@@ -3,6 +3,7 @@
+ 
+ use std::alloc::Malloc;
+ use std::boxed::Box;
++use std::lifetime::{rejoin, share_alive};
+ use std::logical::subst;
+ 
+ impl<t: ThreadId> Fungible for Current<t> {
+@@ -111,6 +112,24 @@ fn spawn<J: ?Discard + Closed + Job>(job: J) -> (r: Result<Thread<<J as Job>::Ou
+             }
+         ),
+     )
++{
++    match launch(job) {
++        Ok(thread) => Ok(Thread { thread }),
++        Err(kept) => Err(kept),
++    }
++}
++
++// Starts a thread that runs `job`, whose type may be open.
++fn launch<J: ?Discard + Job>(job: J) -> (r: Result<Running<Finished<<J as Job>::Output>>, J>)
++    needs(spawn: &Spawn)
++    gives(
++        @(
++            match snap!(r) {
++                Result::Ok(_) => true,
++                Result::Err(j) => j === snap!(job),
++            }
++        ),
++    )
+ {
+     let _heap = &spawn.heap;
+     match Box<Option<<J as Job>::Output>, Malloc>::new(None) {
+@@ -119,7 +138,7 @@ fn spawn<J: ?Discard + Closed + Job>(job: J) -> (r: Result<Thread<<J as Job>::Ou
+             Err(job)
+         }
+         Ok(room) => match begin(enter, job, room, _) {
+-            Ok(thread) => Ok(Thread { thread }),
++            Ok(thread) => Ok(thread),
+             Err(kept) => Err(kept),
+         },
+     }
+@@ -191,3 +210,60 @@ impl<R: ?Discard> Thread<R> {
+         result.unwrap()
+     }
+ }
++
++struct ScopedThread<k: Lifetime, R: ?Discard> {
++    thread: Running<Finished<R>>,
++    _stays: OneThread,
++}
++
++// A job of a lifetime `k` with what it is given. As a job it makes its own
++// share of `k`, which is alive until the thread is joined, since only `join`
++// ends the thread's handle, and that needs `Alive<k>`.
++#[derive(!Discard)]
++struct Scoped<k: Lifetime, J: ?Discard + ScopedJob> {
++    during: During<k>,
++    task: (J, <J as ScopedJob>::Given<k>),
++}
++
++// Names a lifetime, and holds nothing.
++struct During<k: Lifetime> {}
++
++impl<k: Lifetime, J: ?Discard + ScopedJob> Job for Scoped<k, J> {
++    type Output = <J as ScopedJob>::Output<k>;
++
++    fn run<t: ThreadId>(self) -> <J as ScopedJob>::Output<k> needs(&Current<t>, &mut Suspend) {
++        let Scoped { task, during: _ } = self;
++        let (job, given) = task;
++        let _ # alive = share_alive<k>();
++        let out = job.run<k, t>(given) # (&alive, _, _);
++        rejoin<k>() # (alive);
++        out
++    }
++}
++
++fn spawn_scoped<k: Lifetime, J: ?Discard + Closed + ScopedJob>(
++    job: J,
++    given: <J as ScopedJob>::Given<k>,
++) -> Result<ScopedThread<k, <J as ScopedJob>::Output<k>>, (J, <J as ScopedJob>::Given<k>)>
++    needs(&Alive<k>, spawn: &Spawn)
++{
++    let _heap = &spawn.heap;
++    let during: During<k> = During {};
++    match launch(Scoped { during, task: (job, given) }) {
++        Ok(thread) => Ok(ScopedThread { thread, _stays: OneThread {} }),
++        Err(kept) => {
++            let Scoped { task, during: _ } = kept;
++            Err(task)
++        }
++    }
++}
++
++impl<k: Lifetime, R: ?Discard> ScopedThread<k, R> {
++    fn join(self) -> R needs(&Alive<k>, &mut Suspend) {
++        let ScopedThread { thread, _stays } = self;
++        let Finished { out, room, full } = wait(thread);
++        let result = room.into_inner();
++        let is: @(snap!(result) === Option::Some(out)) = _;
++        result.unwrap()
++    }
++}

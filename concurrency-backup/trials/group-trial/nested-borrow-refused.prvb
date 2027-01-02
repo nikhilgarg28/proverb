@@ -1,0 +1,9 @@
+use std::sync::{Group, GroupId, RefCell};
+
+fn both<g: GroupId>(c: &RefCell<Group<g>, u64>) needs(key: &mut Group<g>) {
+    let v = &mut c.borrow_mut();
+    let w = &c.borrow();
+    v = v.wrapping_add(w);
+}
+
+fn main() {}

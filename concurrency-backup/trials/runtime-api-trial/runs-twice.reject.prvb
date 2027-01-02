@@ -1,0 +1,71 @@
+use std::boxed::Box;
+use std::mem::replace;
+use std::ops::abort;
+use std::perm::{Abort, Heap};
+
+// ---- std: a fiber that can run now. It can't be copied or forgotten
+#[derive(!Discard)]
+pub struct Ready { pub id: u32, pub urgent: bool }
+pub fn end(f: Ready) { let Ready { id: _, urgent: _ } = f; }
+
+// ---- std: a queue of them (two places here; std's would link the fibers themselves)
+#[derive(!Discard)]
+pub struct Queue { a: Option<Ready>, b: Option<Ready> }
+impl Queue {
+    pub fn new() -> Queue { Queue { a: None, b: None } }
+    pub fn push(&mut self, f: Ready) needs(&Abort) {
+        match replace(&mut self.a, None) {
+            None => none(replace(&mut self.a, Some(f))),
+            Some(first) => { none(replace(&mut self.a, Some(first))); none(replace(&mut self.b, Some(f))); }
+        }
+    }
+    pub fn pop(&mut self) -> Option<Ready> needs(&Abort) {
+        let first = replace(&mut self.a, None);
+        let second = replace(&mut self.b, None);
+        none(replace(&mut self.a, second));
+        first
+    }
+    pub fn close(self) needs(&Abort) { let Queue { a, b } = self; none(a); none(b); }
+}
+fn none(o: Option<Ready>) needs(&Abort) { match o { None => {} Some(f) => { end(f); abort() } } }
+
+// ---- std: what someone writes to choose who runs next
+pub trait Policy {
+    fn ready(&mut self, f: Ready) needs(&Abort);
+    fn next(&mut self) -> Option<Ready> needs(&Abort);
+}
+
+// ---- std: the loop, the same for every policy. Running a fiber is a stand-in
+pub fn run_all<P: ?Discard + Policy>(p: &mut P) -> (u32, u32) needs(&Abort) {
+    let mut first: u32 = 0; let mut last: u32 = 0;
+    loop {
+        match p.next() {
+            Some(f) => { if first == 0 { first = f.id; } last = f.id; end(f); }
+            None => break,
+        }
+    }
+    (first, last)
+}
+
+// ---- a user's runtime: urgent fibers first
+#[derive(!Discard)]
+struct UrgentFirst { urgent: Queue, rest: Queue }
+impl Policy for UrgentFirst {
+    fn ready(&mut self, f: Ready) needs(&Abort) {
+        self.urgent.push(f); self.rest.push(f)
+    }
+    fn next(&mut self) -> Option<Ready> needs(&Abort) {
+        match self.urgent.pop() { Some(f) => Some(f), None => self.rest.pop() }
+    }
+}
+
+fn main() -> u32 needs(Abort) {
+    let mut p = UrgentFirst { urgent: Queue::new(), rest: Queue::new() };
+    p.ready(Ready { id: 1, urgent: false });
+    p.ready(Ready { id: 2, urgent: true });
+    p.ready(Ready { id: 3, urgent: false });
+    let (first, last) = run_all(&mut p);          // 2, then 1, then 3
+    let UrgentFirst { urgent, rest } = p;
+    urgent.close(); rest.close();
+    if first == 2 && last == 3 { 7 } else { 1 }
+}

@@ -1,0 +1,4 @@
+use foundation::mem::{Loc, Ptr};
+use foundation::typed::Word;
+logic fn w1<T: ?Discard>(v: Snap<Ptr<T>>) -> Word { Word::Place(v.loc()) }
+fn main() -> u32 { 42 }

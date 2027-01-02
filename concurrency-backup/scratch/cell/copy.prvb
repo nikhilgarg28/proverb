@@ -1,0 +1,6 @@
+use std::sync::cell::PrimitiveCell;
+
+#[derive(Copy)]
+struct Stats { hits: PrimitiveCell<u32> }
+
+fn main() {}

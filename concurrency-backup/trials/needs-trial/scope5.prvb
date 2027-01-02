@@ -1,0 +1,44 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+
+trait Scope {
+    type Inside;
+    type Held: ?Discard + Fungible;   // kept: the block's own permission
+    type Needs: ?Discard;             // lent to enter and exit
+    type NeedsMut: ?Discard;
+    fn enter(&self) -> Self::Inside
+        needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Held);
+    fn exit(&self)
+        needs(Self::Held, &Self::Needs, &mut Self::NeedsMut);
+}
+
+#[derive(Phantom, !Discard)]
+struct Open { _seal: () }
+impl Fungible for Open {
+    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }
+}
+
+// counts its entries in a number that the caller lends
+struct Counted { value: u32 }
+impl Scope for Counted {
+    type Inside = u32;
+    type Held = Open;
+    type Needs = ();
+    type NeedsMut = u32;
+    fn enter(&self) -> u32 needs(&(), n: &mut u32) gives(Open) { n = n ^ 1u32; let o = Open { _seal: () }; self.value # (o) }
+    fn exit(&self) needs(o: Open, &(), n: &mut u32) { let Open { _seal } = o; n = n ^ 2u32; }
+}
+
+// generic code, as `using s as x { .. }` would expand to
+fn inside<S: Scope>(s: &S) -> S::Inside needs(n: &S::Needs, m: &mut S::NeedsMut) {
+    let x # held = s.enter() # (&n, &mut m);
+    s.exit() # (held, &n, &mut m);
+    x
+}
+
+fn main() -> u32 {
+    let c = Counted { value: 16u32 };
+    let mut n = 0u32;
+    let unit = (); let x = inside(&c) # (&unit, &mut n);
+    x ^ n
+}

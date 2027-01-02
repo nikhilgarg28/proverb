@@ -1,0 +1,67 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::logical::snap;
+#[derive(Phantom)]
+pub struct Suspend { _seal: () }
+impl Fungible for Suspend { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+#[derive(Phantom)]
+pub struct Clock { _seal: () }
+impl Fungible for Clock { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+pub enum Stop { Closed, Cancelled }
+pub enum First<A, B> { A(A), B(B) }
+
+// ---- std: whatever a fiber can wait for. `watch` leaves a note about when to be woken
+pub struct Waiter { until: u32 }
+pub trait Source {
+    type Item;
+    fn try_take(&mut self) -> Option<Self::Item>;
+    fn watch(&mut self, w: &mut Waiter);
+}
+// time only moves when a fiber sleeps, so the stand-in keeps "now" in the sleep itself
+pub struct Sleep { left: u32 }
+pub fn sleep(n: u32) -> Sleep needs(&Clock) { Sleep { left: n } }
+impl Source for Sleep {
+    type Item = ();
+    fn try_take(&mut self) -> Option<()> { if self.left == 0 { Some(()) } else { None } }
+    fn watch(&mut self, w: &mut Waiter) { if self.left < w.until { w.until = self.left; } self.left = 0; }
+}
+fn sleep_until_woken(w: Waiter) needs(&mut Suspend) { }
+pub fn select<X: Source, Y: Source>(x: &mut X, y: &mut Y) -> First<X::Item, Y::Item> needs(&mut Suspend) {
+    loop {
+        if let Some(v) = x.try_take() { return First::A(v); }
+        if let Some(v) = y.try_take() { return First::B(v); }
+        let mut w = Waiter { until: 1000 };
+        x.watch(&mut w); y.watch(&mut w);
+        sleep_until_woken(w);
+    }
+}
+pub struct Inbox { left: u32 }
+impl Source for Inbox {
+    type Item = u32;
+    fn try_take(&mut self) -> Option<u32> { if self.left > 0 { let n = self.left; self.left = n - 1; Some(n) } else { None } }
+    fn watch(&mut self, w: &mut Waiter) { }
+}
+
+// ---- a package: fires once things have been quiet for a while
+pub struct Debounce { quiet: u32, sleep: Sleep, touched: u32 }
+impl Debounce {
+    pub fn touch(&mut self) needs(&Clock) { self.sleep = sleep(self.quiet); self.touched = self.touched ^ 1; }
+}
+impl Source for Debounce {
+    type Item = u32;
+    fn try_take(&mut self) -> Option<u32> { match self.sleep.try_take() { Some(_) => Some(self.touched), None => None } }
+    fn watch(&mut self, w: &mut Waiter) { self.sleep.watch(&mut w); }
+}
+
+// ---- an editor that saves after a pause in typing
+fn edit(keys: &mut Inbox) -> u32 needs(&mut Suspend, &Clock) {
+    let mut save = Debounce { quiet: 300, sleep: sleep(300), touched: 0 };
+    let mut seen = 0u32;
+    loop {
+        match select(&mut keys, &mut save) {
+            First::A(k) => { seen = seen ^ k; save.touch(); }
+            First::B(t) => { return seen ^ (t ^ 4); }
+        }
+    }
+}
+fn main() -> u32 { let mut s = Suspend { _seal: () }; let clock = Clock { _seal: () }; let mut keys = Inbox { left: 2 }; edit(&mut keys) }

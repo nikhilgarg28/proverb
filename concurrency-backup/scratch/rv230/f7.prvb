@@ -1,0 +1,9 @@
+#[derive(Phantom)]
+struct Claim<D: Phantom> { kept: D }
+
+trait R { type K; }
+trait Z { type J; }
+fn go<T: R>(k: <T as R>::K) -> <T as R>::K where <T as R>::K: Phantom { let c = Claim { kept: k }; let Claim { kept } = c; kept }
+struct X {}
+impl R for X { type K = u32; }
+fn main() -> u32 { go<X>(3) }

@@ -1,0 +1,8 @@
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::sync::{Atomic, Relaxed};
+
+fn seen<k: Lifetime>(at: &Atomic<Ref<k, u64>>) -> Ref<k, u64> {
+    at.load(Relaxed {})
+}
+
+fn main() -> u32 { 42 }

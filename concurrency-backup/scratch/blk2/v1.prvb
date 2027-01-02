@@ -1,0 +1,6 @@
+use std::logical::Nat;
+use std::lifetime::{Alive, Lifetime, Ref};
+#[derive(Copy)]
+struct N<k: Lifetime, T, top: Nat> { a: Ref<k, T> }
+fn mk<k: Lifetime, T>(n: N<k, T, 1>) -> Option<N<k, T, 1>> needs(&Alive<k>) { Option::Some(n) }
+fn main() -> u32 { 42 }

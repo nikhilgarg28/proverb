@@ -1,0 +1,3 @@
+use std::lifetime::{Alive, Lifetime};
+fn keep<k: Lifetime>() -> Alive<k> needs(a: &Alive<k>) { a }
+fn main() -> u32 { 0u32 }

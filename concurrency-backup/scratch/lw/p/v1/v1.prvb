@@ -1,0 +1,3 @@
+use std::lifetime::{Lifetime, Ref};
+pub trait Check { fn holds(&self, v: &u32) -> bool; }
+pub fn hide<k: Lifetime, C: Check + Closed>(c: Ref<k, C>) -> Any<|C: Check| -> Ref<k, C>> { Any(c) }

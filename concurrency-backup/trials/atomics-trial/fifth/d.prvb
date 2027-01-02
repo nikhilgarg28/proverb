@@ -1,0 +1,9 @@
+use std::arcs;
+use std::perm::{Abort, Heap};
+
+fn main() -> u32
+    needs(Heap, Abort)
+{
+    let n = arcs::demo();
+    if n == 0 { 42 } else { 1 }
+}

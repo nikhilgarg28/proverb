@@ -1,0 +1,29 @@
+use std::perm::{Abort, Globals};
+use std::sync::Relaxed;
+use std::sync::Atomic;
+
+struct Stats { hits: Atomic<u64>, limit: u64 }
+
+static NEXT: Atomic<u64> = Atomic::new(0);
+static STATS: Stats = Stats { hits: Atomic::new(0), limit: 0 };
+static SLOTS: [Atomic<u64>; 2] = [Atomic::new(0), Atomic::new(0)];
+static PAIR: (Atomic<u32>, u8) = (Atomic::new(0), 0);
+
+fn add(n: &Atomic<u64>) { let _ = n.fetch_add(20, Relaxed {}); }
+fn next() -> u64 needs(&Globals) { NEXT.fetch_add(1, Relaxed {}) }
+fn full() -> bool needs(&Globals) { STATS.hits.load(Relaxed {}) >= STATS.limit }
+fn bump(s: &[Atomic<u64>; 2]) { let _ = s[1].fetch_add(1, Relaxed {}); }
+
+fn main() -> u32 needs(Globals) {
+    let _ = next();
+    let _ = next();
+    add(&NEXT);
+    add(&STATS.hits);
+    bump(&SLOTS);
+    let whole = &NEXT;
+    let n = whole.load(Relaxed {});
+    let m = STATS.hits.load(Relaxed {});
+    let p = PAIR.0.load(Relaxed {});
+    let _ = SLOTS[1].fetch_add(1, Relaxed {});
+    if n == 22 && m == 20 && full() && p == 0 && SLOTS[1].load(Relaxed {}) == 2 && PAIR.1 == 0 { 42 } else { 1 }
+}

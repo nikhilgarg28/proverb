@@ -1,0 +1,8 @@
+#[derive(Phantom)]
+struct Claim<D: Phantom> { kept: D }
+
+trait R { type K; }
+trait S { type J: Phantom; }
+struct X<T> { t: T }
+impl<T: R> S for X<T> { type J = <T as R>::K; }
+fn main() -> u32 { 0 }

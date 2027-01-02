@@ -1,0 +1,21 @@
+use std::sync::cell::{CellId, PrimitiveCell, Right};
+
+fn read<i: CellId>(c: &PrimitiveCell<u32>, r: &Right<i, u32>) -> (n: u32)
+    needs(@(c.id === i))
+    gives(@(snap!(n) === r.value()))
+{
+    c.get(&r)
+}
+
+// What was read before a write is not what is there after it.
+fn stale<i: CellId>(c: &PrimitiveCell<u32>, r: &mut Right<i, u32>, n: u32) -> (x: u32, y: u32)
+    needs(@(c.id === i))
+    gives(@(x === y))
+{
+    let x = read(&c, &r);
+    c.get_mut(&mut r) = n;
+    let y = read(&c, &r);
+    (x, y)
+}
+
+fn main() {}

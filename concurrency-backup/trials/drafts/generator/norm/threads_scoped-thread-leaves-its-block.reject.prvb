@@ -1,0 +1,14 @@
+use std::thread::{spawn_scoped, ScopedThread};
+
+fn largest(xs: &[u32]) -> u32 {
+    let mut m = 0;
+    for i in 0..xs.len() { if m < xs[i] { m = xs[i]; } }
+    m
+}
+
+fn late(a: &[u32]) -> u32 needs(&Spawn, &mut Suspend, &Abort) {
+    let left = using<k> a.lend() as xs {
+        spawn_scoped([xs] || needs(&Alive<k>) { largest(&xs.*) }).or_abort()
+    };
+    left.join()
+}

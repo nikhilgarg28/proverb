@@ -1,0 +1,110 @@
+//~ exit 42
+// Two threads put into a line of bounded length and two take from it. Each
+// waits with `lock_when`, so a lost wake shows as a program that never ends.
+use std::alloc::Malloc;
+use std::perm::{Abort, Heap};
+use std::sync::{Arc, Mutex};
+use std::task::Cancelled;
+use std::thread::{Current, Job, Thread, ThreadId, spawn};
+
+pub struct Line {
+    pub len: u32,
+    pub out: u32,
+}
+
+fn put(m: &Mutex<Line>, limit: u32) -> Result<(), Cancelled> needs(&mut Suspend) {
+    using m.lend() as r {
+        let w = r.lock_when([limit] |q| q.len < limit);
+        using w as q {
+            let mut q = q?;
+            q.len = q.len.wrapping_add(1);
+            Ok(())
+        }
+    }
+}
+
+fn get(m: &Mutex<Line>) -> Result<(), Cancelled> needs(&mut Suspend) {
+    using m.lend() as r {
+        let w = r.lock_when(|q| q.len > 0);
+        using w as q {
+            let mut q = q?;
+            q.len = q.len.wrapping_sub(1);
+            q.out = q.out.wrapping_add(1);
+            Ok(())
+        }
+    }
+}
+
+#[derive(!Discard)]
+struct Work {
+    line: Arc<Mutex<Line>>,
+    puts: bool,
+}
+
+impl Job for Work {
+    type Output = Arc<Mutex<Line>>;
+
+    fn run<t: ThreadId>(self) -> Arc<Mutex<Line>> needs(&Current<t>, &mut Suspend) {
+        let Work { line, puts } = self;
+        let mut i = 0u32;
+        while i < 50000 {
+            let done = if puts { put(&line.get(), 2) } else { get(&line.get()) };
+            if done.is_err() {
+                break;
+            }
+            i = i.wrapping_add(1);
+        }
+        line
+    }
+}
+
+fn end(line: Arc<Mutex<Line>>) -> u32 needs(&Heap, m: &mut Malloc) {
+    match line.into_inner() {
+        Some(l) => l.into_inner().out,
+        None => 0,
+    }
+}
+
+fn go(line: &Arc<Mutex<Line>>, puts: bool) -> Result<Thread<Arc<Mutex<Line>>>, Work>
+    needs(&Spawn, &Abort)
+{
+    spawn(Work { line: line.clone(), puts })
+}
+
+fn finish(started: Result<Thread<Arc<Mutex<Line>>>, Work>) -> u32
+    needs(&Heap, m: &mut Malloc, &mut Suspend)
+{
+    match started {
+        Ok(thread) => end(thread.join()),
+        Err(job) => {
+            let Work { line, puts: _ } = job;
+            end(line)
+        },
+    }
+}
+
+fn all() -> u32 needs(&Heap, &Abort, &Spawn, m: &mut Malloc, &mut Suspend) {
+    match Arc::new(Mutex::new(Line { len: 0, out: 0 })) {
+        Result::Err(l) => l.into_inner().out,
+        Result::Ok(line) => {
+            let a = go(&line, true);
+            let b = go(&line, false);
+            let c = go(&line, true);
+            let d = go(&line, false);
+            let w = finish(a);
+            let x = finish(b);
+            let y = finish(c);
+            let z = finish(d);
+            w.wrapping_add(x).wrapping_add(y).wrapping_add(z).wrapping_add(end(line))
+        },
+    }
+}
+
+fn main() -> u32 needs(Heap, Abort, Spawn, &mut Suspend) {
+    let mut _m = Malloc {};
+    if all() == 100000 {
+        42
+    } else {
+        1
+    }
+}

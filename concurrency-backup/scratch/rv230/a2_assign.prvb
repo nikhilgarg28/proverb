@@ -1,0 +1,7 @@
+#[derive(Phantom)]
+struct Token { _seal: () }
+#[derive(Phantom)]
+union Lies<D: Phantom> { Here(D), Away, }
+
+fn set(p: &mut Lies<Token>) { *p = Lies::Away; }
+fn main() {}

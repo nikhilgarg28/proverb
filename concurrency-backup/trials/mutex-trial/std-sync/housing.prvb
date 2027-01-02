@@ -1,0 +1,305 @@
+// How a lock and its value share a block (RFC 0134, `std.sync.own`): the word
+// at the start, and the value as far behind it as its alignment asks.
+
+use foundation::bytes::Addr;
+use foundation::corp::{Corp, within, within_frame};
+use foundation::corp::atomic::{ends};
+use foundation::logical::{Nat, Snap, congr, sym, to_nat, trans};
+use foundation::mem::{
+    is_pow2,
+    layout_align,
+    layout_align_is_pow2,
+    layout_size,
+    pow2_is_pow2,
+    pow2_same,
+};
+use foundation::perm::Charter;
+use foundation::typed::{Loc};
+use std::heap::{
+    HeapStake,
+    Span,
+    block_right,
+    block_within,
+    bytes_cut,
+    bytes_of,
+    cell_of,
+    cell_only,
+    filled,
+    first_align,
+    first_align_least,
+    first_align_start,
+    under_cell,
+};
+use std::perm::Heap;
+use std::proof::Goal;
+use std::sync::latched::{beside_word, Latch, Latched, latch};
+use std::sync::lifting::{within_beside};
+
+use std::sync::powers::larger_power;
+use std::sync::tie::{Spot, no_ties};
+
+// ---- The places. ----
+
+// Where the value starts.
+pub logic fn front<T: ?Discard>() -> Nat {
+    if decide!(layout_align<T>() <= layout_size<u32>()) {
+        layout_size<u32>()
+    } else {
+        layout_align<T>()
+    }
+}
+
+pub logic fn front_low<T: ?Discard>(h: @(layout_align<T>() <= layout_size<u32>())) -> @(
+    front<T>() === layout_size<u32>()
+) {
+    prove!(_) by |g: Goal| g.simplify(names!(front)).check()
+}
+
+pub logic fn front_high<T: ?Discard>(h: @(!(layout_align<T>() <= layout_size<u32>()))) -> @(
+    front<T>() === layout_align<T>()
+) {
+    prove!(_) by |g: Goal| g.simplify(names!(front)).check()
+}
+
+pub logic fn front_room<T: ?Discard>() -> @(
+    layout_size<u32>() <= front<T>() && layout_align<T>() <= front<T>()
+) {
+    if d: decide!(layout_align<T>() <= layout_size<u32>()) {
+        let e = front_low<T>(_);
+        _
+    } else {
+        let e = front_high<T>(_);
+        _
+    }
+}
+
+pub logic fn value_at<T: ?Discard>(a: Loc) -> Loc {
+    a.byte(front<T>())
+}
+
+// ---- What the lock guards. ----
+
+pub logic fn full<T: ?Discard>(a: Loc, x: Snap<T>) -> HeapStake {
+    cell_of<T>(value_at<T>(a), filled<T>(x))
+}
+
+pub logic fn some_value<T: ?Discard>(a: Loc) -> HeapStake -> Prop {
+    |h: HeapStake| exists |x: Snap<T>| h === full<T>(a, x)
+}
+
+pub logic fn spot<T: ?Discard>(a: Loc) -> Spot {
+    Spot { word: a, holds: some_value<T>(a) }
+}
+
+pub logic fn full_fits<T: ?Discard>(a: Loc, x: Snap<T>) -> @((spot<T>(a).holds)(full<T>(a, x))) {
+    let e: @(exists |y: Snap<T>| full<T>(a, x) === full<T>(a, y)) = Exists::Witness(x) @ (_);
+    e
+}
+
+// The value isn't where the word is.
+pub logic fn full_far<T: ?Discard>(a: Loc, x: Snap<T>) -> @(
+    forall |m: Loc| <Heap as Corp>::owns(full<T>(a, x), m) ==> beside_word(a, m)
+) {
+    let r = front_room<T>();
+    let four: @(layout_size<u32>() === 4) = _;
+    |m: Loc| |o: @(<Heap as Corp>::owns(full<T>(a, x), m))| {
+        let e = cell_only<T>(value_at<T>(a), filled<T>(x), m, o);
+        let f: @(value_at<T>(a).addr().off === a.addr().off + front<T>()) =
+            congr(Loc::byte_addr(a, front<T>()), |z: Addr| z.off);
+        let g: @(m.addr().off === a.addr().off + front<T>()) =
+            trans(congr(sym(e), |z: Loc| z.addr().off), f);
+        let k: @(value_at<T>(a).addr().blk === a.addr().blk) =
+            congr(Loc::byte_addr(a, front<T>()), |z: Addr| z.blk);
+        let b: @(m.addr().blk === a.addr().blk) = trans(congr(sym(e), |z: Loc| z.addr().blk), k);
+        let n: @(m.addr().off !== 0) = _;
+        let all: @(m.addr().off !== 0 && m.addr().blk === a.addr().blk) = _;
+        all
+    }
+}
+
+// ---- The parts of the block. ----
+
+pub logic fn whole(a: Loc, n: Nat, al: Nat) -> Span {
+    Span { at: a, len: n, align: al }
+}
+
+pub logic fn word_part(a: Loc, al: Nat) -> Span {
+    Span { at: a, len: layout_size<u32>(), align: al }
+}
+
+logic fn larger(n: Nat, m: Nat, h: @(m <= n)) -> @(0 <= n - m) {
+    _
+}
+
+// How much `n` is over `m`.
+logic fn over(n: Nat, m: Nat) -> Nat {
+    if h: decide!(m <= n) {
+        to_nat(n - m) # (larger(n, m, h))
+    } else {
+        0
+    }
+}
+
+logic fn over_is(n: Nat, m: Nat, h: @(m <= n)) -> @(m + over(n, m) === n) {
+    if d: decide!(m <= n) {
+        let e: @(over(n, m) === to_nat(n - m) # (larger(n, m, d))) = prove!(_)
+            by |g: Goal| g.simplify(names!(over)).check();
+        _
+    } else {
+        unreachable(_)
+    }
+}
+
+pub logic fn gap<T: ?Discard>() -> Nat {
+    over(front<T>(), layout_size<u32>())
+}
+
+pub logic fn after_word<T: ?Discard>(a: Loc, al: Nat) -> Span {
+    Span { at: a.byte(layout_size<u32>()), len: gap<T>() + layout_size<T>(), align: al }
+}
+
+pub logic fn gap_part<T: ?Discard>(a: Loc, al: Nat) -> Span {
+    Span { at: a.byte(layout_size<u32>()), len: gap<T>(), align: al }
+}
+
+pub logic fn value_part<T: ?Discard>(a: Loc, al: Nat) -> Span {
+    Span { at: value_at<T>(a), len: layout_size<T>(), align: al }
+}
+
+pub logic fn gap_is<T: ?Discard>() -> @(layout_size<u32>() + gap<T>() === front<T>()) {
+    let r = front_room<T>();
+    over_is(front<T>(), layout_size<u32>(), _)
+}
+
+pub logic fn cut_word<T: ?Discard>(
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    size: @(n === front<T>() + layout_size<T>()),
+) -> @(
+    bytes_of(whole(a, n, al))
+        === <HeapStake as Charter>::join(bytes_of(word_part(a, al)), bytes_of(after_word<T>(a, al)))
+) {
+    let g: @(layout_size<u32>() + gap<T>() === front<T>()) = gap_is<T>();
+    let t: @(layout_size<u32>() + (gap<T>() + layout_size<T>()) === n) = _;
+    bytes_cut(whole(a, n, al), word_part(a, al), after_word<T>(a, al), _, _, t)
+}
+
+pub logic fn cut_gap<T: ?Discard>(a: Loc, al: Nat) -> @(
+    bytes_of(after_word<T>(a, al))
+        === <HeapStake as Charter>::join(
+            bytes_of(gap_part<T>(a, al)),
+            bytes_of(value_part<T>(a, al)),
+        )
+) {
+    let g = gap_is<T>();
+    let b: @(a.byte(layout_size<u32>()).byte(gap<T>()) === a.byte(layout_size<u32>() + gap<T>())) =
+        Loc::byte_add(a, layout_size<u32>(), gap<T>());
+    let c: @(value_at<T>(a) === a.byte(layout_size<u32>()).byte(gap<T>())) =
+        sym(trans(b, congr(g, |k: Nat| a.byte(k))));
+    bytes_cut(after_word<T>(a, al), gap_part<T>(a, al), value_part<T>(a, al), _, _, _)
+}
+
+// ---- The value fits its place. ----
+
+pub logic fn four_power() -> @(is_pow2(layout_size<u32>())) {
+    let e: @(layout_size<u32>() === 4) = _;
+    pow2_same(4, layout_size<u32>(), sym(e), pow2_is_pow2(2))
+}
+
+pub logic fn front_power<T: ?Discard>() -> @(is_pow2(front<T>())) {
+    if d: decide!(layout_align<T>() <= layout_size<u32>()) {
+        pow2_same(layout_size<u32>(), front<T>(), sym(front_low<T>(_)), four_power())
+    } else {
+        pow2_same(layout_align<T>(), front<T>(), sym(front_high<T>(_)), layout_align_is_pow2<T>())
+    }
+}
+
+pub logic fn value_aligned<T: ?Discard>(
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    start: @(a.addr().off === 0),
+    power: @(is_pow2(al)),
+    enough: @(layout_align<T>() <= al),
+) -> @(layout_align<T>() <= first_align(value_part<T>(a, al))) {
+    let r = front_room<T>();
+    let m =
+        larger_power(front<T>(), layout_align<T>(), front_power<T>(), layout_align_is_pow2<T>(), _);
+    let f: @(first_align(whole(a, n, al)) === al) = first_align_start(whole(a, n, al), start);
+    let le: @(layout_align<T>() <= first_align(whole(a, n, al))) = _;
+    first_align_least(
+        whole(a, n, al),
+        value_part<T>(a, al),
+        front<T>(),
+        layout_align<T>(),
+        power,
+        layout_align_is_pow2<T>(),
+        le,
+        m,
+        _,
+    )
+}
+
+pub logic fn word_aligned(
+    a: Loc,
+    al: Nat,
+    start: @(a.addr().off === 0),
+    enough: @(layout_align<u32>() <= al),
+) -> @(layout_align<u32>() <= first_align(word_part(a, al))) {
+    let f: @(first_align(word_part(a, al)) === al) = first_align_start(word_part(a, al), start);
+    _
+}
+
+// ---- What is left of the block. ----
+
+pub logic fn spare<T: ?Discard>(a: Loc, n: Nat, al: Nat) -> HeapStake {
+    <HeapStake as Charter>::join(
+        block_right(a.addr().blk, n, al),
+        <HeapStake as Charter>::join(
+            under_cell<u32>(word_part(a, al)),
+            <HeapStake as Charter>::join(
+                bytes_of(gap_part<T>(a, al)),
+                under_cell<T>(value_part<T>(a, al)),
+            ),
+        ),
+    )
+}
+
+pub logic fn part(x: HeapStake) -> Latch {
+    latch(x, no_ties())
+}
+
+pub logic fn value_inside<T: ?Discard>(
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    start: @(a.addr().off === 0),
+    size: @(n === front<T>() + layout_size<T>()),
+    k: Nat,
+    small: @(k <= layout_size<T>()),
+) -> @(within<Latched>(part(spare<T>(a, n, al)), value_at<T>(a), k)) {
+    let e = Loc::byte_addr(a, front<T>());
+    let b: @(value_at<T>(a).addr().blk === a.addr().blk) = congr(e, |z: Addr| z.blk);
+    let o: @(value_at<T>(a).addr().off === a.addr().off + front<T>()) = congr(e, |z: Addr| z.off);
+    let w = block_within(a.addr().blk, n, al, value_at<T>(a), k, b, _);
+    within_beside(
+        spare<T>(a, n, al),
+        no_ties(),
+        value_at<T>(a),
+        k,
+        within_frame<Heap>(
+            block_right(a.addr().blk, n, al),
+            value_at<T>(a),
+            k,
+            <HeapStake as Charter>::join(
+                under_cell<u32>(word_part(a, al)),
+                <HeapStake as Charter>::join(
+                    bytes_of(gap_part<T>(a, al)),
+                    under_cell<T>(value_part<T>(a, al)),
+                ),
+            ),
+            w,
+        ),
+    )
+}

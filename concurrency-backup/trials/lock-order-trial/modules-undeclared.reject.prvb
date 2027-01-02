@@ -1,0 +1,49 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::logical::{snap, ModelOf};
+use std::lifetime::ScopeMut;
+
+#[derive(Phantom)]
+pub struct Suspend { _seal: () }
+impl Fungible for Suspend { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+
+// inside a lock's block: "I hold the lock on a `T`, and nothing below it"
+#[derive(Phantom)]
+pub struct Holding<T> { _seal: () }
+
+// `T: Above<U>`: a `Mutex<U>` may be taken while a `Mutex<T>` is held.
+// Written by hand here; the compiler would work it out from what `T` owns.
+pub trait Above<U> {}
+impl<T> Fungible for Holding<T> { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+
+// a held lock: entering gives the value's key and `Holding<T>`
+pub struct Held<T> { pub v: T }
+impl<T> ScopeMut for Held<T> {
+    type Key = ();
+    type Inside<k: ()> = u32;
+    type Held<k: ()> = Holding<T>;
+    logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === x }
+    fn enter(&mut self) -> (k: (), x: u32) gives(Holding<T>, @(x === x)) { let p: Holding<T> = Holding { _seal: () }; ((), 0) # (p, _) }
+    fn exit<k: ()>(&mut self) needs(h: Holding<T>) {}
+}
+pub struct Lock<T> { pub held: Held<T> }
+impl<T> Lock<T> {
+    pub fn lock(&mut self) -> (h: &mut Held<T>) needs(&mut Suspend) { self.held }
+    pub fn lock_in<O: Above<T>>(&mut self) -> (h: &mut Held<T>) needs(&mut Holding<O>) { self.held }
+}
+
+// ---- a logging library. It knows nothing about the app
+mod logger {
+    use super::{Above, Holding, Lock, Suspend};
+    pub struct Lines { pub n: u32 }
+    pub fn log(l: &mut Lock<Lines>, x: u32) -> u32 needs(&mut Suspend) { using l.lock() as mut g { x } }
+    pub fn log_in<O: Above<Lines>>(l: &mut Lock<Lines>, x: u32) -> u32 needs(&mut Holding<O>) { using l.lock_in<O>() as mut g { x } }
+}
+use logger::{Lines, log, log_in};
+struct Users { n: u32 }
+fn go(users: &mut Lock<Users>, l: &mut Lock<Lines>) -> u32 needs(&mut Suspend) { using users.lock() as mut u { log_in<Users>(&mut l, 7) } }
+fn main() -> u32 {
+    let mut s = Suspend { _seal: () };
+    let mut a = Lock { held: Held { v: Users { n: 1 } } }; let mut c = Lock { held: Held { v: Lines { n: 1 } } };
+    go(&mut a, &mut c)
+}

@@ -1,0 +1,46 @@
+//~ exit 42
+use std::cell::{CellId, Right};
+use std::logical::Snap;
+use std::marker::Phantom;
+
+pub trait Protocol<T> {
+    type Deposit: Phantom;
+    logic fn brings(v: Snap<T>, d: Self::Deposit) -> Prop;
+}
+
+// What can lie with a value although nobody gave it.
+pub trait Rests<T>: Protocol<T> {
+    logic fn resting(v: Snap<T>) -> Prop;
+    #[attr(Erase)]
+    fn rest<v: Snap<T>>() -> (d: <Self as Protocol<T>>::Deposit)
+        needs(@(Self::resting(v)))
+        gives(@(<Self as Protocol<T>>::brings(v, d)));
+}
+
+#[derive(Phantom)]
+pub union Lies<D: Phantom> { Here(D), Away }
+
+pub open logic fn there<D: Phantom>(d: Lies<D>) -> Prop { matches!(d, Lies::Here(_)) }
+
+#[attr(Erase)]
+fn out<D: Phantom>(d: Lies<D>) -> D needs(@(there(d))) {
+    match d { Lies::Here(r) => r, Lies::Away => unreachable(_) }
+}
+
+pub struct LockOf<j: CellId, T> { _t: Snap<T> }
+
+impl<j: CellId, T> Protocol<u32> for LockOf<j, T> {
+    type Deposit = Lies<Right<j, T>>;
+    logic fn brings(v: Snap<u32>, d: Lies<Right<j, T>>) -> Prop { v === 0 ==> there(d) }
+}
+
+impl<j: CellId, T> Rests<u32> for LockOf<j, T> {
+    logic fn resting(v: Snap<u32>) -> Prop { v !== 0 }
+    #[attr(Erase)]
+    fn rest<v: Snap<u32>>() -> (d: <Self as Protocol<u32>>::Deposit)
+        needs(@(v !== 0))
+        gives(@(v === 0 ==> there(d)))
+    { Lies::Away }
+}
+
+fn main() -> u32 { 42 }

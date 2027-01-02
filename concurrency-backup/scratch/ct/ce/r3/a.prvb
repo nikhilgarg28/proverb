@@ -1,0 +1,8 @@
+use std::cell::Cell;
+
+fn main() {
+    let c = Cell::new(1u32);
+    let d = c;
+    let _ = c.get();
+    let _ = d.get();
+}

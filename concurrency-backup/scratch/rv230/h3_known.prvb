@@ -1,0 +1,8 @@
+#[derive(Phantom)]
+struct Token { _seal: () }
+#[derive(Phantom)]
+union P { Here(Token), Away }
+#[derive(Copy)]
+union C { A(u32), B(u8) }
+fn t(p: P) -> bool { matches!(p, P::Here(_)) }
+fn main() {}

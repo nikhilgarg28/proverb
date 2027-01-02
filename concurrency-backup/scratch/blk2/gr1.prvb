@@ -1,0 +1,13 @@
+use std::sync::{Group, GroupId, RefCell, group};
+
+fn add<g: GroupId>(c: &RefCell<Group<g>, u64>, by: u64) needs(&mut Group<g>) {
+    let v = &mut c.borrow_mut();
+    v = v.wrapping_add(by);
+}
+
+fn main() -> u32 {
+    let (g, mut key) = group();
+    let a: RefCell<Group<g>, u64> = RefCell::new(40);
+    add(&a, 2) # (&mut key);
+    if a.borrow() # (&key) == 42 { 42 } else { 1 }
+}

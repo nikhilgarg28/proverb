@@ -1,0 +1,10 @@
+use std::sim;
+use std::sync::Mutex;
+use std::test::TestResult;
+
+fn wrong(count: &Mutex<u32>) -> TestResult needs(&mut Suspend) {
+    using count.lock() as mut n {
+        n.* = 1;
+        sim::check(10, |world| sim::expect(true))
+    }
+}

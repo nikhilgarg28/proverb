@@ -1,0 +1,5 @@
+use std::perm::Abort;
+fn a(x: u32) needs(Abort) { assert(x < 9u32) }
+fn b(x: u32) needs(&Abort) { a(x) }
+fn c(x: u32) needs(&mut Abort) { b(x); a(x) }
+fn main() -> u32 needs(mut k: Abort) { c(3u32); 0u32 }

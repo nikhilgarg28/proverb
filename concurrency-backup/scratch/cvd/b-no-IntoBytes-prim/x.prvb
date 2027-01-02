@@ -1,0 +1,5 @@
+use foundation::mem::IntoBytes;
+use std::cell::{Cell, PrimitiveCell};
+use std::sync::Atomic;
+fn has<T: IntoBytes + ?Discard + ?Send>() {}
+fn main() { has<PrimitiveCell<u32>>() }

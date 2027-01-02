@@ -1,0 +1,3 @@
+use std::sync::{Atomic, Relaxed};
+fn add(n: &Atomic<u64>) { let _ = n.fetch_add(20, Relaxed {}); }
+fn main() -> u32 { 0 }

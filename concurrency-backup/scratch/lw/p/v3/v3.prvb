@@ -1,0 +1,4 @@
+use std::alloc::Malloc;
+use std::boxed::Box;
+pub trait Check { fn holds(&self, v: &u32) -> bool; }
+pub fn hide<C: Check + Closed>(c: Box<C, Malloc>) -> Any<|C: Check| -> Box<C, Malloc>> { Any(c) }

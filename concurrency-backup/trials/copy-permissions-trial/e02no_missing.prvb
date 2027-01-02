@@ -1,0 +1,3 @@
+use std::perm::Abort;
+fn a(x: u32) -> u32 needs(Abort) { x }
+fn main() -> u32 { a(3u32) }

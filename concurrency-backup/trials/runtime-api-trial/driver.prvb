@@ -1,0 +1,33 @@
+use std::perm::Abort;
+
+// ---- std: something a fiber waits for. The kernel's part ends with `finish`, which wakes the fiber
+#[derive(!Discard)]
+pub struct Op { pub kind: Kind, pub fiber: u32 }
+pub enum Kind { Read(u32), Accept(u32) }
+impl Op { pub fn finish(self, n: u32) -> u32 { let Op { kind: _, fiber } = self; fiber ^ n } }
+
+pub trait Driver {
+    fn start(&mut self, op: Op) -> Result<(), Op>;      // hands back what it can't do
+}
+
+// ---- std: what a driver doesn't do goes to a helper thread, as an ordinary blocking call
+pub fn submit<D: ?Discard + Driver>(d: &mut D, op: Op) -> u32 {
+    match d.start(op) { Ok(_) => 0, Err(op) => op.finish(0) }
+}
+
+// ---- a user's driver, which only knows files
+struct OnlyFiles { reads: u32, woken: u32 }
+impl Driver for OnlyFiles {
+    fn start(&mut self, op: Op) -> Result<(), Op> {
+        match op.kind {
+            Kind::Read(file) => { self.reads = file; self.woken = op.finish(0); Ok(()) }
+            Kind::Accept(_) => Err(op),
+        }
+    }
+}
+fn main() -> u32 {
+    let mut d = OnlyFiles { reads: 0, woken: 0 };
+    let a = submit(&mut d, Op { kind: Kind::Read(5), fiber: 3 });
+    let b = submit(&mut d, Op { kind: Kind::Accept(1), fiber: 4 });
+    if a == 0 && d.woken == 3 && b == 4 { 7 } else { 1 }
+}

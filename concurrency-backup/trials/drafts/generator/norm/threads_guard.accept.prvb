@@ -1,0 +1,11 @@
+use std::sync::{Mutex, Receiver, Stop};
+
+fn add(total: &Mutex<u32>, inbox: &mut Receiver<u32>) -> Result<(), Stop> needs(&mut Suspend, &Deadlock) {
+    using<k> total.lend() as total {
+        let mut guard = total.acquire();
+        let got = inbox.recv();
+        if let Ok(n) = got { guard.* = n; }
+        guard.release();
+        got.map(|_| ())
+    }
+}

@@ -1,0 +1,11 @@
+// What a `Mutex` doesn't let a caller do (`std.cell.lock`).
+use std::sync::Mutex;
+
+#[derive(!Discard)]
+struct Must {}
+
+fn a_borrowed_mutex_is_not_opened_without_the_lock(a: &Mutex<u32>) {
+    a.get_mut() = 1; //~ error[P0210]
+}
+
+fn main() {}

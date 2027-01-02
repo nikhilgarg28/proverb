@@ -1,0 +1,10 @@
+use std::sync::mutex::Mutex;
+
+struct Bad {}
+
+fn pick(m: &Mutex<u32>, ok: bool) -> Result<u32, Bad> needs(&mut Suspend) {
+    let r = using (if ok { Ok(m.lock()) } else { Err(Bad {}) })? as mut q { q.* };
+    Ok(r)
+}
+
+fn main() -> u32 needs(&mut Suspend) { 0 }

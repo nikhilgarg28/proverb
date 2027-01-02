@@ -1,0 +1,7 @@
+trait Rule { type Out; fn make(&self) -> Self::Out; }
+struct One {}
+impl Rule for One { type Out = u32; fn make(&self) -> u32 { 42 } }
+struct Held<R: Rule> { tag: R, d: <R as Rule>::Out }
+fn hold<R: Rule>(tag: R) -> Held<R> { let d = tag.make(); Held { tag, d } }
+fn open<R: Rule>(h: Held<R>) -> <R as Rule>::Out { let Held { tag: _, d } = h; d }
+fn main() -> u32 { open(hold(One {})) }

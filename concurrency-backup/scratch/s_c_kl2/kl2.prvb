@@ -1,0 +1,27 @@
+use std::sync::{GroupId, KeyLock, RefCell, group};
+
+#[inline(never)]
+fn bump<g: GroupId>(c: &RefCell<g, u64>, l: &KeyLock<g>, by: u64) {
+    match l.try_acquire() {
+        Some(mut held) => {
+            {
+                let v = &mut c.borrow_mut() # (&mut held.key);
+                v = v.wrapping_add(by);
+            }
+            l.release(held);
+        },
+        None => {},
+    }
+}
+
+fn main() -> u32 {
+    let (g, k) = group();
+    let c: RefCell<g, u64> = RefCell::new(0);
+    let l = KeyLock::new(k);
+    let mut i = 0u64;
+    while i < 1000000000 {
+        bump(&c, &l, i & 1);
+        i = i.wrapping_add(1);
+    }
+    if c.into_inner() == 500000000 { 42 } else { 1 }
+}

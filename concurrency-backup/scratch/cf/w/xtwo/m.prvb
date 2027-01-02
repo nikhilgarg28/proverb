@@ -1,0 +1,11 @@
+use std::logical::ModelOf;
+trait Condition<T: ?Discard> {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;
+    fn holds(&self, v: &T) -> (r: bool) gives(@(r === true <==> Self::answer(self, v)));
+}
+trait Order<T: ?Discard> {
+    open logic fn says(c: ModelOf<Self>, a: ModelOf<T>, b: ModelOf<T>) -> Prop;
+    fn before(&self, a: &T, b: &T) -> (yes: bool) gives(@(yes === true <==> Self::says(self, a, b)));
+}
+fn ask<T, C: Order<T>>(c: C, v: &T, w: &T) -> bool { c.before(&v, &w) }
+fn main() -> u32 { let (a, b) = (1u32, 2u32); if ask(|a, b| a < b, &a, &b) { 42 } else { 1 } }

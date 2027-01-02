@@ -1,0 +1,65 @@
+//~ exit 42
+use foundation::logical::subst;
+use foundation::mem::{Ptr, align_of, is_pow2, layout_align, layout_align_is_pow2, size_of};
+use std::alloc::{Allocator, Malloc};
+use std::perm::Heap;
+use std::sync::cell::{CellId, PrimitiveCell, Right};
+
+fn full<T>(o: &Option<PrimitiveCell<T>>) -> bool {
+    match &o { Option::Some(_) => true, Option::None => false }
+}
+
+fn full_ptr(o: &Option<PrimitiveCell<Ptr<u8>>>) -> bool {
+    match &o { Option::Some(_) => true, Option::None => false }
+}
+
+fn width<T>() -> usize {
+    size_of<Option<PrimitiveCell<T>>>()
+}
+
+fn put<i: CellId>(c: &PrimitiveCell<Ptr<u8>>, r: &mut Right<i, Ptr<u8>>, p: Ptr<u8>)
+    needs(@(c.id === i))
+{
+    c.get_mut(&mut r) = p;
+}
+
+fn finish(o: Option<PrimitiveCell<Ptr<u8>>>) -> bool {
+    match o { Option::Some(c) => { let _ = c.into_inner(); true }, Option::None => false }
+}
+
+fn work(p: Ptr<u8>) -> u32 {
+    let (_i, c, mut r) = PrimitiveCell<Ptr<u8>>::new(p);
+    put(&c, &mut r, p);
+    r.end();
+    let o = Option::Some(c);
+    let a = full<Ptr<u8>>(&o);
+    let b = full_ptr(&o);
+    let e = finish(o);
+    let none: Option<PrimitiveCell<Ptr<u8>>> = Option::None;
+    let f = full<Ptr<u8>>(&none) || full_ptr(&none);
+    let g = finish(none);
+    let n = width<Ptr<u8>>();
+    let m = size_of<Option<PrimitiveCell<Ptr<u8>>>>();
+    let plain = size_of<Option<Ptr<u8>>>();
+    if a && b && e && !f && !g && plain == 8 {
+        if n == 16 && m == 16 { 42 } else if n == 8 && m == 8 { 8 } else { 3 }
+    } else { 4 }
+}
+
+fn main() -> u32 needs(Heap) {
+    let mut m = Malloc {};
+    let size = size_of<u64>();
+    let align = align_of<u64>();
+    let e: @(layout_align<u64>() === align) = _;
+    let ok: @(is_pow2(align)) = subst(e, |k: Nat| is_pow2(k), layout_align_is_pow2<u64>());
+    if size == 0 { return 5; }
+    match m.alloc(size, align) {
+        Option::Some((a, n, raw, h)) => {
+            let r = work(raw.ptr);
+            let both: @(n > 0 && raw.ticket.issuer() === Malloc::id()) = _;
+            m.free<a, n>(raw);
+            r
+        },
+        Option::None => 2,
+    }
+}

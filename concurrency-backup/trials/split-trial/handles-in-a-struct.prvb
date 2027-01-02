@@ -1,0 +1,17 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::logical::snap;
+#[derive(Phantom)]
+pub struct Net { _seal: () }
+impl Fungible for Net { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+impl Net { fn split(&mut self) -> Net { Net { _seal: () } } }
+fn send(x: u32) -> u32 needs(&Net) { x ^ 1u32 }
+// stands in for a thread: owns the job, runs it at `join`
+
+
+struct Later { x: u32, net: Net }
+impl Later { fn join(self) -> u32 { let net = self.net; send(self.x) } }
+fn start(x: u32) -> Later needs(net: &mut Net) { let n = net.split(); Later { x, net: n } }
+struct Pool { a: Later, b: Later }
+fn open(x: u32) -> Pool needs(&mut Net) { let a = start(x); let b = start(x); Pool { a, b } }
+fn main() -> u32 { let mut net = Net { _seal: () }; let p = open(4); let c = send(4); let a = p.a; let b = p.b; a.join() ^ b.join() ^ c }

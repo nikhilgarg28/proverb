@@ -1,0 +1,20 @@
+use std::sync::{Atomic, Relaxed};
+use std::marker::Phantom;
+trait Tick: ?Send { fn tick(&self); }
+impl Tick for Atomic<u32> { fn tick(&self) { let _ = self.fetch_add(1, Relaxed {}); } }
+impl<A: Tick + ?Send, B: Tick + ?Send> Tick for (A, B) { fn tick(&self) { self.0.tick(); self.1.tick(); } }
+trait Visit { fn go(t: &(Atomic<u32>, Atomic<u32>)); }
+struct Plain {}
+impl Visit for Plain { fn go(t: &(Atomic<u32>, Atomic<u32>)) { t.tick() } }
+#[derive(Phantom)]
+struct Marker<F> {}
+fn main() -> u32 {
+    let a = Atomic::new(1u32);
+    let b = Atomic::new(2u32);
+    let m: Marker<Plain> = Marker {};
+    let v: Any<|X: Visit| -> Marker<X>> = Any(m);
+    let Any::<X>(_x) = v;
+    X::go((&a, &b));
+    if a.load(Relaxed {}) != 2 { return 1; }
+    42
+}

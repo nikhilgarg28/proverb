@@ -1,0 +1,4 @@
+use std::perm::Abort;
+fn one() needs(Abort) {}
+fn both(b: &Abort) needs(a: Abort) { one(); one() }
+fn main() -> u32 needs(a: Abort) { both(&a) # (a); 0 }

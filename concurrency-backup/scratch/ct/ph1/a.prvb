@@ -1,0 +1,9 @@
+use std::cell::{CellId, Right};
+
+#[derive(Phantom)]
+enum Lies<i: CellId, T> {
+    Here(Right<i, T>),
+    Away,
+}
+
+fn main() {}

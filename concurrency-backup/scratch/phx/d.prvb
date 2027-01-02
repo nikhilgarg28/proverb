@@ -1,0 +1,20 @@
+//~ question: Is a union of permissions refused in a `match` where nothing proves which variant it is?
+//~ spec: types.class.phantom
+
+#[derive(Phantom)]
+struct Token { _seal: () }
+
+#[derive(Phantom)]
+union Place {
+    Here(Token),
+    Away,
+}
+
+fn take(p: Place) -> Token {
+    match p {
+        Place::Here(t) => t,
+        Place::Away => unreachable(_),
+    }
+}
+
+fn main() {}

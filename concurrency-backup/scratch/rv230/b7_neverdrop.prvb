@@ -1,0 +1,10 @@
+enum Never {}
+#[derive(Phantom)]
+enum Zero {}
+#[derive(Phantom)]
+struct Token { _seal: () }
+#[derive(Phantom)]
+struct Arr { a: [Token; 3] }
+#[derive(Phantom)]
+struct Arr2<D: Phantom> { a: [D; 3] }
+fn main() {}

@@ -1,0 +1,15 @@
+//~ exit 42
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::sync::{Acquire, Atomic, Release};
+
+struct Node<k: Lifetime> {
+    key: u64,
+    next: Atomic<Ref<k, Node<k>>>,
+}
+
+fn key_after<k: Lifetime>(n: Ref<k, Node<k>>) -> u64 needs(&Alive<k>) {
+    let m = n.next.load(Acquire {});
+    m.key
+}
+
+fn main() -> u32 { 42 }

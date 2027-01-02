@@ -1,0 +1,10 @@
+//~ question: Is an enum of two variants refused as `Phantom`, since a `match` at run time has to tell them apart?
+//~ spec: types.class.phantom
+
+#[derive(Phantom)]
+enum Place {
+    Here,
+    Away, //~ error[P0264]
+}
+
+fn main() {}

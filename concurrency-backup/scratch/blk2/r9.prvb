@@ -1,0 +1,9 @@
+use std::logical::Nat;
+use std::lifetime::{Lifetime, Ref};
+trait Row: ?Send { type At<i: Nat>: Copy; }
+#[derive(Phantom)]
+struct Links {}
+impl Row for Links { type At<i: Nat> = Node<i>; }
+#[derive(Copy)]
+struct Node<level: Nat> { tall: @(level < 7), x: u32 }
+fn main() -> u32 { 42 }

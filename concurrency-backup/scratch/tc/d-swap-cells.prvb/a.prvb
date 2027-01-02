@@ -1,0 +1,15 @@
+use foundation::mem::reinterpret;
+use std::cell::Cell;
+
+#[repr(C)]
+struct Entry { a: Cell<u32>, b: Cell<u32> }
+#[repr(C)]
+struct Row { a: Cell<u32>, b: Cell<u32> }
+
+fn change(e: Entry) -> Row
+{
+    let y: Snap<Row> = Row { a: snap!(e).b, b: snap!(e).a };
+    reinterpret(e, y)
+}
+
+fn main() {}

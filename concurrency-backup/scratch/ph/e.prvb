@@ -1,0 +1,12 @@
+//~ exit 42
+#[derive(Phantom)] struct Token {}
+#[derive(Phantom)] pub union Lies<D: Phantom> { Here(D), Away }
+open logic fn there<D: Phantom>(d: Lies<D>) -> Prop { matches!(d, Lies::Here(_)) }
+fn out<D: Phantom>(d: Lies<D>) -> D needs(@(there(d))) {
+    match d { Lies::Here(r) => r, Lies::Away => unreachable(_) }
+}
+fn main() -> u32 {
+    let d = Lies::Here(Token {});
+    let _t: Token = out(d);
+    42
+}

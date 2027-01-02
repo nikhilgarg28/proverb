@@ -1,0 +1,3 @@
+union Slot { Full(u32), Empty }
+fn lose(p: Slot) {}
+fn main() { let s = Slot::Full(3); lose(s); }

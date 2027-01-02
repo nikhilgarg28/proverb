@@ -1,0 +1,7 @@
+use std::lifetime::{Alive, Lend, Lifetime, Ref};
+use std::sync::{Tied, change};
+fn f<k: Lifetime>(c: Ref<k, Tied<k, u64>>, name: Ref<k, u64>) needs(&mut Alive<k>) {
+    let n = &name.*;
+    let v = &mut change(c);
+    v = v.wrapping_add(n);
+}

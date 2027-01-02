@@ -1,0 +1,9 @@
+use std::sync::Mutex;
+
+fn transfer(from: &Mutex<u32>, to: &Mutex<u32>, n: u32) needs(&mut Suspend) {
+    if from.same(&to) { return; }
+    using (&from, &to).lock() as (mut f, mut t) {
+        f.* = f.wrapping_sub(n);
+        t.* = t.wrapping_add(n);
+    }
+}

@@ -1,0 +1,7 @@
+use std::fiber;
+use std::thread::{spawn, Thread};
+
+fn send(n: u32) -> Thread<u32> needs(&Schedule, &Spawn, &Abort) {
+    let f = fiber::spawn([n] || n).or_abort();
+    spawn([f] || needs(&mut Suspend) { f.join() }).or_abort()
+}

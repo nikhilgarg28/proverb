@@ -1,0 +1,8 @@
+use std::sync::cellmutex::CellMutex;
+fn main() -> u32 {
+    let m = CellMutex::new(7u32);
+    let _: @(snap!(m) === snap!(m)) = _;
+    let v = m.into_inner();
+    let _: @(v === 7) = _;
+    v
+}

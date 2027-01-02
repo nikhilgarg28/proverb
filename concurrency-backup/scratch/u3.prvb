@@ -1,0 +1,8 @@
+union Body { Plain(u32), Other(u8) }
+fn endu(b: &Body) -> (r: u32) needs(@(matches!(b, Body::Plain(_)))) gives(@(b === Body::Plain(r))) {
+    match b {
+        is: Body::Plain(l) => l,
+        Body::Other(_) => unreachable(_),
+    }
+}
+fn main() {}

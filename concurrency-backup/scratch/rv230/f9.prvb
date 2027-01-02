@@ -1,0 +1,7 @@
+trait R { type K; }
+fn dup<T: R>(k: <T as R>::K) -> (<T as R>::K, <T as R>::K) where <T as R>::K: Copy { (k, k) }
+struct X {}
+#[derive(Phantom)]
+struct Token { _seal: () }
+impl R for X { type K = Token; }
+fn main() -> u32 { let (_a, _b) = dup<X>(Token { _seal: () }); 3 }

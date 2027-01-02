@@ -1,0 +1,1 @@
+. /tmp/runs3/env.sh; PROVERB_DAEMON_IDLE=0 PROVERB_CACHE_DIR=/tmp/w10/cache_al /tmp/w10/bin17/proverb check --std /tmp/w10/std_alive /tmp/w10/blk2/$1.prvb 2>&1 | grep -A9 "^error\|^Checked" | head -${2:-30}

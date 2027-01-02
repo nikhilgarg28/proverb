@@ -1,0 +1,3 @@
+use foundation::mem::TryFromBytes;
+fn has<T: TryFromBytes + ?Discard + ?Send>() {}
+fn main() { has<u32>() }

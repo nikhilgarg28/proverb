@@ -1,0 +1,9 @@
+use std::lifetime::{Lifetime, Ref};
+use std::logical::ModelOf;
+trait Counted { logic fn counted(s: ModelOf<Self>, n: ModelOf<u32>) -> Prop; fn count(&self) -> (r: u32) gives(@(Self::counted(self, r))); }
+struct Near<o: Lifetime> { v: Ref<o, u32>, count: u32 }
+impl<o: Lifetime> Counted for Near<o> {
+    logic fn counted(s: ModelOf<Self>, n: ModelOf<u32>) -> Prop { n === s.count }
+    fn count(&self) -> (r: u32) gives(@(Self::counted(self, r))) { let r = self.count; let h: @(unfold!(Self::counted(self, r))) = _; r # (_) }
+}
+fn main() -> u32 { 42 }

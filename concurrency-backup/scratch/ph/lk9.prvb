@@ -1,0 +1,39 @@
+//~ exit 42
+use std::sync::trial::Lk;
+use std::alloc::Malloc;
+use std::sync::Arc;
+use std::thread::{Current, Job, ThreadId, spawn};
+
+#[derive(!Discard)]
+struct Adds { sum: Arc<Lk<u64>> }
+
+impl Job for Adds {
+    type Output = Arc<Lk<u64>>;
+    fn run<t: ThreadId>(self) -> Arc<Lk<u64>> needs(&Current<t>, &mut Suspend) {
+        let Adds { sum } = self;
+        let mut i = 0u32;
+        while i < 100000 { sum.get().add(1); i = i.wrapping_add(1); }
+        sum
+    }
+}
+
+fn end(sum: Arc<Lk<u64>>) -> u64 needs(&Heap, m: &mut Malloc) {
+    match sum.into_inner() { Some(l) => l.into_inner(), None => 0 }
+}
+
+fn main() -> u32 needs(Abort, Heap, Spawn, &mut Suspend) {
+    let mut _m = Malloc {};
+    match Arc::new(Lk::new(0u64)) {
+        Err(_l) => 1,
+        Ok(sum) => {
+            let a = match spawn(Adds { sum: sum.clone() }) { Ok(t) => t, Err(_j) => std::ops::abort() };
+            let b = match spawn(Adds { sum: sum.clone() }) { Ok(t) => t, Err(_j) => std::ops::abort() };
+            let mut i = 0u32;
+            while i < 100000 { sum.get().add(1); i = i.wrapping_add(1); }
+            let x = end(a.join());
+            let y = end(b.join());
+            let z = end(sum);
+            if x == 0 && y == 0 && z == 300000 { 42 } else { 2 }
+        }
+    }
+}

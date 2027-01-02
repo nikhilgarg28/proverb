@@ -1,0 +1,15 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::logical::snap;
+#[derive(Phantom)]
+pub struct Suspend { _seal: () }
+impl Fungible for Suspend { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+pub struct Account { n: u32 }
+pub struct Mutex { at: u32, v: Account }
+impl Mutex { fn same(&self, o: &Mutex) -> (r: bool) gives(@(r === false ==> self.at !== o.at)) { self.at == o.at } }
+// stands in for `(&a, &b).lock()`: both in one step, and only if they are two different locks
+fn lock_both(a: &Mutex, b: &Mutex) -> u32 needs(&mut Suspend, @(a.at !== b.at)) { a.v.n ^ b.v.n }
+fn go(from: &Mutex, to: &Mutex) -> u32 needs(&mut Suspend) {
+    lock_both(&from, &to)
+}
+fn main() -> u32 { let mut s = Suspend { _seal: () }; let a = Mutex { at: 1, v: Account { n: 4 } }; let b = Mutex { at: 2, v: Account { n: 3 } }; go(&a, &b) }

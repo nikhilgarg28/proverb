@@ -1,0 +1,111 @@
+//~ exit 42
+use std::cell::{AtomicRight, CellId, Lies, PrimitiveCell, Protocol, Rests, Right, there};
+use std::alloc::Malloc;
+use std::logical::Snap;
+use std::sync::{Acquire, Arc, Relaxed, Release};
+use std::thread::{Current, Job, ThreadId, spawn};
+
+// The rule of a lock's word: with 0 lies the right to the cell `j`.
+pub struct LockOf<j: CellId, T> { _t: Snap<T> }
+
+impl<j: CellId, T> Protocol<u32> for LockOf<j, T> {
+    type Deposit = Lies<Right<j, T>>;
+    open logic fn brings(v: Snap<u32>, d: Lies<Right<j, T>>) -> Prop { v === 0 ==> there(d) }
+}
+
+impl<j: CellId, T> Rests<u32> for LockOf<j, T> {
+    open logic fn resting(v: Snap<u32>) -> Prop { v !== 0 }
+    #[attr(Erase)]
+    fn rest<v: Snap<u32>>() -> (d: <Self as Protocol<u32>>::Deposit)
+        needs(@(v !== 0))
+        gives(@(v === 0 ==> there(d)))
+    { Lies::Away }
+}
+
+pub struct Lock<T> {
+    word: PrimitiveCell<u32>,
+    value: PrimitiveCell<T>,
+    w: CellId,
+    v: CellId,
+    is_w: @(word.id() === w),
+    is_v: @(value.id() === v),
+    claim: AtomicRight<w, LockOf<v, T>>,
+}
+
+impl<T> Lock<T> {
+    fn new(x: T) -> Lock<T> {
+        let (v, value, right) = PrimitiveCell::new(x);
+        let (w, word, own) = PrimitiveCell::new(0u32);
+        let d = Lies::Here(right);
+        let claim = own.share<LockOf<v, T>>(d);
+        Lock { word, value, w, v, is_w: _, is_v: _, claim }
+    }
+
+    fn into_inner(self) -> T {
+        let Lock { word: _word, value, w: _w, v: _v, is_w: _, is_v: _, claim: _claim } = self;
+        value.into_inner()
+    }
+}
+
+impl Lock<u64> {
+    fn add(&self, n: u64) {
+        added(&self.word, &self.value, &self.claim, n) # (self.is_w, self.is_v)
+    }
+}
+
+fn added<w: CellId, v: CellId>(
+    word: &PrimitiveCell<u32>,
+    value: &PrimitiveCell<u64>,
+    claim: &AtomicRight<w, LockOf<v, u64>>,
+    n: u64,
+)
+    needs(is_w: @(word.id() === w), is_v: @(value.id() === v))
+{
+    loop {
+        let (done, _old, d) # (_, h) = word.take_if(&claim, 0, 1, Acquire {}, Relaxed {});
+        if done {
+            let z: @(snap!(done) === true) = _;
+            let e: @(snap!(0u32) === 0 ==> there(d)) = h(z);
+            let o: @(snap!(0u32) === 0) = _;
+            let mut right = d.unwrap() # (e(o));
+            let now = value.get(&right).wrapping_add(n);
+            value.get_mut(&mut right) = now;
+            word.leave(&claim, 0, Release {}, Lies::Here(right));
+            return;
+        }
+    }
+}
+
+#[derive(!Discard)]
+struct Adds { sum: Arc<Lock<u64>> }
+
+impl Job for Adds {
+    type Output = Arc<Lock<u64>>;
+    fn run<t: ThreadId>(self) -> Arc<Lock<u64>> needs(&Current<t>, &mut Suspend) {
+        let Adds { sum } = self;
+        let mut i = 0u32;
+        while i < 100000 { sum.get().add(1); i = i.wrapping_add(1); }
+        sum
+    }
+}
+
+fn end(sum: Arc<Lock<u64>>) -> u64 needs(&Heap, m: &mut Malloc) {
+    match sum.into_inner() { Some(l) => l.into_inner(), None => 0 }
+}
+
+fn main() -> u32 needs(Abort, Heap, Spawn, &mut Suspend) {
+    let mut _m = Malloc {};
+    match Arc::new(Lock::new(0u64)) {
+        Err(_l) => 1,
+        Ok(sum) => {
+            let a = match spawn(Adds { sum: sum.clone() }) { Ok(t) => t, Err(_j) => std::ops::abort() };
+            let b = match spawn(Adds { sum: sum.clone() }) { Ok(t) => t, Err(_j) => std::ops::abort() };
+            let mut i = 0u32;
+            while i < 100000 { sum.get().add(1); i = i.wrapping_add(1); }
+            let x = end(a.join());
+            let y = end(b.join());
+            let z = end(sum);
+            if x == 0 && y == 0 && z == 300000 { 42 } else { 2 }
+        }
+    }
+}

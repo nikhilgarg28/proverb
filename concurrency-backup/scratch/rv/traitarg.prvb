@@ -1,0 +1,26 @@
+use std::sync::{Atomic, Relaxed};
+trait Tick: ?Send { fn tick(&self); }
+impl Tick for Atomic<u32> { fn tick(&self) { let _ = self.fetch_add(1, Relaxed {}); } }
+impl<A: Tick + ?Send, B: Tick + ?Send> Tick for (A, B) { fn tick(&self) { self.0.tick(); self.1.tick(); } }
+trait Visit<T: ?Send> { fn go(&self, t: &T); }
+struct Plain {}
+impl Visit<(Atomic<u32>, Atomic<u32>)> for Plain { fn go(&self, t: &(Atomic<u32>, Atomic<u32>)) { t.tick() } }
+fn through<X: Visit<(Atomic<u32>, Atomic<u32>)>>(x: &X, a: &Atomic<u32>, b: &Atomic<u32>) {
+    X::go(&x, (&a, &b))
+}
+trait Has { type Arg; fn see(&self, t: &Self::Arg); }
+impl Has for Plain { type Arg = (Atomic<u32>, Atomic<u32>); fn see(&self, t: &(Atomic<u32>, Atomic<u32>)) { t.0.tick(); t.1.tick(); } }
+fn equal<X: Has<Arg = (Atomic<u32>, Atomic<u32>)>>(x: &X, a: &Atomic<u32>, b: &Atomic<u32>) {
+    X::see(&x, (&a, &b))
+}
+fn main() -> u32 {
+    let p = Plain {};
+    let a = Atomic::new(1u32);
+    let b = Atomic::new(2u32);
+    through(&p, &a, &b);
+    if a.load(Relaxed {}) != 2 { return 1; }
+    equal(&p, &a, &b);
+    if a.load(Relaxed {}) != 3 { return 2; }
+    if b.load(Relaxed {}) != 4 { return 3; }
+    42
+}

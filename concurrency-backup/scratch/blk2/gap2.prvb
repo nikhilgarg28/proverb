@@ -1,0 +1,6 @@
+//~ exit 42
+use std::logical::Nat;
+#[derive(Copy)]
+struct N<top: Nat> { a: u32 }
+fn mk(top: usize) -> Option<N<{ top }>> { Option::None }
+fn main() -> u32 { match mk(3) { Option::Some(n) => n.a, Option::None => 42 } }

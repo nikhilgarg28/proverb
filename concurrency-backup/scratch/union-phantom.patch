@@ -1,0 +1,26 @@
+diff --git a/compiler/crates/core/src/chapter13/check.rs b/compiler/crates/core/src/chapter13/check.rs
+index 88b5232ed2..e172497815 100644
+--- a/compiler/crates/core/src/chapter13/check.rs
++++ b/compiler/crates/core/src/chapter13/check.rs
+@@ -8473,7 +8473,7 @@ fn enum_phantom_ok(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -> Chk<(
+         return Ok(());
+     }
+     let bad = |detail: &str| Err(CoreError::new(Rule::TypesClassPhantom, detail).in_decl(&d.name));
+-    if d.union || d.variants.len() > 1 {
++    if !d.union && d.variants.len() > 1 {
+         return bad("an enum declared Phantom has more than one variant");
+     }
+     let under = k.scoped(d.type_params.clone());
+diff --git a/compiler/crates/core/src/chapter13/kernel.rs b/compiler/crates/core/src/chapter13/kernel.rs
+index 0b7e823450..a830e19e73 100644
+--- a/compiler/crates/core/src/chapter13/kernel.rs
++++ b/compiler/crates/core/src/chapter13/kernel.rs
+@@ -2938,7 +2938,7 @@ impl Classes<'_> {
+             Some(d) => d.phantom,
+             // a tag at run time, or a union's, is no Phantom value
+             None => declared(self.enums, name)
+-                .is_some_and(|d| d.phantom && !d.union && d.variants.len() <= 1),
++                .is_some_and(|d| d.phantom && (d.union || d.variants.len() <= 1)),
+         }
+     }
+ 

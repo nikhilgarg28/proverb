@@ -1,0 +1,14 @@
+use foundation::mem::view_as;
+
+#[repr(C)]
+struct Entry { key: u32, hits: Vec<u32> }
+#[repr(C)]
+struct Row { key: u32, hits: Vec<u32> }
+
+fn change(e: &Entry) -> &Row
+{
+    let y: Snap<Row> = Row { key: snap!(e).key, hits: snap!(e).hits };
+    view_as(&e, y)
+}
+
+fn main() {}

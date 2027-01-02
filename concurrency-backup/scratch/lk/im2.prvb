@@ -1,0 +1,4 @@
+use std::sync::{Atom, Plain};
+struct Mine { n: u32 }
+impl Atom for Mine { type Kind = Plain; }
+fn main() -> u32 { 42 }

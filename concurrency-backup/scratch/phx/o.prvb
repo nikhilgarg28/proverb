@@ -1,0 +1,5 @@
+struct Loud { n: u32 }
+impl Drop for Loud { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {} }
+union Slot { Full(Loud), Empty }
+fn lose(p: Slot) {}
+fn main() {}

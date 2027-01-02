@@ -1,0 +1,9 @@
+use foundation::logical::Nat;
+struct At<K: Logical, k: K> { v: u32 }
+struct Pair<T> { a: T, b: T }
+trait Family { type Of<n: Nat>; }
+struct Marks {}
+struct Pairs {}
+impl Family for Marks { type Of<n: Nat> = At<Nat, n>; }
+impl Family for Pairs { type Of<n: Nat> = Pair<At<Nat, n>>; }
+fn main() -> u32 { 42 }

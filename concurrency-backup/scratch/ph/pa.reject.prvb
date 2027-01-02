@@ -1,0 +1,12 @@
+//~ question: Is a type with bytes refused for an associated type that is bound by `Phantom`?
+//~ spec: types.class.phantom
+
+trait Rule {
+    type Kept: Phantom;
+}
+
+struct ByNumber {}
+
+impl Rule for ByNumber {
+    type Kept = u32; //~ error[P0225]: does not implement `Phantom`
+}

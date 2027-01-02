@@ -1,0 +1,29 @@
+diff --git a/compiler/crates/core/src/chapter13.rs b/compiler/crates/core/src/chapter13.rs
+index c75781d96c..a51cc97640 100644
+--- a/compiler/crates/core/src/chapter13.rs
++++ b/compiler/crates/core/src/chapter13.rs
+@@ -2725,7 +2725,7 @@ pub struct StaticDecl {
+     /// `static X: T = c` where `T` holds a cell (`static.shared`): its value
+     /// may change while it is lent with `&`. Only the function that gives its
+     /// place names it ([`MemOp::SharedStatic`]), and no proof knows its value.
+-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++    #[serde(default, skip_serializing_if = "terms::omit_false")]
+     pub shared: bool,
+ }
+ 
+diff --git a/compiler/crates/elab/src/from_typed.rs b/compiler/crates/elab/src/from_typed.rs
+index 0e245d2cab..7da90e85eb 100644
+--- a/compiler/crates/elab/src/from_typed.rs
++++ b/compiler/crates/elab/src/from_typed.rs
+@@ -800,6 +800,11 @@ impl Env {
+             .values_mut()
+             .for_each(|r| r.ty.ids(m));
+         self.result_tuples.values_mut().for_each(|r| r.whole.ids(m));
++        self.statics.values_mut().for_each(|s| s.ty.ids(m));
++        for (params, values) in self.assoc_values.values_mut() {
++            params.iter_mut().for_each(|p| p.ids(m));
++            values.iter_mut().for_each(|(_, t)| t.ids(m));
++        }
+         self.logical_args
+             .values_mut()
+             .flatten()

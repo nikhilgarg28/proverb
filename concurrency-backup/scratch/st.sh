@@ -1,0 +1,1 @@
+for f in /tmp/w10/t/*.txt; do l=$(tail -n 1 $f); case "$l" in "exit 0"*) ;; exit*) echo "FAIL $f $l";; *) echo "running $f";; esac; done; ls /tmp/w10/t | wc -l; for k in resolve instances erase; do tail -n1 /tmp/w10/cmp-$k.txt 2>/dev/null; done; tail -n1 /tmp/w10/export.txt

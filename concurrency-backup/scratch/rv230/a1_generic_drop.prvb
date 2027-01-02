@@ -1,0 +1,7 @@
+#[derive(Phantom)]
+struct Token { _seal: () }
+#[derive(Phantom)]
+union Lies<D: Phantom> { Here(D), Away, }
+
+fn lose<D: Phantom>(_p: Lies<D>) {}
+fn main() {}

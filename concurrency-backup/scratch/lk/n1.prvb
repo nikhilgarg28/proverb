@@ -1,0 +1,27 @@
+//~ exit 42
+// Nodes that link to each other in place: a new node goes in behind one that
+// readers may be at.
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::sync::{Acquire, Atomic, Release};
+
+struct Node<k: Lifetime> {
+    key: u32,
+    next: Atomic<Ref<k, Node<k>>>,
+}
+
+fn insert_after<k: Lifetime>(at: Ref<k, Node<k>>, new: Ref<k, Node<k>>) needs(&Alive<k>) {
+    new.next.store(at.next.load(Acquire {}), Release {});
+    at.next.store(new, Release {});
+}
+
+fn sum<k: Lifetime>(first: Ref<k, Node<k>>, last: u32) -> u32 needs(&Alive<k>) {
+    let mut at = first;
+    let mut total = 0u32;
+    while at.key != last {
+        total = total.wrapping_add(at.key);
+        at = at.next.load(Acquire {});
+    }
+    total
+}
+
+fn main() -> u32 { 42 }

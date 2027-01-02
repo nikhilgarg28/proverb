@@ -1,0 +1,6 @@
+#[derive(Phantom)]
+struct Claim<D: Phantom> { kept: D }
+
+struct S<T> { t: T }
+impl<T: Phantom> S<T> { fn go(self) -> T { let S { t } = self; let c = Claim { kept: t }; let Claim { kept } = c; kept } }
+fn main() -> u32 { let s = S { t: 3u32 }; s.go() }

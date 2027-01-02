@@ -1,0 +1,15 @@
+use std::thread::spawn_scoped;
+
+fn largest(xs: &[u32]) -> u32 {
+    let mut m = 0;
+    for i in 0..xs.len() { if m < xs[i] { m = xs[i]; } }
+    m
+}
+
+fn both(a: &[u32], b: &[u32]) -> (u32, u32) needs(&Spawn, &mut Suspend, &Abort) {
+    using<k> a.lend() as xs {
+        let left = spawn_scoped([xs] || needs(&Alive<k>) { largest(&xs.*) }).or_abort();
+        let right = largest(&b);
+        (left.join(), right)
+    }
+}

@@ -1,0 +1,10 @@
+//~ question: Is a union that is declared `Phantom` refused when a variant has bytes?
+//~ spec: types.class.phantom
+
+#[derive(Phantom)]
+union Place {
+    Here(u32), //~ error[P0264]
+    Away,
+}
+
+fn main() {}

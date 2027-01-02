@@ -1,0 +1,21 @@
+use std::cell::{Protocol, Lies, there};
+use std::logical::Snap;
+#[derive(Phantom)]
+pub struct Bell { }
+impl Drop for Bell {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {}
+}
+pub struct Direct {}
+impl Protocol<u32> for Direct {
+    type Deposit = Bell;
+    open logic fn brings(v: Snap<u32>, d: Bell) -> Prop { v === v }
+}
+pub struct Wrapped {}
+impl Protocol<u32> for Wrapped {
+    type Deposit = Lies<Bell>;
+    open logic fn brings(v: Snap<u32>, d: Lies<Bell>) -> Prop { v === v }
+}
+fn main() {}

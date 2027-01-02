@@ -1,0 +1,3 @@
+use std::sync::cellmutex::CellMutex;
+const M: CellMutex<u32> = CellMutex::new(1);
+fn main() -> u32 { 1 }

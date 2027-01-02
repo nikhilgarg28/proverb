@@ -1,0 +1,61 @@
+use std::marker::Discard;
+
+// One iterator trait: what a step borrows is in `needs`, by `&` and by `&mut`.
+trait Iter {
+    type Item;
+    type Needs: ?Discard;
+    type NeedsMut: ?Discard;
+    fn next(&mut self, n: &Self::Needs, m: &mut Self::NeedsMut) -> Option<Self::Item>;
+}
+
+trait Fun<A> {
+    type Output;
+    type Needs: ?Discard;
+    type NeedsMut: ?Discard;
+    fn run(&mut self, x: A, n: &Self::Needs, m: &mut Self::NeedsMut) -> Self::Output;
+}
+
+struct Down { at: u32 }
+impl Iter for Down {
+    type Item = u32;
+    type Needs = ();
+    type NeedsMut = ();
+    fn next(&mut self, n: &(), m: &mut ()) -> Option<u32> {
+        if self.at == 0u32 { None } else { self.at = self.at - 1u32; Some(self.at) }
+    }
+}
+
+struct Map<I, F, A, B> { source: I, f: F }
+impl<A, B, I: Iter<Item = A>, F: Fun<A, Output = B>> Iter for Map<I, F, A, B> {
+    type Item = B;
+    type Needs = (I::Needs, F::Needs);
+    type NeedsMut = (I::NeedsMut, F::NeedsMut);
+    fn next(&mut self, n: &(I::Needs, F::Needs), m: &mut (I::NeedsMut, F::NeedsMut)) -> Option<B>
+    {
+        match self.source.next(&n.0, &mut m.0) {
+            Some(x) => Some(self.f.run(x, &n.1, &mut m.1)),
+            None => None,
+        }
+    }
+}
+
+// what `[&mut seen, &mask] |x| { seen ^= x; x ^ mask }` stands for
+struct Body {}
+impl Fun<u32> for Body {
+    type Output = u32;
+    type Needs = u32;
+    type NeedsMut = u32;
+    fn run(&mut self, x: u32, mask: &u32, seen: &mut u32) -> u32 { seen = seen ^ x; x ^ mask }
+}
+
+fn main() -> u32 {
+    let mut it: Map<Down, Body, u32, u32> = Map { source: Down { at: 4u32 }, f: Body {} };
+    let n = ((), 16u32);
+    let mut m = ((), 0u32);
+    let mut out = 0u32;
+    let a = it.next(&n, &mut m);
+    match a { Some(x) => { out = x; }, None => {} }
+    let b = it.next(&n, &mut m);
+    match b { Some(x) => { out = out ^ x; }, None => {} }
+    out ^ m.1 ^ 32u32
+}

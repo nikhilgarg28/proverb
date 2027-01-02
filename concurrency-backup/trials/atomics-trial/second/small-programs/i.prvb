@@ -1,0 +1,8 @@
+use std::logical::{Nat, Snap};
+use std::marker::{Copy, Logical};
+pub trait Counter { logic fn number(v: Snap<Self>) -> Nat; logic fn modulus() -> Nat; }
+logic fn found<S: Logical + Copy>(f: Nat -> S -> S, v: Nat, d: S) -> S { f(v)(d) }
+logic fn holds(f: Nat -> Nat) -> Prop { forall |v: Nat| f(v) === f(v) }
+logic fn add(n: Nat, m: Nat) -> Nat -> Nat { |v: Nat| (v + n) % m }
+fn one<T: Counter + Copy>(n: T) needs(ok: @(holds(add(T::number(snap!(n)), T::modulus())))) { }
+fn main() {}

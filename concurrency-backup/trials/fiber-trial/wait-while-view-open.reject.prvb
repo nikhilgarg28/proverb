@@ -1,0 +1,21 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::logical::snap;
+#[derive(Phantom)]
+pub struct Suspend { _seal: () }
+impl Fungible for Suspend { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+// stands in for a wait: a channel, a socket, a join
+fn recv(x: u32) -> u32 needs(&mut Suspend) { x ^ 1u32 }
+
+struct Table { n: u32 }
+impl Table {
+    // while the result is in use, `Suspend` stays borrowed
+    fn open(&mut self) -> (v: &mut u32) needs(&Suspend) { self.n }
+}
+fn edit(t: &mut Table) -> u32 needs(&mut Suspend) {
+    let v = &mut t.open();
+    let got = recv(3);
+    v = got;
+    got
+}
+fn main() -> u32 { let mut s = Suspend { _seal: () }; let mut t = Table { n: 1 }; edit(&mut t) }

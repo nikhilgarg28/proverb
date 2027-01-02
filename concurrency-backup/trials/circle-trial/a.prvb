@@ -1,0 +1,9 @@
+trait Has { type S; }
+trait Up<S> {}
+trait Sub<K: Has>: Up<<K as Has>::S> {}
+struct A {}
+struct B {}
+impl Has for A { type S = u32; }
+impl Up<u32> for B {}
+impl Sub<A> for B {}
+fn main() {}

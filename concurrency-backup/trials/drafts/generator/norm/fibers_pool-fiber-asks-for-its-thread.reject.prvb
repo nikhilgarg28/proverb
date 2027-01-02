@@ -1,0 +1,10 @@
+use std::fiber;
+use std::thread::{Current, ThreadId};
+
+fn draw<t: ThreadId>() needs(&Current<t>) {}
+
+fn wrong() needs(&mut Suspend, &Spawn, &Abort) {
+    using fiber::pool(8) as mut p {
+        let _ = p.spawn(|| needs(&Current<t>) { draw() }).or_abort();
+    }
+}

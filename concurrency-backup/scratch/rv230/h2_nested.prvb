@@ -1,0 +1,17 @@
+#[derive(Phantom)]
+struct Token { _seal: () }
+#[derive(Phantom)]
+union In { A(Token), B }
+#[derive(Phantom)]
+union Out { X(In), Y(Token, In), Z }
+#[derive(Phantom)]
+struct Two { a: Out, b: (In, Token) }
+struct W { n: u32, t: Two }
+#[attr(Erase)]
+fn swap(o: &mut Out) { o = Out::Z; }
+fn lose(_t: Two) {}
+fn main() -> u32 {
+    let mut w = W { n: 4, t: Two { a: Out::X(In::B), b: (In::A(Token { _seal: () }), Token { _seal: () }) } };
+    swap(&mut w.t.a);
+    if size_of<Two>() == 0 && size_of<W>() == 4 { w.n } else { 0 }
+}

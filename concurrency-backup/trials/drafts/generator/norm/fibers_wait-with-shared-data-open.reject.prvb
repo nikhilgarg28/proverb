@@ -1,0 +1,6 @@
+use std::sync::{LocalMutex, Receiver, Stop};
+
+fn count(hits: &LocalMutex<u32>, inbox: &mut Receiver<u32>) -> Result<(), Stop> needs(&mut Suspend) {
+    using hits.lock() as mut h { h.* = inbox.recv()?; }
+    Ok(())
+}

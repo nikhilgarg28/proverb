@@ -1,0 +1,6 @@
+
+use std::sync::cellmutex::CellMutex;
+
+fn same(a: &CellMutex<u32>, b: &CellMutex<u32>) -> bool { a == b }
+
+fn main() {}

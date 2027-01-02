@@ -1,0 +1,13 @@
+use std::logical::ModelOf;
+pub trait Condition<T: ?Discard> {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;
+    fn holds(&self, v: &T) -> (r: bool) gives(@(r === true <==> Self::answer(self, v)));
+}
+pub struct Q { pub len: u32, pub room: u32, pub stop: bool, pub signed: i32 }
+fn ready(n: &u32) -> (r: bool) gives(@(r === true <==> n > 3)) { n > 3 }
+struct C {  }
+impl Condition<Option<u32>> for C {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<Option<u32>>) -> Prop { matches!(v, Some(_)) }
+    fn holds(&self, v: &Option<u32>) -> (r: bool) gives(@(r === true <==> Self::answer(self, v))) { if matches!(v, Some(_)) { true } else { false } }
+}
+fn main() -> u32 { 42 }

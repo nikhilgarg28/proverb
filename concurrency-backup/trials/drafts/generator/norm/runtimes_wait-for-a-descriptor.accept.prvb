@@ -1,0 +1,12 @@
+use std::os::unix::Fd;
+use std::io::IoError;
+
+use "own.h" {
+    trusted "reads what is there and never waits"
+    fn own_read(fd: i32) -> i32 needs(&Host);
+}
+
+fn next(fd: &Fd) -> Result<i32, IoError> needs(&mut Suspend, &Host) {
+    fd.readable()?;
+    Ok(own_read(fd.number()))
+}

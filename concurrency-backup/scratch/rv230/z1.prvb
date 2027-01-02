@@ -1,0 +1,10 @@
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+trait Tr { fn go<D: ?Discard>(&self, d: D) -> (D, D); }
+struct W { n: u32 }
+impl Tr for W { fn go<D: Copy>(&self, d: D) -> (D, D) { (d, d) } }
+fn call<T: Tr>(t: &T, k: Box<u32, Malloc>) -> (Box<u32, Malloc>, Box<u32, Malloc>) { t.go(k) }
+fn main() needs(Heap, Abort) {
+    let t = W { n: 5 };
+    let (_a, _b) = call(&t, Box::new(7u32).or_abort());
+}

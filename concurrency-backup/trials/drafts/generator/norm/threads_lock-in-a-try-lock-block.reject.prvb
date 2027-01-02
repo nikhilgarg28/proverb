@@ -1,0 +1,9 @@
+use std::sync::Mutex;
+
+fn copy(from: &Mutex<u32>, to: &Mutex<u32>) needs(&mut Suspend) {
+    using from.try_lock() as f {
+        if let Some(f) = f {
+            using to.lock() as mut t { t.* = f.*; }
+        }
+    }
+}

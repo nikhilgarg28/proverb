@@ -1,0 +1,28 @@
+//~ exit 42
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::sync::{Acquire, Atomic, Release};
+
+struct Pair {
+    n: u32,
+    m: u32,
+}
+
+fn seen<k: Lifetime>(at: &Atomic<Ref<k, Pair>>) -> u32 needs(&Alive<k>) {
+    let r = at.load(Acquire {});
+    r.n
+}
+
+fn move_on<k: Lifetime>(at: &Atomic<Ref<k, Pair>>, to: Ref<k, Pair>) {
+    at.store(to, Release {});
+}
+
+fn main() -> u32 {
+    let p = Pair { n: 40, m: 1 };
+    let mut out = 0u32;
+    using p.lend() as r {
+        let at = Atomic::new(r);
+        move_on(&at, r);
+        out = seen(&at);
+    };
+    if out == 40 { 42 } else { out }
+}

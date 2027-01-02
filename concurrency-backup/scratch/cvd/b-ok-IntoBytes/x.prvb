@@ -1,0 +1,3 @@
+use foundation::mem::IntoBytes;
+fn has<T: IntoBytes + ?Discard + ?Send>() {}
+fn main() { has<u32>() }

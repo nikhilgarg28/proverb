@@ -1,0 +1,4 @@
+use std::sync::cellmutex::CellMutex;
+#[derive(Copy, !Discard)]
+struct S { m: CellMutex<u32> }
+fn main() -> u32 { 1 }

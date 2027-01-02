@@ -1,0 +1,12 @@
+#[derive(Phantom)]
+struct Loud { _seal: () }
+impl Drop for Loud {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {}
+}
+#[derive(Phantom)]
+union Lies<D: Phantom> { Here(D), Away }
+fn set(p: &mut Lies<Loud>) { p = Lies::Away; }
+fn main() {}

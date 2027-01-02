@@ -1,0 +1,19 @@
+//~ exit 42
+use foundation::logical::{Nat, Snap};
+
+trait Shown { fn show(&self) -> u32; }
+
+#[derive(Copy)]
+struct Near<v: Snap<u32>> { n: u32 }
+impl<v: Snap<u32>> Shown for Near<v> { fn show(&self) -> u32 { self.n } }
+
+fn shown<T: Shown>(x: &T) -> u32 { x.show() }
+
+// a run-time local is the index of the type that the evidence is for
+fn work(n: u32) -> u32 {
+    let m = n.wrapping_add(1);
+    let x: Near<{ snap!(m) }> = Near { n: m };
+    shown(&x)
+}
+
+fn main() -> u32 { work(41) }

@@ -1,0 +1,6 @@
+use std::marker::Phantom; use std::perm::Fungible; use std::logical::Snap;
+#[derive(Phantom)] struct Once { _seal: () }
+impl Fungible for Once { logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ } }
+fn spend() needs(Once) {}
+fn via() needs(&Once) { spend() }
+fn main() -> u32 { 0u32 }

@@ -1,0 +1,6 @@
+s=open('/tmp/w10/lwp/k.prvb').read()
+s=s.replace("            n.* = n.* - 1;\n","            let known: @(model!(n) > 0) = _;\n            let now = n.*;\n            if now > 0 { n.* = now - 1; }\n")
+open('/tmp/w10/lwp/k2.prvb','w').write(s)
+s=open('/tmp/w10/lwp/k.prvb').read()
+s=s.replace("using w as mut n","using w as n").replace("            n.* = n.* - 1;\n","            let known: @(n > 0) = _;\n")
+open('/tmp/w10/lwp/k3.prvb','w').write(s)

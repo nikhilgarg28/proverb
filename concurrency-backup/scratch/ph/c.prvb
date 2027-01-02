@@ -1,0 +1,7 @@
+//~ exit 42
+trait Rule { type Deposit: Phantom; }
+struct A {}
+#[derive(Phantom)] struct Token {}
+impl Rule for A { type Deposit = Token; }
+fn back<R: Rule>(_r: &R, d: <R as Rule>::Deposit) -> <R as Rule>::Deposit { d }
+fn main() -> u32 { let a = A {}; let _t: Token = back(&a, Token {}); 42 }

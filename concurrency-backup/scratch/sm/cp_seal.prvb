@@ -1,0 +1,9 @@
+use std::mem::Ptr;
+use std::logical::ModelOf;
+#[derive(!Discard)]
+struct Lin { x: u32 }
+#[derive(Copy)]
+struct P<R: ?Discard> { m: ModelOf<R>, s: () }
+#[derive(Copy)]
+struct Q { p: P<Lin> }
+fn main() -> u32 { 42 }

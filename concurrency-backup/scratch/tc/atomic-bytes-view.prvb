@@ -1,0 +1,9 @@
+use foundation::mem::{IntoBytes, layout_align, layout_size, reinterpret, view_as};
+use std::cell::Cell;
+use std::sync::Atomic;
+
+fn read(a: &Atomic<u32>) -> &[u8; 4] {
+    a.view()
+}
+
+fn main() {}

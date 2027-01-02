@@ -1,0 +1,14 @@
+use std::lifetime::{Lend, Ref, Alive, Lifetime};
+struct Doc { words: usize, seed: u32 }
+fn index(d: &Doc) -> u32 { d.seed ^ 1u32 }
+// stands in for the thread: linear, names k, runs the job at `join`
+#[derive(!Discard)]
+struct Thread<k: Lifetime> { d: Ref<k, Doc> }
+fn spawn<k: Lifetime>(d: Ref<k, Doc>) -> Thread<k> { Thread { d } }
+impl<k: Lifetime> Thread<k> {
+    fn join(self) -> u32 needs(&Alive<k>) { let Thread { d } = self; index(&d.deref()) }
+}
+fn main() -> u32 { let mut doc = Doc { words: 3, seed: 4 };
+    let mut out = 0u32;
+    using doc.lend() as d { let t = spawn(d); doc.seed = 7; out = t.join(); }
+    out }

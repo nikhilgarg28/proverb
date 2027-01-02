@@ -1,0 +1,147 @@
+// An LRU list of nodes in an arena, linked by references, with cells of one group.
+use foundation::mem::Ptr;
+use std::alloc::Malloc;
+use std::ffi::c_void;
+use std::lifetime::{Alive, Lend, Lifetime, Ref};
+use std::logical::Nat;
+use std::perm::{Abort, Heap};
+use std::sync::{Cells, Far, Group, GroupId, Pool, RefCell, group};
+use std::vec::Vec;
+
+import c "time.h" {
+    trusted "clock(3): processor time in microseconds"
+    fn clock() -> i64;
+}
+
+import c "stdio.h" {
+    trusted "putchar(3)"
+    fn putchar(c: i32) -> i32;
+}
+
+fn digits(v: i64) {
+    if v >= 10 { digits(v / 10); }
+    let _ = putchar(48 + (v % 10) as i32);
+}
+
+// Hundredths of a nanosecond each.
+fn show(label: i32, total: i64, c: i64) {
+    let _ = putchar(label);
+    if c > 0 { digits(total.wrapping_mul(100000) / c); }
+    let _ = putchar(10);
+}
+
+fn next(r: u64) -> u64 {
+    let mut x = r ^ r.wrapping_mul(8192);
+    x = x ^ (x >> 7);
+    x ^ x.wrapping_mul(131072)
+}
+
+import c "stdlib.h" {
+    trusted "malloc(3)"
+    fn malloc(size: usize) -> Option<Ptr<c_void>>;
+}
+
+
+struct Ends<k: Lifetime, g: GroupId> { prev: Option<Far<k>>, next: Option<Far<k>> }
+
+struct Node<k: Lifetime, g: GroupId> { key: u64, value: u64, ends: RefCell<Group<g>, Ends<k, g>> }
+
+// The trial's arena wants a row of cells behind each block; it is empty.
+#[derive(Phantom)]
+struct Nothing {}
+
+impl Cells for Nothing {
+    type At<i: Nat> = u64;
+    fn first(i: usize) -> u64 { 0 }
+}
+
+
+fn link<k: Lifetime, g: GroupId>(a: Far<k>, b: Far<k>) needs(&Alive<k>, key: &mut Group<g>) {
+    a.get<Node<k, g>>().ends.borrow_mut().next = Some(b);
+    b.get<Node<k, g>>().ends.borrow_mut().prev = Some(a);
+}
+
+fn touch<k: Lifetime, g: GroupId>(start: Far<k>, x: Far<k>) -> u64 needs(&Alive<k>, key: &mut Group<g>) {
+    let node = x.get<Node<k, g>>();
+    let (p, n) = { let e = &node.ends.borrow(); (e.prev, e.next) };
+    if let Some(p) = p {
+        if let Some(n) = n {
+            link<k, g>(p, n);
+            let f = start.get<Node<k, g>>().ends.borrow().next;
+            if let Some(f) = f {
+                link<k, g>(start, x);
+                link<k, g>(x, f);
+            }
+        }
+    }
+    node.value
+}
+
+fn key_of<k: Lifetime, g: GroupId>(o: Far<k>) -> u64 needs(&Alive<k>) { o.get<Node<k, g>>().key }
+
+fn run<k: Lifetime>(_r: Ref<k, u8>, n: usize, times: u64, c: i64) -> u64
+    needs(&Heap, &Abort, m: &mut Malloc, &Alive<k>)
+{
+    let (g, key) = group();
+    let mut key = key;
+    body<k, g>(n, times, c) # (_, _, _, _, &mut key)
+}
+
+fn body<k: Lifetime, g: GroupId>(n: usize, times: u64, c: i64) -> u64
+    needs(&Heap, &Abort, m: &mut Malloc, &Alive<k>, key: &mut Group<g>)
+{
+    let size = n.wrapping_mul(64);
+    let mut pool = match malloc(size) { Some(p) => Pool::over(p.cast<u8>(), size), None => return 0 };
+    let mut nodes: Vec<Far<k>, Malloc> = Vec::new();
+    let mut i = 0usize;
+    while i < n {
+        let none: Option<Far<k>> = None;
+        let ends: RefCell<Group<g>, Ends<k, g>> = RefCell::new(Ends { prev: none, next: none });
+        let x: Node<k, g> = Node { key: i as u64, value: i as u64, ends };
+        match pool.put<k, Node<k, g>, Nothing>(x, 0) {
+            Some(r) => { nodes.push(Far::of<Node<k, g>>(r)).or_abort(); },
+            None => {},
+        }
+        i = i.wrapping_add(1);
+    }
+    let mut sum = 0u64;
+    if nodes.len() > 0 {
+        for i in 0..n {
+            let after = if i.wrapping_add(1) == n { 0 } else { i.wrapping_add(1) };
+            if i < nodes.len() && after < nodes.len() { link<k, g>(nodes.at(i), nodes.at(after)); }
+        }
+        let start = nodes.at(0);
+        let mut r = 88172645463325252u64;
+        let mut j = 0u64;
+        let mask = n.wrapping_sub(1);
+        let began = clock();
+        while j < times {
+            r = next(r);
+            let i = (r as usize) & mask;
+            if i != 0 && i < nodes.len() {
+                sum = sum.wrapping_add(touch<k, g>(start, nodes.at(i)));
+            }
+            j = j.wrapping_add(1);
+        }
+        show(108, clock().wrapping_sub(began), c);
+        let oldest: Option<Far<k>> = start.get<Node<k, g>>().ends.borrow().prev;
+        if let Some(o) = oldest { sum = sum.wrapping_mul(31).wrapping_add(key_of<k, g>(o)); }
+    }
+    nodes.clear();
+    nodes.deinit();
+    sum
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut _m = Malloc {};
+    let one: u8 = 1;
+    let mut a = 0u64;
+    let mut b = 0u64;
+    using<k> one.lend() as r {
+        a = run<k>(r, 1024, 50000000, 50000000);
+        b = run<k>(r, 1048576, 10000000, 10000000);
+    }
+    show(35, (a & 65535) as i64, 100000);
+    show(35, (b & 65535) as i64, 100000);
+    42
+}

@@ -1,0 +1,4 @@
+use std::sync::{Group, GroupId};
+use std::sync::keyed::Key;
+struct Any { g: GroupId, key: Group<g> }
+fn main() {}

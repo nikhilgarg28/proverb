@@ -1,0 +1,7 @@
+trait Rule { type Kept; }
+trait Show { fn n(&self) -> u32; }
+struct Box2<T> { t: T }
+impl<R: Rule> Show for Box2<R> where <R as Rule>::Kept: Phantom { fn n(&self) -> u32 { 1 } }
+struct H<R: Rule> where <R as Rule>::Kept: Send { n: u32, r: R }
+trait Q where <Self as Q>::A: Phantom { type A; }
+fn main() -> u32 { 1 }

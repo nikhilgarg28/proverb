@@ -1,0 +1,27 @@
+use std::cell::Cell;
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::logical::ModelOf;
+use std::sync::ring::Condition;
+use std::sync::mutex::Mutex;
+
+pub struct Above { seen: Cell<u32> }
+
+impl Condition<u32> for Above {
+    open logic fn answer(_c: ModelOf<Self>, v: ModelOf<u32>) -> Prop { v > 3 }
+
+    fn holds(&self, v: &u32) -> (r: bool)
+        gives(@(r === true <==> Self::answer(self, v)))
+    {
+        self.seen.set(v);
+        v > 3
+    }
+}
+
+fn wait<k: Lifetime>(a: Ref<k, Mutex<u32>>) -> () needs(&Alive<k>, &mut Suspend) {
+    let w = a.lock_when(Above { seen: Cell::new(0) });
+    using w as _n {
+        ()
+    }
+}
+
+fn main() -> u32 { 42 }

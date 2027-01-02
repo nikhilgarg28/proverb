@@ -1,0 +1,41 @@
+pub trait Source { type Item; fn try_take(&mut self) -> Option<Item>; }
+pub struct A { n: u32 }
+impl Source for A { type Item = u32; fn try_take(&mut self) -> Option<u32> { if self.n > 0 { Some(self.n) } else { None } } }
+pub struct B { on: bool }
+impl Source for B { type Item = bool; fn try_take(&mut self) -> Option<bool> { if self.on { Some(true) } else { None } } }
+pub enum First<X, Y> { A(X), B(Y) }
+pub trait Sources { type Got; fn take(&mut self, from: u32) -> Option<Got>; }
+impl<X: Source, Y: Source> Sources for (X, Y) {
+    type Got = First<X::Item, Y::Item>;
+    fn take(&mut self, from: u32) -> Option<First<X::Item, Y::Item>> {
+        if from == 0 {
+            match self.0.try_take() { Some(x) => Some(First::A(x)), None => None }
+        } else {
+            match self.1.try_take() { Some(y) => Some(First::B(y)), None => None }
+        }
+    }
+}
+pub struct Turns { last: u32 }
+impl Turns {
+    pub fn new() -> Turns { Turns { last: 1 } }
+    // of those that are ready, the one that went longest ago
+    pub fn select<S: Sources>(&mut self, s: &mut S) -> Option<S::Got> {
+        let old = if self.last == 0 { 1 } else { 0 };
+        match s.take(old) {
+            Some(x) => { self.last = old; Some(x) }
+            None => s.take(self.last),
+        }
+    }
+}
+fn main() -> u32 {
+    let mut a = A { n: 3 };
+    let mut b = B { on: true };
+    let mut t = Turns::new();
+    let one = match t.select((&mut a, &mut b)) { Some(First::A(n)) => n, Some(First::B(_)) => 100, None => 200 };
+    let two = match t.select((&mut a, &mut b)) { Some(First::A(n)) => n, Some(First::B(_)) => 10, None => 200 };
+    let fresh = match Turns::new().select((&mut a, &mut b)) { Some(First::A(n)) => n, Some(First::B(_)) => 100, None => 200 };
+    b.on = false;
+    let alone = match t.select((&mut a, &mut b)) { Some(First::A(n)) => n, Some(First::B(_)) => 100, None => 200 };
+    let again = match t.select((&mut a, &mut b)) { Some(First::A(n)) => n, Some(First::B(_)) => 100, None => 200 };
+    if one == 3 && two == 10 && fresh == 3 && alone == 3 && again == 3 { 7 } else { 1 }
+}

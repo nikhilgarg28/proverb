@@ -1,0 +1,9 @@
+#[derive(Phantom)]
+struct Claim<D: Phantom> { kept: D }
+
+fn round<D: Phantom>(d: D) -> D { let c = Claim { kept: d }; let Claim { kept } = c; kept }
+trait M { type A; fn f(x: Self::A) -> Self::A; }
+struct Z {}
+impl M for Z { type A = u32; fn f(x: u32) -> u32 { round(x) } }
+fn viaclosure(g: fn(u32) -> u32) -> u32 { g(3) }
+fn main() -> u32 { viaclosure(round) }

@@ -1,0 +1,7 @@
+use foundation::mem::Ptr;
+use std::sync::{Acquire, Atomic};
+fn f(a: &Atomic<Ptr<[u32]>>) { let _x = a.load(Acquire {}); }
+fn g(a: Option<Atomic<Ptr<[u32]>>>) -> u32 needs(&Heap, m: &mut Malloc) { match a { Option::Some(a) => { f(&a); let _y = a.into_inner(); 1 }, Option::None => 42 } }
+use std::alloc::Malloc;
+use std::perm::Heap;
+fn main() -> u32 needs(Heap) { let mut m = Malloc {}; g(Option::None) }

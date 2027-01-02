@@ -1,0 +1,160 @@
+diff --git a/compiler/crates/sysroot/src/lib.rs b/compiler/crates/sysroot/src/lib.rs
+index d7c66cd0c..674ac652b 100644
+--- a/compiler/crates/sysroot/src/lib.rs
++++ b/compiler/crates/sysroot/src/lib.rs
+@@ -302,6 +302,16 @@ fn checked_source(
+     // Reuse the same signatures as a client. A cold sysroot must still
+     // type-check every library body before it can be stored.
+     let checked = proverb_types::check_with_prefix(&prefix.types, &resolved, 0, true, target);
++    if std::env::var_os("PROVERB_TRIAL_SHOW_STD").is_some() {
++        for (f, t) in resolved.world.files.iter().zip(&checked.files) {
++            for d in t.diags.iter().filter(|d| !d.is_warning()) {
++                let at = d.primary.span.start as usize;
++                let line = f.text[..at].matches('\n').count() + 1;
++                let src = f.text.lines().nth(line - 1).unwrap_or("").trim();
++                eprintln!("STD {}:{line} {} || {src}", f.path, d.message);
++            }
++        }
++    }
+     if resolved.errors() > 0 || checked.errors() > 0 {
+         return Err("the standard library does not resolve and type check".into());
+     }
+diff --git a/compiler/crates/types/src/check.rs b/compiler/crates/types/src/check.rs
+index 8de95609c..701426eaa 100644
+--- a/compiler/crates/types/src/check.rs
++++ b/compiler/crates/types/src/check.rs
+@@ -705,6 +705,7 @@ struct Fcx<'c, 'r> {
+     /// Only this call receives the written evidence. Calls nested in
+     /// its arguments still have to determine their own contract indices.
+     contract_call: Option<(u32, Node<'r>)>,
++    trial_written: std::collections::HashSet<u32>,
+     /// The call whose outputs the `let` being checked names, kept for
+     /// [`Self::bind_given_outputs`].
+     named_call: Option<u32>,
+@@ -1080,6 +1081,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
+             calls: Vec::new(),
+             call_values: FastMap::default(),
+             contract_call: None,
++            trial_written: Default::default(),
+             named_call: None,
+             for_iterator: None,
+             mutable_place: None,
+@@ -4051,6 +4053,65 @@ impl<'c, 'r> Fcx<'c, 'r> {
+             } else {
+                 call_impls.push(None);
+             }
++            // TRIAL: a call may leave out only what is known to be `Fungible`.
++            if std::env::var_os("PROVERB_TRIAL_CALL_RULE").is_some()
++                && let Some(interface) = self.cx.reader.unrecorded().world.lang_item("fungible")
++            {
++                let site = self.cx.reader.node(self.file, *node);
++                let written = self.trial_written.contains(node);
++                for need in callee
++                    .needs
++                    .iter()
++                    .filter_map(|q| q.permission.map(|i| &callee.contract_tys[i]))
++                {
++                    if written {
++                        break;
++                    }
++                    let ty = self.tys.subst(need.ty, arguments);
++                    let ty = self.resolved_type(ty);
++                    if matches!(self.tys.kind(ty), Kind::Unknown | Kind::Error | Kind::Proof) {
++                        continue;
++                    }
++                    if let Kind::Associated(owner, token, ..) = self.tys.kind(ty)
++                        && let Some(member) = self
++                            .cx
++                            .sigs
++                            .traits
++                            .get(&owner)
++                            .and_then(|tr| tr.associated.iter().find(|a| a.token == token))
++                        && crate::queries::fungible_projection(
++                            &self.cx.reader,
++                            self.cx.sigs,
++                            owner,
++                            member,
++                        )
++                    {
++                        continue;
++                    }
++                    let goal = TraitApplication {
++                        interface,
++                        receiver: ty,
++                        arguments: vec![],
++                    };
++                    if !crate::founded::known_fungible(
++                        &self.cx.reader,
++                        self.cx.sigs,
++                        &mut self.tys,
++                        &self.f,
++                        &goal,
++                    ) {
++                        let shown = self.show(ty);
++                        let d = Diagnostic::new(
++                            codes::NOT_FUNGIBLE,
++                            format!("`{}` needs a `{shown}`, which this call leaves out", callee.name),
++                            site.span(),
++                            format!("`{shown}` is not known to be `Fungible` here"),
++                        )
++                        .help("write it after `#`");
++                        self.report(d);
++                    }
++                }
++            }
+             if callee.generics.is_empty()
+                 || self.diags.iter().any(|(file, d)| {
+                     *file == self.file
+@@ -7288,6 +7349,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
+             K::WithPerms => {
+                 // the runtime part is the first expression; the rest is logic
+                 if let Some(e) = first_expr(n) {
++                    self.trial_written.insert(e.index());
+                     let was = self.contract_call.replace((e.index(), n));
+                     let t = self.check(e, None);
+                     self.contract_call = was;
+diff --git a/compiler/crates/types/src/founded.rs b/compiler/crates/types/src/founded.rs
+index d5f4b633d..7089213bb 100644
+--- a/compiler/crates/types/src/founded.rs
++++ b/compiler/crates/types/src/founded.rs
+@@ -962,6 +962,25 @@ pub(crate) fn contract_requirement(
+     })
+ }
+ 
++/// TRIAL: whether a type is known to be `Fungible` in the body `scope`.
++pub(crate) fn known_fungible(
++    reader: &Reader<'_>,
++    sigs: &Sigs,
++    store: &mut crate::ty::Types<'_>,
++    scope: &crate::items::FnSig,
++    goal: &TraitApplication,
++) -> bool {
++    let mut solver = Solver {
++        sigs,
++        own: scope.owner,
++        assumed: Vec::new(),
++    };
++    solver.assume(store, &scope.bounds);
++    solver.requirement(reader, store, goal, &|store, root| {
++        crate::queries::contract_classes(reader, sigs, store, scope, root)
++    })
++}
++
+ /// Logical relations can have structural models as receivers. Resolve
+ /// those by the same rules as the trait's model requirements.
+ pub(crate) fn relation_evidence(
+diff --git a/compiler/crates/types/src/lib.rs b/compiler/crates/types/src/lib.rs
+index 0e736bf86..6bd20f913 100644
+--- a/compiler/crates/types/src/lib.rs
++++ b/compiler/crates/types/src/lib.rs
+@@ -1276,6 +1276,10 @@ fn contract_permissions(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagno
+         if f.contract_tys.is_empty() || sigs.done(f.file) {
+             continue;
+         }
++        // TRIAL: any type may stand in `needs`/`gives`.
++        if std::env::var_os("PROVERB_TRIAL_ANY_NEEDS").is_some() {
++            continue;
++        }
+         for entry in &f.contract_tys {
+             if !matches!(
+                 sigs.interner.global_kind(entry.ty),

@@ -1,0 +1,7 @@
+use std::cell::Cell;
+
+fn needs_send<T>(_x: T) {}
+
+fn main() {
+    needs_send(Cell::new(1u32));
+}

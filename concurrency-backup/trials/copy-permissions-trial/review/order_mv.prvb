@@ -1,0 +1,3 @@
+use std::perm::Abort;
+fn both() needs(&mut Abort, Abort) {}
+fn main() -> u32 needs(mut a: Abort) { both(); 0 }

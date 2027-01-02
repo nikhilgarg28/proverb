@@ -1,0 +1,6 @@
+use std::rc::Rc;
+
+use "db.h" {
+    trusted "waits for the server's answer"
+    fn db_wait(n: Ptr<Rc<u32>>) needs(&mut Suspend, &Host);
+}

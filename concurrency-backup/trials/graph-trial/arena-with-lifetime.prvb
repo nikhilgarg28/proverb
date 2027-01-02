@@ -1,0 +1,152 @@
+// A graph whose nodes hold references to their neighbours, in one arena, with cells tied to the arena's lifetime.
+use foundation::mem::Ptr;
+use std::alloc::Malloc;
+use std::ffi::c_void;
+use std::lifetime::{Alive, Lend, Lifetime, Ref};
+use std::logical::Nat;
+use std::perm::{Abort, Heap};
+use std::sync::{Cells, Far, Pool, Tied, change};
+use std::vec::Vec;
+
+import c "time.h" {
+    trusted "clock(3): processor time in microseconds"
+    fn clock() -> i64;
+}
+
+import c "stdio.h" {
+    trusted "putchar(3)"
+    fn putchar(c: i32) -> i32;
+}
+
+fn digits(v: i64) {
+    if v >= 10 { digits(v / 10); }
+    let _ = putchar(48 + (v % 10) as i32);
+}
+
+// Hundredths of a nanosecond each.
+fn show(label: i32, total: i64, c: i64) {
+    let _ = putchar(label);
+    if c > 0 { digits(total.wrapping_mul(100000) / c); }
+    let _ = putchar(10);
+}
+
+fn next(r: u64) -> u64 {
+    let mut x = r ^ r.wrapping_mul(8192);
+    x = x ^ (x >> 7);
+    x ^ x.wrapping_mul(131072)
+}
+
+import c "stdlib.h" {
+    trusted "malloc(3)"
+    fn malloc(size: usize) -> Option<Ptr<c_void>>;
+}
+
+
+struct Node<k: Lifetime> {
+    value: Tied<k, u64>,
+    near: Tied<k, [Option<Far<k>>; 4]>,
+}
+
+// The trial's arena wants a row of cells behind each block; it is empty.
+#[derive(Phantom)]
+struct Nothing {}
+
+impl Cells for Nothing {
+    type At<i: Nat> = u64;
+    fn first(i: usize) -> u64 { 0 }
+}
+
+
+struct Graph<k: Lifetime> { start: Far<k> }
+
+impl<k: Lifetime> Graph<k> {
+    // Adds the value of a node to each of its neighbours, and goes to one of them.
+    fn spread(&mut self, x: Far<k>, turn: usize) -> Far<k> needs(&mut Alive<k>) {
+        let here = x.get<Node<k>>();
+        let mine: u64 = here.value.borrow();
+        let near = here.near.borrow();
+        for i in 0..4 {
+            if let Some(y) = near[i] {
+                let c = y.get<Node<k>>().value.reference();
+                let v = &mut change(c);
+                v = v.wrapping_add(mine);
+            }
+        }
+        match near[turn & 3] { Some(y) => y, None => x }
+    }
+
+    fn join(&mut self, x: Far<k>, i: usize, y: Far<k>) needs(&mut Alive<k>, @(i < 4)) {
+        let c = x.get<Node<k>>().near.reference();
+        let near = &mut change(c);
+        near[i] = Some(y);
+    }
+
+    fn value(&self, x: Far<k>) -> u64 needs(&Alive<k>) {
+        x.get<Node<k>>().value.borrow()
+    }
+}
+
+fn run<k: Lifetime>(_r: Ref<k, u8>, n: usize, times: u64, c: i64) -> u64 needs(&Heap, &Abort, m: &mut Malloc, &mut Alive<k>) {
+    body<k>(n, times, c)
+}
+
+fn body<k: Lifetime>(n: usize, times: u64, c: i64) -> u64
+    needs(&Heap, &Abort, m: &mut Malloc, &mut Alive<k>)
+{
+    let size = n.wrapping_mul(64);
+    let mut pool = match malloc(size) { Some(p) => Pool::over(p.cast<u8>(), size), None => return 0 };
+    let mut nodes: Vec<Far<k>, Malloc> = Vec::new();
+    let mut i = 0usize;
+    while i < n {
+        let value: Tied<k, u64> = Tied::new(i as u64);
+        let none: Option<Far<k>> = None;
+        let near: Tied<k, [Option<Far<k>>; 4]> = Tied::new([none; 4]);
+        let x: Node<k> = Node { value, near };
+        match pool.put<k, Node<k>, Nothing>(x, 0) {
+            Some(r) => { nodes.push(Far::of<Node<k>>(r)).or_abort(); },
+            None => {},
+        }
+        i = i.wrapping_add(1);
+    }
+    let mut sum = 0u64;
+    if nodes.len() > 0 {
+        let mut graph: Graph<k> = Graph { start: nodes.at(0) };
+        let mut r = 88172645463325252u64;
+        for i in 0..n {
+            for e in 0..4 {
+                r = next(r);
+                let to = (r as usize) & n.wrapping_sub(1);
+                if i < nodes.len() && to < nodes.len() { graph.join(nodes.at(i), e, nodes.at(to)); }
+            }
+        }
+        let mut at = graph.start;
+        let mut j = 0u64;
+        let began = clock();
+        while j < times {
+            r = next(r);
+            at = graph.spread(at, r as usize);
+            j = j.wrapping_add(1);
+        }
+        show(108, clock().wrapping_sub(began), c);
+        for i in 0..n {
+            if i < nodes.len() { sum = sum.wrapping_mul(31).wrapping_add(graph.value(nodes.at(i))); }
+        }
+    }
+    nodes.clear();
+    nodes.deinit();
+    sum
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut _m = Malloc {};
+    let one: u8 = 1;
+    let mut a = 0u64;
+    let mut b = 0u64;
+    using<k> one.lend() as r {
+        a = run<k>(r, 1024, 20000000, 20000000);
+        b = run<k>(r, 1048576, 5000000, 5000000);
+    }
+    show(35, (a & 65535) as i64, 100000);
+    show(35, (b & 65535) as i64, 100000);
+    42
+}

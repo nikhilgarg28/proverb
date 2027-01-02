@@ -1,0 +1,18 @@
+use std::lifetime::{Lifetime, Ref};
+
+// Forms for blocks with several kinds of atomics: a tuple, an array and a row of any length.
+trait Cells {}
+struct Row<A> { a: A }
+impl Cells for u64 {}
+impl Cells for u8 {}
+impl<k: Lifetime, T: ?Discard> Cells for Option<Ref<k, T>> {}
+impl<A: Cells> Cells for Row<A> {}
+impl<A: Cells, const N: usize> Cells for [A; N] {}
+impl<A: Cells, B: Cells> Cells for (A, B) {}
+
+#[derive(Copy)]
+struct Block<k: Lifetime, T, C: Cells> { at: Ref<k, (T, C)> }
+struct Key { hash: u64 }
+struct Bucket<k: Lifetime> { b: Block<k, (), (u8, [Option<Ref<k, Key>>; 7])> }
+struct Tree<k: Lifetime> { b: Block<k, Key, [Option<Ref<k, Key>>; 4]> }
+fn main() -> u32 { 42 }

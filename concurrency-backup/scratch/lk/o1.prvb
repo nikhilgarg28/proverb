@@ -1,0 +1,40 @@
+//~ exit 42
+// An optional link is one word, and `None` is null.
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::sync::{Acquire, AcqRel, Atomic, Release};
+
+struct Pair {
+    n: u32,
+    m: u32,
+}
+
+fn seen<k: Lifetime>(at: &Atomic<Option<Ref<k, Pair>>>) -> u32 needs(&Alive<k>) {
+    match at.load(Acquire {}) {
+        Some(r) => r.n,
+        None => 1u32,
+    }
+}
+
+fn swapped<k: Lifetime>(at: &Atomic<Option<Ref<k, Pair>>>, to: Option<Ref<k, Pair>>) -> u32 needs(&Alive<k>) {
+    match at.swap(to, AcqRel {}) {
+        Some(r) => r.m,
+        None => 2u32,
+    }
+}
+
+fn main() -> u32 {
+    let p = Pair { n: 20, m: 16 };
+    let mut out = 0u32;
+    using p.lend() as r {
+        let at = Atomic::new(Some(r));
+        at.store(None, Release {});
+        let a = seen(&at);
+        at.store(Some(r), Release {});
+        let b = seen(&at);
+        let c = swapped(&at, None);
+        let d = swapped(&at, Some(r));
+        let e = seen(&at);
+        out = a.wrapping_add(b).wrapping_add(c).wrapping_add(d).wrapping_add(e).wrapping_sub(17);
+    };
+    if out == 42 { 42 } else { out }
+}

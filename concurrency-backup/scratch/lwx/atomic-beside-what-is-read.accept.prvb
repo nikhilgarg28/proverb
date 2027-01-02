@@ -1,0 +1,17 @@
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::sync::Atomic;
+use std::sync::mutex::Mutex;
+
+pub struct Queue {
+    len: u32,
+    stop: Atomic<bool>,
+}
+
+fn wait<k: Lifetime>(queue: Ref<k, Mutex<Queue>>) -> u32 needs(&Alive<k>, &mut Suspend) {
+    let w = queue.lock_when(|q| q.len > 0);
+    using w as q {
+        q.len
+    }
+}
+
+fn main() -> u32 { 42 }

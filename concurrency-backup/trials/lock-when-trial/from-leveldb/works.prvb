@@ -1,0 +1,22 @@
+use std::sync::Mutex;
+use std::task::Cancelled;
+use std::thread::Suspend;
+use std::vec::Vec;
+use std::alloc::Malloc;
+
+#[derive(!Discard)]
+pub struct S {
+    flag: u32,
+    count: u32,
+}
+
+fn take(m: &Mutex<S>) -> Result<(), Cancelled> needs(&mut Suspend) {
+    using m.lend() as r {
+        let w = r.lock_when(|q| q.count > 0);
+        using w as q {
+            let _q = q?;
+            Ok(())
+        }
+    }
+}
+fn main() -> u32 { 0 }

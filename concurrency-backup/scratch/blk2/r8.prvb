@@ -1,0 +1,5 @@
+use std::logical::Nat;
+use std::lifetime::{Lifetime, Ref};
+#[derive(Copy)]
+struct Node<level: Nat> { n: Nat, tall: @(level < n), x: u32 }
+fn main() -> u32 { 42 }

@@ -1,0 +1,4 @@
+use "db.h" {
+    trusted "waits for the server's answer"
+    fn db_wait(n: i32) -> i32 needs(&mut Suspend, &Schedule, &Host);
+}

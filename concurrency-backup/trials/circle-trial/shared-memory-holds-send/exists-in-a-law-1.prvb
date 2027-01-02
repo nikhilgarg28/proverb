@@ -1,0 +1,9 @@
+use foundation::corp::{Corp, State, View};
+use foundation::corp::atomic::seen::removed;
+use foundation::option::Option;
+use foundation::perm::Charter;
+use foundation::typed::{Loc, Rec, Word};
+trait T: Corp {
+    logic fn f(v: View, x: <Self as Corp>::Stake, rest: <Self as Corp>::Stake, l: Loc, h: @(<Self as Corp>::books(v, <<Self as Corp>::Stake as Charter>::join(x, rest))), not: @(!<Self as Corp>::owns(x, l))) -> @(exists |o: <Self as Corp>::Stake| <Self as Corp>::books(removed(v, l), <<Self as Corp>::Stake as Charter>::join(x, o)));
+}
+fn main() {}

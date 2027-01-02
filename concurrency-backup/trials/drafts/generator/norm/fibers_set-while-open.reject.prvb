@@ -1,0 +1,8 @@
+use std::sync::LocalMutex;
+
+fn wrong(hits: &LocalMutex<u32>) -> u32 needs(&mut Suspend) {
+    using hits.lock() as h {
+        hits.set(0);
+        h.*
+    }
+}

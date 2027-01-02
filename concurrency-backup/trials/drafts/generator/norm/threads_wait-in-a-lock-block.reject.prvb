@@ -1,0 +1,6 @@
+use std::sync::{Mutex, Receiver, Stop};
+
+fn add(total: &Mutex<u32>, inbox: &mut Receiver<u32>) -> Result<(), Stop> needs(&mut Suspend) {
+    using total.lock() as mut n { n.* = inbox.recv()?; }
+    Ok(())
+}

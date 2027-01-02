@@ -1,0 +1,46 @@
+use std::marker::Phantom;
+use std::logical::snap;
+use foundation::perm::Fungible;
+#[derive(Phantom)]
+pub struct Suspend { _seal: () }
+impl Fungible for Suspend { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+
+// a stand-in for `Allocator`, found by its type as std's is, that says what it needs itself
+pub trait Alloc: Fungible { type Needs: ?Discard + Fungible; type NeedsMut: ?Discard + Fungible;
+    fn take(&mut self) -> u32 needs(&Self::Needs, &mut Self::NeedsMut);
+    fn free(&mut self, block: u32) needs(&Self::Needs, &mut Self::NeedsMut); }
+
+// needs nothing, like `Malloc`
+#[derive(Phantom)]
+pub struct Plain { _seal: () }
+impl Fungible for Plain { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+impl Alloc for Plain { type Needs = (); type NeedsMut = ();
+    fn take(&mut self) -> u32 needs(&(), &mut ()) { 7 }
+    fn free(&mut self, block: u32) needs(&(), &mut ()) {} }
+
+// gets its memory from `Plain`, which it doesn't own, so others can use that one too
+#[derive(Phantom)]
+pub struct Sub { _seal: () }
+impl Fungible for Sub { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+impl Alloc for Sub { type Needs = (); type NeedsMut = Plain;
+    fn take(&mut self) -> u32 needs(&(), p: &mut Plain) { p.take() }
+    fn free(&mut self, block: u32) needs(&(), p: &mut Plain) { p.free(block) } }
+
+// behind a lock: may have to wait
+#[derive(Phantom)]
+pub struct Shared { _seal: () }
+impl Fungible for Shared { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+impl Alloc for Shared { type Needs = (); type NeedsMut = Suspend;
+    fn take(&mut self) -> u32 needs(&(), &mut Suspend) { 9 }
+    fn free(&mut self, block: u32) needs(&(), &mut Suspend) {} }
+
+// what a container does: generic over the allocator, found by type
+fn round<A: Alloc>() -> u32 needs(a: &mut A, &A::Needs, &mut A::NeedsMut) { let b = a.take(); a.free(b); b }
+fn both() -> u32 needs(&mut Sub, &mut Plain, &mut Shared, &mut Suspend) {
+    let x = round<Plain>(); let y = round<Sub>(); let z = round<Shared>();     // nothing to write
+    z
+}
+fn main() -> u32 {
+    let mut m = Plain { _seal: () }; let mut s = Sub { _seal: () }; let mut l = Shared { _seal: () }; let mut w = Suspend { _seal: () };
+    both()
+}

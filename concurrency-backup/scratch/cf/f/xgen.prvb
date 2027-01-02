@@ -1,0 +1,9 @@
+use std::logical::ModelOf;
+trait Condition<T: ?Discard> {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;
+    fn holds(&self, v: &T) -> (r: bool) gives(@(r === true <==> Self::answer(self, v)));
+}
+fn ask<T, C: Condition<T>>(c: C, v: &T) -> (r: bool) { c.holds(&v) }
+struct W<T> { n: u32, t: T }
+fn g<T: Discard>(w: &W<T>, k: u32) -> bool { ask([k] |w| w.n < k, &w) }
+fn main() -> u32 { let w = W { n: 1, t: 2u8 }; if g(&w, 3) { 42 } else { w.t as u32 } }

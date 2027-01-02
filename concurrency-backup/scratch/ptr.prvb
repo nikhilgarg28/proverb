@@ -1,0 +1,23 @@
+//~ exit 42
+// An atomic place holds a pointer: threads load it, store it and swap it.
+use foundation::mem::Ptr;
+use std::alloc::Malloc;
+use std::perm::Heap;
+use std::sync::{AcqRel, Acquire, Atomic, Release};
+
+fn work(p: Ptr<u32>, q: Ptr<u32>) -> u32 needs(&Heap, m: &mut Malloc) {
+    match Atomic::new(p) {
+        Result::Ok(a) => {
+            let first = a.load(Acquire {});
+            a.store(q, Release {});
+            let second = a.swap(p, AcqRel {});
+            let _third = a.load(Acquire {});
+            let _last = a.into_inner();
+            let _seen = (first, second);
+            42
+        },
+        Result::Err(_) => 1,
+    }
+}
+
+fn main() -> u32 { 42 }

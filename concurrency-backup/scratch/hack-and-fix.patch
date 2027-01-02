@@ -1,0 +1,93 @@
+diff --git a/compiler/crates/core/src/chapter13/kernel.rs b/compiler/crates/core/src/chapter13/kernel.rs
+index a396a514d8..ddb1d26311 100644
+--- a/compiler/crates/core/src/chapter13/kernel.rs
++++ b/compiler/crates/core/src/chapter13/kernel.rs
+@@ -9857,6 +9857,7 @@ impl<'p> Kernel<'p> {
+         d: &super::Datum,
+         shared: bool,
+     ) -> Result<Tm, &'static str> {
++        if shared && std::env::var_os("PROVERB_TRIAL_STATIC").is_some() { return Ok(mk::unrepresented(st, "x")); } // LOCAL HACK
+         self.datum_in(st, t, d, (None, shared), &mut Default::default())
+     }
+ 
+diff --git a/compiler/crates/elab/src/from_typed.rs b/compiler/crates/elab/src/from_typed.rs
+index a26f08f9f6..c2a64853de 100644
+--- a/compiler/crates/elab/src/from_typed.rs
++++ b/compiler/crates/elab/src/from_typed.rs
+@@ -5831,6 +5831,29 @@ fn assemble<'d>(
+     p.statics.extend(statics.iter().map(|(_, s)| s.clone()));
+     p.statics.extend(placed.values().cloned());
+     p.structs.extend(structs);
++    // LOCAL HACK
++    if std::env::var_os("PROVERB_TRIAL_STATIC").is_some() {
++        fn zero(p: &[&c::Program], t: &c::Ty) -> c::Datum {
++            match t {
++                c::Ty::Int { width, signed, size } => c::Datum::Const { c: c::Const::Int { value: 0i128.into(), width: *width, signed: *signed, size: *size } },
++                c::Ty::Bool => c::Datum::Const { c: c::Const::Bool { value: false } },
++                t if *t == c::Ty::unit() => c::Datum::Const { c: c::Const::Unit },
++                c::Ty::Tuple { elems, .. } => c::Datum::Fields { xs: elems.iter().map(|t| zero(p, t)).collect() },
++                c::Ty::Array { elem, .. } => c::Datum::Repeated { x: Box::new(zero(p, elem)) },
++                c::Ty::Named { name, args, .. } => {
++                    if let Some(s) = p.iter().flat_map(|p| p.structs.iter()).find(|s| *s.name == **name) {
++                        let with: Vec<_> = s.type_params.iter().map(|q| q.name.as_str().into()).zip(args.iter().cloned()).collect();
++                        let xs = s.fields.iter().map(|f| &f.1).chain(s.cell.iter()).map(|t| zero(p, &t.subst_types(&with))).collect();
++                        let x = c::Datum::Fields { xs };
++                        match &s.sealed { Some(m) => c::Datum::Within { m: m.clone(), x: Box::new(x) }, None => x }
++                    } else { c::Datum::Variant { v: "None".into(), xs: vec![] } }
++                }
++                _ => c::Datum::Const { c: c::Const::Unit },
++            }
++        }
++        let shared: Vec<_> = p.statics.iter().filter(|s| s.shared).map(|s| (s.name.clone(), zero(&[&p, &base], &s.ty))).collect();
++        for s in p.statics.make_mut().iter_mut() { if let Some((_, d)) = shared.iter().find(|x| x.0 == s.name) { s.init = d.clone(); } }
++    }
+     p.enums.extend(enums);
+     p.traits.extend(traits);
+     p.impls.extend(impls);
+diff --git a/compiler/crates/types/src/typed_out.rs b/compiler/crates/types/src/typed_out.rs
+index 0a29c0973f..6b48646862 100644
+--- a/compiler/crates/types/src/typed_out.rs
++++ b/compiler/crates/types/src/typed_out.rs
+@@ -9632,11 +9632,15 @@ fn emit_static(
+     let item = resolved.world.item(id);
+     let reader = crate::items::Reader::new(resolved);
+     let decl = reader.node(item.file, item.node);
+-    let Ok(value) = crate::constants::item_value(&reader, sigs, id) else {
+-        return unsupported(decl, "this static initializer");
++    let value = match crate::constants::item_value(&reader, sigs, id) {
++        Ok(v) => v,
++        Err(_) if std::env::var_os("PROVERB_TRIAL_STATIC").is_some() => ConstValue::Tuple(vec![]), // LOCAL HACK
++        Err(_) => return unsupported(decl, "this static initializer"),
+     };
+     let empty = Body::default();
++    let extra = Extra::default();
+     let mut e = Emit::new(resolved, sigs, types.unwrap_or(&empty), &[], item.file);
++    e.extra = Some(&extra);
+     let path = e.path(item_path(resolved, sigs, id));
+     let named = sigs.values[&id];
+     let declared = sigs.declared(&reader, id).unwrap_or(named);
+@@ -9662,9 +9666,10 @@ fn emit_static(
+         _ => value_ty,
+     };
+     let at = crate::constants::initializer(decl).unwrap_or(decl);
+-    let mut init = e.constant_expr(at, &value, declared, None)?;
++    let mut init = if std::env::var_os("PROVERB_TRIAL_STATIC").is_some() && matches!(&value, ConstValue::Tuple(v) if v.is_empty()) { e.node_expr(at, value_ty, t::ExprKind::Tuple(vec![])) } else { e.constant_expr(at, &value, declared, None)? }; // LOCAL HACK
+     // the type as it is written, which may hold logical arguments
+     init.ty = value_ty;
++    e.type_impls(decl)?;
+     Ok(e.finish(
+         path,
+         item.file,
+diff --git a/compiler/crates/types/src/typed_out/admission.rs b/compiler/crates/types/src/typed_out/admission.rs
+index 79eb92ac9c..07197d2d7a 100644
+--- a/compiler/crates/types/src/typed_out/admission.rs
++++ b/compiler/crates/types/src/typed_out/admission.rs
+@@ -287,7 +287,7 @@ impl<'a> Declarations<'a> {
+                     item.file,
+                     item.name_span,
+                     found,
+-                    value.map(drop),
++                    if std::env::var_os("PROVERB_TRIAL_STATIC").is_some() && crate::statics::is_shared(&cx.reader, sigs, &crate::check::item_scope(item, sigs.values[&id]), id) { Ok(()) } else { value.map(drop) }, // LOCAL HACK
+                 );
+             }
+             let mut led: Vec<_> = (leads.keys().copied())

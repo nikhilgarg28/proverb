@@ -1,0 +1,192 @@
+// The counts of `Arc` with the rule for atomic steps (RFC 0134, RFC 0160).
+use foundation::perm::Charter;
+use std::proof::Goal;
+use foundation::marker::{Copy, Logical};
+use foundation::logical::Nat;
+
+#[derive(Logical, Copy)]
+pub enum One { None, Count(Nat), Last, Bad }
+
+#[derive(Logical, Copy)]
+pub struct Stake { handles: Nat, one: One, dead: bool }
+
+logic fn both(a: One, b: One) -> One {
+    match a {
+        One::None => b,
+        One::Bad => One::Bad,
+        One::Count(_n) => match b { One::None => a, _ => One::Bad },
+        One::Last => match b { One::None => a, _ => One::Bad },
+    }
+}
+
+logic fn both_comm(a: One, b: One) -> @(both(a, b) === both(b, a)) {
+    match a {
+        One::None => match b { One::None => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Count(_n) => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Last => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Bad => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check() },
+        One::Count(_m) => match b { One::None => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Count(_n) => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Last => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Bad => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check() },
+        One::Last => match b { One::None => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Count(_n) => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Last => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Bad => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check() },
+        One::Bad => match b { One::None => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Count(_n) => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Last => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Bad => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check() },
+    }
+}
+
+logic fn both_assoc(a: One, b: One, c: One) -> @(both(both(a, b), c) === both(a, both(b, c))) {
+    match a {
+        One::None => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(),
+        One::Bad => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(),
+        One::Count(_m) => match b { One::None => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Bad => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(),
+            One::Count(_n) => match c { One::None => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Count(_k) => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Last => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Bad => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check() },
+            One::Last => match c { One::None => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Count(_k) => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Last => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Bad => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check() } },
+        One::Last => match b { One::None => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Bad => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(),
+            One::Count(_n) => match c { One::None => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Count(_k) => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Last => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Bad => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check() },
+            One::Last => match c { One::None => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Count(_k) => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Last => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Bad => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check() } },
+    }
+}
+
+logic fn both_none(a: One) -> @(both(a, One::None) === a) {
+    match a { One::None => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Count(_m) => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Last => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check(), One::Bad => prove!(_) by |g: Goal| g.simplify(names!(both, or)).check() }
+}
+
+logic fn or(a: bool, b: bool) -> bool { if a { true } else { b } }
+
+// `h` handles, what is known of the count, and whether it has reached zero.
+logic fn fits(h: Nat, o: One, dead: bool) -> Prop {
+    match o {
+        One::None => dead === true ==> h === 0,
+        One::Count(n) => h <= n && dead === false,
+        One::Last => h === 0,
+        One::Bad => true === false,
+    }
+}
+
+logic fn fits_part(h: Nat, k: Nat, o: One, p: One, d: bool, e: bool) -> @(
+    fits(h + k, both(o, p), or(d, e)) ==> fits(h, o, d)
+) {
+    if d {
+        match o { One::None => match p { One::None => prove!(_) by |g: Goal| g.search(names!(fits, both, or)), One::Count(_n) => prove!(_) by |g: Goal| g.search(names!(fits, both, or)), One::Last => prove!(_) by |g: Goal| g.search(names!(fits, both, or)), One::Bad => prove!(_) by |g: Goal| g.search(names!(fits, both, or)) }, One::Count(_m) => match p { One::None => prove!(_) by |g: Goal| g.search(names!(fits, both, or)), One::Count(_n) => prove!(_) by |g: Goal| g.search(names!(fits, both, or)), One::Last => prove!(_) by |g: Goal| g.search(names!(fits, both, or)), One::Bad => prove!(_) by |g: Goal| g.search(names!(fits, both, or)) }, One::Last => match p { One::None => prove!(_) by |g: Goal| g.search(names!(fits, both, or)), One::Count(_n) => prove!(_) by |g: Goal| g.search(names!(fits, both, or)), One::Last => prove!(_) by |g: Goal| g.search(names!(fits, both, or)), One::Bad => prove!(_) by |g: Goal| g.search(names!(fits, both, or)) }, One::Bad => prove!(_) by |g: Goal| g.search(names!(fits, both, or)) }
+    } else {
+        match o { One::None => match p { One::None => prove!(_) by |g: Goal| g.search(names!(fits, both, or)), One::Count(_n) => prove!(_) by |g: Goal| g.search(names!(fits, both, or)), One::Last => prove!(_) by |g: Goal| g.search(names!(fits, both, or)), One::Bad => prove!(_) by |g: Goal| g.search(names!(fits, both, or)) }, One::Count(_m) => match p { One::None => prove!(_) by |g: Goal| g.search(names!(fits, both, or)), One::Count(_n) => prove!(_) by |g: Goal| g.search(names!(fits, both, or)), One::Last => prove!(_) by |g: Goal| g.search(names!(fits, both, or)), One::Bad => prove!(_) by |g: Goal| g.search(names!(fits, both, or)) }, One::Last => match p { One::None => prove!(_) by |g: Goal| g.search(names!(fits, both, or)), One::Count(_n) => prove!(_) by |g: Goal| g.search(names!(fits, both, or)), One::Last => prove!(_) by |g: Goal| g.search(names!(fits, both, or)), One::Bad => prove!(_) by |g: Goal| g.search(names!(fits, both, or)) }, One::Bad => prove!(_) by |g: Goal| g.search(names!(fits, both, or)) }
+    }
+}
+
+logic fn fits_nothing() -> @(fits(0, One::None, false)) { prove!(_) by |g: Goal| g.search(names!(fits)) }
+
+logic fn or_comm(a: bool, b: bool) -> @(or(a, b) === or(b, a)) {
+    if a { if b { prove!(_) by |g: Goal| g.simplify(names!(or)).check() } else { prove!(_) by |g: Goal| g.simplify(names!(or)).check() } } else { if b { prove!(_) by |g: Goal| g.simplify(names!(or)).check() } else { prove!(_) by |g: Goal| g.simplify(names!(or)).check() } }
+}
+logic fn or_assoc(a: bool, b: bool, c: bool) -> @(or(or(a, b), c) === or(a, or(b, c))) { if a { prove!(_) by |g: Goal| g.simplify(names!(or)).check() } else { prove!(_) by |g: Goal| g.simplify(names!(or)).check() } }
+logic fn or_false(a: bool) -> @(or(a, false) === a) { if a { prove!(_) by |g: Goal| g.simplify(names!(or)).check() } else { prove!(_) by |g: Goal| g.simplify(names!(or)).check() } }
+
+logic fn made(h: Nat, k: Nat, o: One, p: One, d: bool, e: bool, x: @(h === k), y: @(o === p), z: @(d === e))
+    -> @(Stake { handles: h, one: o, dead: d } === Stake { handles: k, one: p, dead: e }) { _ }
+
+logic fn whole(x: Stake) -> @(Stake { handles: x.handles, one: x.one, dead: x.dead } === x) {
+    match x { Stake { handles: _h, one: _o, dead: _d } => _ }
+}
+
+logic fn merge(x: Stake, y: Stake) -> Stake {
+    Stake { handles: x.handles + y.handles, one: both(x.one, y.one), dead: or(x.dead, y.dead) }
+}
+
+logic fn sound(x: Stake) -> Prop { fits(x.handles, x.one, x.dead) }
+
+logic fn sound_merge(x: Stake, y: Stake) -> @(
+    sound(merge(x, y)) <==> fits(x.handles + y.handles, both(x.one, y.one), or(x.dead, y.dead))
+) { prove!(_) by |g: Goal| g.simplify(names!(sound, merge)).check() }
+
+logic fn sound_part(x: Stake, y: Stake, v: @(sound(merge(x, y)))) -> @(sound(x)) {
+    let whole = sound_merge(x, y);
+    let all: @(fits(x.handles + y.handles, both(x.one, y.one), or(x.dead, y.dead))) = _;
+    let one: @(fits(x.handles, x.one, x.dead)) = fits_part(x.handles, y.handles, x.one, y.one, x.dead, y.dead)(all);
+    prove!(_) by |g: Goal| g.open(names!(sound)).check()
+}
+
+logic fn nothing() -> Stake { Stake { handles: 0, one: One::None, dead: false } }
+
+logic fn sound_nothing() -> @(sound(nothing())) {
+    prove!(_) by |g: Goal| g.search(names!(sound, nothing, fits))
+}
+
+impl Charter for Stake {
+    logic fn empty() -> Stake { nothing() }
+    logic fn join(x: Stake, y: Stake) -> Stake { merge(x, y) }
+    logic fn valid(x: Stake) -> Prop { sound(x) }
+    logic fn comm(x: Stake, y: Stake) -> @(Self::join(x, y) === Self::join(y, x)) {
+        made(x.handles + y.handles, y.handles + x.handles, both(x.one, y.one), both(y.one, x.one),
+            or(x.dead, y.dead), or(y.dead, x.dead), _, both_comm(x.one, y.one), or_comm(x.dead, y.dead))
+    }
+    logic fn assoc(x: Stake, y: Stake, z: Stake) -> @(
+        Self::join(Self::join(x, y), z) === Self::join(x, Self::join(y, z))
+    ) {
+        made((x.handles + y.handles) + z.handles, x.handles + (y.handles + z.handles),
+            both(both(x.one, y.one), z.one), both(x.one, both(y.one, z.one)),
+            or(or(x.dead, y.dead), z.dead), or(x.dead, or(y.dead, z.dead)), _,
+            both_assoc(x.one, y.one, z.one), or_assoc(x.dead, y.dead, z.dead))
+    }
+    logic fn unit(x: Stake) -> @(Self::join(x, Self::empty()) === x) {
+        let m: @(merge(x, Self::empty()) === Stake { handles: x.handles, one: x.one, dead: x.dead }) =
+            made(x.handles + 0, x.handles, both(x.one, One::None), x.one, or(x.dead, false), x.dead,
+                _, both_none(x.one), or_false(x.dead));
+        prove!(_) by |g: Goal| g.learn(names!(whole)).check()
+    }
+    logic fn valid_part(x: Stake, y: Stake, v: @(Self::valid(Self::join(x, y)))) -> @(Self::valid(x)) {
+        sound_part(x, y, v)
+    }
+    logic fn valid_empty() -> @(Self::valid(Self::empty())) { sound_nothing() }
+}
+
+logic fn exch<S: Charter>(a: S, b: S) -> Prop {
+    forall |f: S| S::valid(S::join(a, f)) ==> S::valid(S::join(b, f))
+}
+
+logic fn exch_by<S: Charter>(a: S, b: S, h: @(forall |f: S| S::valid(S::join(a, f)) ==> S::valid(S::join(b, f)))) -> @(exch<S>(a, b)) { prove!(_) by |g: Goal| g.open(names!(exch)).check() }
+
+logic fn part(k: Nat, o: One, d: bool) -> Stake { Stake { handles: k, one: o, dead: d } }
+
+// What may be out beside `k` handles and the count `n`.
+logic fn frame(k: Nat, n: Nat, f: Stake) -> @(
+    fits(k + f.handles, both(One::Count(n), f.one), or(false, f.dead))
+        ==> f.one === One::None && k + f.handles <= n && f.dead === false
+) {
+    match f.one {
+        One::None => prove!(_) by |g: Goal| g.search(names!(fits, both, or)),
+        One::Count(_m) => prove!(_) by |g: Goal| g.search(names!(fits, both, or)),
+        One::Last => prove!(_) by |g: Goal| g.search(names!(fits, both, or)),
+        One::Bad => prove!(_) by |g: Goal| g.search(names!(fits, both, or)),
+    }
+}
+
+logic fn framed(k: Nat, n: Nat, f: Stake, a: @(f.one === One::None), b: @(k + f.handles <= n), c: @(f.dead === false)) -> @(
+    fits(k + f.handles, both(One::Count(n), f.one), or(false, f.dead))
+) {
+    prove!(_) by |g: Goal| g.search(names!(fits, both, or))
+}
+
+logic fn framed_last(f: Stake, a: @(f.one === One::None), b: @(f.handles === 0)) -> @(
+    fits(0 + f.handles, both(One::Last, f.one), or(true, f.dead))
+) {
+    prove!(_) by |g: Goal| g.search(names!(fits, both, or))
+}
+
+logic fn clone_step(n: Nat) -> @(exch<Stake>(part(1, One::Count(n + 1), false), part(2, One::Count(n + 2), false))) {
+    exch_by<Stake>(part(1, One::Count(n + 1), false), part(2, One::Count(n + 2), false),
+        |f: Stake| |h: @(<Stake as Charter>::valid(<Stake as Charter>::join(part(1, One::Count(n + 1), false), f)))| {
+            let known: @(f.one === One::None && 1 + f.handles <= n + 1 && f.dead === false) = frame(1, n + 1, f)(h);
+            framed(2, n + 2, f, _, _, _)
+        })
+}
+
+logic fn drop_step(n: Nat) -> @(exch<Stake>(part(1, One::Count(n + 2), false), part(0, One::Count(n + 1), false))) {
+    exch_by<Stake>(part(1, One::Count(n + 2), false), part(0, One::Count(n + 1), false),
+        |f: Stake| |h: @(<Stake as Charter>::valid(<Stake as Charter>::join(part(1, One::Count(n + 2), false), f)))| {
+            let known: @(f.one === One::None && 1 + f.handles <= n + 2 && f.dead === false) = frame(1, n + 2, f)(h);
+            framed(0, n + 1, f, _, _, _)
+        })
+}
+
+logic fn last_step() -> @(exch<Stake>(part(1, One::Count(1), false), part(0, One::Last, true))) {
+    exch_by<Stake>(part(1, One::Count(1), false), part(0, One::Last, true),
+        |f: Stake| |h: @(<Stake as Charter>::valid(<Stake as Charter>::join(part(1, One::Count(1), false), f)))| {
+            let known: @(f.one === One::None && 1 + f.handles <= 1 && f.dead === false) = frame(1, 1, f)(h);
+            framed_last(f, _, _)
+        })
+}
+

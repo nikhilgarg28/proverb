@@ -1,0 +1,34 @@
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::logical::ModelOf;
+use std::sync::{Condition, Mutex};
+use std::task::Cancelled;
+
+struct Job { ready: bool, n: u32 }
+
+struct Ready {}
+
+impl Condition<Job> for Ready {
+    open logic fn answer(_c: ModelOf<Self>, v: ModelOf<Job>) -> Prop { v.ready === true }
+
+    fn holds(&self, v: &Job) -> (r: bool)
+        gives(@(r === true <==> Self::answer(self, v)))
+    {
+        v.ready
+    }
+}
+
+fn wait<k: Lifetime>(job: Ref<k, Mutex<Job>>) -> Result<u32, Cancelled> needs(&Alive<k>, &mut Suspend) {
+    let w = job.lock_when(Ready {});
+    using w as j {
+        let j = j?;
+        let _known: @(model!(j).ready === true) = _;
+        Ok(j.n)
+    }
+}
+
+fn main() -> u32 needs(mut suspend: Suspend) {
+    let m = Mutex::new(Job { ready: true, n: 42 });
+    using m.lend() as r {
+        match wait(r) { Ok(n) => n, Err(_) => 1 }
+    }
+}

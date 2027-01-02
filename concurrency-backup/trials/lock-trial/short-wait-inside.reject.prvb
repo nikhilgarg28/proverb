@@ -1,0 +1,18 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::logical::snap;
+use std::lifetime::{LendMut, LendingMut, RefMut};
+#[derive(Phantom)]
+pub struct Suspend { _seal: () }
+impl Fungible for Suspend { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+// stands in for any wait: a channel, a join, a read
+fn recv(x: u32) -> u32 needs(&mut Suspend) { x ^ 1u32 }
+// stands in for a lock: taking it may wait, and the block keeps `Suspend` borrowed
+struct Mutex { len: u32 }
+impl Mutex { fn lock(&mut self) -> (v: &mut LendingMut<u32>) needs(&mut Suspend) { self.len.lend_mut() } }
+
+fn go(a: &mut Mutex, b: &mut Mutex) -> u32 needs(&mut Suspend) {
+    using a.lock() as mut q { q.deref_mut() = recv(3); }
+    0
+}
+fn main() -> u32 { let mut s = Suspend { _seal: () }; let mut a = Mutex { len: 0 }; let mut b = Mutex { len: 1 }; go(&mut a, &mut b) }

@@ -1,0 +1,42 @@
+use std::lifetime::{Alive, Lifetime, RefMut};
+use std::marker::Phantom;
+use std::logical::snap;
+use foundation::perm::Fungible;
+#[derive(Phantom)]
+pub struct Suspend { _seal: () }
+impl Fungible for Suspend { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+
+// a stand-in for `Allocator` that says what it needs itself
+pub trait Alloc { type Needs: ?Discard + Fungible; type NeedsMut: ?Discard + Fungible;
+    fn take(&mut self) -> u32 needs(&Self::Needs, &mut Self::NeedsMut);
+    fn free(&mut self, block: u32) needs(&Self::Needs, &mut Self::NeedsMut); }
+
+// needs nothing, like `Malloc`
+pub struct Plain { out: u32 }
+impl Alloc for Plain { type Needs = (); type NeedsMut = ();
+    fn take(&mut self) -> u32 needs(&(), &mut ()) { self.out = self.out.wrapping_add(1); self.out }
+    fn free(&mut self, block: u32) needs(&(), &mut ()) { self.out = self.out.wrapping_sub(1); } }
+
+// takes its blocks from one that somebody lent it
+pub struct Scratch<k: Lifetime> { parent: RefMut<k, Plain> }
+impl<k: Lifetime> Alloc for Scratch<k> { type Needs = Alive<k>; type NeedsMut = ();
+    fn take(&mut self) -> u32 needs(&Alive<k>, &mut ()) { self.parent.deref_mut().take() }
+    fn free(&mut self, block: u32) needs(&Alive<k>, &mut ()) { self.parent.deref_mut().free(block) } }
+
+// one behind a lock, shared by threads: it may have to wait
+pub struct Shared { out: u32 }
+impl Alloc for Shared { type Needs = (); type NeedsMut = Suspend;
+    fn take(&mut self) -> u32 needs(&(), &mut Suspend) { self.out = self.out.wrapping_add(1); self.out }
+    fn free(&mut self, block: u32) needs(&(), &mut Suspend) { self.out = self.out.wrapping_sub(1); } }
+
+// what `Vec` would do: generic code lists the allocator's own needs once more
+fn round<A: Alloc>(a: &mut A) needs(&A::Needs, &mut A::NeedsMut) { let b = a.take(); a.free(b) }
+
+fn main() -> u32 {
+    let mut m = Plain { out: 5 };
+    round(&mut m);                                                  // nothing to write
+    using<k> m.lend_mut() as r { let mut s = Scratch { parent: r }; round(&mut s); }
+    let mut w = Suspend { _seal: () };
+    let mut l = Shared { out: 0 }; round(&mut l);
+    if m.out == 5 { 0 } else { 1 }
+}

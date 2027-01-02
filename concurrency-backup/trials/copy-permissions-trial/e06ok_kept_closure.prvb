@@ -1,0 +1,2 @@
+use std::perm::Abort;
+fn main() -> u32 needs(a: Abort) { let mut n = 0u32; for x in (0u32..5u32).map([a] |x| { assert(x < 9u32); x }) { n = n ^ x; } n }

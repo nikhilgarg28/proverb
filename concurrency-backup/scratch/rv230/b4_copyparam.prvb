@@ -1,0 +1,3 @@
+union U<T: Copy> { A(T), B }
+fn lose<T: Copy>(_p: U<T>) {}
+fn main() {}

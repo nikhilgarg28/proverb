@@ -1,0 +1,6 @@
+trait Rule { type Kept: Phantom; }
+struct A<T> { x: T }
+impl<T: Phantom> Rule for A<T> { type Kept = T; }
+fn f<R: Rule>(k: <R as Rule>::Kept) { g(k) }
+fn g<D: Phantom>(d: D) {}
+fn main() {}

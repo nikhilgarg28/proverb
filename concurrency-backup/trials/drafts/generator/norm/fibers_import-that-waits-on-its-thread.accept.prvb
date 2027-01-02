@@ -1,0 +1,7 @@
+use std::rc::Rc;
+use std::thread::{Current, ThreadId};
+
+use "window.h" {
+    trusted "waits for the next event of the window, which belongs to this thread"
+    fn window_wait<t: ThreadId>(n: Ptr<Rc<u32>>) needs(&mut Suspend, &Current<t>, &Host);
+}

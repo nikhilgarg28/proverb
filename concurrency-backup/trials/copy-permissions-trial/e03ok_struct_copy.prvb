@@ -1,0 +1,4 @@
+use std::perm::Abort;
+#[derive(Copy)] struct Db { rows: u32, abort: Abort }
+fn find(db: Db) -> u32 { let a = db.abort; assert(db.rows < 9u32); db.rows }
+fn main() -> u32 needs(a: Abort) { let d = Db { rows: 3u32, abort: a }; find(d) ^ find(d) ^ 7u32 }

@@ -1,0 +1,7 @@
+pub trait Say { fn say(&self) -> u32; }
+pub struct A {}
+pub struct B {}
+impl Say for A { fn say(&self) -> u32 { 1 } }
+impl Say for B { fn say(&self) -> u32 { 2 } }
+fn round<T: Say>(t: &T) -> u32 { t.say() }
+fn main() -> u32 { let a = A {}; let b = B {}; round(&a).wrapping_add(round(&b).wrapping_mul(10)) }

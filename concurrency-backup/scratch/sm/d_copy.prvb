@@ -1,0 +1,5 @@
+use std::lifetime::{Lifetime, Ref};
+#[derive(!Discard)]
+struct Lin { x: u32 }
+#[derive(Copy)] struct Q<k: Lifetime> { r: Ref<k, Lin> }
+fn main() -> u32 { 42 }

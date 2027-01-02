@@ -1,0 +1,6 @@
+enum Never {}
+#[derive(Phantom)]
+struct Token { _seal: () }
+#[derive(Phantom)]
+enum E { A(Token), B(!) }
+fn main() {}

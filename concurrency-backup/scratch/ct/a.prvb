@@ -1,0 +1,13 @@
+use std::cell::PrimitiveCell;
+
+
+fn main() -> u32 {
+    let (_, c, mut right) = PrimitiveCell::new(5u32);
+    let first = {
+        let r = &c;
+        r.get_mut(&mut right) = 20;
+        r.get(&right).wrapping_add(1)
+    };
+    let _: @(right.value === 20) = _;
+    first.wrapping_add(c.into_inner())
+}

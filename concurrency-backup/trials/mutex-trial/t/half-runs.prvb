@@ -1,0 +1,9 @@
+use foundation::logical::{Snap, witness};
+
+// A program that runs can't use the value itself.
+fn pick(h: @(exists |k: Snap<u32>| k > 7)) -> u32 {
+    let (k, _is) = witness(|k: Snap<u32>| k > 7, h);
+    k
+}
+
+fn main() -> u32 { 0 }

@@ -1,0 +1,136 @@
+// Helpers for proofs of what a claim owns (`types.owner`).
+
+use foundation::corp::{Corp, Types, is_a, is_of};
+use foundation::logical::Snap;
+use foundation::perm::Charter;
+use foundation::typed::{Loc, Rec, Word, rec_of};
+
+// The stake `x` has no way to what is stored at `l`: it doesn't own it, and
+// neither does what may lie at a place that it owns.
+pub logic fn away<K: ?Send + Corp>(x: <K as Corp>::Stake, l: Loc) -> Prop {
+    !K::owns(x, l)
+        && (
+            forall |b: Loc|
+                forall |u: Word|
+                    forall |d: <K as Corp>::Stake|
+                        K::owns(x, b) ==> K::brings(b, u, d) ==> !K::owns(d, l)
+        )
+}
+
+// A stake has no way to a place if it doesn't own it and only bare stakes lie
+// where it does.
+pub logic fn away_of<K: ?Send + Corp>(
+    x: <K as Corp>::Stake,
+    l: Loc,
+    h: @(!K::owns(x, l)),
+    k: @(
+        forall |b: Loc|
+            forall |u: Word|
+                forall |d: <K as Corp>::Stake|
+                    K::owns(x, b) ==> K::brings(b, u, d) ==> !K::owns(d, l)
+    ),
+) -> @(away<K>(x, l)) {
+    let all: @(unfold!(away<K>(x, l))) = _;
+    all
+}
+
+pub logic fn one_of<A: ?Discard + ?Send, B: ?Discard + ?Send>(
+    r: Rec,
+    x: Snap<A>,
+    cp: bool,
+    y: Snap<B>,
+    cq: bool,
+    w: @(r === rec_of<A>(x, cp) || r === rec_of<B>(y, cq)),
+) -> @(<(A, B) as Types>::have(r)) {
+    let z: @(is_a<A>(r) || is_a<B>(r)) = match w {
+        Or::Left @ a => {
+            let u: @(is_a<A>(r)) = is_of<A>(r, x, cp, a);
+            Or::Left @ (u)
+        },
+        Or::Right @ b => {
+            let u: @(is_a<B>(r)) = is_of<B>(r, y, cq, b);
+            Or::Right @ (u)
+        },
+    };
+    z
+}
+
+// The same beside the stakes `rest` of all others: what may lie at a place
+// that `x` owns counts only if it is there, as a part of `rest`.
+pub logic fn parted<K: ?Send + Corp>(
+    x: <K as Corp>::Stake,
+    rest: <K as Corp>::Stake,
+    l: Loc,
+) -> Prop {
+    !K::owns(x, l)
+        && (
+            forall |b: Loc|
+                forall |u: Word|
+                    forall |d: <K as Corp>::Stake|
+                        forall |m: <K as Corp>::Stake|
+                            K::owns(x, b)
+                                ==> K::brings(b, u, d)
+                                    ==> (rest === <<K as Corp>::Stake as Charter>::join(d, m))
+                                        ==> !K::owns(d, l)
+        )
+}
+
+pub logic fn parted_of<K: ?Send + Corp>(
+    x: <K as Corp>::Stake,
+    rest: <K as Corp>::Stake,
+    l: Loc,
+    h: @(!K::owns(x, l)),
+    k: @(
+        forall |b: Loc|
+            forall |u: Word|
+                forall |d: <K as Corp>::Stake|
+                    forall |m: <K as Corp>::Stake|
+                        K::owns(x, b)
+                            ==> K::brings(b, u, d)
+                                ==> (rest === <<K as Corp>::Stake as Charter>::join(d, m))
+                                    ==> !K::owns(d, l)
+    ),
+) -> @(parted<K>(x, rest, l)) {
+    let all: @(unfold!(parted<K>(x, rest, l))) = _;
+    all
+}
+
+// A way beside others is a way.
+pub logic fn way_of<K: ?Send + Corp>(
+    x: <K as Corp>::Stake,
+    rest: <K as Corp>::Stake,
+    l: Loc,
+    h: @(!parted<K>(x, rest, l)),
+) -> @(!away<K>(x, l)) {
+    let no: @(!away<K>(x, l)) = |a: @(away<K>(x, l))| {
+        let all: @(unfold!(away<K>(x, l))) = a;
+        let far: @(
+            forall |b: Loc|
+                forall |u: Word|
+                    forall |d: <K as Corp>::Stake|
+                        K::owns(x, b) ==> K::brings(b, u, d) ==> !K::owns(d, l)
+        ) = _;
+        let some =
+            parted_of<K>(
+                x,
+                rest,
+                l,
+                _,
+                |b: Loc| |u: Word| |d: <K as Corp>::Stake| |_m: <K as Corp>::Stake| |
+                    o: @(K::owns(x, b)),
+                | |q: @(K::brings(b, u, d))| |_e| far(b)(u)(d)(o)(q),
+            );
+        h(some)
+    };
+    no
+}
+
+pub logic fn parted_owns<K: ?Send + Corp>(
+    x: <K as Corp>::Stake,
+    rest: <K as Corp>::Stake,
+    l: Loc,
+    h: @(parted<K>(x, rest, l)),
+) -> @(!K::owns(x, l)) {
+    let all: @(unfold!(parted<K>(x, rest, l))) = h;
+    _
+}

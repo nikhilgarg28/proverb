@@ -1,0 +1,9 @@
+use foundation::logical::{Snap, witness};
+
+// What runs can't depend on the value.
+fn pick(h: @(exists |k: Snap<bool>| k === k)) -> u32 {
+    let (k, _is) = witness(|k: Snap<bool>| k === k, h);
+    if k { 1 } else { 2 }
+}
+
+fn main() -> u32 { 0 }

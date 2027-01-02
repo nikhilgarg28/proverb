@@ -1,0 +1,33 @@
+//~ exit 42
+use std::sync::cell::{CellId, PrimitiveCell, Right};
+
+fn read<i: CellId>(c: &PrimitiveCell<u32>, r: &Right<i, u32>) -> (n: u32)
+    needs(@(c.id === i))
+    gives(@(snap!(n) === r.value()))
+{
+    c.get(&r)
+}
+
+fn set<i: CellId>(c: &PrimitiveCell<u32>, r: &mut Right<i, u32>, n: u32)
+    needs(@(c.id === i))
+    gives(@(final!(r).value() === snap!(n)))
+{
+    c.get_mut(&mut r) = n;
+}
+
+// What a proof knows of the content comes from the right, and follows a write.
+fn after<i: CellId>(c: &PrimitiveCell<u32>, r: &mut Right<i, u32>, n: u32) -> (m: u32)
+    needs(@(c.id === i))
+    gives(@(m === n))
+{
+    set(&c, &mut r, n);
+    read(&c, &r)
+}
+
+fn main() -> u32 {
+    let (_i, c, mut r) = PrimitiveCell<u32>::new(40);
+    let a = read(&c, &r);
+    let b = after(&c, &mut r, 42);
+    r.end();
+    if a == 40 && b == 42 { c.into_inner() } else { let _ = c.into_inner(); 1 }
+}

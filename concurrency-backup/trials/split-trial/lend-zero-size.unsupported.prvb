@@ -1,0 +1,26 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::logical::snap;
+#[derive(Phantom)]
+pub struct Net { _seal: () }
+impl Fungible for Net { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+impl Net { fn split(&mut self) -> Net { Net { _seal: () } } }
+fn send(x: u32) -> u32 needs(&Net) { x ^ 1u32 }
+// stands in for a thread: owns the job, runs it at `join`
+
+
+use std::lifetime::{Lend, Ref, Alive, Lifetime};
+struct Later<k: Lifetime> { x: u32, net: Ref<k, Net> }
+impl<k: Lifetime> Later<k> { fn join(self) -> u32 needs(&Alive<k>) { run(self.x, self.net) } }
+fn run<k: Lifetime>(x: u32, net: Ref<k, Net>) -> u32 needs(&Alive<k>) { lent(x, &net.deref()) }
+fn lent(x: u32, net: &Net) -> u32 { send(x) }
+fn start<k: Lifetime>(x: u32, net: Ref<k, Net>) -> Later<k> { Later { x, net } }
+fn two(x: u32) -> u32 needs(net: &Net) {
+    using net.lend() as n {
+        let a = start(x, n);
+        let b = start(x, n);
+        let c = send(x);
+        a.join() ^ b.join() ^ c
+    }
+}
+fn main() -> u32 { let net = Net { _seal: () }; two(4) }

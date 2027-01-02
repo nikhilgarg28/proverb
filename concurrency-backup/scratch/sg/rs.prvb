@@ -1,0 +1,6 @@
+fn f(x: &u32) -> u32 needs(@(x > 0)) {
+    using x.lend() as n {
+        return n.* - 1;
+    }
+}
+fn main() -> u32 { let a = 43u32; f(&a) }

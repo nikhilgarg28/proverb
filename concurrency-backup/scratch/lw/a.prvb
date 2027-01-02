@@ -1,0 +1,19 @@
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::perm::Abort;
+use std::sync::mutex::Mutex;
+use std::thread::Suspend;
+
+// What a `lock_when` that borrows through a Ref would be: a value.
+struct When<k: Lifetime, T: ?Discard, C> { m: Ref<k, Mutex<T>>, c: C }
+
+fn lock_when<k: Lifetime, T: ?Discard, C>(m: Ref<k, Mutex<T>>, c: C) -> When<k, T, C> { When { m, c } }
+
+fn get<k: Lifetime>(w: When<k, u32, u32>) -> u32 needs(&Alive<k>, &mut Suspend) {
+    using w.m.lock() as mut n { n.* = n.*.wrapping_add(w.c); n.* }
+}
+
+fn main() -> u32 needs(&mut Suspend) {
+    let m = Mutex::new(40u32);
+    let r = using<k> m.lend() as r { get(lock_when(r, 2)) };
+    r
+}

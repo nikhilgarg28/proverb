@@ -1,0 +1,6 @@
+use std::logical::Nat;
+trait Row: ?Send { type At<i: Nat>: Copy; }
+fn id<T>(x: T) -> T { x }
+fn mk<R: Row>(n: u32) -> u32 { match id(Option::Some(n)) { Option::Some(k) => k, Option::None => 0 } }
+fn mk2(n: u32) -> u32 needs(@(n > 3)) { n - 3 }
+fn main() -> u32 { 42 }

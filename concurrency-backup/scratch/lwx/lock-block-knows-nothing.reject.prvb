@@ -1,0 +1,10 @@
+use std::sync::mutex::Mutex;
+
+fn take(count: &Mutex<u32>) -> u32 needs(&mut Suspend) {
+    using count.lock() as mut n {
+        let _known: @(model!(n) > 0) = _;
+        n.*
+    }
+}
+
+fn main() -> u32 { 42 }

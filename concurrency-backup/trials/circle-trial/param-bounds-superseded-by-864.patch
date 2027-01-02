@@ -1,0 +1,677 @@
+diff --git a/compiler/crates/core/src/chapter13.rs b/compiler/crates/core/src/chapter13.rs
+index 625db1f0eb..3459a2c301 100644
+--- a/compiler/crates/core/src/chapter13.rs
++++ b/compiler/crates/core/src/chapter13.rs
+@@ -2005,6 +2005,11 @@ pub struct TraitDecl {
+     /// implements and every bound `a: I` brings (`core.check.trait`).
+     #[serde(default)]
+     pub supers: Vec<Bound>,
++    /// The bounds of those of `params` whose associated types a supertrait
++    /// names, as `K: Has` in `trait I<K: Has>: J<<K as Has>::S>`: an
++    /// implementation carries evidence for them (`core.check.evidence`).
++    #[serde(default, skip_serializing_if = "terms::omit_empty")]
++    pub param_bounds: Vec<(Name, Vec<Bound>)>,
+     /// The supertraits whose dictionaries its interface takes after its
+     /// associated types, over `Self` and the trait's parameters, each after
+     /// the supertraits it lists itself: a logical member's type may name a
+@@ -2066,6 +2071,11 @@ pub struct Impl {
+     /// bounds (`core.check.evidence`).
+     #[serde(default)]
+     pub supers: Vec<Ev>,
++    /// For each parameter in the trait's `param_bounds`, the evidence that
++    /// the argument there meets each of its bounds, in that order
++    /// (`core.check.evidence`).
++    #[serde(default, skip_serializing_if = "terms::omit_empty")]
++    pub param_evidence: Vec<(Name, Vec<Ev>)>,
+     /// For each associated type it gives, the evidence that its definition
+     /// meets each bound the trait declares on it, in the trait's order
+     /// (`core.check.evidence`).
+diff --git a/compiler/crates/core/src/chapter13/check.rs b/compiler/crates/core/src/chapter13/check.rs
+index 4cccded189..22939f2bfa 100644
+--- a/compiler/crates/core/src/chapter13/check.rs
++++ b/compiler/crates/core/src/chapter13/check.rs
+@@ -5598,6 +5598,20 @@ fn trait_bounds_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Chk<
+                 t.name
+             );
+         }
++        for (q, bs) in &t.param_bounds {
++            for b in bs {
++                need!(
++                    t.params.contains(q)
++                        && declared(&p.traits, &b.r#trait).is_some_and(|j| {
++                            j.params.len() == b.args.len() && j.indices.len() == b.indices.len()
++                        }),
++                    Rule::CheckTrait,
++                    "invalid bound {} on {q}, a parameter of {}",
++                    b.r#trait,
++                    t.name
++                );
++            }
++        }
+         for s in &t.supers {
+             if declared(&p.traits, &s.r#trait).is_none() {
+                 fail!(
+@@ -5737,7 +5751,18 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
+             "the implementation of {} gives the wrong number of pieces of supertrait evidence",
+             i.r#trait
+         );
+-        if !t.supers.is_empty() {
++        let given_for = |q: &Name| {
++            (i.param_evidence.iter().find(|(p, _)| p == q)).map_or(&[][..], |(_, es)| &es[..])
++        };
++        need!(
++            (t.param_bounds.iter()).all(|(q, bs)| bs.len() == given_for(q).len())
++                && (i.param_evidence.iter())
++                    .all(|(q, _)| t.param_bounds.iter().any(|(p, _)| p == q)),
++            Rule::CheckEvidence,
++            "the implementation of {} gives the wrong number of pieces of evidence for its arguments",
++            i.r#trait
++        );
++        if !t.supers.is_empty() || !t.param_bounds.is_empty() {
+             let under = k.scoped(i.type_params.clone());
+             let mut sigma = vec![(Name::new("Self"), i.ty.clone())];
+             sigma.extend(t.params.iter().cloned().zip(i.args.iter().cloned()));
+@@ -5745,7 +5770,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
+             // the receiver's logical variables become the implementation's
+             // type's: a binding may name its snapshot type (`core.ty.assoc`)
+             let asked = super::kernel::Asked::by(|note| {
+-                for s in &t.supers {
++                for s in (t.supers.iter()).chain(t.param_bounds.iter().flat_map(|(_, bs)| bs)) {
+                     for u in s.args.iter().chain(s.bindings.iter().map(|(_, u)| u)) {
+                         u.any_term_var(st, note);
+                     }
+@@ -5757,23 +5782,45 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
+             let terms = under.type_model_terms(st, &sigma, &[], &asked);
+             // `Self` meets the trait by this implementation, so an
+             // associated type of a trait above it is the one this evidence
++            // leads to, and one of an argument is the one its own evidence
+             // leads to
+-            let lead = super::kernel::lead(st, t);
+-            let evs = [(Name::new("Self"), vec![super::kernel::self_ev(st, i)])];
++            let mut lead = super::kernel::lead(st, t);
++            for q in &mut lead {
++                if let Some((_, bs)) = t.param_bounds.iter().find(|(p, _)| *p == q.name) {
++                    q.bounds.extend(bs.iter().cloned());
++                }
++            }
++            let mut evs = vec![(Name::new("Self"), vec![super::kernel::self_ev(st, i)])];
++            evs.extend(i.param_evidence.iter().cloned());
+             let at = |st: &mut Store, u: &Ty| {
+                 under.impls().subst_ty_ev(st, &sigma, &terms, &evs, &lead, u)
+             };
++            let there = |st: &mut Store, s: &super::Bound| super::Bound {
++                r#trait: s.r#trait,
++                args: s.args.iter().map(|u| at(st, u)).collect(),
++                indices: (s.indices.iter())
++                    .map(|x| x.subst(st, &terms).subst(st, &iota))
++                    .collect(),
++                bindings: (s.bindings.iter())
++                    .map(|(n, u)| (*n, at(st, u)))
++                    .collect(),
++            };
++            for (q, bs) in &t.param_bounds {
++                let arg = sigma.iter().find(|(p, _)| p == q).map_or(&Ty::Never, |(_, u)| u);
++                for (b, e) in bs.iter().zip(given_for(q)) {
++                    let b = there(st, b);
++                    if std::env::var_os("DBGPB").is_some() { eprintln!("ev {} found {:?}", under.impls().check_evidence(st, e, arg, &b), k.program.impls.iter().filter(|m| matches!(e, super::Ev::Impl{name,..} if m.name.as_str() == name.as_str())).map(|m| (m.r#trait.clone(), m.ty.clone())).collect::<Vec<_>>()); eprintln!("DBG {q} arg={arg:?}\n b={b:?}\n e={e:?}"); for (n,t) in &b.bindings { eprintln!("  {n} = {}", super::print::ty(st,t)); } for x in &b.indices { eprintln!(" idx {}", super::print::term(st,x)); } }
++                    need!(
++                        under.proves_bound(st, e, arg, &b),
++                        Rule::CheckEvidence,
++                        "the argument {q} of the implementation of {} requires {}, which its evidence does not prove",
++                        i.r#trait,
++                        b.r#trait
++                    );
++                }
++            }
+             for (s, e) in t.supers.iter().zip(&i.supers) {
+-                let s = super::Bound {
+-                    r#trait: s.r#trait,
+-                    args: s.args.iter().map(|u| at(st, u)).collect(),
+-                    indices: (s.indices.iter())
+-                        .map(|x| x.subst(st, &terms).subst(st, &iota))
+-                        .collect(),
+-                    bindings: (s.bindings.iter())
+-                        .map(|(n, u)| (*n, at(st, u)))
+-                        .collect(),
+-                };
++                let s = there(st, s);
+                 if !under.proves_bound(st, e, &i.ty, &s) {
+                     fail!(
+                         Rule::CheckEvidence,
+diff --git a/compiler/crates/core/src/chapter13/ids.rs b/compiler/crates/core/src/chapter13/ids.rs
+index 8edd268e4e..2c23881cd4 100644
+--- a/compiler/crates/core/src/chapter13/ids.rs
++++ b/compiler/crates/core/src/chapter13/ids.rs
+@@ -303,6 +303,7 @@ impl TraitDecl {
+             copy_assocs: _,
+             assoc_bounds,
+             supers,
++            param_bounds,
+             super_dicts,
+             members,
+             defaults: _,
+@@ -312,6 +313,7 @@ impl TraitDecl {
+         logical(indices, m);
+         named(assoc_bounds, m, Bound::ids);
+         supers.iter_mut().for_each(|b| b.ids(m));
++        named(param_bounds, m, |bs, m| bs.iter_mut().for_each(|b| b.ids(m)));
+         super_dicts.iter_mut().for_each(|b| b.ids(m));
+         named(members, m, FnSig::ids);
+         named(assoc_params, m, |ps, m| named(ps, m, Ty::ids));
+@@ -333,6 +335,7 @@ impl Impl {
+             assoc_binders: _,
+             members: _,
+             supers,
++            param_evidence,
+             assoc_evidence,
+             member_evidence,
+         } = self;
+@@ -344,6 +347,7 @@ impl Impl {
+         terms(trait_indices, m);
+         named(assoc_tys, m, Ty::ids);
+         evidence(supers, m);
++        named(param_evidence, m, |es, m| evidence(es, m));
+         named(assoc_evidence, m, |es, m| evidence(es, m));
+         named(member_evidence, m, |es, m| named(es, m, Ev::ids));
+     }
+diff --git a/compiler/crates/core/src/chapter13/kernel.rs b/compiler/crates/core/src/chapter13/kernel.rs
+index a01fe800c4..aa41398dd6 100644
+--- a/compiler/crates/core/src/chapter13/kernel.rs
++++ b/compiler/crates/core/src/chapter13/kernel.rs
+@@ -319,6 +319,7 @@ pub fn tuple_scope_impl(
+             .map(|m| (m.into(), tuple_scope_name(n, m).into()))
+             .to_vec(),
+         supers: vec![],
++        param_evidence: vec![],
+         assoc_evidence: vec![],
+         member_evidence: vec![],
+     })
+diff --git a/compiler/crates/core/src/chapter13/tests.rs b/compiler/crates/core/src/chapter13/tests.rs
+index ef88b8cbe7..8e9792f161 100644
+--- a/compiler/crates/core/src/chapter13/tests.rs
++++ b/compiler/crates/core/src/chapter13/tests.rs
+@@ -1854,6 +1854,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
+         copy_assocs: vec![],
+         assoc_bounds: vec![],
+         supers: vec![],
++        param_bounds: vec![],
+         super_dicts: vec![],
+         members: vec![],
+         defaults: vec![],
+@@ -1929,6 +1930,7 @@ fn a_dictionary_names_a_supertraits_associated_type() {
+         copy_assocs: vec![],
+         assoc_bounds: vec![],
+         supers,
++        param_bounds: vec![],
+         super_dicts: vec![],
+         members: vec![],
+         defaults: vec![],
+diff --git a/compiler/crates/core/tests/program_admission.rs b/compiler/crates/core/tests/program_admission.rs
+index 9de1187437..04ef908ca5 100644
+--- a/compiler/crates/core/tests/program_admission.rs
++++ b/compiler/crates/core/tests/program_admission.rs
+@@ -239,6 +239,7 @@ fn cached_library_requires_its_declarations_and_store() {
+         trait_indices: vec![],
+         assoc_tys: vec![],
+         supers: vec![],
++        param_evidence: vec![],
+         assoc_evidence: vec![],
+         member_evidence: vec![],
+         assoc_binders: vec![],
+diff --git a/compiler/crates/elab/src/from_typed.rs b/compiler/crates/elab/src/from_typed.rs
+index 08f6078dd8..a23419acc4 100644
+--- a/compiler/crates/elab/src/from_typed.rs
++++ b/compiler/crates/elab/src/from_typed.rs
+@@ -3764,6 +3764,22 @@ fn elaborate_with_reads(
+                     }
+                 }
+             }
++            let mut param_bounds = vec![];
++            for q in &tr.type_params {
++                if !tr.projected_params.contains(&q.name) {
++                    continue;
++                }
++                let core = |b: &&t::TraitRef| {
++                    tys.path(b.r#trait) != MODEL
++                        && env.fungible.as_deref() != Some(d.path_of(b.r#trait))
++                };
++                let bounds = (q.bounds.iter().filter(core))
++                    .map(|b| tys.bound_on(st, d.node, b, &q.name, false))
++                    .collect::<R<Vec<_>>>()?;
++                if !bounds.is_empty() {
++                    param_bounds.push((c::Name::new(&q.name), bounds));
++                }
++            }
+             let super_dicts = iface
+                 .map(|i| {
+                     i.supers
+@@ -3783,6 +3799,7 @@ fn elaborate_with_reads(
+             let trait_decl = c::TraitDecl {
+                 assoc_bounds,
+                 supers,
++                param_bounds,
+                 super_dicts,
+                 name: bound.clone().unwrap_or(name),
+                 interface,
+@@ -4069,6 +4086,16 @@ fn elaborate_with_reads(
+                 supers.push(tys.evidence(st, d.node, r, at, &[])?);
+             }
+             assoc_evidence.retain(|(_, evs)| !evs.is_empty());
++            // the evidence that its arguments meet the bounds of those of
++            // the trait's parameters whose associated types a supertrait
++            // names
++            let mut param_evidence = vec![];
++            for (n, refs) in &i.param_impls {
++                let evs = bounds_met(&tys, st, refs, &[])?;
++                if !evs.is_empty() {
++                    param_evidence.push((c::Name::new(n), evs));
++                }
++            }
+             // the evidence that fixes the projections among the hidden type
+             // parameters of a member it gives in place of a default
+             let mut member_evidence = vec![];
+@@ -4083,6 +4110,7 @@ fn elaborate_with_reads(
+                 // evidence names it by its path (`core.check.evidence`)
+                 name: name.clone(),
+                 supers,
++                param_evidence,
+                 assoc_evidence,
+                 member_evidence,
+                 type_params: tys.ty_params(st, d.node, &i.type_params)?,
+diff --git a/compiler/crates/elab/src/from_typed/tests.rs b/compiler/crates/elab/src/from_typed/tests.rs
+index 078a9bf97b..30fd15fc40 100644
+--- a/compiler/crates/elab/src/from_typed/tests.rs
++++ b/compiler/crates/elab/src/from_typed/tests.rs
+@@ -1893,6 +1893,7 @@ fn a_trait_and_its_implementation_reach_core() {
+             assocs: vec![],
+             members: vec![("size".into(), member)],
+             assoc_decls: vec![],
++            projected_params: vec![],
+         }),
+     });
+     // Its member's declaration, with no body.
+@@ -1981,6 +1982,7 @@ fn a_trait_and_its_implementation_reach_core() {
+             wheres: vec![],
+             where_impls: vec![],
+             super_impls: vec![],
++            param_impls: vec![],
+             super_types: vec![],
+             assoc_impls: vec![],
+             member_impls: vec![],
+@@ -2484,6 +2486,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
+             assocs: vec![],
+             members: vec![],
+             assoc_decls: vec![],
++            projected_params: vec![],
+         }),
+     });
+     let mut b = B::default();
+@@ -2510,6 +2513,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
+             wheres: vec![],
+             where_impls: vec![],
+             super_impls: vec![],
++            param_impls: vec![],
+             super_types: vec![],
+             assoc_impls: vec![],
+             member_impls: vec![],
+@@ -4088,6 +4092,7 @@ fn semantic_access_is_selected_by_the_memory_item_and_keeps_the_stake() {
+         members: vec![],
+         member_evidence: vec![],
+         supers: vec![],
++        param_evidence: vec![],
+     };
+     let mut p = c::Program::default();
+     p.impls.push(imp(
+diff --git a/compiler/crates/typed/src/lib.rs b/compiler/crates/typed/src/lib.rs
+index 43cb4f86f9..e67d686798 100644
+--- a/compiler/crates/typed/src/lib.rs
++++ b/compiler/crates/typed/src/lib.rs
+@@ -483,6 +483,12 @@ pub struct TraitDecl {
+     /// classes or bounds.
+     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+     pub assoc_decls: Vec<AssocDecl>,
++    /// Those of its type parameters whose associated types a supertrait
++    /// names, as `K` in `trait I<K: Has>: J<<K as Has>::S>`: an
++    /// implementation has evidence for their bounds
++    /// ([`ImplDecl::param_impls`]).
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    pub projected_params: Vec<String>,
+ }
+ 
+ /// An associated type's declaration: `type Bound<p: Prop>: Copy;`.
+@@ -563,6 +569,12 @@ pub struct ImplDecl {
+     /// class, say) and has no evidence (`core.check.evidence`).
+     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+     pub assoc_impls: Vec<(String, Vec<TraitMet>)>,
++    /// What meets each bound of the implemented trait's
++    /// [`projected_params`](TraitDecl::projected_params) at this
++    /// implementation's arguments: each such parameter with each bound's
++    /// trait and evidence, as in `assoc_impls` (`core.check.evidence`).
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    pub param_impls: Vec<(String, Vec<TraitMet>)>,
+     /// For each member whose default asks more of an associated type and
+     /// which this implementation gives its own function: what meets the
+     /// trait of each projection a hidden type parameter `$whereN` of the
+diff --git a/compiler/crates/types/src/founded.rs b/compiler/crates/types/src/founded.rs
+index 6aa04884eb..1f659c02f7 100644
+--- a/compiler/crates/types/src/founded.rs
++++ b/compiler/crates/types/src/founded.rs
+@@ -1441,6 +1441,101 @@ pub(crate) fn assoc_evidence(
+     out
+ }
+ 
++/// The type parameters of the trait `tr` whose associated types an
++/// argument of one of its supertraits names, as `K` in
++/// `trait I<K: Has>: J<<K as Has>::S>`, by their position after `Self`.
++pub(crate) fn projected_params(store: &impl Store, tr: &crate::items::TraitSig) -> Vec<u32> {
++    fn collect(store: &impl Store, t: Ty, out: &mut Vec<u32>) {
++        let list = |l, out: &mut Vec<u32>| {
++            (0..store.len(l)).for_each(|i| collect(store, store.at(l, i), out));
++        };
++        match store.kind(t) {
++            Kind::Associated(_, _, l, own) => {
++                if store.len(l) > 0
++                    && let Kind::Param(j @ 1..) = store.kind(store.at(l, 0))
++                    && !out.contains(&j)
++                {
++                    out.push(j);
++                }
++                list(l, out);
++                list(own, out);
++            }
++            Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => list(l, out),
++            Kind::Array(e, _) | Kind::Slice(e) | Kind::Lent(e, _) | Kind::Entry(e, _) => {
++                collect(store, e, out);
++            }
++            Kind::Arrow(a, b) => {
++                collect(store, a, out);
++                collect(store, b, out);
++            }
++            Kind::FnPtr(l, r, _) => {
++                list(l, out);
++                collect(store, r, out);
++            }
++            _ => {}
++        }
++    }
++    let of_self = |t: Ty| matches!(store.kind(t), Kind::Param(0));
++    let mut out = vec![];
++    for b in tr.bounds.iter().filter(|b| of_self(b.receiver)) {
++        (b.arguments.iter()).for_each(|t| collect(store, *t, &mut out));
++    }
++    // and what a supertrait's binding fixes, `trait I<K: Has>: J<N = K::S>`
++    for e in &tr.equalities {
++        if let Kind::Associated(_, _, l, _) = store.kind(e.projection)
++            && store.len(l) > 0
++            && of_self(store.at(l, 0))
++        {
++            collect(store, e.value, &mut out);
++        }
++    }
++    out.sort_unstable();
++    out
++}
++
++/// What meets each bound of the implemented trait's [`projected_params`]
++/// at the implementation's arguments, under its bounds, each parameter
++/// with each bound's trait and evidence: the implementation carries it, so
++/// that Core can work out what its supertraits' arguments are
++/// (`core.check.evidence`).
++pub(crate) fn param_evidence(
++    sigs: &Sigs,
++    store: &mut crate::ty::Types<'_>,
++    id: crate::items::ImplId,
++) -> Vec<(String, Vec<AssocMet>)> {
++    let imp = &sigs.impls[id.0 as usize];
++    let Some(app) = imp.application() else {
++        return Vec::new();
++    };
++    let Some(tr) = sigs.traits.get(&app.interface) else {
++        return Vec::new();
++    };
++    let params = projected_params(store, tr);
++    if params.is_empty() {
++        return Vec::new();
++    }
++    let head = trait_head(store, tr, app.receiver, &app.arguments);
++    let mut solver = Solver::new(sigs, Some(id));
++    solver.assume(store, &imp.bounds);
++    let mut out = vec![];
++    for j in params {
++        let mut met = vec![];
++        for b in &tr.bounds {
++            if !matches!(store.kind(b.receiver), Kind::Param(i) if i == j) {
++                continue;
++            }
++            let goal = TraitApplication {
++                interface: b.interface,
++                receiver: store.subst(b.receiver, &head),
++                arguments: b.arguments.iter().map(|t| store.subst(*t, &head)).collect(),
++            };
++            met.push((b.interface, solver.evidence(store, &goal)));
++        }
++        out.push((tr.generics[j as usize - 1].name.clone(), met));
++    }
++    out
++}
++
+ /// What meets each bound of the struct or enum `item`'s type parameters
+ /// at the arguments `args`, one per bound, in the order of the parameters
+ /// and then of the bounds on each, under the bounds `assumed` of the
+diff --git a/compiler/crates/types/src/typed_out.rs b/compiler/crates/types/src/typed_out.rs
+index e0bb2a862b..32525a1b99 100644
+--- a/compiler/crates/types/src/typed_out.rs
++++ b/compiler/crates/types/src/typed_out.rs
+@@ -405,6 +405,10 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
+         let name = sigs.fns[m.0 as usize].name.clone();
+         members.push((name, e.path(fn_path(resolved, sigs, m))));
+     }
++    let projected_params = crate::founded::projected_params(&sigs.interner, tr)
++        .into_iter()
++        .map(|j| tr.generics[j as usize - 1].name.clone())
++        .collect();
+     let locals = std::mem::take(&mut e.locals);
+     let kind = t::DeclKind::Trait(t::TraitDecl {
+         type_params,
+@@ -416,6 +420,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
+         assocs,
+         members,
+         assoc_decls,
++        projected_params,
+     });
+     Ok(e.finish(path, tr.file, tr.node, kind))
+ }
+@@ -441,6 +446,7 @@ pub fn emit_impl(
+     let evidence = crate::founded::where_evidence(sigs, &mut store, id);
+     let supers = crate::founded::super_evidence(sigs, &mut store, id);
+     let mut assoc_met = crate::founded::assoc_evidence(sigs, &mut store, id);
++    let param_met = crate::founded::param_evidence(sigs, &mut store, id);
+     let mut member_met = Vec::new();
+     if let Some((Def::Item(interface), _)) = &imp.interface
+         && let Some(tr) = sigs.traits.get(interface)
+@@ -617,6 +623,10 @@ pub fn emit_impl(
+     for (name, met) in &assoc_met {
+         assoc_impls.push((name.clone(), e.trait_mets(decl, met)?));
+     }
++    let mut param_impls = Vec::new();
++    for (name, met) in &param_met {
++        param_impls.push((name.clone(), e.trait_mets(decl, met)?));
++    }
+     let mut member_impls = Vec::new();
+     for (name, met) in &member_met {
+         let refs = met
+@@ -636,6 +646,7 @@ pub fn emit_impl(
+         super_impls,
+         super_types,
+         assoc_impls,
++        param_impls,
+         member_impls,
+         r#trait,
+         self_ty,
+diff --git a/lean/Proverb/CoreSpec/Export.lean b/lean/Proverb/CoreSpec/Export.lean
+index 0578161881..0e465a70f2 100644
+--- a/lean/Proverb/CoreSpec/Export.lean
++++ b/lean/Proverb/CoreSpec/Export.lean
+@@ -347,6 +347,7 @@ instance (priority := high) : ToJson TraitDecl where
+       let kvs := if t.maybeLinearAssocs.isEmpty then kvs.erase "maybeLinearAssocs" else kvs
+       let kvs := if t.copyAssocs.isEmpty then kvs.erase "copyAssocs" else kvs
+       let kvs := if t.superDicts.isEmpty then kvs.erase "superDicts" else kvs
++      let kvs := if t.paramBounds.isEmpty then kvs.erase "paramBounds" else kvs
+       let kvs := if t.maybeLocal then kvs else kvs.erase "maybeLocal"
+       let kvs := if t.maybeLocalAssocs.isEmpty then kvs.erase "maybeLocalAssocs" else kvs
+       let kvs := if t.maybeLinearParams.isEmpty then kvs.erase "maybeLinearParams" else kvs
+@@ -354,6 +355,17 @@ instance (priority := high) : ToJson TraitDecl where
+       .obj (if t.assocBounds.isEmpty then kvs.erase "assocBounds" else kvs)
+     | j => j
+ 
++instance (priority := high) : ToJson Impl where
++  toJson i := match instToJsonImpl.toJson i with
++    | .obj kvs => .obj (if i.paramEvidence.isEmpty then kvs.erase "paramEvidence" else kvs)
++    | j => j
++
++instance (priority := high) : FromJson Impl where
++  fromJson? j := match j with
++    | .obj kvs => instFromJsonImpl.fromJson?
++        (.obj (if kvs.contains "paramEvidence" then kvs else kvs.insert "paramEvidence" (.arr #[])))
++    | _ => instFromJsonImpl.fromJson? j
++
+ instance (priority := high) : FromJson TraitDecl where
+   fromJson? j := match j with
+     | .obj kvs =>
+@@ -361,7 +373,7 @@ instance (priority := high) : FromJson TraitDecl where
+       let kvs := if kvs.contains "copyAssocs" then kvs else kvs.insert "copyAssocs" (.arr #[])
+       let kvs := if kvs.contains "superDicts" then kvs else kvs.insert "superDicts" (.arr #[])
+       let kvs := if kvs.contains "maybeLocal" then kvs else kvs.insert "maybeLocal" (.bool false)
+-      let kvs := ["maybeLocalAssocs", "maybeLinearParams", "maybeLocalParams"].foldl (init := kvs) fun kvs k =>
++      let kvs := ["maybeLocalAssocs", "maybeLinearParams", "maybeLocalParams", "paramBounds"].foldl (init := kvs) fun kvs k =>
+         if kvs.contains k then kvs else kvs.insert k (.arr #[])
+       instFromJsonTraitDecl.fromJson?
+         (.obj (if kvs.contains "maybeLinearAssocs" then kvs else kvs.insert "maybeLinearAssocs" (.arr #[])))
+diff --git a/lean/Proverb/CoreSpec/Kernel.lean b/lean/Proverb/CoreSpec/Kernel.lean
+index 01bce7c12d..6975f70a0d 100644
+--- a/lean/Proverb/CoreSpec/Kernel.lean
++++ b/lean/Proverb/CoreSpec/Kernel.lean
+@@ -1440,6 +1440,10 @@ structure TraitDecl where
+   /-- `trait I: I' + ..`: its supertraits, which every implementer also
+   implements and every bound `a: I` brings (`core.check.trait`). -/
+   supers : List Bound := []
++  /-- The bounds of those of `params` whose associated types a supertrait
++  names, as `K: Has` in `trait I<K: Has>: J<<K as Has>::S>`: an
++  implementation carries evidence for them (`core.check.evidence`). -/
++  paramBounds : List (String × List Bound) := []
+   /-- The supertraits whose dictionaries its interface takes after its
+   associated types, over `Self` and the trait's parameters, each after the
+   supertraits it lists itself: a logical member's type may name a
+@@ -1504,6 +1508,10 @@ structure Impl where
+   (`core.check.evidence`): what `bound a I .. via p` follows where a
+   caller's evidence for `a` names this implementation. -/
+   supers : List Ev := []
++  /-- For each parameter in the trait's `paramBounds`, the evidence that the
++  argument there meets each of its bounds, in that order
++  (`core.check.evidence`). -/
++  paramEvidence : List (String × List Ev) := []
+   /-- For each associated type it gives, the evidence that its definition
+   meets each bound the trait declares on it, in the trait's order
+   (`core.check.evidence`). -/
+@@ -5704,6 +5712,11 @@ def Program.implsOk (P : Program) : Chk Unit := do
+         unless t.assocs.contains N && P.traits.any (fun j =>
+             j.name == b.trait && j.params.length == b.args.length && j.indices.length == b.indices.length) do
+           throw (err "core.check.trait" s!"invalid bound {b.trait} on {t.name}::{N}")
++      for (q, bs) in t.paramBounds do
++        for b in bs do
++          unless t.params.contains q && P.traits.any (fun j =>
++              j.name == b.trait && j.params.length == b.args.length && j.indices.length == b.indices.length) do
++            throw (err "core.check.trait" s!"invalid bound {b.trait} on {q}, a parameter of {t.name}")
+       for S in t.supers do
+         unless P.traits.any (·.name == S.trait) do
+           throw (err "core.check.trait" s!"no trait {S.trait}, a supertrait of {t.name}")
+@@ -5748,21 +5761,31 @@ def Program.implsOk (P : Program) : Chk Unit := do
+       -- parameters and bounds (`core.check.evidence`).
+       if i.supers.length != t.supers.length then
+         throw (err "core.check.evidence" s!"the implementation of {i.trait} gives the wrong number of pieces of supertrait evidence")
++      let givenFor (q : String) := (i.paramEvidence.lookup q).getD []
++      unless t.paramBounds.all (fun (q, bs) => bs.length == (givenFor q).length)
++          && i.paramEvidence.all (fun (q, _) => t.paramBounds.any (·.1 == q)) do
++        throw (err "core.check.evidence" s!"the implementation of {i.trait} gives the wrong number of pieces of evidence for its arguments")
++      -- the receiver's logical variables become the implementation's
++      -- type's: a binding may name its snapshot type (`core.ty.assoc`)
++      let types := ("Self", i.ty) :: t.params.zip i.args
++      let under := { P with scope := i.typeParams }
++      let σ := typeModelTerms under (image under) types []
++      let ι : List (String × KTm) := (t.indices.map Prod.fst).zip i.traitIndices
++      -- `Self` meets the trait by this implementation, so an associated
++      -- type of a trait above it is the one this evidence leads to, and
++      -- one of an argument is the one its own evidence leads to
++      let lead := t.lead.map fun q => { q with bounds := q.bounds ++ (t.paramBounds.lookup q.name).getD [] }
++      let at' := under.substTyEv types σ (("Self", [i.selfEv]) :: i.paramEvidence) lead
++      let there (S : Bound) : Bound := { S with
++        args := S.args.map at'
++        indices := S.indices.map (KTm.subst ι ∘ KTm.subst σ)
++        bindings := S.bindings.map fun (n, T) => (n, at' T) }
++      for (q, bs) in t.paramBounds do
++        for (b, e) in bs.zip (givenFor q) do
++          unless provesBound under e ((types.lookup q).getD .never) (there b) do
++            throw (err "core.check.evidence" s!"the argument {q} of the implementation of {i.trait} requires {b.trait}, which its evidence does not prove")
+       for (S, e) in t.supers.zip i.supers do
+-        -- the receiver's logical variables become the implementation's
+-        -- type's: a binding may name its snapshot type (`core.ty.assoc`)
+-        let types := ("Self", i.ty) :: t.params.zip i.args
+-        let under := { P with scope := i.typeParams }
+-        let σ := typeModelTerms under (image under) types []
+-        let ι : List (String × KTm) := (t.indices.map Prod.fst).zip i.traitIndices
+-        -- `Self` meets the trait by this implementation, so an associated
+-        -- type of a trait above it is the one this evidence leads to
+-        let at' := under.substTyEv types σ [("Self", [i.selfEv])] t.lead
+-        let S : Bound := { S with
+-          args := S.args.map at'
+-          indices := S.indices.map (KTm.subst ι ∘ KTm.subst σ)
+-          bindings := S.bindings.map fun (n, T) => (n, at' T) }
+-        unless provesBound under e i.ty S do
++        unless provesBound under e i.ty (there S) do
+           throw (err "core.check.evidence" s!"the evidence of the implementation of {i.trait} does not prove its supertrait {S.trait}")
+       if i.args.length != t.params.length then
+         throw (err "core.check.trait" s!"the implementation of {i.trait} gives the wrong number of arguments")
+diff --git a/lean/Proverb/CoreSpec/KernelLitmus.lean b/lean/Proverb/CoreSpec/KernelLitmus.lean
+index f204534468..b1c28ad80f 100644
+--- a/lean/Proverb/CoreSpec/KernelLitmus.lean
++++ b/lean/Proverb/CoreSpec/KernelLitmus.lean
+@@ -2844,6 +2844,25 @@ def dropCases : List TraitCase :=
+     { name, traits := [familyDecl], expect
+       sig := { typeParams := [{ name := "T", bounds := ["Family"] }], params := [("x", .shr, out)], ret := .owned out }
+       body := .ret (.copy (loc "x")) [] }
++  -- `trait Up<S>` and `trait Sub<K: Family>: Up<<K as Family>::Out>`, with
++  -- `impl Up<u> for u8` and `impl Sub<bool> for u8`, where `bool`'s `Out`
++  -- is a `Pair`: what the supertrait's argument is, the evidence for
++  -- `bool: Family` tells.
++  let above (name : String) (u : Ty) (expect : String)
++      (evs : List (String × List Ev) := [("K", [.impl "family_bool" [] [] []])])
++      (bounds : List (String × List Bound) := [("K", ["Family"])]) : TraitCase :=
++    let up : TraitDecl := { name := "Up", params := ["S"], interface := .lam (.sort 1) (.lam (.sort 1) boolTy) }
++    let sub : TraitDecl :=
++      { name := "Sub", params := ["K"], interface := .lam (.sort 1) (.lam (.sort 1) boolTy)
++        paramBounds := bounds
++        supers := [{ trait := "Up", args := [.assoc "Family" "Out" [.param "K"] [] []] }] }
++    { name, traits := [family false, up, sub], sig := concreteSig, body := getOf pair "p", expect
++      fns := [("pair_get", pairGetSig)], bodies := [("pair_get", pairGetBody)]
++      impls := [flagImpl,
++        { name := "family_bool", ty := .bool, trait := "Family", witness := star, assocTys := [("Out", pair)] },
++        { name := "up_u8", ty := u8, trait := "Up", args := [u], witness := star },
++        { name := "sub_u8", ty := u8, trait := "Sub", args := [.bool], witness := star
++          supers := [.impl "up_u8" [] [] []], paramEvidence := evs }] }
+   let copying := { family false with copyAssocs := ["Out"] }
+   let supplyCopy (name : String) (value : Ty) (expect : String) : TraitCase :=
+     { name, traits := [copying], sig := concreteSig, body := getOf pair "p", expect
+@@ -2865,6 +2884,13 @@ def dropCases : List TraitCase :=
+     nested "an override whose evidence is for another trait" [("pass", [("$where1", .impl "holder_bool" [] [] [])])] "core.check.evidence",
+     nested "an override at a type its evidence does not give" [("pass", [("$where1", flagEv pair)])] "core.check.trait"
+       (result := u8),
++    above "a supertrait at an associated type of an argument" pair "ok",
++    above "a supertrait at another type than the argument's associated type" .bool "core.check.evidence",
++    above "a supertrait at an associated type of an argument with no evidence" pair "core.check.evidence" [],
++    above "an argument whose evidence is for another trait" pair "core.check.evidence" [("K", [flagEv pair])],
++    above "evidence for an argument whose trait asks for none" pair "core.check.evidence" (bounds := []),
++    above "a bound on no parameter of its trait" pair "core.check.trait" [("J", [.impl "family_bool" [] [] []])]
++      [("J", ["Family"])],
+     useOut "a projected type carrying its bound" bounded "ok",
+     useOut "a projected type with no declared bound" (family false) "core.check.evidence",
+     projection "a default Discard projection dropped" false "ok",

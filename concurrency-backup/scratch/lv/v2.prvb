@@ -1,0 +1,16 @@
+use std::logical::ModelOf;
+use std::boxed::Box;
+use std::vec::Vec;
+use std::alloc::Malloc;
+
+pub trait Cond<T: ?Discard> {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;
+    fn holds(&self, v: &T) -> (r: bool) gives(@(r === true <==> Self::answer(self, v)));
+}
+#[derive(!Discard)] pub struct S { v: Vec<u32, Malloc>, pub count: u32 }
+pub struct C {}
+impl Cond<S> for C {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<S>) -> Prop { v.count > 0 }
+    fn holds(&self, v: &S) -> (r: bool) gives(@(r === true <==> Self::answer(self, v))) { v.count > 0 }
+}
+fn main() -> u32 { 42 }

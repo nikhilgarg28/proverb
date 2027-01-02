@@ -1,0 +1,4 @@
+use foundation::mem::{Loc, Ptr};
+struct S<T> { p: Ptr<T> }
+logic fn w1<T>(s: Snap<S<T>>) -> Loc { s.p.loc() }
+fn main() -> u32 { 42 }

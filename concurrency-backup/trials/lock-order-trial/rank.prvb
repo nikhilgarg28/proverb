@@ -1,0 +1,37 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::logical::{Nat, snap, ModelOf};
+use std::lifetime::ScopeMut;
+
+#[derive(Phantom)]
+pub struct Suspend { _seal: () }
+impl Fungible for Suspend { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+// "the last lock I took has rank `r`"
+#[derive(Phantom)]
+pub struct Above<r: Nat> { _seal: () }
+impl<r: Nat> Fungible for Above<r> { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+
+pub struct Held<r: Nat, T> { v: T }
+impl<r: Nat, T> ScopeMut for Held<r, T> {
+    type Key = ();
+    type Inside<k: ()> = u32;
+    type Held<k: ()> = Above<r>;
+    logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === x }
+    fn enter(&mut self) -> (k: (), x: u32) gives(Above<r>, @(x === x)) { let p: Above<r> = Above { _seal: () }; ((), 0) # (p, _) }
+    fn exit<k: ()>(&mut self) needs(h: Above<r>) {}
+}
+// every lock's type carries its rank
+pub struct Lock<r: Nat, T> { held: Held<r, T> }
+impl<r: Nat, T> Lock<r, T> {
+    fn lock(&mut self) -> (h: &mut Held<r, T>) needs(&mut Suspend) { self.held }
+    fn lock_next<o: Nat>(&mut self) -> (h: &mut Held<r, T>) needs(&mut Above<o>, @(o < r)) { self.held }
+}
+// two locks of the same type: a parent and its child in a tree, one level further down
+fn walk<d: Nat, e: Nat>(parent: &mut Lock<d, u32>, child: &mut Lock<e, u32>) -> u32 needs(&mut Suspend, @(d < e)) {
+    using parent.lock() as mut a { using child.lock_next<d>() as mut b { 7 } }
+}
+fn main() -> u32 {
+    let mut s = Suspend { _seal: () };
+    let mut a: Lock<3, u32> = Lock { held: Held { v: 1 } }; let mut b: Lock<4, u32> = Lock { held: Held { v: 1 } };
+    walk<3, 4>(&mut a, &mut b)
+}

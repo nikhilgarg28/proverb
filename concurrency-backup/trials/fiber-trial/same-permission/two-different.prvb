@@ -1,0 +1,21 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::logical::snap;
+#[derive(Phantom)]
+pub struct Suspend { _seal: () }
+impl Fungible for Suspend { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+#[derive(Phantom)]
+pub struct Malloc { _seal: () }
+impl Fungible for Malloc { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+fn wait(x: u32) -> u32 needs(&mut Suspend) { x ^ 1u32 }
+fn free(x: u32) -> u32 needs(&mut Malloc) { x ^ 2u32 }
+// stands in for `Drop` as RFC 0049 has it
+pub trait Clean { type NeedsMut: ?Discard + Fungible; fn clean(&mut self) needs(&mut Self::NeedsMut); }
+pub struct TempDir { id: u32 }
+impl Clean for TempDir { type NeedsMut = Suspend; fn clean(&mut self) needs(&mut Suspend) { self.id = wait(self.id); } }
+pub struct Text { id: u32 }
+impl Clean for Text { type NeedsMut = Malloc; fn clean(&mut self) needs(&mut Malloc) { self.id = free(self.id); } }
+pub struct Both<A, B> { a: A, b: B }
+fn clean_both<A: Clean, B: Clean>(x: &mut Both<A, B>) needs(&mut A::NeedsMut, &mut B::NeedsMut) { x.a.clean(); x.b.clean(); }
+fn go() -> u32 needs(&mut Suspend, &mut Malloc) { let mut x = Both { a: TempDir { id: 1 }, b: Text { id: 2 } }; clean_both(&mut x); x.b.id }
+fn main() -> u32 { let mut s = Suspend { _seal: () }; let mut m = Malloc { _seal: () }; go() }

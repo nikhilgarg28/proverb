@@ -1,0 +1,15 @@
+use std::sync::Mutex;
+#[attr(NoInline)]
+fn bump(l: &Mutex<u64>) needs(&mut Suspend) {
+    using l.lock() as mut n { n.* = n.*.wrapping_add(1); }
+}
+#[attr(NoInline)]
+fn alone(times: u64) -> u64 needs(&mut Suspend) {
+    let l = Mutex::new(0u64);
+    let mut i = 0u64;
+    while i < times { bump(&l); i = i.wrapping_add(1); }
+    l.into_inner()
+}
+fn main() -> u32 needs(&mut Suspend) {
+    if alone(100000000) == 100000000 { 42 } else { 1 }
+}

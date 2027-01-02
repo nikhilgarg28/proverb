@@ -1,0 +1,8 @@
+use std::lifetime::{Lifetime, Ref};
+use std::cell::PrimitiveCell;
+use std::sync::Atomic;
+use foundation::mem::Ptr;
+struct Hold<T> { p: Ptr<T> }
+struct Node { key: u64, next: Hold<Node> }
+fn main() -> u32 { 42 }
+

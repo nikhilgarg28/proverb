@@ -1,0 +1,14 @@
+#[derive(Phantom)]
+struct Token { _seal: () }
+trait Tr { fn go<D>(&self, d: D) -> (D, usize); }
+struct W { n: u32 }
+#[derive(Phantom)]
+struct Claim<D: Phantom> { kept: D }
+struct Hold<D: Phantom> { a: u32, c: Claim<D>, }
+impl Tr for W { fn go<D: Phantom>(&self, d: D) -> (D, usize) {
+  let h = Hold { a: 1, c: Claim { kept: d } };
+  let Hold { a, c } = h;
+  let Claim { kept } = c;
+  (kept, size_of<Hold<D>>()) } }
+fn call<T: Tr>(t: &T) -> u32 { let (v, _s) = t.go(3u32); v }
+fn main() -> u32 { let t = W { n: 5 }; call(&t) }

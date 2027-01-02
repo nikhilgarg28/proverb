@@ -1,0 +1,36 @@
+use std::sync::{GroupId, RefCell, TaskGroup, group, key};
+use std::thread::Suspend;
+
+struct Stats<g: GroupId> { reads: RefCell<g, u64>, names: RefCell<g, [u64; 4]> }
+
+fn slow() needs(&mut Suspend) {}
+
+fn bump<g: GroupId>(s: &Stats<g>) needs(&TaskGroup<g>, &mut Suspend) {
+    let n = &mut s.reads.borrow_mut() # (&mut key<g>());
+    n = n.wrapping_add(1);
+}
+
+fn sum<g: GroupId>(s: &Stats<g>) -> u64 needs(&TaskGroup<g>, &mut Suspend) {
+    let k = &key<g>();
+    let a = &s.names.borrow() # (&k);
+    let b = &s.reads.borrow() # (&k);
+    a[1].wrapping_add(b)
+}
+
+fn work<g: GroupId>(s: &Stats<g>) -> u64 needs(&TaskGroup<g>, &mut Suspend) {
+    bump(&s);
+    slow();
+    bump(&s);
+    {
+        let a = &mut s.names.borrow_mut() # (&mut key<g>());
+        slow(); a[1] = 40;
+    }
+    sum(&s)
+}
+
+fn main() -> u32 needs(&mut Suspend) {
+    let (g, k) = group();
+    let s: Stats<g> = Stats { reads: RefCell::new(0), names: RefCell::new([0; 4]) };
+    let tasks = k.share();
+    if (work(&s) # (&tasks, _)) == 42 { 42 } else { 1 }
+}

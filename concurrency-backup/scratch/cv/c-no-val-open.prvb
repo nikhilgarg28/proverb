@@ -1,0 +1,9 @@
+use foundation::mem::Coerce;
+use std::cell::{Cell, PrimitiveCell};
+use std::sync::Atomic;
+#[repr(transparent)]
+struct W<T: ?Discard + ?Send> { v: T }
+#[repr(transparent)]
+struct M { v: u32 }
+fn go(x: PrimitiveCell<u32>) -> u32 { x.coerce() }
+fn main() {}

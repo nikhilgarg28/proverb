@@ -1,0 +1,7 @@
+use std::logical::Nat;
+#[derive(Copy)]
+struct N<top: Nat> { a: u32 }
+fn fill(top: usize) -> N<{ top }> { N { a: 1 } }
+fn mk(top: usize) -> Option<N<{ top }>> { Option::Some(fill(top)) }
+fn mk2(top: usize) -> Option<N<{ top }>> { let n = fill(top); Option::Some(n) }
+fn main() -> u32 { match mk(3) { Option::Some(n) => 42, Option::None => 1 } }

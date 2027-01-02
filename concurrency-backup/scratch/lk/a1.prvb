@@ -1,0 +1,14 @@
+//~ exit 42
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::perm::{Abort, Heap};
+use std::sync::{Acquire, Atomic, Release, SeqCst};
+
+fn main() -> u32 {
+    let a = 40u32;
+    let b = 42u32;
+    using a.lend() as ra {
+        let _ = ra;
+    };
+    let _ = b;
+    42
+}

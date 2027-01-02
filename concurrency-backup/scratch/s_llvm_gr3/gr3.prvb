@@ -1,0 +1,31 @@
+use std::sync::{Group, GroupId, RefCell, group};
+
+struct Node<g: GroupId> {
+    count: RefCell<Group<g>, u64>,
+}
+
+struct Graph {
+    g: GroupId,
+    key: Group<g>,
+    a: Node<g>,
+    b: Node<g>,
+}
+
+fn start() -> Graph {
+    let (g, key) = group();
+    let a: Node<g> = Node { count: RefCell::new(1) };
+    let b: Node<g> = Node { count: RefCell::new(40) };
+    Graph { g, key, a, b }
+}
+
+fn add(x: &mut Graph) {
+    let v = x.b.count.borrow() # (&x.key);
+    let w = &mut x.a.count.borrow_mut() # (&mut x.key);
+    w = w.wrapping_add(v);
+}
+
+fn main() -> u32 {
+    let mut x = start();
+    add(&mut x);
+    if x.a.count.borrow() # (&x.key) == 41 { 42 } else { 1 }
+}

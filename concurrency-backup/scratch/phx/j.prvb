@@ -1,0 +1,6 @@
+#[derive(Phantom)]
+struct Token { _seal: () }
+#[derive(Phantom)]
+union Place { Here(Token), Away }
+fn lose(p: Place) {}
+fn main() {}

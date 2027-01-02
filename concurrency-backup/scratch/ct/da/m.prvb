@@ -1,0 +1,8 @@
+use std::sync::{Atomic, Relaxed};
+
+fn main() -> u32 {
+    let mut n = Atomic::new(5u32);
+    let _ = n.fetch_add(1, Relaxed {});
+    n.get_mut() = n.get_mut().wrapping_mul(7);
+    n.into_inner()
+}

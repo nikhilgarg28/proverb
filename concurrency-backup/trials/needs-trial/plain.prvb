@@ -1,0 +1,5 @@
+use std::marker::Discard;
+trait Iter { type Needs: ?Discard; type NeedsMut: ?Discard; fn next(&mut self) -> u32 needs(&Self::Needs, &mut Self::NeedsMut); }
+struct Down { at: u32 }
+impl Iter for Down { type Needs = (); type NeedsMut = (); fn next(&mut self) -> u32 needs(&(), &mut ()) { self.at = self.at ^ 1u32; self.at } }
+fn main() -> u32 { let mut d = Down { at: 4u32 }; d.next() }

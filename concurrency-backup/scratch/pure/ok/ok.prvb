@@ -1,0 +1,15 @@
+use std::sync::Atomic;
+
+// `answer` says what `check` gives, from what proofs see of the two.
+pub trait Condition<T> {
+    open logic fn answer(c: Snap<Self>, v: Snap<T>) -> Prop;
+    fn check(&self, v: &T) -> (r: bool) gives(@(snap!(r) === true <==> Self::answer(snap!(self), snap!(v))));
+}
+pub struct Queue { full: bool, stop: Atomic<bool> }
+struct Room {}
+impl Condition<Queue> for Room {
+    open logic fn answer(_c: Snap<Self>, v: Snap<Queue>) -> Prop { v.full === true }
+    fn check(&self, v: &Queue) -> (r: bool) gives(@(snap!(r) === true <==> Self::answer(snap!(self), snap!(v)))) {
+        v.full
+    }
+}

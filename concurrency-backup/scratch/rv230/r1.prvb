@@ -1,0 +1,5 @@
+trait Q<D: Phantom> { fn go(&self, d: D) -> D { d } }
+struct W { n: u32 }
+impl Q<()> for W { }
+impl<P: Phantom> Q<(P, ())> for W { }
+fn main() -> u32 { let w = W { n: 1 }; w.n }

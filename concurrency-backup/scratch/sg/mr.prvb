@@ -1,0 +1,9 @@
+use std::lifetime::{Lifetime, Ref};
+use std::logical::ModelOf;
+struct Look<o: Lifetime, T: ?Discard> { m: Ref<o, T> }
+trait Says { logic fn ok(_s: ModelOf<Self>) -> Prop; fn go(&self) gives(@(Self::ok(self))); }
+impl<o: Lifetime, T: ?Discard> Says for Look<o, T> {
+    logic fn ok(_s: ModelOf<Self>) -> Prop { true }
+    fn go(&self) gives(@(Self::ok(self))) { }
+}
+fn main() -> u32 { 0 }

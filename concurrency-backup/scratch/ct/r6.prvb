@@ -1,0 +1,5 @@
+use std::cell::PrimitiveCell;
+struct Hits { n: PrimitiveCell<u32> }
+#[derive(Copy)]
+struct Bad { n: PrimitiveCell<u32> }
+fn main() {}

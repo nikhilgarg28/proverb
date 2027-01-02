@@ -1,0 +1,10 @@
+struct S { p: u32 }
+impl S {
+    logic fn a(self) -> Prop { self.p === self.p }
+    logic fn b(self: Snap<Self>) -> Prop { self.p === self.p }
+}
+logic fn w1(s: Snap<S>) -> Prop { s.a() }
+logic fn w2(s: Snap<S>) -> Prop { s.b() }
+fn f(s: S) needs(@(s.a())) {}
+fn g(s: S) needs(@(s.b())) {}
+fn main() -> u32 { 42 }

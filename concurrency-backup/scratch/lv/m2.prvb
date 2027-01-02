@@ -1,0 +1,16 @@
+use std::logical::ModelOf;
+use std::boxed::Box;
+use std::vec::Vec;
+use std::alloc::Malloc;
+
+pub trait Cond<T: ?Discard> {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;
+    fn holds(&self, v: &T) -> (r: bool) gives(@(r === true <==> Self::answer(self, v)));
+}
+pub struct Opq { x: u32 } impl std::logical::Model for Opq { type M = Nat; logic fn model(s: std::logical::Snap<Opq>) -> Nat { 3 } } pub struct S { v: Opq, pub count: u32 }
+pub struct C {}
+impl Cond<S> for C {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<S>) -> Prop { v.count > 0 }
+    fn holds(&self, v: &S) -> (r: bool) gives(@(r === true <==> Self::answer(self, v))) { v.count > 0 }
+}
+fn main() -> u32 { 42 }

@@ -1,0 +1,1 @@
+fn m3<T: ?Discard, i: CellId>(c: PrimitiveCell<T>, r: Right<i, T>) -> (c: PrimitiveCell<T>, r: Right<{ PrimitiveCell::id(snap!(c)) }, T>) needs(@(PrimitiveCell::id(snap!(c)) === i)) { (c, r) }

@@ -1,0 +1,4 @@
+use std::sync::{Acquire, Atomic, Cells, Links};
+#[derive(Copy)]
+struct S<R: ?Send> { l: Links<R, 0> }
+fn main() -> u32 { 1 }

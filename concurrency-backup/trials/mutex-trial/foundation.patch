@@ -1,0 +1,764 @@
+diff --git a/foundation/corp/atomic.prvb b/foundation/corp/atomic.prvb
+index a5c9137f31..306186cadc 100644
+--- a/foundation/corp/atomic.prvb
++++ b/foundation/corp/atomic.prvb
+@@ -312,6 +312,37 @@ pub logic fn bare_of<K: ?Send + Corp>(
+     h
+ }
+ 
++pub logic fn anchored_of<K: ?Send + Corp>(
++    h: @(
++        forall |l: Loc|
++            forall |w: Word|
++                forall |d: <K as Corp>::Stake|
++                    K::brings(l, w, d)
++                        ==> (
++                            bare<K>(d)
++                                || (
++                                    (
++                                        forall |v: View|
++                                            forall |rest: <K as Corp>::Stake|
++                                                K::books(
++                                                    v,
++                                                    <<K as Corp>::Stake as Charter>::join(d, rest),
++                                                )
++                                                    ==> K::owns(rest, l)
++                                    )
++                                        && (
++                                            forall |b: Loc|
++                                                forall |u: Word|
++                                                    forall |o: <K as Corp>::Stake|
++                                                        K::brings(b, u, o) ==> !K::owns(o, l)
++                                        )
++                                )
++                        )
++    ),
++) -> @(anchored<K>()) {
++    h
++}
++
+ pub logic fn steps_at_of<K: ?Send + Corp, T: Typed>(
+     x: <K as Corp>::Stake,
+     a: Loc,
+@@ -330,6 +361,41 @@ pub logic fn steps_at_of<K: ?Send + Corp, T: Typed>(
+     opened
+ }
+ 
++// And back: the use that `steps_at` allows,
++pub logic fn steps_at_use<K: ?Send + Corp, T: Typed>(
++    x: <K as Corp>::Stake,
++    a: Loc,
++    h: @(steps_at<K, T>(x, a)),
++) -> @(may<K>(x, a, layout_size<T>(), Access::Atomic)) {
++    let all: @(unfold!(steps_at<K, T>(x, a))) = h;
++    _
++}
++
++// and what it says of one view and one rest.
++pub logic fn steps_at_seen<K: ?Send + Corp, T: Typed>(
++    x: <K as Corp>::Stake,
++    a: Loc,
++    h: @(steps_at<K, T>(x, a)),
++    v: View,
++    rest: <K as Corp>::Stake,
++    b: @(K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))),
++) -> @(
++    matches!((v.blocks)(a.addr().blk), Option::Some(_))
++        && (v.recs)(a) === Option::Some(atomic_rec<T>())
++) {
++    let all: @(unfold!(steps_at<K, T>(x, a))) = h;
++    let each: @(
++        forall |v: View|
++            forall |rest: <K as Corp>::Stake|
++                K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))
++                    ==> (
++                        matches!((v.blocks)(a.addr().blk), Option::Some(_))
++                            && (v.recs)(a) === Option::Some(atomic_rec<T>())
++                    )
++    ) = _;
++    each(v)(rest)(b)
++}
++
+ // A step that gets nothing except what came from other threads.
+ pub logic fn step_late<K: ?Send + Corp>(
+     a: Loc,
+@@ -1119,6 +1185,47 @@ pub logic fn begins_of<K: ?Send + Corp, T: Typed>(
+     opened
+ }
+ 
++// What `begins` says of one memory and one rest.
++pub logic fn begins_at<K: ?Send + Corp, T: Typed>(
++    x: <K as Corp>::Stake,
++    a: Loc,
++    w: Word,
++    d: <K as Corp>::Stake,
++    y: <K as Corp>::Stake,
++    h: @(begins<K, T>(x, a, w, d, y)),
++    m: Mem,
++    rest: <K as Corp>::Stake,
++    b: @(K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))),
++) -> @(
++    (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a) && clearable(m, a, layout_size<T>())
++        && K::books(
++            view(after_store(m, a, atomic_rec<T>()), typeid<K>()),
++            <<K as Corp>::Stake as Charter>::join(
++                <<K as Corp>::Stake as Charter>::join(y, d),
++                rest,
++            ),
++        )
++) {
++    let all: @(unfold!(begins<K, T>(x, a, w, d, y))) = h;
++    let each: @(
++        forall |m: Mem|
++            forall |rest: <K as Corp>::Stake|
++                K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
++                    ==> (
++                        (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
++                            && clearable(m, a, layout_size<T>())
++                            && K::books(
++                                view(after_store(m, a, atomic_rec<T>()), typeid<K>()),
++                                <<K as Corp>::Stake as Charter>::join(
++                                    <<K as Corp>::Stake as Charter>::join(y, d),
++                                    rest,
++                                ),
++                            )
++                    )
++    ) = _;
++    each(m)(rest)(b)
++}
++
+ // Reading the place plainly through `x`, as nobody else can use it any more,
+ // ends that. The deposit comes back, and the place is empty.
+ pub logic fn ends<K: ?Send + Corp, T: Typed + Atom>(
+@@ -1189,6 +1296,83 @@ pub logic fn ends_of<K: ?Send + Corp, T: Typed + Atom>(
+     opened
+ }
+ 
++// And back: the use that `begins` and `ends` allow,
++pub logic fn begins_use<K: ?Send + Corp, T: Typed>(
++    x: <K as Corp>::Stake,
++    a: Loc,
++    w: Word,
++    d: <K as Corp>::Stake,
++    y: <K as Corp>::Stake,
++    h: @(begins<K, T>(x, a, w, d, y)),
++) -> @(may<K>(x, a, layout_size<T>(), Access::Write)) {
++    let all: @(unfold!(begins<K, T>(x, a, w, d, y))) = h;
++    _
++}
++
++pub logic fn ends_use<K: ?Send + Corp, T: Typed + Atom>(
++    x: <K as Corp>::Stake,
++    a: Loc,
++    y: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
++    h: @(ends<K, T>(x, a, y)),
++) -> @(may<K>(x, a, layout_size<T>(), Access::Write)) {
++    let all: @(unfold!(ends<K, T>(x, a, y))) = h;
++    _
++}
++
++// and what `ends` says of one value, one memory and one rest.
++pub logic fn ends_at<K: ?Send + Corp, T: Typed + Atom>(
++    x: <K as Corp>::Stake,
++    a: Loc,
++    y: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
++    h: @(ends<K, T>(x, a, y)),
++    v: Snap<T>,
++    d: <K as Corp>::Stake,
++    m: Mem,
++    rest: <K as Corp>::Stake,
++    lies: @(K::brings(a, T::word(v), d)),
++    b: @(
++        K::books(
++            view(m, typeid<K>()),
++            <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, d), rest),
++        )
++    ),
++) -> @(
++    (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
++        && (m.recs)(a) === Option::Some(atomic_rec<T>())
++        && K::books(
++            view(with_rec(m, a, Option::None), typeid<K>()),
++            <<K as Corp>::Stake as Charter>::join(y(T::word(v))(d), rest),
++        )
++) {
++    let all: @(unfold!(ends<K, T>(x, a, y))) = h;
++    let each: @(
++        forall |v: Snap<T>|
++            forall |d: <K as Corp>::Stake|
++                forall |m: Mem|
++                    forall |rest: <K as Corp>::Stake|
++                        K::brings(a, T::word(v), d)
++                            ==> K::books(
++                                view(m, typeid<K>()),
++                                <<K as Corp>::Stake as Charter>::join(
++                                    <<K as Corp>::Stake as Charter>::join(x, d),
++                                    rest,
++                                ),
++                            )
++                                ==> (
++                                    (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
++                                        && (m.recs)(a) === Option::Some(atomic_rec<T>())
++                                        && K::books(
++                                            view(with_rec(m, a, Option::None), typeid<K>()),
++                                            <<K as Corp>::Stake as Charter>::join(
++                                                y(T::word(v))(d),
++                                                rest,
++                                            ),
++                                        )
++                                )
++    ) = _;
++    each(v)(d)(m)(rest)(lies)(b)
++}
++
+ #[attr(Lang { item: "mem.begin" })]
+ pub trusted "The plain write of a place that no other thread can use yet"
+ fn begin<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S, y: S>(
+diff --git a/foundation/corp/corp.prvb b/foundation/corp/corp.prvb
+index e39967b37e..2bf0b21a9e 100644
+--- a/foundation/corp/corp.prvb
++++ b/foundation/corp/corp.prvb
+@@ -37,7 +37,19 @@ mod owned;
+ 
+ mod send;
+ 
+-pub use foundation::corp::owned::{Over, Sole, Still, Types, is_a, is_of, is_record};
++pub use foundation::corp::owned::{
++    Over,
++    Sole,
++    Still,
++    Types,
++    hidden,
++    hidden_shut,
++    hidden_unknown,
++    is_a,
++    is_of,
++    is_record,
++    shuts,
++};
+ pub use foundation::corp::send::{Exact, SendOnly, sends, sends_of, sends_place};
+ 
+ // A Corp's view of memory: its own blocks and their records, nothing of
+@@ -888,6 +900,38 @@ pub logic fn stores_allow<K: ?Send + Corp, T: ?Discard + ?Send>(
+     _
+ }
+ 
++// Who stores a linear value has the only claim on its place.
++pub logic fn stores_keep<K: ?Send + Corp, T: ?Discard + ?Send>(
++    x: <K as Corp>::Stake,
++    a: Loc,
++    v: Snap<T>,
++    cp: bool,
++    y: <K as Corp>::Stake,
++    h: @(stores<K, T>(x, a, v, cp, y)),
++) -> @(keeps<K>(y, a, cp)) {
++    let all: @(unfold!(stores<K, T>(x, a, v, cp, y))) = h;
++    _
++}
++
++// What `keeps` says of one other claim.
++pub logic fn keeps_at<K: ?Send + Corp>(
++    y: <K as Corp>::Stake,
++    l: Loc,
++    cp: bool,
++    h: @(keeps<K>(y, l, cp)),
++    linear: @(cp === false),
++    rest: <K as Corp>::Stake,
++    ok: @(<<K as Corp>::Stake as Charter>::valid(<<K as Corp>::Stake as Charter>::join(y, rest))),
++) -> @(!K::owns(rest, l)) {
++    let given: @(cp === false ==> alone<K>(y, l)) = h;
++    let only: @(
++        forall |rest: <K as Corp>::Stake|
++            <<K as Corp>::Stake as Charter>::valid(<<K as Corp>::Stake as Charter>::join(y, rest))
++                ==> !K::owns(rest, l)
++    ) = given(linear);
++    only(rest)(ok)
++}
++
+ pub logic fn reads_allow<K: ?Send + Corp, T: ?Discard + ?Send>(
+     x: <K as Corp>::Stake,
+     a: Loc,
+@@ -1391,6 +1435,76 @@ pub logic fn stores_of<K: ?Send + Corp, T: ?Discard + ?Send>(
+     opened
+ }
+ 
++// What `stores` says of one memory and one rest.
++pub logic fn stores_at<K: ?Send + Corp, T: ?Discard + ?Send>(
++    x: <K as Corp>::Stake,
++    a: Loc,
++    v: Snap<T>,
++    cp: bool,
++    y: <K as Corp>::Stake,
++    h: @(stores<K, T>(x, a, v, cp, y)),
++    m: Mem,
++    rest: <K as Corp>::Stake,
++    b: @(K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))),
++) -> @(
++    (m.tags)(a.addr().blk) === typeid<K>() && store(m, a, v, cp, stored(m, a, v, cp))
++        && K::books(
++            view(stored(m, a, v, cp), typeid<K>()),
++            <<K as Corp>::Stake as Charter>::join(y, rest),
++        )
++) {
++    let all: @(unfold!(stores<K, T>(x, a, v, cp, y))) = h;
++    let each: @(
++        forall |m: Mem|
++            forall |rest: <K as Corp>::Stake|
++                K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
++                    ==> (
++                        (m.tags)(a.addr().blk) === typeid<K>()
++                            && store(m, a, v, cp, stored(m, a, v, cp))
++                            && K::books(
++                                view(stored(m, a, v, cp), typeid<K>()),
++                                <<K as Corp>::Stake as Charter>::join(y, rest),
++                            )
++                    )
++    ) = _;
++    each(m)(rest)(b)
++}
++
++// What `takes` says of one memory and one rest.
++pub logic fn takes_at<K: ?Send + Corp, T: ?Discard + ?Send>(
++    x: <K as Corp>::Stake,
++    a: Loc,
++    v: Snap<T>,
++    cp: bool,
++    y: <K as Corp>::Stake,
++    h: @(takes<K, T>(x, a, v, cp, y)),
++    m: Mem,
++    rest: <K as Corp>::Stake,
++    b: @(K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))),
++) -> @(
++    (m.tags)(a.addr().blk) === typeid<K>() && take(m, a, v, cp, with_rec(m, a, Option::None))
++        && K::books(
++            view(with_rec(m, a, Option::None), typeid<K>()),
++            <<K as Corp>::Stake as Charter>::join(y, rest),
++        )
++) {
++    let all: @(unfold!(takes<K, T>(x, a, v, cp, y))) = h;
++    let each: @(
++        forall |m: Mem|
++            forall |rest: <K as Corp>::Stake|
++                K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
++                    ==> (
++                        (m.tags)(a.addr().blk) === typeid<K>()
++                            && take(m, a, v, cp, with_rec(m, a, Option::None))
++                            && K::books(
++                                view(with_rec(m, a, Option::None), typeid<K>()),
++                                <<K as Corp>::Stake as Charter>::join(y, rest),
++                            )
++                    )
++    ) = _;
++    each(m)(rest)(b)
++}
++
+ // `takes` from its statement, for Corps outside this module.
+ pub logic fn takes_of<K: ?Send + Corp, T: ?Discard + ?Send>(
+     x: <K as Corp>::Stake,
+@@ -1496,6 +1610,24 @@ pub logic fn within_of<K: ?Send + Corp>(
+     h
+ }
+ 
++// What `within` says of one memory.
++pub logic fn within_at<K: ?Send + Corp>(
++    x: <K as Corp>::Stake,
++    a: Loc,
++    size: Nat,
++    h: @(within<K>(x, a, size)),
++    v: View,
++    rest: <K as Corp>::Stake,
++    b: @(K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))),
++) -> @(contains(v, a, size)) {
++    let all: @(
++        forall |v: View|
++            forall |rest: <K as Corp>::Stake|
++                K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest)) ==> contains(v, a, size)
++    ) = h;
++    all(v)(rest)(b)
++}
++
+ pub logic fn within_frame<K: ?Send + Corp>(
+     x: <K as Corp>::Stake,
+     a: Loc,
+@@ -1574,6 +1706,21 @@ pub logic fn clean_on_return_of<K: ?Send + Corp>(
+     h
+ }
+ 
++// What it says of one place.
++pub logic fn clean_at<K: ?Send + Corp>(
++    i: Nat,
++    x: <K as Corp>::Stake,
++    h: @(clean_on_return<K>(i, x)),
++    v: View,
++    rest: <K as Corp>::Stake,
++    b: @(K::books(v, <<K as Corp>::Stake as Charter>::join(rest, x))),
++    l: Loc,
++    at: @(l.addr().blk === i),
++) -> @((v.recs)(l) === Option::None) {
++    let all: @(unfold!(clean_on_return<K>(i, x))) = h;
++    all(v)(rest)(b)(l)(at)
++}
++
+ // The right to the live block that starts at `a`, while no Corp keeps it:
+ // `n` bytes aligned to `al`, uninitialized and with no records, which go
+ // back to `from`. Neither a pointer nor a Holding can stand in for it there.
+diff --git a/foundation/corp/owned.prvb b/foundation/corp/owned.prvb
+index 724d144f19..b86c67617c 100644
+--- a/foundation/corp/owned.prvb
++++ b/foundation/corp/owned.prvb
+@@ -1,12 +1,13 @@
+ // What a claim to a state owns: of which types, whether alone, and whether it
+ // can change while the claim is lent (`types.owner`).
+ 
+-use foundation::corp::{Corp, State, View};
+-use foundation::logical::Snap;
++use foundation::corp::{Access, Corp, State, View, clash, may, may_here};
++use foundation::bytes::Addr;
++use foundation::logical::{Nat, Snap};
+ use foundation::marker::{Copy, Logical};
+ use foundation::option::Option;
+ use foundation::perm::Charter;
+-use foundation::typed::{Loc, Rec, Word, rec_of};
++use foundation::typed::{Loc, Rec, Word, covers, rec_of};
+ 
+ // `r` is the record of a `T`.
+ pub logic fn is_a<T: ?Discard + ?Send>(r: Rec) -> Prop {
+@@ -79,7 +80,6 @@ where Self::Of: Types,
+         r: Rec,
+         h: @(K::books(v, <<K as Corp>::Stake as Charter>::join(Self::stake(self, i), rest))),
+         at: @((v.recs)(l) === Option::Some(r)),
+-        linear: @(r.copyable === false),
+         plain: @(r.steps === false),
+         way: @(
+             !(
+@@ -88,25 +88,108 @@ where Self::Of: Types,
+                         forall |b: Loc|
+                             forall |u: Word|
+                                 forall |d: <K as Corp>::Stake|
+-                                    K::owns(Self::stake(self, i), b)
+-                                        ==> K::brings(b, u, d) ==> !K::owns(d, l)
++                                    forall |m: <K as Corp>::Stake|
++                                        K::owns(Self::stake(self, i), b)
++                                            ==> K::brings(b, u, d)
++                                                ==> (rest === <<K as Corp>::Stake as Charter>::join(d, m))
++                                                    ==> !K::owns(d, l)
+                     )
+             )
+         ),
+     ) -> @(<Self::Of as Types>::have(r));
+ }
+ 
+-// No other claim owns what a claim to this state owns.
++// Nothing gets at the record `r` at `l` with a claim to `y`: it allows no
++// access there, or it doesn't tell what is there.
++pub logic fn hidden<K: ?Send + Corp>(y: <K as Corp>::Stake, l: Loc, r: Rec) -> Prop {
++    (r.width !== 0 && (forall |a: Access| !K::allows(y, l.addr(), a)))
++        || !(
++            forall |w: View|
++                forall |o: <K as Corp>::Stake|
++                    K::books(w, <<K as Corp>::Stake as Charter>::join(y, o))
++                        ==> (w.recs)(l) === Option::Some(r)
++        )
++}
++
++pub logic fn hidden_shut<K: ?Send + Corp>(
++    y: <K as Corp>::Stake,
++    l: Loc,
++    r: Rec,
++    some: @(r.width !== 0),
++    none: @(forall |a: Access| !K::allows(y, l.addr(), a)),
++) -> @(hidden<K>(y, l, r)) {
++    let h: @(unfold!(hidden<K>(y, l, r))) = Or::Left @ (_);
++    h
++}
++
++pub logic fn hidden_unknown<K: ?Send + Corp>(
++    y: <K as Corp>::Stake,
++    l: Loc,
++    r: Rec,
++    w: View,
++    o: <K as Corp>::Stake,
++    h: @(K::books(w, <<K as Corp>::Stake as Charter>::join(y, o))),
++    other: @((w.recs)(l) !== Option::Some(r)),
++) -> @(hidden<K>(y, l, r)) {
++    let no: @(
++        !(
++            forall |w: View|
++                forall |o: <K as Corp>::Stake|
++                    K::books(w, <<K as Corp>::Stake as Charter>::join(y, o))
++                        ==> (w.recs)(l) === Option::Some(r)
++        )
++    ) =
++        |all: @(
++            forall |w: View|
++                forall |o: <K as Corp>::Stake|
++                    K::books(w, <<K as Corp>::Stake as Charter>::join(y, o))
++                        ==> (w.recs)(l) === Option::Some(r)
++        )| other(all(w)(o)(h));
++    let h: @(unfold!(hidden<K>(y, l, r))) = Or::Right @ (no);
++    h
++}
++
++// Who may write some bytes shuts out everybody else.
++pub logic fn shuts<K: ?Send + Corp>(
++    v: View,
++    x: <K as Corp>::Stake,
++    y: <K as Corp>::Stake,
++    l: Loc,
++    size: Nat,
++    b: Addr,
++    c: Access,
++    ok: @(may<K>(x, l, size, Access::Write)),
++    h: @(K::books(v, <<K as Corp>::Stake as Charter>::join(x, y))),
++    some: @(size !== 0),
++    at: @(covers(l.addr(), size, b) === true),
++) -> @(!K::allows(y, b, c)) {
++    let mine = may_here<K>(x, l, size, Access::Write, ok, v, y, b, h, some, at);
++    |theirs: @(K::allows(y, b, c))| {
++        let apart = K::allows_apart(v, x, y, b, Access::Write, c, h, mine, theirs);
++        let yes: @(clash(Access::Write, c) === true) = _;
++        let no: @(true === false) = _;
++        unreachable(_)
++    }
++}
++
++// No other claim owns what a claim to this state owns. `y` is the stake of
++// the other one and `m` that of all the rest.
+ #[attr(Lang { item: "corp.sole" })]
+ pub trait Sole<K: ?Send + Corp, I: ?Send + Logical + Copy>: ?Send + State<<K as Corp>::Stake, I> {
+     logic fn sole(
+         self: Snap<Self>,
+         i: I,
+-        rest: <K as Corp>::Stake,
++        v: View,
++        y: <K as Corp>::Stake,
++        m: <K as Corp>::Stake,
+         l: Loc,
+         both: @(
+-            <<K as Corp>::Stake as Charter>::valid(
+-                <<K as Corp>::Stake as Charter>::join(Self::stake(self, i), rest),
++            K::books(
++                v,
++                <<K as Corp>::Stake as Charter>::join(
++                    Self::stake(self, i),
++                    <<K as Corp>::Stake as Charter>::join(y, m),
++                ),
+             )
+         ),
+     ) -> @(
+@@ -116,20 +199,100 @@ pub trait Sole<K: ?Send + Corp, I: ?Send + Logical + Copy>: ?Send + State<<K as
+                     forall |b: Loc|
+                         forall |u: Word|
+                             forall |d: <K as Corp>::Stake|
+-                                K::owns(Self::stake(self, i), b)
+-                                    ==> K::brings(b, u, d) ==> !K::owns(d, l)
++                                forall |n: <K as Corp>::Stake|
++                                    K::owns(Self::stake(self, i), b)
++                                        ==> K::brings(b, u, d)
++                                            ==> (m === <<K as Corp>::Stake as Charter>::join(d, n))
++                                                ==> !K::owns(d, l)
+                 )
+         )
+             || (
+-                !K::owns(rest, l)
++                !K::owns(y, l)
++                    && (
++                        forall |b: Loc|
++                            forall |u: Word|
++                                forall |d: <K as Corp>::Stake|
++                                    forall |n: <K as Corp>::Stake|
++                                        K::owns(y, b)
++                                            ==> K::brings(b, u, d)
++                                                ==> (m === <<K as Corp>::Stake as Charter>::join(d, n))
++                                                    ==> !K::owns(d, l)
++                    )
++            )
++    );
++
++    // While this claim has a way to a value, nobody gets at it with another.
++    logic fn covered(
++        self: Snap<Self>,
++        i: I,
++        v: View,
++        y: <K as Corp>::Stake,
++        m: <K as Corp>::Stake,
++        l: Loc,
++        r: Rec,
++        is: @(Self::holds(self, i)),
++        both: @(
++            K::books(
++                v,
++                <<K as Corp>::Stake as Charter>::join(
++                    Self::stake(self, i),
++                    <<K as Corp>::Stake as Charter>::join(y, m),
++                ),
++            )
++        ),
++        at: @((v.recs)(l) === Option::Some(r)),
++        plain: @(r.steps === false),
++        way: @(
++            !(
++                !K::owns(Self::stake(self, i), l)
+                     && (
+                         forall |b: Loc|
+                             forall |u: Word|
+                                 forall |d: <K as Corp>::Stake|
+-                                    K::owns(rest, b) ==> K::brings(b, u, d) ==> !K::owns(d, l)
++                                    forall |n: <K as Corp>::Stake|
++                                        K::owns(Self::stake(self, i), b)
++                                            ==> K::brings(b, u, d)
++                                                ==> (m === <<K as Corp>::Stake as Charter>::join(d, n))
++                                                    ==> !K::owns(d, l)
+                     )
+             )
++        ),
++    ) -> @(
++        (r.width !== 0 && (forall |a: Access| !K::allows(y, l.addr(), a)))
++            || !(
++                forall |w: View|
++                    forall |o: <K as Corp>::Stake|
++                        K::books(w, <<K as Corp>::Stake as Charter>::join(y, o))
++                            ==> (w.recs)(l) === Option::Some(r)
++            )
+     );
++
++    // Where a value's owner may lie at a place of this claim, no other claim
++    // allows an access to the place, whether one lies there now or not.
++    logic fn guarded(
++        self: Snap<Self>,
++        i: I,
++        v: View,
++        y: <K as Corp>::Stake,
++        m: <K as Corp>::Stake,
++        b: Loc,
++        u: Word,
++        d: <K as Corp>::Stake,
++        l: Loc,
++        c: Access,
++        both: @(
++            K::books(
++                v,
++                <<K as Corp>::Stake as Charter>::join(
++                    Self::stake(self, i),
++                    <<K as Corp>::Stake as Charter>::join(y, m),
++                ),
++            )
++        ),
++        own: @(K::owns(Self::stake(self, i), b)),
++        lies: @(K::brings(b, u, d)),
++        some: @(K::owns(d, l)),
++    ) -> @(!K::allows(y, b.addr(), c));
+ }
+ 
+ // What a claim to this state owns stays as it is while the claim does.
+@@ -152,8 +315,11 @@ pub trait Still<K: ?Send + Corp, I: ?Send + Logical + Copy>: ?Send + State<<K as
+                         forall |b: Loc|
+                             forall |u: Word|
+                                 forall |d: <K as Corp>::Stake|
+-                                    K::owns(Self::stake(self, i), b)
+-                                        ==> K::brings(b, u, d) ==> !K::owns(d, l)
++                                    forall |m: <K as Corp>::Stake|
++                                        K::owns(Self::stake(self, i), b)
++                                            ==> K::brings(b, u, d)
++                                                ==> (rest === <<K as Corp>::Stake as Charter>::join(d, m))
++                                                    ==> !K::owns(d, l)
+                     )
+             )
+         ),
+diff --git a/foundation/corp/seen.prvb b/foundation/corp/seen.prvb
+index d759af5207..ac67081f1e 100644
+--- a/foundation/corp/seen.prvb
++++ b/foundation/corp/seen.prvb
+@@ -407,6 +407,26 @@ pub logic fn clear_of(
+     h
+ }
+ 
++// What `clear` says of one record.
++pub logic fn clear_at(
++    v: View,
++    a: Loc,
++    size: Nat,
++    h: @(clear(v, a, size)),
++    b: Loc,
++    r: Rec,
++    at: @((v.recs)(b) === Option::Some(r)),
++    hit: @(store_hits(a, size, b, r.width) === true),
++) -> @(r.copyable === true) {
++    let all: @(
++        forall |b: Loc|
++            forall |r: Rec|
++                (v.recs)(b) === Option::Some(r) && store_hits(a, size, b, r.width) === true
++                    ==> r.copyable === true
++    ) = h;
++    all(b)(r)(_)
++}
++
+ // A Corp's view after the record at `a` is taken.
+ pub logic fn removed(v: View, a: Loc) -> View {
+     View {
+diff --git a/foundation/typed/typed.prvb b/foundation/typed/typed.prvb
+index b119e89329..e9e1b835ce 100644
+--- a/foundation/typed/typed.prvb
++++ b/foundation/typed/typed.prvb
+@@ -21,6 +21,7 @@ use foundation::logical::{
+     pow_zero,
+     pred,
+     pred_pos,
++    subst,
+     succ_mul,
+     sym,
+     trans,
+@@ -937,6 +938,18 @@ pub logic fn fits_of<T: ?Discard + ?Send>(
+     h
+ }
+ 
++// And back.
++pub logic fn fits_block<T: ?Discard + ?Send>(m: Mem, a: Loc, h: @(fits<T>(m, a))) -> @(
++    match (m.raw.blocks)(a.addr().blk) {
++        Option::Some(b) => b.live === true && a.addr().off + layout_size<T>() <= b.size
++            && multiple(a.addr().off, layout_align<T>())
++            && block_aligned(b.align, layout_align<T>()),
++        Option::None => true === false,
++    }
++) {
++    h
++}
++
+ // In a positive-width write, count a previously stored zero-sized
+ // record if its address is inside the byte range.
+ pub logic fn span(width: Nat) -> Nat {
+@@ -1208,6 +1221,14 @@ pub logic fn after_store_tags(m: Mem, a: Loc, fresh: Rec) -> @(
+ }
+ 
+ // A write reaches records of its own block only.
++// A write at a record's own place hits it.
++pub logic fn same_hits(a: Loc, size: Nat, b: Loc, width: Nat, e: @(a === b)) -> @(
++    store_hits(a, size, b, width) === true
++) {
++    let s: @(same(a, b) === true) = subst(e, |l: Loc| same(a, l) === true, same_refl(a));
++    prove!(_) by |g: Goal| g.simplify(names!(store_hits)).check()
++}
++
+ pub logic fn hits_inside(
+     a: Loc,
+     size: Nat,
+@@ -1455,6 +1476,19 @@ pub logic fn take_fits<T: ?Discard + ?Send>(
+     _
+ }
+ 
++pub logic fn take_record<T: ?Discard + ?Send>(
++    m: Mem,
++    a: Loc,
++    v: Snap<T>,
++    cp: bool,
++    after: Mem,
++    h: @(take(m, a, v, cp, after)),
++) -> @((m.recs)(a) === Option::Some(rec_of(v, cp))) {
++    let ok: @(unfold!(take(m, a, v, cp, after))) = h;
++    let seen: @(unfold!(observe(m, a, v, cp))) = _;
++    seen
++}
++
+ pub logic fn load<T: ?Discard + ?Send>(m: Mem, a: Loc, v: Snap<T>) -> Prop {
+     fits<T>(m, a) && observe(m, a, v, true)
+ }

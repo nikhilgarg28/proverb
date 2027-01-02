@@ -1,0 +1,15 @@
+#[derive(Phantom)]
+struct Token { _seal: () }
+#[derive(Phantom)]
+union Lies<D: Phantom> { Here(D), Away }
+trait Rule { type Kept: Phantom; fn mk(&self) -> Lies<Self::Kept>; fn get(&self, k: Lies<Self::Kept>, n: u32) -> u32; }
+struct X { a: u32 }
+impl Rule for X { type Kept = Token; fn mk(&self) -> Lies<Token> { Lies::Here(Token { _seal: () }) } fn get(&self, _k: Lies<Token>, n: u32) -> u32 { n + 0 } }
+struct Pair<D: Phantom> { a: u8, l: Lies<D>, b: u32 }
+fn go<R: Rule>(r: &R, n: u32) -> u32 { let p = Pair { a: 1, l: r.mk(), b: n }; let Pair { a: _, l, b } = p; r.get(l, b) }
+fn sz<D: Phantom>(_d: &Lies<D>) -> usize { size_of<Pair<D>>() }
+fn main() -> u32 {
+    let x = X { a: 2 };
+    let l: Lies<Token> = Lies::Away;
+    if sz(&l) == 8 { go(&x, 6) } else { 1 }
+}

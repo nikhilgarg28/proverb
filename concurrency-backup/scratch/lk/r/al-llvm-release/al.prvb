@@ -1,0 +1,107 @@
+//~ exit 42
+// An `Atomic` holds what leads to something else (`std.cell.atomic`): a
+// reference, a pointer, or an `Option` of one, which is one word too. A node
+// can so link to a node of its own type.
+use std::ffi::c_void;
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::sync::{AcqRel, Acquire, Atomic, Release};
+
+import c "stdlib.h" {
+    trusted "malloc(3)"
+    fn malloc(size: usize) -> Option<Ptr<c_void>>;
+}
+
+struct Pair {
+    n: u32,
+    m: u32,
+}
+
+pub struct Node<k: Lifetime> {
+    key: u32,
+    next: Atomic<Option<Ref<k, Node<k>>>>,
+}
+
+// Whoever reads the list meanwhile finds it with `new` or without it.
+pub fn insert_after<k: Lifetime>(at: Ref<k, Node<k>>, new: Ref<k, Node<k>>) needs(&Alive<k>) {
+    new.next.store(at.next.load(Acquire {}), Release {});
+    at.next.store(Some(new), Release {});
+}
+
+pub fn sum<k: Lifetime>(first: Ref<k, Node<k>>) -> u32 needs(&Alive<k>) {
+    let mut at = first;
+    let mut total = at.key;
+    while let Some(next) = at.next.load(Acquire {}) {
+        total = total.wrapping_add(next.key);
+        at = next;
+    }
+    total
+}
+
+fn seen<k: Lifetime>(at: &Atomic<Option<Ref<k, Pair>>>) -> u32 needs(&Alive<k>) {
+    match at.load(Acquire {}) {
+        Some(r) => r.n,
+        None => 1,
+    }
+}
+
+fn swapped<k: Lifetime>(at: &Atomic<Option<Ref<k, Pair>>>, to: Option<Ref<k, Pair>>) -> u32
+    needs(&Alive<k>)
+{
+    match at.swap(to, AcqRel {}) {
+        Some(r) => r.m,
+        None => 2,
+    }
+}
+
+// 1 + 20 + 16 + 2 + 20
+fn optional_reference() -> u32 {
+    let p = Pair { n: 20, m: 16 };
+    let mut out = 0u32;
+    using p.lend() as r {
+        let at = Atomic::new(Some(r));
+        at.store(None, Release {});
+        out = seen(&at);
+        at.store(Some(r), Release {});
+        out = out.wrapping_add(seen(&at));
+        out = out.wrapping_add(swapped(&at, None));
+        out = out.wrapping_add(swapped(&at, Some(r)));
+        out = out.wrapping_add(seen(&at));
+    };
+    out
+}
+
+fn reference() -> u32 {
+    let p = Pair { n: 3, m: 4 };
+    let mut out = 0u32;
+    using p.lend() as r {
+        let at = Atomic::new(r);
+        out = at.load(Acquire {}).n;
+        at.store(r, Release {});
+        out = out.wrapping_add(at.load(Acquire {}).m);
+    };
+    out
+}
+
+fn pointer(a: Ptr<c_void>, b: Ptr<c_void>) -> u32 {
+    let at = Atomic::new(a);
+    let early = at.compare_exchange(b, a, AcqRel {}, Acquire {}).is_ok();
+    let late = at.compare_exchange(a, b, AcqRel {}, Acquire {}).is_ok();
+    let again = at.compare_exchange(b, a, AcqRel {}, Acquire {}).is_ok();
+    if !early && late && again {
+        7
+    } else {
+        0
+    }
+}
+
+fn main() -> u32 {
+    let (Some(a), Some(b)) = (malloc(8), malloc(8)) else {
+        return 1;
+    };
+    let total = optional_reference().wrapping_add(reference()).wrapping_add(pointer(a, b));
+    if total == 73 {
+        42
+    } else {
+        total
+    }
+}

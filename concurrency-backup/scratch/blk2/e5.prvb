@@ -1,0 +1,15 @@
+use std::lifetime::{Alive, Lifetime};
+use std::sync::{Acquire, Cell, Const, Place, Row, Cells};
+#[derive(Phantom)]
+pub struct Links<k: Lifetime> {}
+type B<k: Lifetime, i: Nat> = Place<k, (Const<u64>, Row<Links<k>, i>)>;
+impl<k: Lifetime> Cells for Links<k> {
+    type At<i: Nat> = Option<Place<k, (Const<u64>, Row<Links<k>, i>)>>;
+    fn first(i: usize) -> Option<Place<k, (Const<u64>, Row<Links<k>, { i }>)>> {
+        let none: Option<Place<k, (Const<u64>, Row<Links<k>, { i }>)>> = Option::None;
+        none
+    }
+}
+struct S<k: Lifetime> { i: usize, x: Place<k, Cell<Option<Place<k, (Const<u64>, Row<Links<k>, { i }>)>>>> }
+fn f<k: Lifetime>(s: S<k>) needs(&Alive<k>) { let i = s.i; let c: Place<k, Cell<Option<Place<k, (Const<u64>, Row<Links<k>, { i }>)>>>> = s.x; let _ = c.load(Acquire {}); }
+fn main() -> u32 { 42 }

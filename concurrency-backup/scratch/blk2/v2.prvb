@@ -1,0 +1,5 @@
+use std::logical::Nat;
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::sync::{Node, Row};
+fn mk<k: Lifetime, T, R: Row, i: Nat>(n: Node<k, T, R, i>) -> Option<Node<k, T, R, i>> { Option::Some(n) }
+fn main() -> u32 { 42 }

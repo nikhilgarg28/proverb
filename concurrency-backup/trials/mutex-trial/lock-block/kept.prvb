@@ -1,0 +1,40 @@
+// What stands for the key of a lock while a block holds it (`std.lock.order`).
+
+use foundation::corp::Claim;
+use foundation::marker::OneThread;
+use foundation::mem::Loc;
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::sync::latched::Latched;
+use std::sync::latching::Full;
+
+// The block that has it holds the lock of a `Mutex<A>`. It stays on its
+// thread and goes back when the block ends.
+#[derive(Phantom, !Discard)]
+pub struct Locked<A: ?Discard> {
+    _stays: OneThread,
+}
+
+impl<A: ?Discard> Fungible for Locked<A> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+#[attr(Erase)]
+trusted "`Locked` stands for the key until the exit of the scope that was entered with it"
+fn hide<A: ?Discard, P: ?Discard + ?Send + Phantom>(key: P) -> Locked<A>;
+
+#[attr(Erase)]
+trusted "Only `using` calls `enter` and `exit`, so this exit is that of the lock whose key was hidden"
+fn show<A: ?Discard, P: ?Discard + ?Send + Phantom>(kept: Locked<A>) -> P;
+
+// Only for `enter` of a lock's scope. `T` is what lies in memory for an `A`.
+pub fn keep<A: ?Discard, T: ?Discard, a: Loc>(key: Claim<Latched, Loc, Full<T>, a>) -> Locked<A> {
+    hide<A, Claim<Latched, Loc, Full<T>, a>>(key)
+}
+
+// Only for `exit` of the same scope.
+pub fn kept<A: ?Discard, T: ?Discard, a: Loc>(l: Locked<A>) -> Claim<Latched, Loc, Full<T>, a> {
+    show<A, Claim<Latched, Loc, Full<T>, a>>(l)
+}

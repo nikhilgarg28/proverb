@@ -1,0 +1,13 @@
+// What a `Mutex` doesn't let a caller do (`std.cell.lock`).
+use std::sync::Mutex;
+
+#[derive(!Discard)]
+struct Must {}
+
+fn waiting_shows_in_the_signature(a: &Mutex<u32>) {
+    using a.lock() as mut x { //~ error[P0224]
+        x.* = 1;
+    }
+}
+
+fn main() {}

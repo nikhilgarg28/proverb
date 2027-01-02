@@ -1,0 +1,190 @@
+// The two ways in which a kind of memory lets claims to it go to another
+// thread (RFC 0193).
+use foundation::corp::{Corp, State, View};
+use foundation::corp::atomic::seen::removed;
+use foundation::option::Option;
+use foundation::perm::Charter;
+use foundation::typed::{Loc, Rec, Word};
+use std::heap::{HeapStake, brings_owns_none, kept_way, may_be_gone, same_there};
+use std::owning::{Types};
+use std::perm::Heap;
+use std::sync::counted::{Counted, Parts, all_keep, sending};
+use std::sync::sending::{one_sends, sends};
+
+// What a claim to this state owns has one of the types `Of`.
+pub trait Over<K: ?Send + Corp, I: ?Send + Logical + Copy>: ?Send + State<<K as Corp>::Stake, I>
+where
+    Self::Of: Types,
+{
+    type Of: ?Discard + ?Send + Types;
+
+    logic fn over(
+        self: Snap<Self>,
+        i: I,
+        v: View,
+        rest: <K as Corp>::Stake,
+        l: Loc,
+        r: Rec,
+        h: @(K::books(v, <<K as Corp>::Stake as Charter>::join(Self::stake(self, i), rest))),
+        at: @((v.recs)(l) === Option::Some(r)),
+        linear: @(r.copyable === false),
+        plain: @(r.steps === false),
+        way: @(!(!K::owns(Self::stake(self, i), l)
+                && (
+                    forall |b: Loc|
+                        forall |u: Word|
+                            forall |d: <K as Corp>::Stake|
+                                K::owns(Self::stake(self, i), b) ==> K::brings(b, u, d) ==> !K::owns(d, l)
+                ))),
+    ) -> @(<Self::Of as Types>::have(r));
+}
+
+// No other claim owns what a claim to this state owns.
+pub trait Sole<K: ?Send + Corp, I: ?Send + Logical + Copy>: ?Send + State<<K as Corp>::Stake, I> {
+    logic fn sole(
+        self: Snap<Self>,
+        i: I,
+        rest: <K as Corp>::Stake,
+        l: Loc,
+        both: @(
+            <<K as Corp>::Stake as Charter>::valid(
+                <<K as Corp>::Stake as Charter>::join(Self::stake(self, i), rest),
+            )
+        ),
+    ) -> @((!K::owns(Self::stake(self, i), l)
+                && (
+                    forall |b: Loc|
+                        forall |u: Word|
+                            forall |d: <K as Corp>::Stake|
+                                K::owns(Self::stake(self, i), b) ==> K::brings(b, u, d) ==> !K::owns(d, l)
+                )) || (!K::owns(rest, l)
+                && (
+                    forall |b: Loc|
+                        forall |u: Word|
+                            forall |d: <K as Corp>::Stake|
+                                K::owns(rest, b) ==> K::brings(b, u, d) ==> !K::owns(d, l)
+                )));
+}
+
+// What a claim to this state owns stays as it is while the claim does.
+pub trait Still<K: ?Send + Corp, I: ?Send + Logical + Copy>: ?Send + State<<K as Corp>::Stake, I> {
+    logic fn still(
+        self: Snap<Self>,
+        i: I,
+        v: View,
+        w: View,
+        rest: <K as Corp>::Stake,
+        more: <K as Corp>::Stake,
+        l: Loc,
+        before: @(K::books(v, <<K as Corp>::Stake as Charter>::join(Self::stake(self, i), rest))),
+        after: @(K::books(w, <<K as Corp>::Stake as Charter>::join(Self::stake(self, i), more))),
+        way: @(!(!K::owns(Self::stake(self, i), l)
+                && (
+                    forall |b: Loc|
+                        forall |u: Word|
+                            forall |d: <K as Corp>::Stake|
+                                K::owns(Self::stake(self, i), b) ==> K::brings(b, u, d) ==> !K::owns(d, l)
+                ))),
+    ) -> @((v.recs)(l) === (w.recs)(l));
+}
+// Every value in this kind of memory may be seen from every thread, so every
+// claim to it may go to another thread.
+pub trait Crosses: Corp {
+    logic fn crosses(
+        v: View,
+        x: <Self as Corp>::Stake,
+        l: Loc,
+        r: Rec,
+        h: @(<Self as Corp>::books(v, x)),
+        at: @((v.recs)(l) === Option::Some(r)),
+    ) -> @(sends(r));
+}
+
+// A claim tells only of what it owns, gains no way to a value by an exchange,
+// and what it owns stays as it is. So what a claim's state says of the types
+// decides whether the claim may go to another thread.
+pub trait Exact: Corp {
+    // A value that `x` doesn't own may be gone while `x` is out.
+    logic fn unseen(
+        v: View,
+        x: <Self as Corp>::Stake,
+        rest: <Self as Corp>::Stake,
+        l: Loc,
+        h: @(<Self as Corp>::books(v, <<Self as Corp>::Stake as Charter>::join(x, rest))),
+        not: @(!<Self as Corp>::owns(x, l)),
+    ) -> @(
+        exists |o: <Self as Corp>::Stake|
+            <Self as Corp>::books(removed(v, l), <<Self as Corp>::Stake as Charter>::join(x, o))
+    );
+
+    logic fn kept(
+        v: View,
+        x: <Self as Corp>::Stake,
+        y: <Self as Corp>::Stake,
+        rest: <Self as Corp>::Stake,
+        l: Loc,
+        r: Rec,
+        before: @(<Self as Corp>::books(v, <<Self as Corp>::Stake as Charter>::join(x, rest))),
+        after: @(<Self as Corp>::books(v, <<Self as Corp>::Stake as Charter>::join(y, rest))),
+        at: @((v.recs)(l) === Option::Some(r)),
+        o: @(<Self as Corp>::owns(y, l)),
+    ) -> @(<Self as Corp>::owns(x, l));
+
+    logic fn stays(
+        v: View,
+        w: View,
+        x: <Self as Corp>::Stake,
+        rest: <Self as Corp>::Stake,
+        more: <Self as Corp>::Stake,
+        l: Loc,
+        before: @(<Self as Corp>::books(v, <<Self as Corp>::Stake as Charter>::join(x, rest))),
+        after: @(<Self as Corp>::books(w, <<Self as Corp>::Stake as Charter>::join(x, more))),
+        o: @(<Self as Corp>::owns(x, l)),
+    ) -> @((v.recs)(l) === (w.recs)(l));
+
+    // A deposit owns nothing (a holder of a place gets nothing through it).
+    logic fn alone(
+        b: Loc,
+        u: Word,
+        d: <Self as Corp>::Stake,
+        l: Loc,
+        h: @(<Self as Corp>::brings(b, u, d)),
+    ) -> @(!<Self as Corp>::owns(d, l));
+}
+
+impl Crosses for Counted {
+    logic fn crosses(v: View, x: Parts, l: Loc, r: Rec, h: @(<Counted as Corp>::books(v, x)), at: @((v.recs)(l) === Option::Some(r))) -> @(sends(r)) {
+        let k: @(all_keep(v, x)) = h;
+        one_sends(v.recs, sending(v, x, k), l, r, at)
+    }
+}
+
+impl Exact for Heap {
+    logic fn unseen(v: View, x: HeapStake, rest: HeapStake, l: Loc,
+        h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest))),
+        not: @(!<Heap as Corp>::owns(x, l)),
+    ) -> @(exists |o: HeapStake| <Heap as Corp>::books(removed(v, l), <HeapStake as Charter>::join(x, o))) {
+        may_be_gone(v, x, rest, l, h, not)
+    }
+
+    logic fn kept(v: View, x: HeapStake, y: HeapStake, rest: HeapStake, l: Loc, r: Rec,
+        before: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest))),
+        after: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(y, rest))),
+        at: @((v.recs)(l) === Option::Some(r)),
+        o: @(<Heap as Corp>::owns(y, l)),
+    ) -> @(<Heap as Corp>::owns(x, l)) {
+        kept_way(v, x, y, rest, l, r, before, after, at, o)
+    }
+
+    logic fn stays(v: View, w: View, x: HeapStake, rest: HeapStake, more: HeapStake, l: Loc,
+        before: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(x, rest))),
+        after: @(<Heap as Corp>::books(w, <HeapStake as Charter>::join(x, more))),
+        o: @(<Heap as Corp>::owns(x, l)),
+    ) -> @((v.recs)(l) === (w.recs)(l)) {
+        same_there(v, w, x, rest, more, l, before, after, o)
+    }
+
+    logic fn alone(b: Loc, u: Word, d: HeapStake, l: Loc, h: @(<Heap as Corp>::brings(b, u, d))) -> @(!<Heap as Corp>::owns(d, l)) {
+        brings_owns_none(b, u, d, l, h)
+    }
+}

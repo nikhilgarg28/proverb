@@ -1,0 +1,21 @@
+trait Keeps {
+    type Kept: ?Discard;
+
+    logic fn kept(s: ModelOf<Self>, v: ModelOf<Self::Kept>) -> Prop;
+
+    fn leave(&self, kept: Self::Kept) needs(@(Self::kept(self, kept)));
+}
+
+struct Held<T: ?Discard> {
+    value: T,
+}
+
+impl<T: ?Discard> Keeps for Held<T> {
+    type Kept = ();
+
+    logic fn kept(_s: ModelOf<Self>, _v: ModelOf<()>) -> Prop {
+        true
+    }
+
+    fn leave(&self, kept: ()) needs(@(Self::kept(self, kept))) {}
+}

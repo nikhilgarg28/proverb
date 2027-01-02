@@ -1,0 +1,6 @@
+use "own_clock.h" {
+    trusted "reads the clock of the system"
+    fn own_now() -> u64 needs(&Clock, &Host);
+}
+
+fn age(born: u64) -> u64 needs(&Clock, &Host) { own_now().wrapping_sub(born) }

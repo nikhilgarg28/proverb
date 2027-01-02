@@ -1,0 +1,138 @@
+// Trial: one thread puts nodes into a sorted list while others walk it.
+use std::alloc::Malloc;
+use std::boxed::Box;
+use std::lifetime::{Alive, Lifetime, Ref, lend_shared, trial_alive, trial_gone};
+use std::perm::{Abort, Heap};
+use std::sync::{Acquire, Atomic, Relaxed, Release};
+use std::thread::{Current, Job, Spawn, Suspend, ThreadId, spawn};
+
+pub struct Node<k: Lifetime> {
+    key: u32,
+    twice: u32,
+    next: Atomic<Option<Ref<k, Node<k>>>>,
+}
+
+// Puts `new` in behind the last node with a smaller key. Only one thread
+// may do this at a time.
+pub fn insert<k: Lifetime>(head: Ref<k, Node<k>>, new: Ref<k, Node<k>>) needs(&Alive<k>) {
+    let mut at = head;
+    loop {
+        match at.next.load(Acquire {}) {
+            Some(next) => {
+                if next.key >= new.key {
+                    new.next.store(Some(next), Release {});
+                    at.next.store(Some(new), Release {});
+                    break;
+                }
+                at = next;
+            }
+            None => {
+                at.next.store(Some(new), Release {});
+                break;
+            }
+        }
+    }
+}
+
+// The number of nodes, or 1,000,000 if one is wrong or out of order.
+pub fn walk<k: Lifetime>(head: Ref<k, Node<k>>) -> u32 needs(&Alive<k>) {
+    let mut at = head;
+    let mut n = 0u32;
+    while let Some(next) = at.next.load(Acquire {}) {
+        if next.key < at.key || next.twice != next.key.wrapping_mul(2) {
+            return 1000000;
+        }
+        n = n.wrapping_add(1);
+        at = next;
+    }
+    n
+}
+
+struct State {
+    stop: Atomic<bool>,
+    ended: Atomic<u32>,
+}
+
+struct Reader<k: Lifetime> {
+    head: Ref<k, Node<k>>,
+    done: Ref<k, State>,
+}
+
+impl<k: Lifetime> Job for Reader<k> {
+    type Output = u32;
+
+    fn run<t: ThreadId>(self) -> u32 needs(&Current<t>, &mut Suspend) {
+        let a = trial_alive<k>();
+        let mut seen = 0u32;
+        let mut last = false;
+        while !last {
+            last = self.done.stop.load(Acquire {});
+            let n = walk(self.head);
+            if n < seen || n >= 1000000 {
+                seen = 2000000;
+                break;
+            }
+            seen = n;
+        }
+        let _ = self.done.ended.fetch_add(1, Release {});
+        trial_gone(a);
+        seen
+    }
+}
+
+// Each call keeps one node in its own box until all threads have ended.
+fn grow<k: Lifetime>(left: u32, key: u32, head: Ref<k, Node<k>>, done: Ref<k, State>) -> u32
+    needs(&Alive<k>, &Spawn, &Heap, &mut Suspend, &Abort)
+{
+    if left == 2000 {
+        let one = spawn(Reader { head, done }).or_abort();
+        let two = spawn(Reader { head, done }).or_abort();
+        let last = grow_on(left, key, head, done);
+        let a = one.join();
+        let b = two.join();
+        if a == b && a == last { a } else { 3000000 }
+    } else {
+        grow_on(left, key, head, done)
+    }
+}
+
+fn grow_on<k: Lifetime>(left: u32, key: u32, head: Ref<k, Node<k>>, done: Ref<k, State>) -> u32
+    needs(&Alive<k>, &Spawn, &Heap, &mut Suspend, &Abort)
+{
+    if left == 0 {
+        done.stop.store(true, Release {});
+        while done.ended.load(Acquire {}) != 2 {}
+        return walk(head);
+    }
+    let key = key.wrapping_mul(1664525).wrapping_add(1013904223);
+    let small = key >> 8;
+    let node = Box<Node<k>, Malloc>::new(Node {
+        key: small,
+        twice: small.wrapping_mul(2),
+        next: Atomic::new(None),
+    }).or_abort();
+    let new = lend_shared<k, Node<k>>(&node.*);
+    insert(head, new);
+    let n = grow(left.wrapping_sub(1), key, head, done);
+    let Node { key: _, twice: _, next: _ } = node.into_inner();
+    n
+}
+
+// 2,000 nodes go in while two threads walk the list.
+pub fn run() -> u32 needs(&Spawn, &Heap, &mut Suspend, &Abort) {
+    let any = 0u32;
+    using<k> any.lend() as r {
+        run_in(r)
+    }
+}
+
+fn run_in<k: Lifetime>(r: Ref<k, u32>) -> u32 needs(&Alive<k>, &Spawn, &Heap, &mut Suspend, &Abort) {
+    let head: Node<k> = Node { key: 0, twice: r.*, next: Atomic::new(None) };
+    let done = State { stop: Atomic::new(false), ended: Atomic::new(0u32) };
+    grow<k>(
+        2000,
+        1,
+        lend_shared<k, Node<k>>(&head),
+        lend_shared<k, State>(&done),
+    )
+}

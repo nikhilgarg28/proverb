@@ -1,0 +1,17 @@
+use std::fiber;
+use std::sync::{Receiver, Stop};
+
+fn both(mut a: Receiver<u32>, mut b: Receiver<u32>) -> Result<u32, Stop> needs(&mut Suspend, &Schedule, &Abort) {
+    using fiber::group() as mut g {
+        let left = g.spawn([a] || needs(&mut Suspend) { a.recv() }).or_abort();
+        let right = b.recv()?;                 // on an error `left` is cancelled
+        Ok(left.join()?.wrapping_add(right))
+    }
+}
+
+fn all(inboxes: Vec<Receiver<u32>, Malloc>) needs(&mut Suspend, &Schedule, &Abort) {
+    using fiber::group() as mut g {
+        for mut inbox in inboxes { let _ = g.spawn([inbox] || needs(&mut Suspend) { inbox.recv() }).or_abort(); }
+        g.wait();                              // let them all finish
+    }
+}

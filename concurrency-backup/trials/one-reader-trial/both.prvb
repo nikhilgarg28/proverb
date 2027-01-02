@@ -1,0 +1,45 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::logical::{snap, ModelOf};
+
+#[derive(Phantom)]
+pub struct Suspend { _seal: () }
+impl Fungible for Suspend { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+#[derive(Phantom)]
+pub struct Nothing { _seal: () }
+impl Fungible for Nothing { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+
+// ---- std: one trait for sockets, files, pipes and plain memory
+pub trait Read {
+    type NeedsMut: Fungible;                               // what one read may do
+    fn read(&mut self) -> Option<u8> needs(&mut Self::NeedsMut);
+}
+pub struct Socket { next: u8 }
+impl Read for Socket {
+    type NeedsMut = Suspend;                               // may wait
+    fn read(&mut self) -> Option<u8> needs(&mut Suspend) { Some(self.next) }
+}
+pub struct Bytes { a: u8, b: u8, at: u8 }
+impl Read for Bytes {
+    type NeedsMut = Nothing;                               // never waits
+    fn read(&mut self) -> Option<u8> needs(&mut Nothing) {
+        if self.at == 0 { self.at = 1; Some(self.a) } else { if self.at == 1 { self.at = 2; Some(self.b) } else { None } }
+    }
+}
+// a wrapper, such as TLS or a buffer: it needs what the thing inside needs
+pub struct Buffered<R> { inner: R, count: u32 }
+impl<R: Read> Read for Buffered<R> {
+    type NeedsMut = R::NeedsMut;
+    fn read(&mut self) -> Option<u8> needs(&mut R::NeedsMut) { self.inner.read() }
+}
+// ---- a library, written once
+pub fn parse<R: Read>(r: &mut R) -> u8 needs(&mut R::NeedsMut) {
+    match r.read() { Some(x) => match r.read() { Some(y) => x ^ y, None => x }, None => 0 }
+}
+
+fn from_memory() -> u8 needs(&mut Nothing) { let mut b = Buffered { inner: Bytes { a: 5, b: 2, at: 0 }, count: 0 }; parse(&mut b) }
+fn from_socket() -> u8 needs(&mut Suspend) { let mut s = Buffered { inner: Socket { next: 3 }, count: 0 }; parse(&mut s) }
+fn main() -> u32 {
+    let mut n = Nothing { _seal: () }; let mut s = Suspend { _seal: () };
+    if from_memory() == 7 && from_socket() == 0 { 7 } else { 1 }
+}

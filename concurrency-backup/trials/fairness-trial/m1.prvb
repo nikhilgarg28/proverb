@@ -1,0 +1,11 @@
+use std::marker::Phantom;
+use std::logical::snap;
+use foundation::perm::Fungible;
+#[derive(Phantom)] pub struct A { _seal: () }
+#[derive(Phantom)] pub struct B { _seal: () }
+
+pub trait Alloc { fn take(&self) -> u32; }
+impl Alloc for A { fn take(&self) -> u32 { 1 } }
+impl Alloc for B { fn take(&self) -> u32 { 2 } }
+fn round<T: Alloc>(t: &T) -> u32 { t.take() }
+fn main() -> u32 { let a = A { _seal: () }; let b = B { _seal: () }; round(&a).wrapping_add(round(&b).wrapping_mul(10)) }

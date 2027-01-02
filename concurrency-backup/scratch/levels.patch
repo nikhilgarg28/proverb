@@ -1,0 +1,139 @@
+diff --git a/compiler/crates/core/src/chapter13/check.rs b/compiler/crates/core/src/chapter13/check.rs
+index 56de59c2db..bbcaede41b 100644
+--- a/compiler/crates/core/src/chapter13/check.rs
++++ b/compiler/crates/core/src/chapter13/check.rs
+@@ -9738,6 +9738,35 @@ fn check_tuple_signature(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()>
+     Ok(())
+ }
+ 
++/// The types that a struct names, each field's under the ones before it.
++fn struct_levels(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
++    k.declaration_levels(st, &d.name, &d.type_params, &d.indices, [])?;
++    let under = k.scoped(d.type_params.clone());
++    let mut l = d.indices.clone();
++    for (x, t) in &d.fields {
++        if !under.type_levels_in(st, t, &l) {
++            return Err(CoreError::new(
++                Rule::LevelCheck,
++                "an argument of a type has the wrong level",
++            )
++            .in_decl(&d.name));
++        }
++        l.push((x.clone(), under.snap(st, t)));
++    }
++    Ok(())
++}
++
++/// The types that an enum names.
++fn enum_levels(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -> Chk<()> {
++    let fields = d.variants.iter().flat_map(|v| &v.1);
++    k.declaration_levels(st, &d.name, &d.type_params, &[], fields)
++}
++
++/// The type of a static.
++fn static_levels(k: &Kernel<'_>, st: &mut Store, d: &super::StaticDecl) -> Chk<()> {
++    k.declaration_levels(st, &d.name, &[], &[], [&d.ty])
++}
++
+ /// Checks decided by the declaration environment, initializers and
+ /// body-presence bits. Ordinary body contents must never be consulted
+ /// here: their judgments and the erased call graph have separate inputs.
+@@ -9764,31 +9793,13 @@ fn declaration_checks(
+         let (structs, enums, statics, erased) = library.map_or((0, 0, 0, 0), |l| l.types());
+         let functions = library.map_or(0, |l| l.functions());
+         for d in p.structs.iter().skip(structs) {
+-            k.declaration_levels(st, &d.name, &d.type_params, &d.indices, [])?;
+-            let under = k.scoped(d.type_params.clone());
+-            let mut l = d.indices.clone();
+-            for (x, t) in &d.fields {
+-                if !under.type_levels_in(st, t, &l) {
+-                    return Err(CoreError::new(
+-                        Rule::LevelCheck,
+-                        "an argument of a type has the wrong level",
+-                    )
+-                    .in_decl(&d.name));
+-                }
+-                l.push((x.clone(), under.snap(st, t)));
+-            }
++            struct_levels(k, st, d)?;
+         }
+         for d in p.enums.iter().skip(enums) {
+-            k.declaration_levels(
+-                st,
+-                &d.name,
+-                &d.type_params,
+-                &[],
+-                d.variants.iter().flat_map(|v| &v.1),
+-            )?;
++            enum_levels(k, st, d)?;
+         }
+         for d in p.statics.iter().skip(statics) {
+-            k.declaration_levels(st, &d.name, &[], &[], [&d.ty])?;
++            static_levels(k, st, d)?;
+         }
+         let ordinary = k.functions().admission().filter(|&(i, _)| i >= functions);
+         for (name, sig) in ordinary.map(|(_, (name, sig, _))| (name, sig)) {
+@@ -9887,6 +9898,7 @@ fn own_model_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()
+ /// What the declaration of a struct owes on its own, in the order of
+ /// [`declaration_checks`].
+ fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
++    struct_levels(k, st, d)?;
+     struct_cleanup_ok(d)?;
+     drop_ok(st, k.program(), k.functions(), dropped_struct(d))?;
+     params_ok(&d.name, &d.type_params)?;
+@@ -9902,6 +9914,7 @@ fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
+ 
+ /// The same for an enum.
+ fn enum_ok(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -> Chk<()> {
++    enum_levels(k, st, d)?;
+     enum_cleanup_ok(d)?;
+     drop_ok(st, k.program(), k.functions(), dropped_enum(d))?;
+     params_ok(&d.name, &d.type_params)?;
+@@ -10562,6 +10575,7 @@ impl Session {
+                 }
+                 Table::Static => {
+                     if let Some(d) = p.statics.get(i) {
++                        static_levels(&k, st, d).ok()?;
+                         static_ok(&k, st, d).ok()?;
+                     }
+                 }
+diff --git a/compiler/crates/core/src/chapter13/retyped.rs b/compiler/crates/core/src/chapter13/retyped.rs
+index 28bf9f8063..7859a49113 100644
+--- a/compiler/crates/core/src/chapter13/retyped.rs
++++ b/compiler/crates/core/src/chapter13/retyped.rs
+@@ -34,6 +34,23 @@ pub(super) struct Retyped<'a> {
+     impls: Vec<&'a Impl>,
+ }
+ 
++/// Whether two rows that both tables have stand in another order. Rows that
++/// only make room for others don't.
++fn trade_places<T: Clone + Eq>(
++    old: &LayeredVec<T>,
++    new: &LayeredVec<T>,
++    name: fn(&T) -> &str,
++) -> bool {
++    let places = new.changed_positions(old);
++    let before: FxMap<_, _> = (places.iter())
++        .filter_map(|&i| Some((name(old.get(i)?), i)))
++        .collect();
++    let stood = places
++        .iter()
++        .filter_map(|&i| before.get(name(new.get(i)?)).copied());
++    !stood.is_sorted()
++}
++
+ impl<'a> Retyped<'a> {
+     /// None when something differs that an edit does not take part in, or
+     /// the tables are not ones whose rows can be told apart by name.
+@@ -77,6 +94,11 @@ impl<'a> Retyped<'a> {
+         edits.declarations(Table::Enum, &before.enums, &now.enums)?;
+         edits.declarations(Table::Snap, &before.snaps, &now.snaps)?;
+         edits.declarations(Table::Trait, &before.traits, &now.traits)?;
++        // The traits of an `Any` are written in the order of their
++        // declarations, so every place that names two depends on it.
++        if trade_places(&before.traits, &now.traits, |t| &t.name) {
++            return None;
++        }
+         edits.implementations(&before.impls, &now.impls)?;
+         Some(edits)
+     }

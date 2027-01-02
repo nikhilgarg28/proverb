@@ -1,0 +1,6 @@
+use std::sync::cell::{CellId, PrimitiveCell};
+
+// All that a proof sees of a cell is its id: equal ids are equal cells.
+fn one<T>(a: &PrimitiveCell<T>, b: &PrimitiveCell<T>) needs(@(a.id === b.id)) gives(@(snap!(a) === snap!(b))) {}
+
+fn main() {}
