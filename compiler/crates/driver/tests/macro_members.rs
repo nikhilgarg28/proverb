@@ -3404,3 +3404,42 @@ fn generated_local_prove_needs_the_fact_even_with_a_strategy() {
         Some(("error[P0272]", "requiring additional evidence")),
     );
 }
+
+#[test]
+fn guest_declaration_names_unit_variants_without_payload_parentheses() {
+    let src = r#"
+use std::macros::{Enum, Variant, Variants, concat};
+macro fn tags<S>(e: Enum<S>) -> Enum {
+    let name = concat(e.name, "Tag");
+    let mut variants: Variants = ``;
+    for v in e.variants {
+        let unit: Variant = `$(v.name),`;
+        variants += `$unit`;
+    }
+    `enum $name { $variants }`
+}
+#[derive(tags)] enum Event { Idle, Read(u32) }
+fn main() -> u32 {
+    match EventTag::Read { EventTag::Idle => 0u32, EventTag::Read => 43u32 }
+}
+"#;
+    let run = program_runner();
+    run(src, 43, None);
+    run(&src.replace("Read", "Write"), 43, None);
+    run(
+        &src.replace(
+            "variants += `$unit`;",
+            "let alias: Variants = `$unit`; variants += `$alias`;",
+        ),
+        43,
+        None,
+    );
+    run(
+        &src.replace("$(v.name)", "$(1u32)").replace(
+            "match EventTag::Read { EventTag::Idle => 0u32, EventTag::Read => 43u32 }",
+            "43u32",
+        ),
+        1,
+        Some(("error[P0200]", "expected `Name`")),
+    );
+}

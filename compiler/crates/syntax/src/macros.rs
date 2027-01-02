@@ -30,6 +30,7 @@ pub enum Category {
     Generics,
     Arms,
     Elems,
+    Variant,
     Variants,
     Impl,
 }
@@ -49,7 +50,8 @@ impl Category {
             "Elems" => Some(Category::Elems),
             "Generics" => Some(Category::Generics),
             "Inits" => Some(Category::Inits),
-            "Variant" | "Variants" => Some(Category::Variants),
+            "Variant" => Some(Category::Variant),
+            "Variants" => Some(Category::Variants),
             "Impl" => Some(Category::Impl),
             _ => None,
         }
@@ -259,7 +261,9 @@ impl P<'_> {
                     }
                 }
             }
-            Some(cat @ (Category::Fields | Category::Inits | Category::Variants)) => {
+            Some(
+                cat @ (Category::Fields | Category::Inits | Category::Variant | Category::Variants),
+            ) => {
                 let entry = match cat {
                     Category::Fields => Field,
                     Category::Inits => FieldInit,
@@ -275,7 +279,7 @@ impl P<'_> {
                         break;
                     }
                     let before = self.pos;
-                    let run = self.data_entry(entry);
+                    let run = self.template_data_entry(entry, cat == Category::Variant);
                     if self.pos == before {
                         break;
                     }

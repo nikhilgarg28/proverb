@@ -1455,7 +1455,11 @@ impl P<'_> {
         }
     }
 
-    pub(crate) fn data_entry(&mut self, entry: Kind) -> bool {
+    fn data_entry(&mut self, entry: Kind) -> bool {
+        self.template_data_entry(entry, false)
+    }
+
+    pub(crate) fn template_data_entry(&mut self, entry: Kind, single_variant: bool) -> bool {
         let m = if self.at(Dollar) && self.nth(1) == For {
             self.repeat_entries(|p| p.data_list(entry));
             return true;
@@ -1478,7 +1482,10 @@ impl P<'_> {
             return hole && !value;
         } else if self.at(Dollar) {
             let name = self.splice();
-            if !self.at(if entry == Field { Colon } else { LParen }) {
+            // In a singular Variant quotation the comma ends a unit
+            // constructor name. A bare splice still forwards a fragment.
+            let unit_name = single_variant && self.at(Comma);
+            if !unit_name && !self.at(if entry == Field { Colon } else { LParen }) {
                 return true;
             }
             self.open_before(name)
