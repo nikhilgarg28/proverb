@@ -7611,7 +7611,11 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
     need!(
         sig.params
             .iter()
-            .all(|(_, (m, t))| *m == Mode::Val && foreign_value(k.program, t, &mut known)),
+            .all(|(_, (m, t))| match (m, t) {
+                (Mode::Val, t) => foreign_value(k.program, t, &mut known),
+                (_, Ty::Slice { elem }) => matches!(**elem, Ty::Int { .. }),
+                _ => false,
+            }),
         Rule::CheckForeign,
         "an extern parameter is not a conservative by-value type"
     );

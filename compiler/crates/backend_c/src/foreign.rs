@@ -5,6 +5,7 @@ fn abi_type(p: &Program, t: TypeId) -> String {
     match p.types[t.0] {
         Type::U32 => "uint32_t".into(),
         Type::Bool => "bool".into(),
+        Type::Integer { .. } => representation(p, t),
         Type::Unit => "void".into(),
         Type::Struct(s) => {
             if let Linkage::Export(n) = &p.structs[s].linkage {
@@ -20,7 +21,18 @@ fn signature(p: &Program, f: &Function, name: &str) -> String {
     let args = f
         .params
         .iter()
-        .map(|a| format!("{} pv_l{}", abi_type(p, f.locals[a.local.0].ty), a.local.0))
+        .map(|a| {
+            let (ty, l) = (f.locals[a.local.0].ty, a.local.0);
+            match p.types[ty.0] {
+                // Spike: a slice crosses as a pointer and a length.
+                Type::Slice(e) => format!(
+                    "{}{} *pv_l{l}_data, size_t pv_l{l}_len",
+                    if a.mode == Mode::Shared { "const " } else { "" },
+                    abi_type(p, e)
+                ),
+                _ => format!("{} pv_l{l}", abi_type(p, ty)),
+            }
+        })
         .collect::<Vec<_>>();
     format!(
         "{} {name}({})",
@@ -56,14 +68,31 @@ pub(super) fn definitions(prepared: &proverb_codegen::Prepared<'_>, out: &mut St
             continue;
         }
         let (prefix, name) = match &f.linkage {
-            Linkage::Export(n) => ("", n.clone()),
+            Linkage::Export(n) => ("PV_EXPORT ", n.clone()),
             _ => ("static inline ", format!("pv_c{id}")),
         };
         writeln!(out, "{prefix}{} {{", signature(p, f, &name)).unwrap();
+        for a in &f.params {
+            let (ty, l) = (f.locals[a.local.0].ty, a.local.0);
+            if let Type::Slice(e) = p.types[ty.0] {
+                // `issues/target-width-slice-lengths.md`: a slice stores a
+                // 32-bit length, so a longer buffer cannot be handed over.
+                writeln!(
+                    out,
+                    "  if (pv_l{l}_len > UINT32_MAX) pv_abort(\"slice longer than 4 GiB\");\n  {} pv_l{l} = {{({} *)pv_l{l}_data, (uint32_t)pv_l{l}_len}};",
+                    c_type(ty),
+                    c_type(e)
+                )
+                .unwrap();
+            }
+        }
         let args = f
             .params
             .iter()
-            .map(|a| format!("pv_l{}", a.local.0))
+            .map(|a| {
+                let slice = matches!(p.types[f.locals[a.local.0].ty.0], Type::Slice(_));
+                format!("{}pv_l{}", if slice { "&" } else { "" }, a.local.0)
+            })
             .collect::<Vec<_>>()
             .join(", ");
         if p.types[f.result.0] == Type::Unit {
@@ -164,7 +193,7 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
     }
     for f in &p.functions {
         if matches!(f.linkage, Linkage::Export(_)) {
-            for a in &f.params {
+            for a in f.params.iter().filter(|a| a.mode == Mode::Value) {
                 mark(p, f.locals[a.local.0].ty, &mut used);
             }
             if p.types[f.result.0] != Type::Unit {
@@ -177,7 +206,7 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
     }
     let guard = format!("PROVERB_{:X}_H", tag(p).unwrap_or(0));
     let mut out =
-        format!("#ifndef {guard}\n#define {guard}\n#include <stdint.h>\n#include <stdbool.h>\n");
+        format!("#ifndef {guard}\n#define {guard}\n#include <stddef.h>\n#include <stdint.h>\n#include <stdbool.h>\n");
     crate::target_assertions(p, &mut out);
     for (i, t) in p.types.iter().enumerate() {
         if used[i]

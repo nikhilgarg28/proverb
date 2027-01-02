@@ -79,6 +79,7 @@ fn admitted(p: &Program, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
     seen[ty.0] = Some(false);
     let result = match p.types[ty.0] {
         Type::U32 | Type::Bool => true,
+        Type::Integer { bits, .. } => bits <= 64,
         Type::Struct(s) => {
             let d = &p.structs[s];
             !d.linkage.is_internal()
@@ -120,7 +121,14 @@ pub(crate) fn validate_interface(p: &Program) -> Result<()> {
         if f.body.is_some()
             && !f.linkage.is_internal()
             && (f.params.iter().any(|a| {
-                a.mode != Mode::Value || !admitted(p, f.locals[a.local.0].ty, &mut values)
+                let ty = f.locals[a.local.0].ty;
+                match (a.mode, &p.types[ty.0]) {
+                    (Mode::Value, _) => !admitted(p, ty, &mut values),
+                    (_, Type::Slice(e)) => {
+                        !matches!(p.types[e.0], Type::U32 | Type::Integer { .. })
+                    }
+                    _ => true,
+                }
             }) || (p.types[f.result.0] != Type::Unit && !admitted(p, f.result, &mut values)))
         {
             return Err(format!(

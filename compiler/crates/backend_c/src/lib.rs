@@ -416,6 +416,23 @@ const RUNTIME: &str = r#"/* Generated from checked Proverb core. Internal C11 re
 #include <stdio.h>
 #include <string.h>
 typedef void pv_unit;
+#ifdef __cplusplus
+# define PV_NORETURN [[noreturn]]
+# define PV_ALIGNOF alignof
+# define PV_ASSERT_LAYOUT static_assert
+#else
+# define PV_NORETURN _Noreturn
+# define PV_ALIGNOF _Alignof
+# define PV_ASSERT_LAYOUT _Static_assert
+#endif
+/* A C++ file that includes this one may ask for `static inline`. */
+#ifndef PV_EXPORT
+# ifdef __cplusplus
+#  define PV_EXPORT extern "C"
+# else
+#  define PV_EXPORT
+# endif
+#endif
 #if defined(__clang__) || defined(__GNUC__)
 # define PV_UNREACHABLE() __builtin_unreachable()
 #elif defined(_MSC_VER)
@@ -423,7 +440,7 @@ typedef void pv_unit;
 #else
 # define PV_UNREACHABLE() do {} while (1)
 #endif
-_Noreturn static inline void pv_abort(const char *reason) {
+PV_NORETURN static inline void pv_abort(const char *reason) {
   fputs("proverb: ", stderr); fputs(reason, stderr); fputc('\n', stderr);
   abort();
 }
@@ -994,7 +1011,7 @@ pub(crate) fn target_assertions(p: &Program, out: &mut String) {
     if let Some(t) = p.target {
         writeln!(
             out,
-            "#include <limits.h>\n_Static_assert(CHAR_BIT == 8, \"Proverb requires 8-bit bytes\");\n_Static_assert(sizeof(void *) * CHAR_BIT == {}, \"Proverb target pointer width mismatch\");",
+            "#include <limits.h>\n#ifndef __cplusplus\n_Static_assert(CHAR_BIT == 8, \"Proverb requires 8-bit bytes\");\n_Static_assert(sizeof(void *) * CHAR_BIT == {}, \"Proverb target pointer width mismatch\");\n#endif",
             t.pointer_width.bits()
         )
         .unwrap();
@@ -1030,7 +1047,7 @@ fn layout_assertions(p: &Program, out: &mut String) -> Result<()> {
             let t = c_type(TypeId(i));
             writeln!(
                 out,
-                "_Static_assert(sizeof({t}) == {} && _Alignof({t}) == {}, \"Proverb layout rule mismatch\");",
+                "PV_ASSERT_LAYOUT(sizeof({t}) == {} && PV_ALIGNOF({t}) == {}, \"Proverb layout rule mismatch\");",
                 l.size, l.align
             )
             .unwrap();
