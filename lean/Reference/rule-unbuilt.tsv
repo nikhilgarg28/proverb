@@ -57,7 +57,48 @@ logic.capture	0227	The build comes in steps, and none has finished this rule.
 logic.final.pending	0227	The build comes in steps, and none has finished this rule.
 logic.unfold.defaults	0229	The build comes in steps, and none has finished this rule.
 logic.version	0227	The build comes in steps, and none has finished this rule.
+macro.attr	0016
+macro.collision	0016
+macro.derive	0016
+macro.derive.generated	0016
+macro.error	0016
+macro.error.atomic	0016
+macro.fn	0016
+macro.fn.code	0016
+macro.fn.no-macro	0016
+macro.fn.tier	0016
+macro.model.derived	0016
+macro.require	0016
+macro.require.bounds	0016
+macro.template	0016
+macro.template.fill	0016
+macro.template.fragment	0016
+macro.template.leave	0016
+macro.template.opaque	0016
+macro.template.proof	0016
+macro.template.scope	0016
+macro.template.splice	0016
+macro.use.attribute	0016
+macro.use.call	0016
+macro.use.const	0016
+macro.use.expansion	0016
+macro.use.function	0016
+macro.use.options	0016
+macro.use.params	0016
+macro.use.variadic	0016
+macro.value.any	0016
+macro.value.array	0016
+macro.value.code	0016
+macro.value.decl	0016
+macro.value.generated	0016
+macro.value.identity	0016
+macro.value.impl	0016
+macro.value.name	0016
+macro.value.trait	0016
+macro.value.type	0016
+macro.value.var	0016
 mod.check	0243	Track computed values and array lengths across module edits.
+mod.prelude	0016
 mod.signature	0243	Track computed values and array lengths across module edits.
 ops.deref	0229	The build comes in steps, and none has finished this rule.
 ops.deref.auto	0229	A reference kept in a value, which needs RFC 0227. The compiler does the rest, the shared model doesn't yet.
