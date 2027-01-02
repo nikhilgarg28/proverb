@@ -1,0 +1,20 @@
+{
+  "question": "Does a promise about the parameter hold of the tuple that the caller gave?",
+  "spec": [
+    "perm.borrows.again"
+  ],
+  "rfc": "0245",
+  "issue": "issues/one-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn same<'a>(t: (&'a mut u32,)) -> (r: (&'a mut u32,)) gives(@(alias!(r, t))) { t }\n\npub fn go(a: &mut u32) {\n    let t = (a,);\n    let s = snap!(t);\n    let u = same(t);\n    let p: @(alias!(u, s)) = _;\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}

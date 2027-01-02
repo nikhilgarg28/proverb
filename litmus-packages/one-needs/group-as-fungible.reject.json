@@ -1,0 +1,17 @@
+{
+  "question": "Is a group of exclusive borrows `Fungible`, so that two of them would be one borrow?",
+  "spec": [
+    "perm.borrows"
+  ],
+  "rfc": "0245",
+  "issue": "issues/one-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Borrows, Fungible, Merged};\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\n#[derive(Phantom, Fungible)]\npub struct Cache { _seal: () }\n\nfn one<T: Fungible>(a: &T, b: &T) gives(@(snap!(a) === snap!(b))) { let p = T::same(a, b); }\n\npub fn two(a: &mut Journal, b: &mut Journal) {\n    let x: (&mut Journal,) = (a,);\n    let y: (&mut Journal,) = (b,);\n    one(&x, &y);\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Fungible"
+  }
+}

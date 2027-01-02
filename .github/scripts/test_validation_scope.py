@@ -65,6 +65,61 @@ class ValidationScope(unittest.TestCase):
         self.assertFalse(scope.design_only([
             'spec/02-types.md', 'lean/Reference/rule-status.tsv', 'lean/Reference/Check.lean']))
 
+    def test_chapter13_guard_requires_a_current_record_for_each_removed_program(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            corpus = root / 'litmus-chapter13'
+            corpus.mkdir()
+            for name in ('prelude.json', 'old.accept.json', 'old.accept.core',
+                         'earlier.reject.json'):
+                (corpus / name).write_text('{}\n')
+            records = root / 'litmus-chapter13-removals'
+            records.mkdir()
+            (records / 'earlier.reject.md').write_text('An earlier removal.\n')
+
+            def git(*args):
+                return subprocess.check_output(['git', '-C', temp, *args], text=True,
+                                               stderr=subprocess.DEVNULL).strip()
+
+            def commit(message):
+                git('add', '-A')
+                git('commit', '-m', message)
+
+            def validate():
+                return scope.prepare(root, base, 'HEAD', root / 'unused')
+
+            git('init')
+            git('config', 'user.name', 'Test')
+            git('config', 'user.email', 'test@example.invalid')
+            commit('base')
+            base = git('rev-parse', 'HEAD')
+            (corpus / 'new.accept.json').write_text('{}\n')
+            (corpus / 'new.accept.core').write_text('{}\n')
+            commit('extend the corpus')
+            validate()
+
+            (corpus / 'old.accept.json').unlink()
+            (corpus / 'old.accept.core').unlink()
+            commit('drop an old program while adding a new one')
+            with self.assertRaisesRegex(SystemExit, r'old\.accept\.core\n  litmus-chapter13/old\.accept\.json'):
+                validate()
+
+            (records / 'old.accept.md').write_text('This program was replaced.\n')
+            commit('record the replacement')
+            validate()
+
+            (corpus / 'earlier.reject.json').unlink()
+            commit('a stale removal record does not apply')
+            with self.assertRaisesRegex(SystemExit, r'earlier\.reject\.json'):
+                validate()
+
+            (records / 'earlier.reject.md').write_text('New reason to remove this program.\n')
+            (corpus / 'prelude.json').unlink()
+            (records / 'prelude.md').write_text('Attempt to remove the prelude.\n')
+            commit('attempt to remove the shared prelude')
+            with self.assertRaisesRegex(SystemExit, r'prelude\.json'):
+                validate()
+
     def test_baseline_is_isolated_and_preserves_every_old_fixture(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve() / 'repo'; root.mkdir()

@@ -1,0 +1,16 @@
+{
+  "question": "Is an entry that is a tuple with an unknown group in it lent again part by part?",
+  "spec": [
+    "perm.borrows.again"
+  ],
+  "rfc": "0245",
+  "issue": "issues/one-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Borrows, Fungible, Merged};\n\npub trait Source {\n    type Needs<'a>: ?Send + Borrows<'a>;\n    fn next(&mut self) -> u32 needs(Self::Needs<'_>);\n}\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\n#[derive(Phantom, Fungible)]\npub struct Cache { _seal: () }\n\nfn use_both<S: Source>() needs((&mut Journal, S::Needs<'_>)) {}\npub fn go<S: Source>() needs(n: (&mut Journal, S::Needs<'_>)) { use_both<S>() # (n); use_both<S>() # (n); }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}

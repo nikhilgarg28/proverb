@@ -1,0 +1,16 @@
+{
+  "question": "May a tuple be given again after the last use of what the first call returned?",
+  "spec": [
+    "perm.borrows.again"
+  ],
+  "rfc": "0245",
+  "issue": "issues/one-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn pick<'a>(t: (&'a mut u32, &'a mut u32)) -> &'a mut u32 { t.0 }\n\npub fn two(a: &mut u32, b: &mut u32) {\n    let t = (a, b);\n    let r = pick(t);\n    *r = 1;\n    let s = pick(t);\n    *s = 2;\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}
