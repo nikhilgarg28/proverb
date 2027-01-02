@@ -66,3 +66,55 @@ error[P0230]: logical code names a borrowed value without `*`
    |                                   ^^ here the name stands for the value
 help: write `n`
 
+error[P0200]: a borrow is used where the value is needed
+  --> app/main.prvb:35:47
+   |
+35 | fn takes_value(x: &u32) -> u32 { let y: u32 = x; y }
+   |                                               ^ this is the borrow, and `*` gives the value
+help: take the value
+   |
+35 | fn takes_value(x: &u32) -> u32 { let y: u32 = *x; y }
+
+error[P0200]: a borrow is used where the value is needed
+  --> app/main.prvb:36:53
+   |
+36 | fn takes_mutable(x: &mut u32) -> u32 { let y: u32 = x; y }
+   |                                                     ^ this is the borrow, and `*` gives the value
+help: take the value
+   |
+36 | fn takes_mutable(x: &mut u32) -> u32 { let y: u32 = *x; y }
+
+error[P0200]: a borrow is used where the value is needed
+  --> app/main.prvb:37:49
+   |
+37 | fn takes_explicit(x: u32) -> u32 { let y: u32 = &x; y }
+   |                                                 ^^ the binding declares a value
+help: take the value
+   |
+37 | fn takes_explicit(x: u32) -> u32 { let y: u32 = x; y }
+
+error[P0200]: a borrow is used where the value is needed
+  --> app/main.prvb:38:48
+   |
+38 | fn takes_call(p: &Point) -> u32 { let y: u32 = first(p); y }
+   |                                                ^^^^^^^^ this is the borrow, and `*` gives the value
+help: take the value
+   |
+38 | fn takes_call(p: &Point) -> u32 { let y: u32 = *first(p); y }
+
+error[P0210]: `x` is held by `&`, so `*x` cannot be assigned
+  --> app/main.prvb:45:56
+   |
+45 | fn wrong_split(p: &mut Point) { let (x, y) = split(p); *x = *y; }
+   |                                      - this pattern binds a shared borrow
+   |                                                        ^^ assigned here
+help: to change `x`, the pattern needs a `&mut` here
+
+error[P0210]: `x` is held by `&`, so `*x` cannot be assigned
+  --> app/main.prvb:46:60
+   |
+46 | fn wrong_reverse(p: &mut Point) { let (y, x) = reverse(p); *x = *y; }
+   |                                           - this pattern binds a shared borrow
+   |                                                            ^^ assigned here
+help: to change `x`, the pattern needs a `&mut` here
+

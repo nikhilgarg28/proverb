@@ -7866,7 +7866,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.expect(p, ty, Some(&exp));
                 }
             }
-            (ty, if mutable { Mode::Mut } else { Mode::Shr }, false)
+            let mode = if annotated.is_some() && pat.is_some_and(|p| p.kind() == K::IdentPat) {
+                let mut d = Diagnostic::new(
+                    codes::MISMATCH,
+                    "a borrow is used where the value is needed",
+                    init.span(),
+                    "the binding declares a value",
+                );
+                if let Some(p) = place {
+                    let read = if self.borrowed(p).is_some() { "*" } else { "" };
+                    d = d.fix(
+                        "take the value",
+                        Span::new(init.span().start, p.span().start),
+                        read,
+                    );
+                }
+                self.report(d);
+                Mode::Val
+            } else if mutable {
+                Mode::Mut
+            } else {
+                Mode::Shr
+            };
+            (ty, mode, false)
         } else {
             let exp = annotated.map(|(ty, span)| Exp {
                 ty,
@@ -7907,7 +7929,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let mode = match pat {
                 Some(p) if p.kind() != K::IdentPat => self.held_mode(init, Mode::Val),
                 // `let y = x;` of a borrow `x` is the borrow (`refs.value`)
-                Some(_) if !self.logic => {
+                Some(_) if !self.logic && annotated.is_none() => {
                     let held = init.filter(|e| {
                         let file = self.cx.reader.unrecorded().world.file(self.file);
                         let root = self.root(*e).map(|(decl, _)| decl);
@@ -7956,7 +7978,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if let Some(p) = pat {
             let of = std::mem::replace(&mut self.matched, init);
-            self.pattern(p, ty, mode);
+            self.subject_pattern(p, ty, mode, init);
             self.matched = of;
             if mode != Mode::Val
                 && let Some(name) = p.child(K::Ident)
@@ -9085,8 +9107,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "name the place with `let {name} = &mut ..` to change it"
             )),
             (Mode::Shr, _) => d
-                .also(span, "bound by a `match` on a borrow by `&`")
-                .help("match on `&mut ..` to change it"),
+                .also(span, "this pattern binds a shared borrow")
+                .help(format!(
+                    "to change `{name}`, the pattern needs a `&mut` here"
+                )),
             (_, Origin::Receiver) => d
                 .also(span, "taken by value")
                 .help("take `&mut self` to change it"),
@@ -17897,7 +17921,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let value = n.children().find(|c| is_expr(c.kind()));
         let (ty, mode) = self.scrutinee(value);
         if let Some(p) = n.children().find(|c| is_pattern(c.kind())) {
-            self.pattern(p, ty, mode);
+            self.subject_pattern(p, ty, mode, value);
             self.require_consumed_kept(value, mode, p, ty);
             // The implicit wildcard on the failure path owns a
             // temporary, whereas a place stays available to the caller.
@@ -18142,11 +18166,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(s) = scrut.filter(|_| mode == Mode::Val) else {
             return mode;
         };
-        // the places of a tuple of borrows, which a pattern names
-        // (`values.alias.tuple`)
-        if let Some(mode) = self.returned_borrows(s) {
-            return mode;
-        }
         let dropped = (self.root(s))
             .is_some_and(|(decl, l)| self.dropped_enum(decl, l.ty) && self.whole_local(s));
         match self.borrowed(s) {
@@ -18155,9 +18174,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// The strongest mode of the borrows that `e` is a tuple of, if it is a
-    /// checked call that returns one.
-    fn returned_borrows(&self, e: Node<'r>) -> Option<Mode> {
+    /// The modes of the places an accessor yields (`fn.accessor.one`).
+    fn returned_borrows(&self, e: Node<'r>) -> Option<&'r [Mode]> {
         if matches!(e.kind(), K::ParenExpr | K::WithPerms) {
             return self.returned_borrows(first_expr(e)?);
         }
@@ -18166,8 +18184,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         let call = self.calls.iter().rev().find(|c| c.0 == e.index())?;
         let places = &self.cx.sigs.fns[call.1.0 as usize].ret_places;
-        let strongest = |a, b| if a == Mode::Mut { a } else { b };
-        places.iter().copied().reduce(strongest)
+        (!places.is_empty()).then_some(places)
     }
 
     /// Whether the local declared at `decl`, of type `ty`, is the `self` of
@@ -18217,7 +18234,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if let Some(p) = pat {
                 let outer = self.arm_scope.replace(arm.span());
                 let of = std::mem::replace(&mut self.matched, scrut);
-                self.pattern(p, sty, mode);
+                self.subject_pattern(p, sty, mode, scrut);
                 self.matched = of;
                 self.arm_scope = outer;
             }
@@ -18316,7 +18333,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// A pattern against the type of what it takes apart. `mode`: how the
     /// bindings hold their parts.
+    fn subject_pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode, subject: Option<Node<'r>>) {
+        let places = subject
+            .filter(|_| matches!(p.kind(), K::TuplePat | K::ParenPat | K::OrPat))
+            .and_then(|s| self.returned_borrows(s))
+            .unwrap_or_default();
+        self.pattern_with_places(p, ty, mode, places);
+    }
+
     fn pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
+        self.pattern_with_places(p, ty, mode, &[]);
+    }
+
+    fn pattern_with_places(&mut self, p: Node<'r>, ty: Ty, mode: Mode, places: &[Mode]) {
         // what the pattern takes apart, for the stages after this one
         if self.cx.locals {
             self.pats.push((p.index(), ty));
@@ -18406,15 +18435,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             if s.kind() == K::RestPat {
                                 continue;
                             }
-                            let part = if i < before {
-                                parts.get(i)
+                            let index = if i < before {
+                                Some(i)
                             } else {
-                                parts
-                                    .len()
-                                    .checked_sub(after - (i - before - 1))
-                                    .and_then(|k| parts.get(k))
+                                parts.len().checked_sub(after - (i - before - 1))
                             };
-                            let part = part.copied().unwrap_or_else(|| self.unknown());
+                            let part = index
+                                .and_then(|k| parts.get(k))
+                                .copied()
+                                .unwrap_or_else(|| self.unknown());
+                            let mode = index.and_then(|k| places.get(k)).copied().unwrap_or(mode);
                             self.pattern(*s, part, mode);
                         }
                     }
@@ -18454,7 +18484,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::ParenPat | K::OrPat => {
                 for s in p.children().filter(|c| is_pattern(c.kind())) {
-                    self.pattern(s, ty, mode);
+                    self.pattern_with_places(s, ty, mode, places);
                 }
             }
             K::BindPat => self.bind_pattern(p, ty, mode),

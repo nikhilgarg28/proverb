@@ -4558,9 +4558,7 @@ impl<'a> Emit<'a> {
             }
             // the places that a call returns, which the pattern names, and
             // `let y = x;` of a borrow `x` (`refs.value`)
-            Some(e) if self.returned_borrows(e).is_some() || self.names_borrow(pattern) => {
-                Some(self.expr(e)?)
-            }
+            Some(e) if self.returns_places(e) || self.names_borrow(pattern) => Some(self.expr(e)?),
             Some(e) => Some(self.value(e)?),
             None => None,
         };
@@ -5891,16 +5889,20 @@ impl<'a> Emit<'a> {
                 .is_some_and(|l| l.mode != Mode::Val)
     }
 
-    /// The strongest mode of the borrows that `n` is a tuple of, if it is a
-    /// call that returns one (`values.alias.tuple`).
-    fn returned_borrows(&self, n: Node<'_>) -> Option<t::Mode> {
+    /// A call returning a tuple of places (`values.alias.tuple`). Each
+    /// binding already has the mode of the corresponding result.
+    fn returns_places(&self, n: Node<'_>) -> bool {
         if matches!(n.kind(), K::ParenExpr | K::WithPerms) {
-            return self.returned_borrows(n.children().find(|c| !c.is_token())?);
+            return n
+                .children()
+                .find(|c| !c.is_token())
+                .is_some_and(|inner| self.returns_places(inner));
         }
-        let call = self.body.calls.get(&n.index())?;
-        let places = &self.sigs.fns[call.function.0 as usize].ret_places;
-        let modes = places.iter().map(|m| mode(*m));
-        modes.reduce(|a, b| if a == t::Mode::Mut { a } else { b })
+        self.body.calls.get(&n.index()).is_some_and(|call| {
+            !self.sigs.fns[call.function.0 as usize]
+                .ret_places
+                .is_empty()
+        })
     }
 
     /// Whether `n` is a place reached through a call of an accessor that
@@ -9388,17 +9390,7 @@ impl<'a> Emit<'a> {
                     place: Box::new(place),
                 },
             ))
-        } else if let Some(mode) = self.returned_borrows(scrut) {
-            let place = self.expr(scrut)?;
-            Ok(self.node_expr(
-                scrut,
-                place.ty,
-                t::ExprKind::Borrow {
-                    mode,
-                    place: Box::new(place),
-                },
-            ))
-        } else if self.place_expr(scrut) && !moves {
+        } else if self.returns_places(scrut) || (self.place_expr(scrut) && !moves) {
             self.expr(scrut)
         } else {
             self.value(scrut)

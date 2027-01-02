@@ -3018,7 +3018,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     let value := parts.find? (fun c => !isPatternKind (f.kind c) && f.kind c != "PermBinds")
     let (t, mode) ← scrutineeOf value
     if let some p := parts.find? (fun c => isPatternKind (f.kind c)) then
-      pattern p t mode
+      subjectPattern p t mode value
       requireConsumedKept value mode p t
       modify fun st => { st with linkTypes := st.linkTypes.push (n, t) }
     -- `let p # (st) = it.next()`: its call's proofs (`ops.for.place`)
@@ -4178,6 +4178,9 @@ partial def letStmt (n : Nat) : B Bool := do
       -- only a place is named (`values.alias`, `P0220`)
       if (← placeRoot (f.nodes e)[0]!).isNone then report "P0220" e
       else if mode == .mut then changeable (f.nodes e)[0]! e
+      if ann.isSome && pat.any (fun p => f.kind p == "IdentPat") then
+        report "P0200" e
+        mode := .val
     else
       -- the expected `Snap` gives the literal's fields their views, so the
       -- literal is checked in logic, with its proof fields
@@ -4199,7 +4202,7 @@ partial def letStmt (n : Nat) : B Bool := do
       -- (`ops.pat.modes`), and a name for a borrow is one (`refs.value`)
       if let some p := pat then
         if f.kind p != "IdentPat" then mode ← heldMode (some e) .val
-        else if !(← get).logic then mode := (← borrowedMode e).getD .val
+        else if ann.isNone && !(← get).logic then mode := (← borrowedMode e).getD .val
   | none =>
     t ← match annTy with
       | some a => pure a
@@ -4218,7 +4221,7 @@ partial def letStmt (n : Nat) : B Bool := do
   if let some p := pat then
     let matched := (← get).matched
     modify fun s => { s with matched := init }
-    pattern p t mode
+    subjectPattern p t mode init
     modify fun s => { s with matched }
     if let (some a, some tok) := (ann.filter (f.kind · == "ProofType"), f.child p "Ident") then
       if f.kind p == "IdentPat" then modify fun s => { s with stated := s.stated.insert tok a }
@@ -7073,9 +7076,8 @@ partial def scrutineeOf (scrut : Option Nat) : B (Ty × Mode) := do
   let t ← expr s none
   return (t, ← heldMode (some s) .val)
 
-/-- The strongest mode of the borrows that `e` is a tuple of, if it is a
-checked call that returns one (`values.alias.tuple`). -/
-partial def returnedBorrows (e : Nat) : B (Option Mode) := do
+/-- Each place an accessor yields has its own mode (`fn.accessor.one`). -/
+partial def returnedBorrows (e : Nat) : B (Option (List Mode)) := do
   let f ← file
   if ["ParenExpr", "WithPerms"].contains (f.kind e) then
     match (f.nodes e)[0]? with
@@ -7084,7 +7086,7 @@ partial def returnedBorrows (e : Nat) : B (Option Mode) := do
   if !["CallExpr", "MethodCall"].contains (f.kind e) then return none
   let some (_, sig) := (← get).calls.find? (·.1 == e) | return none
   if sig.retPlaces.isEmpty then return none
-  return some (if sig.retPlaces.contains .mut then .mut else .shr)
+  return some sig.retPlaces
 
 /-- How a scrutinee's value is held. A borrow is matched as one. Any other
 place, also one behind a borrow, is taken apart by its value
@@ -7092,7 +7094,6 @@ place, also one behind a borrow, is taken apart by its value
 partial def heldMode (scrut : Option Nat) (mode : Mode) : B Mode := do
   let some s := scrut | return mode
   if mode != .val then return mode
-  if let some mode ← returnedBorrows s then return mode
   return (← borrowedMode s).getD .val
 
 /-- `let p = e` and a `let` link: `p` consumes `e` when `e` is a value, or a
@@ -7191,7 +7192,7 @@ partial def matchExpr (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       let outer := (← get).armScope
       let matched := (← get).matched
       modify fun st => { st with armScope := some arm, matched := some scrut }
-      pattern p st mode
+      subjectPattern p st mode (some scrut)
       modify fun st => { st with armScope := outer, matched }
     -- `h: p =>` (`ops.match.named`)
     let rest := ap.extract 1 ap.size
@@ -7225,7 +7226,16 @@ partial def matchExpr (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
 
 /-- A pattern against the type of what it matches, binding its names with
 the mode the value is held by. -/
-partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
+partial def subjectPattern (n : Nat) (t : Ty) (mode : Mode) (subject : Option Nat) : B Unit := do
+  let places ← match subject with
+    | some e => returnedBorrows e
+    | none => pure none
+  patternWithPlaces n t mode (places.getD [])
+
+partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit :=
+  patternWithPlaces n t mode []
+
+partial def patternWithPlaces (n : Nat) (t : Ty) (mode : Mode) (places : List Mode) : B Unit := do
   let f ← file
   let w := (← read).w
   if ["WitnessPat", "BindPat", "TupleStructPat", "PathPat"].contains (f.kind n) then
@@ -7255,7 +7265,7 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
         if !(← unify first.ty t) then report "P0200" tok
     | _ => declare
   | "WildPat" | "RestPat" => pure ()
-  | "ParenPat" | "OrPat" => for s in patternsIn f n do pattern s t mode
+  | "ParenPat" | "OrPat" => for s in patternsIn f n do patternWithPlaces s t mode places
   | "BindPat" =>
     -- `x @ p` (`ops.pat.bind`); a proof's arm is `proofPattern`'s
     let subs := patternsIn f n
@@ -7312,8 +7322,12 @@ partial def pattern (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
     let subs := f.nodes n
     match ← shallow t with
     | .tuple ts =>
-      if ts.length != subs.size then report "P0200" n
-      for (p, u) in subs.toList.zip ts do pattern p u mode
+      let rest := subs.findIdx (fun p => f.kind p == "RestPat")
+      if rest == subs.size && ts.length != subs.size then report "P0200" n
+      for (p, i) in subs.toList.zipIdx do
+        if i == rest then continue
+        let j := if i < rest then i else ts.length - (subs.size - i)
+        pattern p (ts[j]?.getD .unknown) (places[j]?.getD mode)
     | .var _ =>
       let parts ← subs.mapM (fun _ => fresh)
       let _ ← unify t (.tuple parts.toList)
@@ -8931,7 +8945,7 @@ partial def borrowsAsValues (returns : Mode) (places : List Mode) (n : Nat) (use
       if f.kind c == "Block" && kind == "LetStmt" && f.has n "Else" then go c .either
       else if names then
         if mode.isSome then go c (.subject mode)
-        else if (← borrowedMode c).isSome then go c .either
+        else if f.kind p == "WildPat" && (← borrowedMode c).isSome then go c .either
         else go c .value
       else subject c mode
   | "BinExpr" =>
