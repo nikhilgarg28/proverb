@@ -1,0 +1,14 @@
+{
+  "question": "Do items whose fields name each other's generated types check in either order?",
+  "spec": [
+    "macro.fn.tier"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Field, Items, Fields, concat};\nmacro fn builder<S>(s: Struct<S>) -> Items {\n    let mut fields: Fields = ``;\n    let mut setters: Items = ``;\n    for f in s.fields {\n        let slot: Field = `$(f.name): Option<$(f.ty)>,`;\n        fields += slot;\n        setters += `fn $(concat(\"with_\", f.name))(self, v: $(f.ty)) -> Self { let mut next = self; next.$slot = Some(v); next }`;\n    }\n    let b: Struct = `struct $(concat(s.name, \"Builder\")) { $fields }`;\n    `$b impl $(b.ty) { $setters }`\n}\n\n#[derive(builder)]\nstruct A { b: Ptr<BBuilder> }\n\n#[derive(builder)]\nstruct B { a: Ptr<ABuilder> }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

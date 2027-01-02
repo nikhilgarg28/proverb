@@ -1,0 +1,18 @@
+{
+  "question": "Is a key that is not a field of the options struct rejected?",
+  "spec": [
+    "macro.use.options"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl};\nuse std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]\nstruct Opts { prefix: Option<bool> }\n\nmacro fn getters<S>(s: Struct<S>, o: Opts) -> Impl<S> { `impl S {}` }\n\n#[derive(getters(prefx = true))]\nstruct P { x: u32 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Opts has no field prefx"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

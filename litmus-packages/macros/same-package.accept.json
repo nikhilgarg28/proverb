@@ -1,0 +1,14 @@
+{
+  "question": "May a macro, its helper and its options type be used in the package that declares them?",
+  "spec": [
+    "macro.fn.tier"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl, Items, concat};\nuse std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]\nstruct Opts { prefix: bool }\n\nfn prefix_of(o: &Opts) -> bool { o.prefix }\n\nmacro fn getters<S>(s: Struct<S>, o: Opts) -> Impl<S> {\n    let mut gs: Items = ``;\n    for f in s.fields { gs += `fn $(concat(if prefix_of(&o) { \"get_\" } else { \"read_\" }, f.name))(&self) -> &$(f.ty) { &self.$f }`; }\n    `impl S { $gs }`\n}\n\n#[derive(getters(prefix = true))]\nstruct P { x: u32 }\n\nfn f(p: &P) -> &u32 { p.get_x() }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

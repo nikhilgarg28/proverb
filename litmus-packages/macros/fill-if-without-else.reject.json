@@ -1,0 +1,18 @@
+{
+  "question": "Is `$if` without `else` rejected where one expression stands?",
+  "spec": [
+    "macro.template.fill"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "an expression `$if` needs an else branch"
+  },
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn start(high: bool) -> Expr<u64> { `$if high { 100u64 }` }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "question": "Does the expected type of a use reach the arguments?",
+  "spec": [
+    "macro.use.call",
+    "macro.use.variadic"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{ConstArray, Expr};\nmacro fn first<T>(..elems: ConstArray<Expr<T>>) -> Expr<Option<T>> {\n    match elems.get(0usize) {\n        Some(x) => `Some($x)`,\n        None => `None`,\n    }\n}\n\nfn f() -> Option<u8> { first!(1, 2, 3) }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

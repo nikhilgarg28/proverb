@@ -1,0 +1,18 @@
+{
+  "question": "Is `size_of` reached through a function an option's value calls rejected?",
+  "spec": [
+    "macro.use.const"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::mem::size_of;\nuse std::macros::{Struct, Impl};\nuse std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]\nstruct Opts { slots: usize }\n\nstruct Header { a: u64, b: u64 }\n\nfn header_slots() -> usize { size_of<Header>() }\n\nmacro fn table<S>(s: Struct<S>, o: Opts) -> Impl<S> { `impl S { fn slots() -> usize { $(o.slots) } }` }\n\n#[derive(table(slots = header_slots()))]\nstruct P { x: u32 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "an argument of a macro does not use size_of"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}

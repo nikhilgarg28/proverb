@@ -1,0 +1,19 @@
+{
+  "question": "Does a generated function have to satisfy its declared result type?",
+  "spec": [
+    "macro.use.function",
+    "macro.use.expansion"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Fn, Name};\nmacro fn forward(name: Name, f: Fn) -> Fn {\n    `fn $name() -> u32 { false }`\n}\nfn one() -> u32 { 1u32 }\nforward!(\"other\", one);\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "expected `u32`, found `bool`"
+  },
+  "unparsed": {
+    "app/main.prvb": "Proposed RFC 0016 function generation and signature splices await parser support."
+  }
+}

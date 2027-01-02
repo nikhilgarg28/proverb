@@ -21,6 +21,7 @@ when it is out of date.
 | [A statement that gives a value and ignores it is an error, for every type and with no mark; `let _ = e;` ignores it on purpose](a-statement-ignores-no-value.md) | 2026-12-25 21:43Z, 22:19Z | `ops.statement.value` | — |
 | [A new thread has only the permissions that its closure lists, and whoever starts it has to have them; the right to start one is `Spawn`](a-thread-has-what-its-job-lists.md) | 2026-12-25 08:24Z | `thread.start`, `perm.root.spawn` (proposed) | — |
 | [Bind the future snapshots in an explicit proof at an accessor return](accessor-release-proofs.md) | 2026-12-21 | fn.contract.return, fn.contract.release | — |
+| [Allow a declaring macro to rely on any earlier derive whose dependencies are acyclic](acyclic-derive-inputs.md) | 2027-01-01 09:49Z | macro.fn.tier, macro.use.options, macro.attr | — |
 | [Iterator adapters get their own `fold`, as in Rust: a closure may borrow a closure parameter, the rule on generic recursion is relaxed, and `Iterator` gets no `pull`](adapters-fold-as-in-rust.md) | 2026-12-24 16:43Z | `gen.recursion`, `fn.closure.forward`, std iterators | — |
 | [Loops take labels, so that `break` and `continue` can be of an outer loop](add-loop-labels.md) | 2026-12-22 21:01Z | `ops.loop.label` (proposed) | — |
 | [`adopt` and `release` are declared once in foundation, for every Corp, and any module may call them](adopt-is-declared-once-for-every-corp.md) | 2026-12-23 06:29Z | `corp.adopt`, `env.birth` | — |
@@ -144,6 +145,7 @@ when it is out of date.
 | [Follow a type to its value as Zig does: `x.*` is written after the value, `&x` lends `x` itself, and a dot follows one step](deref-as-in-zig.md) (superseded by [deref-as-in-rust](deref-as-in-rust.md)) | 2026-12-25 22:37Z | `ops.deref`, `ops.deref.dot`, `ops.index`, `ops.precedence`; `ops.deref.trait`, `ops.deref.explicit`, `ops.deref.index` | — |
 | [`*n` on a `&`/`&mut` parameter stays an error](deref-of-reference-parameter-is-error.md) | 2026-12-11 | ch03 | D53 |
 | [Decision 12: separate derive expansion from resolution; keep token templates selected by language item until library macros replace them; source diagnostics before legacy deletion](derive-expansion-separate-from-resolution.md) | 2026-12-15 | derive, diagnostics | D96 |
+| [Check reusable lemmas once, avoid repeated proof search and validate each assembled application in the kernel before retiring derive impl while preserving blanket lifetime implementations](derive-proof-sharing.md) | 2027-01-01 | gen.derive.impl, D46 | — |
 | [Derive macro results are `Impl<S>` and `Impl<S: Same>`; no `TraitImpl`, no gives form](derive-results-are-impl.md) | 2026-12-13 04:56Z | macros | D73 |
 | [Derived model relations opaque, like handwritten ones (drop `structural_comparison`)](derived-relations-opaque.md) (superseded by [D83](derived-relations-see-through.md)) | 2026-12-15 19:05Z | derive, search | D82 |
 | [**Derived relations stay see-through**; `structural_comparison` kept, keyed by `expansion.written`](derived-relations-see-through.md) | 2026-12-15 20:47Z | derive, search | D83 |
@@ -226,6 +228,7 @@ when it is out of date.
 | [`foundation` holds the basics it needs (the marker traits, `Option`, and the logical basics such as `Nat`, `List` and `Snap`), and `std` re-exports them, as Rust's `core` and `std` do; every `std::` path keeps working. The move is made after #270 lands](foundation-holds-the-basics.md) | 2026-12-19 02:25Z | packages, `mod.prelude` | — |
 | [`foundation` is its own built-in crate from the start (not a `std` module first): the compiler ships it beside `std`, loads it before `std`, and `std` depends on it](foundation-is-its-own-crate.md) | 2026-12-19 01:00Z | `mach.model`, packages | — |
 | [Fractions stay in the Heap's cell permission, with `Ref`/`RefMut` on top](fractions-in-heap-cell-permission.md) | 2026-12-18 03:04Z | `heap.grant` | D156 |
+| [Generate named functions from read-only declarations](function-generators.md) | 2026-12-29 | RFC 0016, `macro.use.function`, `macro.use.call`, `macro.fn.tier`, `macro.template.scope` | — |
 | [A function that may wait is cut at each call that may wait](functions-that-may-wait-are-cut.md) | 2026-12-27 07:02Z | `fiber.cut`, `fiber.frame` | — |
 | [`Fungible`'s law is an ordinary `fn same(a: &Self, b: &Self)`: two values held at once have equal snapshots](fungible-law-takes-held-values.md) | 2026-12-23 06:08Z | `perm.fungible`, `fn.contract.fungible` | — |
 | [Generated impls in the same file's tree, own text buffer and origin table](generated-impls-in-same-file-tree.md) | 2026-12-15 19:06Z | diagnostics | D84 |
@@ -306,6 +309,9 @@ when it is out of date.
 | [M1 exit: every surviving parity-corpus program becomes an ordinary litmus program; legacy harness sources are verified in the corpus before deletion](m1-exit-corpus-programs-become-litmus.md) | 2026-12-16 09:20Z | process | D116 |
 | [The machine model is the processor only; memory enters and leaves through trusted declarations of the environment (birth, retire)](machine-model-is-processor-only.md) | 2026-12-16 16:11Z | `mach.model`, `env.birth` | D149 |
 | [The machine model has two layers: layer 0 is raw bytes only (no types, ghost data or Corps); layer 1, typed memory in `foundation`, adds `encode`/`decode`, block tags and global ghost records, and each of its steps is a layer-0 step](machine-model-two-layers.md) | 2026-12-18 19:38Z | `mach.model`, `mach.value` | D162 |
+| [Use ordinary impl syntax for blanket implementations under RFC 0244](macro-blanket-syntax.md) | 2027-01-01 17:06Z | `gen.impl.no-blanket`, `gen.recursion`, `life.lend` | — |
+| [Derives may use named concrete scalar parameters or one options record, with no mixing or positional arguments](macro-named-scalars.md) | 2027-01-01 | macro.use.params, macro.use.options | — |
+| [Require Literal and Structural for data attributes at attachment and for options at declaration, with Structural in the prelude](macro-structural-inputs.md) | 2027-01-01 | macro.attr, macro.use.options | — |
 | [libc `malloc` is the default allocator, with a way to name another; loads and stores move a whole `T` with opaque layout (replacing scalar-only loads)](malloc-default-allocator-whole-value-loads.md) | 2026-12-18 02:46Z | `mach.value`, `env.birth` | D155 |
 | [Map array fields in Core (M1-207)](map-array-fields-in-core.md) | 2026-12-16 06:08Z | Core | D107 |
 | [The compiler's size of a value is called `measure`, and a type's own member of that name wins](measure-of-a-type-by-name.md) | 2026-12-26 02:48Z | `types.logical.size`, `types.snapshot.size`, `types.group.size` | — |
@@ -388,6 +394,7 @@ when it is out of date.
 | [A `Relaxed` load never sees a write that comes later, at the price of a branch after it on ARM](relaxed-loads-see-no-later-write.md) | 2026-12-26 09:58Z | `mach.thread`, `asm.instr.atomic` | — |
 | [The compiler has no optimization layer of its own between checked Core and the backends; lowering gives LLVM the proved facts, and complexity is added later](release-pipeline-has-no-shared-rewrite-layer.md) | 2026-12-23 06:56Z | compiler pipeline, release optimization | — |
 | [`#[repr(C)]` fixes a type's layout only; `extern struct` has that layout and says that values may cross to C](repr-c-fixes-layout-extern-struct-crosses-to-c.md) | 2026-12-23 10:10Z | `layout.repr`, `layout.repr.c`, `trust.layout` | — |
+| [Resume the full macro language, including user-defined derives, with clean builds and single edits in scope](resume-full-macros.md) | 2026-12-28 | macros, derive, compile time | — |
 | [PROVISIONAL (agent): Keep a linear allocation receipt separate from the interval of bytes](return-receipt.md) | 2026-12-21 | `heap.bytes`, `corp.adopt`, `mem.alloc.trait`, `heap.grants` | — |
 | [Once the statement is gone, `rewrite` is a reserved word, and using it is P0017 with what to write instead; it can become a name later](rewrite-becomes-a-reserved-word.md) | 2026-12-24 07:38Z | `syntax.lex.rewrite`, `syntax.lex.names` (RFC 0120, W3) | — |
 | [`rewrite` goes at once: the repository is converted first and one build removes the statement, with no period in which both ways work](rewrite-goes-without-a-transition.md) | 2026-12-24 07:38Z | `logic.rewrite`, `syntax.stmt` (RFC 0120, W4) | — |
@@ -542,6 +549,7 @@ when it is out of date.
 | [Syntactic (Paterson-style) impl termination; no size-change; no built-in exceptions](syntactic-impl-termination.md) | 2026-12-09 22:29Z | ch44 | D38 |
 | [Term store passed as its own `&mut Store`; the kernel keeps only logic; lowering never sees a kernel](term-store-passed-explicitly.md) | 2026-12-12 05:28Z | compiler | D58 |
 | [A term's id says what kind of term it is, a small term is its id, and a call is one node with all its arguments](terms-carry-their-kind-in-the-id.md) | 2026-12-25 21:49Z | compiler: the term store, std's stored file | — |
+| [Expose str.bytes() through a checked read-only byte view preserving length, contents and borrow, with ordinary library equality](text-shared-bytes.md) | 2027-01-01 | Text, Core | — |
 | [The wait below all others needs `&Deadlock` beside `&mut Suspend`, so a lock written outside std shows it; a C function that may wait lists `&mut Suspend`](the-lowest-wait-needs-deadlock.md) | 2026-12-26 00:18Z | `suspend.primitive`, `suspend.foreign` (proposed) | — |
 | [The shared Lean model keeps up with each new or changed rule it covers](the-shared-model-keeps-up-with-the-rules.md) | 2027-01-01 19:16Z | process: `lean/Reference`, `lean/Reference/rule-status.tsv` | — |
 | [Code that has to run on one thread borrows `Current<t>`, the right to run on thread `t`; the values it works on may travel, and a foreign object is tied to its thread unless its declaration says otherwise](thread-bound-code-borrows-current.md) | 2026-12-23 19:18Z | ch11 trust and C, `foreign.thread`, `foreign.thread.current`, `foreign.thread.other`, `foreign.thread.object` | — |

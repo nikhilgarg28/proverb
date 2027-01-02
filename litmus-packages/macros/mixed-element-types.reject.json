@@ -1,0 +1,19 @@
+{
+  "question": "Must ConstArray<Expr<T>> arguments share a type?",
+  "spec": [
+    "macro.use.variadic",
+    "macro.use.call"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{ConstArray, Expr};\nmacro fn first<T>(..elems: ConstArray<Expr<T>>) -> Expr<Option<T>> {\n    match elems.get(0usize) {\n        Some(x) => `Some($x)`,\n        None => `None`,\n    }\n}\n\nfn f() -> Option<u8> { first!(1u8, true) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "expected `u8`, found `bool`"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0016 macro grammar is not implemented; this is paper source."
+  }
+}
