@@ -19,6 +19,14 @@ expectation checks. An implementation PR always tests its complete corpus.
 This does not establish semantic support for the design or waive failures in
 existing regressions. No decided fixture is removed or weakened in Git.
 
+Validation also checks that every Chapter 13 corpus path present at the
+merge base is still present. For an intentional program removal, add or
+update `litmus-chapter13-removals/<program>.md` with the reason in the same
+change. Use the basename shared by the `.json` and `.core` files, including
+its `.accept`, `.check` or `.reject` suffix. The shared `prelude.json` must
+stay. The model job still checks that the committed corpus matches a fresh
+export from Lean.
+
 `python3 .github/scripts/test_validation_scope.py` checks the classification
 boundary and actual worktree isolation. CI runs these tests before selecting
 a validation root. `restack.sh` moves dependent branches after their base PRs
