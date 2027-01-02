@@ -93,7 +93,6 @@ partial/derive-with-enum-field.accept.prvb: std::partial
 partial/drop.accept.prvb: std
 partial/finish-borrowed.accept.prvb: std::partial std::partial
 partial/finish-box.accept.prvb: std::partial
-partial/finish-slice.accept.prvb: len
 partial/finish.accept.prvb: std::partial
 partial/finish.reject.prvb: std::partial
 partial/generic.accept.prvb: std::partial std::partial
