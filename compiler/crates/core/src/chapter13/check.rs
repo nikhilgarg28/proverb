@@ -10364,7 +10364,7 @@ fn parts_scoped<'a>(
     let mut inner: Vec<&str> = vec![];
     for part in parts {
         let var = |x: &str| {
-            if !known.contains(x) && !inner.iter().any(|y| *y == x) {
+            if !known.contains(x) && !inner.contains(&x) {
                 found.borrow_mut().push(x.to_owned());
             }
         };
