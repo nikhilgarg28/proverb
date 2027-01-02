@@ -1,0 +1,8 @@
+struct Slot { n: u32 }
+impl Slot {
+    const fn new() -> Slot { Slot { n: 42 } }
+}
+const fn keep<T>(value: T) -> T { value }
+const fn id(n: u32) -> (r: u32) gives(@(r === n)) { n }
+const fn root() -> u32 needs(&Globals) { id(Slot::new().n) }
+fn main() -> u32 { keep(Slot::new()).n }
