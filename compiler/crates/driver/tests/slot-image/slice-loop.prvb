@@ -17,10 +17,10 @@ logic fn extended<X: Logical + Copy + ?Send>(
     }
 }
 use std::partial::Slot;
-fn build(a: &mut [Slot<u32>]) -> &mut [u32] {
+fn build<T: Copy>(a: &mut [Slot<T>], value: T) -> &mut [T] {
     let n = a.len();
     let mut i = 0usize;
-    let s = Slot::Init(42u32);
+    let s = Slot::Init(value);
     let v = snap!(s);
     let mut size: @(a.len() === n) = _;
     let mut within: @(i <= n) = _;
@@ -47,8 +47,14 @@ fn build(a: &mut [Slot<u32>]) -> &mut [u32] {
 
 fn main() -> u32 {
     let mut empty: [Slot<u32>; 0] = [];
-    let zero = &mut build(&mut empty[..]);
+    let zero = &mut build(&mut empty[..], 42u32);
     let mut s: [Slot<u32>; 2] = [Slot::Uninit; 2];
-    let r = &mut build(&mut s[..]);
+    let r = &mut build(&mut s[..], 42u32);
+    let mut bytes: [Slot<[u8; 3]>; 2] = [Slot::Uninit; 2];
+    let triples = &mut build(&mut bytes[..], [1u8, 2u8, 42u8]);
+    if triples.len() != 2 || triples[1][2] != 42 { return 1; }
+    let mut units: [Slot<[(); 3]>; 5] = [Slot::Uninit; 5];
+    let zsts = &mut build(&mut units[..], [(), (), ()]);
+    if zsts.len() != 5 { return 2; }
     if zero.len() == 0 && r.len() == 2 { r[0] } else { 0 }
 }

@@ -62,5 +62,8 @@ fn main() -> u32 {
     let read = a.finish_ref()[0];
     let out = a.finish();
     let four = array<4>();
-    if read == 42 && empty.len() == 0 && four[3] == 42 { out[0] } else { 0 }
+    let many = array<4096>();
+    if read == 42 && empty.len() == 0 && four[3] == 42 && many[4095] == 42 {
+        out[0]
+    } else { 0 }
 }

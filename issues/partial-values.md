@@ -484,3 +484,22 @@ Steps 2 to 5 are in PR 1168, which contains PRs 1109, 1110, 1114 and 1132. Of th
 pieces, A (PR 1178), G0 (PR 1187) and H1 (PR 1174) are built and reviewed, and not yet
 merged. B, C, D, E, F, G and H2 remain, and so does step 9. They wait for PR 994,
 directly or through another piece.
+
+### 2027-01-02, PR #1359
+
+Split piece E at the dependency on D's generic `finish`.
+
+- E1 (#1359) covers arrays and slices of `Slot<T>`, array fields whose
+  elements use a single slot, and the repeat `[T::uninit(); N]`.
+- E2 needs E1 and #1360. Implement `Partible` for `[T; N]` with
+  `Partial = [T::Partial; N]`. Map each proof of fullness to the corresponding
+  call to `T::value`, and use the element's conversion proofs. The derive
+  must also choose the partial form recursively for array elements.
+
+Keep both [array-of-structs.accept](../litmus/partial/array-of-structs.accept.prvb)
+and [array-of-structs.reject](../litmus/partial/array-of-structs.reject.prvb)
+on the E2 checklist. The first must check unchanged. The second must reach
+the call and report P0312 for the missing `x` of element 1. For a derived
+`Line { points: [Point; 2] }` with a derived `Point { x: u32 }`, also write
+`line.points[0].x` and `line.points[1].x` separately, finish the line and read
+both values. Omitting either write must prevent finishing it.
