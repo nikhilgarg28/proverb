@@ -78,11 +78,8 @@ fn entry(d: &TypedDecl, records: &BTreeMap<&str, &TypedDecl>) -> Result<String> 
     };
     let path = d.path_of(d.path);
     let id = name(leaf(path))?;
-    let unsupported = || {
-        format!(
-            "unsupported C entry `{id}`. Expected scalar or slice parameters and a plain result"
-        )
-    };
+    let unsupported =
+        || format!("unsupported C entry `{id}`. Check its permissions, parameter and result types");
     if !(f.ret_mode.is_val()
         || f.ret_mode == proverb_typed::Mode::Shr
             && (matches!(d.ty(f.ret), Ty::Slice(_))
@@ -100,6 +97,7 @@ fn entry(d: &TypedDecl, records: &BTreeMap<&str, &TypedDecl>) -> Result<String> 
     let mut params = Vec::new();
     let mut args = Vec::new();
     let mut setup = String::new();
+    let mut record_arg = None;
     for (i, p) in f.params.iter().enumerate() {
         if p.mode.is_val() && storage::boxed(d, p.ty, records).is_some() {
             params.push(format!("a{i}: *mut core::ffi::c_void"));
@@ -111,8 +109,28 @@ fn entry(d: &TypedDecl, records: &BTreeMap<&str, &TypedDecl>) -> Result<String> 
 "#
             ));
         } else if p.mode.is_val() {
-            let ty = scalar(d, p.ty).ok_or_else(unsupported)?;
-            params.push(format!("a{i}: {ty}"));
+            if let Some(ty) = scalar(d, p.ty) {
+                params.push(format!("a{i}: {ty}"));
+            } else {
+                // One flat record of at most three machine words. See
+                // stack_words below for the bound on the other arguments.
+                let ty = record(d, p.ty, records).ok_or_else(unsupported)?;
+                let Ty::Adt { path, .. } = d.ty(p.ty) else {
+                    return Err(unsupported());
+                };
+                let decl = records[d.path_of(*path)];
+                let DeclKind::Struct(s) = &decl.kind else {
+                    return Err(unsupported());
+                };
+                if record_arg.is_some()
+                    || s.fields.len() > 3
+                    || !s.fields.iter().all(|f| scalar(decl, f.ty).is_some())
+                {
+                    return Err(unsupported());
+                }
+                params.push(format!("a{i}: {ty}"));
+                record_arg = Some(ty);
+            }
         } else if let Ty::Slice(elem) = d.ty(p.ty) {
             let ty = scalar(d, *elem).ok_or_else(unsupported)?;
             let mutable = p.mode == proverb_typed::Mode::Mut;
@@ -154,10 +172,13 @@ fn entry(d: &TypedDecl, records: &BTreeMap<&str, &TypedDecl>) -> Result<String> 
             "too many integer argument slots for C entry `{id}`"
         ));
     } else if matches!(d.ty(f.ret), Ty::Tuple(ts) if ts.is_empty()) {
-        (String::new(), slots.to_string())
+        (String::new(), format!("{slots}usize"))
     } else if storage::boxed(d, f.ret, records).is_some() {
         call = format!("Box::into_raw({call}).cast()");
-        (" -> *mut core::ffi::c_void".to_owned(), slots.to_string())
+        (
+            " -> *mut core::ffi::c_void".to_owned(),
+            format!("{slots}usize"),
+        )
     } else if let Ty::Slice(elem) = d.ty(f.ret)
         && f.ret_mode == proverb_typed::Mode::Shr
     {
@@ -167,25 +188,42 @@ fn entry(d: &TypedDecl, records: &BTreeMap<&str, &TypedDecl>) -> Result<String> 
         );
         (
             format!(" -> crate::proverb_c_api::View<{elem}>"),
-            slots.to_string(),
+            format!("{slots}usize"),
         )
     } else if f.ret_mode == proverb_typed::Mode::Shr
         && crate::host::object(d, f.ret, records).is_some()
     {
         call = format!("{call}.0");
-        (" -> *const core::ffi::c_void".to_owned(), slots.to_string())
+        (
+            " -> *const core::ffi::c_void".to_owned(),
+            format!("{slots}usize"),
+        )
     } else if let Some(ret) = scalar(d, f.ret) {
-        (format!(" -> {ret}"), slots.to_string())
+        (format!(" -> {ret}"), format!("{slots}usize"))
     } else if let Some(ret) = record(d, f.ret, records)
         && slots < 8
     {
         // A SysV indirect return shifts the integer arguments one slot.
         (
             format!(" -> {ret}"),
-            format!("{slots} + (core::mem::size_of::<{ret}>() > 16) as usize"),
+            format!("{slots}usize + (core::mem::size_of::<{ret}>() > 16) as usize"),
         )
     } else {
         return Err(unsupported());
+    };
+    // SysV never splits this record between registers and the stack.
+    // Allow at most three other words, leaving two integer registers
+    // even with an indirect result. A larger record is exactly three
+    // stack words. ARM64 passes it indirectly, with the result in x8.
+    let stack_words = if let Some(ty) = record_arg {
+        if slots > 4 {
+            return Err(format!(
+                "too many arguments alongside a record for C entry `{id}`"
+            ));
+        }
+        format!("3 * (core::mem::size_of::<{ty}>() > 16) as usize")
+    } else {
+        format!("({words}).saturating_sub(6usize)")
     };
     let params = params.join(", ");
     Ok(format!(
@@ -196,7 +234,7 @@ fn entry(d: &TypedDecl, records: &BTreeMap<&str, &TypedDecl>) -> Result<String> 
 #[unsafe(no_mangle)]
 #[unsafe(naked)]
 unsafe extern "C" fn {id}({params}){result} {{
-    enter!({id}::call, {words});
+    enter!({id}::call, {stack_words});
 }}
 
 mod {id} {{

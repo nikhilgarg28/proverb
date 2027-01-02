@@ -73,7 +73,10 @@ keep all argument and result registers intact. SysV passes a seventh
 and eighth integer on the stack. Forward just the slots the caller supplied.
 An integer record over 16 bytes uses a hidden result pointer in the
 first SysV integer slot. ARM64 passes that address in x8. The printer
-refuses signatures beyond the supported eight slots. A final static
+refuses signatures beyond the supported eight slots. One flat record
+argument with up to three scalar fields can accompany three other words.
+A 24-byte record uses three SysV stack words even when registers remain.
+ARM64 passes a pointer to a caller-provided copy. A final static
 library can supply the panic implementation by depending on the printed
 library with `c-api` enabled, as in `record_results_and_empty_slices`.
 

@@ -130,6 +130,10 @@ pub extern struct Wide { pub first: usize, pub tail: usize, pub len: usize }
 pub extern fn describe(s: &[u8], a: usize, b: usize, c: usize, d: usize, e: usize) -> Wide {
     Wide { first: a | b | c, tail: d | e, len: s.len() }
 }
+
+pub extern fn rotate(s: &[u8], w: Wide, mask: usize) -> Wide {
+    Wide { first: w.tail | mask, tail: w.len, len: w.first | s.len() }
+}
 "#,
             ),
             ("util/hash.prvb", include_str!("rust-output/hash.prvb")),
@@ -636,7 +640,7 @@ pub extern fn eight(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u
     check(&original, true);
     // Damage only restoration. Rust still runs with normal controls.
     let restore = if cfg!(target_arch = "x86_64") {
-        "ldmxcsr [rsp + 16]"
+        "ldmxcsr [rsp + 24]"
     } else {
         "msr fpcr, x9"
     };
@@ -683,6 +687,8 @@ int main(void) {
     assert(coding_get_prefixed(b + 1, 2).ok);
     Wide w = describe(b, 3, 1, 2, 4, 8, 16);
     assert(w.first == 7 && w.tail == 24 && w.len == 3);
+    w = rotate(b, 3, (Wide){32, 64, 128}, 8);
+    assert(w.first == 72 && w.tail == 128 && w.len == 35);
 }
 "#,
     );
