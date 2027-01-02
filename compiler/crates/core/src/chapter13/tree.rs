@@ -7,7 +7,7 @@ use super::Integer;
 use super::TmTree as Tm;
 use super::kernel::{int_parts, kapps, kc, knat, numeral_le};
 use super::terms::{TmId, intern};
-use crate::proof_kernel::Term;
+use crate::proof_kernel::{Level, Term};
 use crate::shared::SharedTerm;
 use proverb_store::terms::Store;
 use std::collections::BTreeSet;
@@ -383,18 +383,45 @@ pub fn positional(name: &str, shapes: Vec<super::ShapeTree>) -> super::ShapeTree
 // make them in the store. An element type names the binders outside it
 // here, by name and not by index, so it reads the same under these binders.
 
+/// The elements of a list, an array or a slice, as
+/// [`super::kernel::Elems`]: their snapshot type `E`, in `Sort level`.
+#[derive(Clone, Debug)]
+pub struct Elems {
+    pub ty: Tm,
+    pub level: Level,
+}
+
+impl Elems {
+    /// Elements of a type in `Type`.
+    pub fn ordinary(ty: Tm) -> Elems {
+        let level = Level::Num(1);
+        Elems { ty, level }
+    }
+
+    /// `name`, a function of the prelude's lists, at the elements' level.
+    pub fn of(&self, name: &str) -> Tm {
+        at_levels(name, vec![self.level.clone()])
+    }
+
+    /// `name`, `PSigma` or one of its parts, at a sequence's levels: its
+    /// list's and that of a proposition.
+    fn pair(&self, name: &str) -> Tm {
+        at_levels(name, vec![self.level.clone(), Level::Num(0)])
+    }
+}
+
 /// `List E`.
-pub fn list_ty(e: Tm) -> Tm {
-    app(c("List", &[1]), e)
+pub fn list_ty(e: Elems) -> Tm {
+    app(e.of("List"), e.ty)
 }
 
 /// `len E xs`.
-pub fn list_len(e: Tm, xs: Tm) -> Tm {
-    apps(c("List.length", &[1]), [e, xs])
+pub fn list_len(e: Elems, xs: Tm) -> Tm {
+    apps(e.of("List.length"), [e.ty, xs])
 }
 
 /// What an array's snapshot proves of its list: `fun l => len E l = n`.
-pub fn array_range(e: Tm, n: Tm) -> Tm {
+pub fn array_range(e: Elems, n: Tm) -> Tm {
     lam(
         list_ty(e.clone()),
         eq(c("Nat", &[]), list_len(e, bound(0)), n),
@@ -402,58 +429,55 @@ pub fn array_range(e: Tm, n: Tm) -> Tm {
 }
 
 /// The snapshot type of an array of `n` elements of snapshot type `E`.
-pub fn array_ty(e: Tm, n: Tm) -> Tm {
-    apps(
-        c("PSigma", &[1, 0]),
-        [list_ty(e.clone()), array_range(e, n)],
-    )
+pub fn array_ty(e: Elems, n: Tm) -> Tm {
+    apps(e.pair("PSigma"), [list_ty(e.clone()), array_range(e, n)])
 }
 
 /// The snapshot of the array of the elements `xs`, of snapshot type `E`
 /// (`Kernel.array`).
-pub fn array_of(e: Tm, xs: Vec<Tm>) -> Tm {
+pub fn array_of(e: Elems, xs: Vec<Tm>) -> Tm {
     let n = nat(xs.len() as u128);
-    let nil = app(c("List.Nil", &[1]), e.clone());
+    let nil = app(e.of("List.Nil"), e.ty.clone());
     let list = xs.into_iter().rev().fold(nil, |rest, x| {
-        apps(c("List.Cons", &[1]), [e.clone(), x, rest])
+        apps(e.of("List.Cons"), [e.ty.clone(), x, rest])
     });
     let length = apps(c("Eq.refl", &[1]), [c("Nat", &[]), n.clone()]);
     array_mk(e, n, list, length)
 }
 
 /// The snapshot of `[x; n]` (`Kernel.repeated`).
-pub fn array_repeated(e: Tm, n: Tm, x: Tm) -> Tm {
-    let of = |f| apps(c(f, &[1]), [e.clone(), n.clone(), x.clone()]);
+pub fn array_repeated(e: Elems, n: Tm, x: Tm) -> Tm {
+    let of = |f| apps(e.of(f), [e.ty.clone(), n.clone(), x.clone()]);
     let (list, length) = (of("List.replicate"), of("List.length_replicate"));
     array_mk(e, n, list, length)
 }
 
-fn array_mk(e: Tm, n: Tm, list: Tm, length: Tm) -> Tm {
+fn array_mk(e: Elems, n: Tm, list: Tm, length: Tm) -> Tm {
     apps(
-        c("PSigma.mk", &[1, 0]),
+        e.pair("PSigma.mk"),
         [list_ty(e.clone()), array_range(e, n), list, length],
     )
 }
 
 /// The list of an array's snapshot `x`.
-pub fn array_list(e: Tm, n: Tm, x: Tm) -> Tm {
+pub fn array_list(e: Elems, n: Tm, x: Tm) -> Tm {
     apps(
-        c("PSigma.fst", &[1, 0]),
+        e.pair("PSigma.fst"),
         [list_ty(e.clone()), array_range(e, n), x],
     )
 }
 
 /// The proof an array's snapshot `x` holds: its list has `n` elements.
-pub fn array_length(e: Tm, n: Tm, x: Tm) -> Tm {
+pub fn array_length(e: Elems, n: Tm, x: Tm) -> Tm {
     apps(
-        c("PSigma.snd", &[1, 0]),
+        e.pair("PSigma.snd"),
         [list_ty(e.clone()), array_range(e, n), x],
     )
 }
 
 /// What a slice's snapshot proves of its list: its length fits `usize`
 /// ([`super::kernel::slice_range`]).
-pub fn slice_range(width: u32, e: Tm) -> Tm {
+pub fn slice_range(width: u32, e: Elems) -> Tm {
     let fits = c(&super::kernel::fits_name(width, false), &[]);
     lam(list_ty(e.clone()), app(fits, list_len(e, bound(0))))
 }
@@ -466,12 +490,12 @@ pub fn text_valid(xs: Tm) -> Tm {
 
 pub fn text_fits(width: u32, xs: Tm) -> Tm {
     let fits = c(&super::kernel::fits_name(width, false), &[]);
-    app(fits, list_len(int_ty(8, false), xs))
+    app(fits, list_len(Elems::ordinary(int_ty(8, false)), xs))
 }
 
 pub fn text_range(width: u32) -> Tm {
     lam(
-        list_ty(int_ty(8, false)),
+        list_ty(Elems::ordinary(int_ty(8, false))),
         and_prop(text_fits(width, bound(0)), text_valid(bound(0))),
     )
 }
@@ -479,21 +503,28 @@ pub fn text_range(width: u32) -> Tm {
 pub fn text_ty(width: u32) -> Tm {
     apps(
         c("PSigma", &[1, 0]),
-        [list_ty(int_ty(8, false)), text_range(width)],
+        [
+            list_ty(Elems::ordinary(int_ty(8, false))),
+            text_range(width),
+        ],
     )
 }
 
 pub fn text_list(width: u32, x: Tm) -> Tm {
     apps(
         c("PSigma.fst", &[1, 0]),
-        [list_ty(int_ty(8, false)), text_range(width), x],
+        [
+            list_ty(Elems::ordinary(int_ty(8, false))),
+            text_range(width),
+            x,
+        ],
     )
 }
 
 /// The snapshot type of a slice of elements of snapshot type `E`.
-pub fn slice_ty(width: u32, e: Tm) -> Tm {
+pub fn slice_ty(width: u32, e: Elems) -> Tm {
     apps(
-        c("PSigma", &[1, 0]),
+        e.pair("PSigma"),
         [list_ty(e.clone()), slice_range(width, e)],
     )
 }
@@ -501,15 +532,15 @@ pub fn slice_ty(width: u32, e: Tm) -> Tm {
 /// The snapshot of the text `text` (`Kernel::const_`): its bytes, as many
 /// as fit `usize`.
 pub fn text_const(width: u32, text: &str) -> Tm {
-    let e = int_ty(8, false);
-    let nil = app(c("List.Nil", &[]), e.clone());
+    let e = Elems::ordinary(int_ty(8, false));
+    let nil = app(c("List.Nil", &[]), e.ty.clone());
     let bytes = text.bytes().rev().fold(nil, |rest, b| {
         let byte = int_const(u128::from(b).into(), 8, false);
-        apps(c("List.Cons", &[]), [e.clone(), byte, rest])
+        apps(c("List.Cons", &[]), [e.ty.clone(), byte, rest])
     });
     let fits = embed(&numeral_le(text.len() as u128, u128::MAX >> (128 - width)));
     apps(
-        c("PSigma.mk", &[1, 0]),
+        e.pair("PSigma.mk"),
         [list_ty(e.clone()), slice_range(width, e), bytes, fits],
     )
 }
@@ -517,33 +548,36 @@ pub fn text_const(width: u32, text: &str) -> Tm {
 /// The snapshot of the range `0..hi` covering the array with snapshot `x`
 /// (`Kernel::range`): the array's list, whose length `n` fits `usize`, as
 /// the snapshot `hi` of `n` does.
-pub fn whole_range(width: u32, e: Tm, n: Tm, x: Tm, hi: Tm) -> Tm {
+pub fn whole_range(width: u32, e: Elems, n: Tm, x: Tm, hi: Tm) -> Tm {
     let (domain, range) = match int_parts(width, false) {
         Ok(p) => p,
         Err(e) => return Tm::Unrepresented { what: e },
     };
-    let snd = || c("PSigma.snd", &[1, 0]);
+    let snd = e.pair("PSigma.snd");
     let xs = array_list(e.clone(), n.clone(), x.clone());
     let len = list_len(e.clone(), xs.clone());
     let had = apps(
-        snd(),
+        snd,
         [list_ty(e.clone()), array_range(e.clone(), n.clone()), x],
     );
-    let fits = apps(snd(), [embed(&domain), embed(&range), hi]);
+    let fits = apps(
+        c("PSigma.snd", &[1, 0]),
+        [embed(&domain), embed(&range), hi],
+    );
     let le = apps(c("Nat.le_of_eq'", &[]), [len.clone(), n.clone(), had]);
     let h = apps(
         c("Nat.le_trans", &[]),
         [len, n, nat(u128::MAX >> (128 - width)), le, fits],
     );
     apps(
-        c("PSigma.mk", &[1, 0]),
+        e.pair("PSigma.mk"),
         [list_ty(e.clone()), slice_range(width, e), xs, h],
     )
 }
 
 /// The list of a slice's snapshot `x`: of a pair as written, its first
 /// part.
-pub fn slice_list(width: u32, e: Tm, x: Tm) -> Tm {
+pub fn slice_list(width: u32, e: Elems, x: Tm) -> Tm {
     if let Tm::App { f, .. } = &x
         && let Tm::App { f, a: xs } = &**f
         && let Tm::App { f, .. } = &**f
@@ -553,20 +587,21 @@ pub fn slice_list(width: u32, e: Tm, x: Tm) -> Tm {
         return (**xs).clone();
     }
     apps(
-        c("PSigma.fst", &[1, 0]),
+        e.pair("PSigma.fst"),
         [list_ty(e.clone()), slice_range(width, e), x],
     )
 }
 
 /// `f` applied to each element of `xs : List E`, a `List M`, by the list's
 /// recursor. `E`, `M` and `f` are closed under the binders it adds.
-pub fn list_map(e: Tm, m: Tm, f: Tm, xs: Tm) -> Tm {
+pub fn list_map(e: Elems, m: Elems, f: Tm, xs: Tm) -> Tm {
     let (le, lm) = (list_ty(e.clone()), list_ty(m.clone()));
     let motive = lam(le.clone(), lm.clone());
-    let nil = app(c("List.Nil", &[1]), m.clone());
-    let step = apps(c("List.Cons", &[1]), [m, app(f, bound(2)), bound(0)]);
-    let step = lam(e.clone(), lam(le, lam(lm, step)));
-    apps(c("List.rec", &[1, 1]), [e, motive, nil, step, xs])
+    let nil = app(m.of("List.Nil"), m.ty.clone());
+    let step = apps(m.of("List.Cons"), [m.ty, app(f, bound(2)), bound(0)]);
+    let step = lam(e.ty.clone(), lam(le, lam(lm, step)));
+    let rec = at_levels("List.rec", vec![e.level, m.level]);
+    apps(rec, [e.ty, motive, nil, step, xs])
 }
 
 // The walks of a tree, as the store's walks are of an id ([`super::terms`]).

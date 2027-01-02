@@ -42,6 +42,11 @@ def Univ.text : Univ → String
   | .max a b => s!"max({a.text}, {b.text})"
 instance : ToString Univ := ⟨Univ.text⟩
 
+/-- The larger of two levels, a number where both are. -/
+def Univ.join : Univ → Univ → Univ
+  | .num a, .num b => .num (Nat.max a b)
+  | a, b => .max a b
+
 /-- Whether the level is `Prop`'s, a level parameter standing for a level
 above it (`core.kernel.level`). -/
 def Univ.isProp : Univ → Bool

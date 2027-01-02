@@ -1,0 +1,3 @@
+logic fn f(x: Nat, h: @(x > 3 || x > 5)) -> @(x > 2) {
+    prove!(x > 2) by linear
+}
