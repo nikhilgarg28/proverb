@@ -79,7 +79,6 @@ fn companion_path(
 #[derive(Default)]
 struct Leaves {
     library: Tokens,
-    needs: Tokens,
     empty: Tokens,
     filled: Tokens,
     proofs: Tokens,
@@ -89,8 +88,6 @@ struct Leaves {
 impl Leaves {
     fn add(&mut self, path: &Tokens) {
         let lib = &self.library;
-        self.needs
-            .splice(&quote!("@(matches!(self." [path] ", " [lib] "::partial::Slot::Init(_))),"));
         self.empty
             .splice(&quote!("@(p." [path] "=== " [lib] "::partial::Slot::Uninit),"));
         // State the equality in the field's model. For example a caller
@@ -338,7 +335,6 @@ pub(super) fn expand(
         parts.push((field, slot, forward));
     }
     let Leaves {
-        needs,
         empty: guarantees,
         filled,
         proofs,
@@ -401,7 +397,7 @@ pub(super) fn expand(
         "impl" [written] [companion] [args] "{"
         "logic fn restore(p: Snap<Self>, v: Snap<" [original] [args] ">," [equations] ") -> @("
         [original] [args] "::opened(v) === p) {" [restore] "}"
-        [public] "fn finish(self) -> (v:" [original] [args] ") needs(" [needs] ") gives(@(" [original] [args] "::opened(snap!(v)) === snap!(self))" [filled] ") {"
+        [public] "fn finish(self) -> (v:" [original] [args] ") needs(@(" [original] [args] "::full(snap!(self)))) gives(@(" [original] [args] "::opened(snap!(v)) === snap!(self))" [filled] ") {"
         "let before = snap!(self);"
         "let out =" [lib] "::partial::finish<" [original] [args] ">(self);"
         "let eq: @(" [original] [args] "::opened(snap!(out)) === before) = _;"

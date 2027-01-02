@@ -3781,6 +3781,49 @@ impl<'a> Emit<'a> {
         }
     }
 
+    // The generic finish promises one equation about the record. Its
+    // derived wrapper proves that equation and the equations for the
+    // leaves. Use the wrapper only for the selected derive, never for
+    // its own call to the generic conversion.
+    fn derived_finish(
+        &self,
+        n: Node<'_>,
+        function: FnId,
+        selected: crate::items::ImplId,
+    ) -> Option<FnId> {
+        let world = &self.resolved.world;
+        let finish = world.std_item("partial", "finish")?;
+        if self.sigs.fn_of_item.get(&finish) != Some(&function)
+            || world.file(self.file).in_derive(n.span().start)
+        {
+            return None;
+        }
+        let imp = &self.sigs.impls[selected.0 as usize];
+        let file = world.file(imp.file);
+        let start = file.parsed.tree.node(imp.node).span().start;
+        if !file.in_derive(start) {
+            return None;
+        }
+        let expansion = file.expansion.as_ref()?;
+        let origin = expansion.origin(start)?.at;
+        let Kind::Adt(partial, _) = self.view.kind(imp.associated_value("Partial")?) else {
+            return None;
+        };
+        self.sigs.impls_of.get(&partial)?.iter().find_map(|id| {
+            let inherent = &self.sigs.impls[id.0 as usize];
+            if inherent.file != imp.file || inherent.interface.is_some() {
+                return None;
+            }
+            inherent.methods.iter().copied().find(|id| {
+                let method = &self.sigs.fns[id.0 as usize];
+                method.name == "finish"
+                    && expansion
+                        .origin(method.name_span.start)
+                        .is_some_and(|o| o.at == origin)
+            })
+        })
+    }
+
     /// The function a call calls, a logic function included.
     fn any_callee(&mut self, n: Node<'a>) -> R<(&'a FnSig, t::Callee)> {
         let Some(call) = self.call_at(n) else {
@@ -3793,7 +3836,16 @@ impl<'a> Emit<'a> {
                 "a call whose implementations the compiler could not find",
             );
         };
-        let item = self.path(fn_path(self.resolved, self.sigs, call.function));
+        let (function, arguments, found) = if sig.name == "finish"
+            && let [CallImpl::Impl { id, args, nested }] = found.as_slice()
+            && let Some(method) = self.derived_finish(n, call.function, *id)
+        {
+            (method, args, nested)
+        } else {
+            (call.function, &call.arguments, found)
+        };
+        let sig = &self.sigs.fns[function.0 as usize];
+        let item = self.path(fn_path(self.resolved, self.sigs, function));
         // Keep explicit logical arguments distinct from omitted ones.
         // Only the latter may be inferred from the actual parameters.
         let logical_at = |i: usize| {
@@ -3801,7 +3853,7 @@ impl<'a> Emit<'a> {
                 .get(i)
                 .is_some_and(|g| g.kind == GenericKind::Logical)
         };
-        if call.arguments.len()
+        if arguments.len()
             != sig.generics.len() + crate::items::projected(self.sigs, sig).len()
             && sig.generics.iter().any(|g| g.kind == GenericKind::Logical)
         {
@@ -3809,7 +3861,7 @@ impl<'a> Emit<'a> {
         }
         let mut types = Vec::new();
         let mut all = Vec::new();
-        for (i, &a) in call.arguments.iter().enumerate() {
+        for (i, &a) in arguments.iter().enumerate() {
             if logical_at(i) {
                 all.push(self.intern(t::Ty::Prop));
             } else {
@@ -3830,7 +3882,7 @@ impl<'a> Emit<'a> {
             // it to, else a hole at its type
             if let Some(opaque) = g.opaque_index {
                 let ty = self.opaque_ty(n, opaque)?;
-                let known = match call.arguments.get(i) {
+                let known = match arguments.get(i) {
                     Some(&a) => self.index_expr(n, a).ok(),
                     None => None,
                 };
@@ -3861,7 +3913,7 @@ impl<'a> Emit<'a> {
             }
             // an argument checking fixed from the call's types: a logical
             // parameter in scope or a numeral (`types.param.index`)
-            if let Some(&a) = call.arguments.get(i)
+            if let Some(&a) = arguments.get(i)
                 && let Ok(known) = self.index_expr(n, a)
             {
                 logical.push(known);
