@@ -136,6 +136,16 @@ impl Functions {
         self.image.as_ref().map_or(0, |p| p.entries.len())
     }
 
+    #[cfg(test)]
+    pub(crate) fn original_location(&self, i: usize) -> Option<(FileId, u32)> {
+        if let Some(p) = &self.image
+            && let Some(e) = p.entries.get(i)
+        {
+            return Some(e.location);
+        }
+        self.original(i).map(Anchored::location)
+    }
+
     pub(crate) fn locations(&self) -> impl Iterator<Item = (crate::FnId, (FileId, u32))> {
         self.image
             .iter()

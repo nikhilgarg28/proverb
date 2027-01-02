@@ -18,7 +18,7 @@ fn main() -> u32 { peek!(43u32) }"#;
         ("inner::Secret { v: 1u32 }.v", 1),
         ("42u32", 42),
     ] {
-        project.write("main.prvb", &src.replace("43u32", argument));
+        project.write("main.prvb", src.replace("43u32", argument));
         let out = project.run(&["run", "--threads", "1", "main.prvb"]);
         let err = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(code), "{err}");

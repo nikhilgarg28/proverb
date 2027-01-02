@@ -20,7 +20,7 @@ fn blanket() {
         std::fs::read_to_string(root.join("litmus/blanket/bound-method.accept.prvb")).unwrap(),
     )];
     cases.push(("derived-super.accept".into(),
-        "trait Count { fn count(&self) -> u32; } derive impl<T> Count for T { fn count(&self) -> u32 { 1u32 } } trait Two: Count {} impl Two for u32 {} fn read<T: Count>(x: &T) -> u32 { x.count() } fn test() -> u32 { let x=0u32; read<u32>(&x) }".into()));
+        "trait Count { fn count(&self) -> u32; } impl<T> Count for T { fn count(&self) -> u32 { 1u32 } } trait Two: Count {} impl Two for u32 {} fn read<T: Count>(x: &T) -> u32 { x.count() } fn test() -> u32 { let x=0u32; read<u32>(&x) }".into()));
     for file in std::fs::read_dir(root.join("litmus-packages/blanket")).unwrap() {
         let path = file.unwrap().path();
         let case: serde_json::Value =

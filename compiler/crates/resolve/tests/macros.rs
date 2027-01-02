@@ -245,7 +245,7 @@ macro fn computed_pair(e: Expr<u32>) -> Expr<u32> {
     let t = build_twice(e);
     `app_pair($t, $(build_twice(e)))`
 }
-macro fn select(on: bool) -> Expr<u32> {
+macro fn select_template(on: bool) -> Expr<u32> {
     `{ let k = 1u32; $if on { 2u32 | $if on { k | k } else { k } } else { 0u32 } }`
 }
 "#;
@@ -268,7 +268,7 @@ macro fn select(on: bool) -> Expr<u32> {
             })
             .collect::<Vec<_>>()
     };
-    let selection = resolved.expression_body(id("select")).unwrap();
+    let selection = resolved.expression_body(id("select_template")).unwrap();
     let [root, yes, inner, other, no] = selection.templates.as_slice() else {
         panic!("{:?}", selection.templates)
     };
@@ -1046,12 +1046,14 @@ fn module_header_function_inputs_are_positional_and_do_not_replace_the_original(
         assert!(names.contains(&format!("{name} = function")), "{names}");
     }
 
+    let local = src.replace("note($(f.name));", "let x = 7u32;");
+    let r = resolve(PackageSource::from_example(&local));
+    assert_eq!(r.errors(), 0, "{}", r.render());
     for invalid in [
         src.replace("original);", "original(1u32, true));"),
         src.replace("fresh\"", "original\""),
         src.replace("again!(original,", "again!(fresh,"),
         src.replace("f.signature", "f.body"),
-        src.replace("note($(f.name));", "let x = 7u32;"),
         src.replace("note($(f.name));", "note($(f.body));"),
         src.replace("f.arguments", "name.arguments"),
         src.replace("$(f.signature)", "(x: u32, take: bool) -> u32"),

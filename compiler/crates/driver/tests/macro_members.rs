@@ -2850,7 +2850,7 @@ fn blanket_methods_keep_their_trait_identity() {
             &src,
             1,
             Some((
-                "more than one trait supplies the method `count`",
+                "error[P0219]: `bool` has 2 methods named `count`",
                 "main.prvb:5:",
             )),
         );

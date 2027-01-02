@@ -153,7 +153,7 @@ fn structural_equality_scales_to_large_payload_enums() {
         .join(", ");
     project.write(
         "main.prvb",
-        &format!(
+        format!(
             r#"
 use std::logical::{{PartialEquiv, Equiv}};
 #[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Structural)]
