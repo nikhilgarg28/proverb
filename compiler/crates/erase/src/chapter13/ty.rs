@@ -1433,6 +1433,24 @@ impl<'p> Cx<'p> {
         Ok(around)
     }
 
+    /// The spare values that the proofs of the struct `t`, declared as `d`, leave its
+    /// field `f`, where that has the type `ft` (`core.check.spare`).
+    pub(crate) fn bounded_number(
+        &self,
+        d: &c::StructDecl,
+        t: &Ty,
+        f: &str,
+        ft: &Ty,
+    ) -> c::conditions::Read {
+        let Ty::Named { args, .. } = t else {
+            return c::conditions::Read::Nothing;
+        };
+        let types: Vec<_> = (d.type_params.iter().map(|p| p.name.as_str().into()))
+            .zip(args.iter().cloned())
+            .collect();
+        c::conditions::read(d, &types, f, ft, self.target.pointer_width.bits())
+    }
+
     /// The fields of a struct type, as closed core types, in declaration order.
     pub(crate) fn struct_fields(&self, t: &Ty) -> Result<Vec<(String, Ty)>> {
         let Ty::Named {
@@ -1517,6 +1535,44 @@ impl<'p> Cx<'p> {
             },
             _ => None,
         }
+    }
+
+    /// Whether a part with a type of these has no values, as the layout of a
+    /// type around it asks (`layout.enum.absent`, `layout_term` of the core).
+    pub(crate) fn any_never(&self, ts: &[Ty]) -> Result<bool> {
+        for t in ts {
+            if self.never(t)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether a type has no values: it is `!`, or has a part that has none.
+    pub(crate) fn never(&self, t: &Ty) -> Result<bool> {
+        Ok(match t {
+            Ty::Never => true,
+            Ty::Tuple { elems, .. } => self.any_never(elems)?,
+            Ty::Array { elem, len } => !matches!(len, Len::Lit { n: 0 }) && self.never(elem)?,
+            Ty::Named { name, .. } => {
+                if declared(&self.p.structs, name).is_some() {
+                    let fields = self.struct_fields(t)?;
+                    fields
+                        .iter()
+                        .try_fold(false, |n, f| Ok(n || self.never(&f.1)?))?
+                } else if declared(&self.p.enums, name)
+                    .is_some_and(|d| !d.phantom && !d.union && d.tag.is_none())
+                {
+                    let variants = self.enum_variants(t)?;
+                    variants
+                        .iter()
+                        .try_fold(true, |n, v| Ok(n && self.any_never(&v.1)?))?
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        })
     }
 
     /// The variants of an enum type, each with its payload as closed types.

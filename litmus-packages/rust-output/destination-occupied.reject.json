@@ -1,0 +1,18 @@
+{
+  "question": "May source output be published in this destination?",
+  "spec": [
+    "rustout.command"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub fn round_trip(b: u64) -> u64 { f64::from_bits(b).to_bits() }\n",
+    "app/request.txt": "proverb build --emit rust -o out\n",
+    "app/out/notes.txt": "keep this file\n"
+  },
+  "error": {
+    "path": "app/out/notes.txt",
+    "contains": "not empty"
+  }
+}

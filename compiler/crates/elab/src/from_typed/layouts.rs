@@ -1,8 +1,7 @@
 //! Types of one extent (`partial.slot.layout`, RFC 0216): a slot and its payload, and
 //! records, unions and arrays of such parts.
 //!
-//! Their layouts are not one term, since only the payload may be marked as a
-//! pointer. The prelude proves of each way a layout is built that parts of
+//! Their layouts are not one term, since only the payload gives spare values. The prelude proves of each way a layout is built that parts of
 //! one extent give a layout of one extent (`Layout.Same`). [`plain`] applies
 //! those lemmas along a term, down to the layout without the wrappers: two
 //! types have one extent if that is one term for both. It runs only on a
@@ -160,7 +159,7 @@ fn only_part(st: &mut Store, m: Tm, t: Tm, p: Tm) -> Option<(Tm, Tm)> {
 /// slot's `Uninit`. The kernel computes such parts, so a lemma about none
 /// holds of them.
 fn nothing(st: &Store, p: Tm) -> bool {
-    if let Some([bytes, log, _]) = args_of(st, p, "Layout.placed") {
+    if let Some([bytes, log, _, _]) = args_of(st, p, "Layout.placed") {
         return is_nat(st, bytes, "0") && is_nat(st, log, "0");
     }
     let part = args_of(st, p, "Layout.variant").or_else(|| args_of(st, p, "Layout.field"));

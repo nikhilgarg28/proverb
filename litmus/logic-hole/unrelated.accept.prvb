@@ -1,0 +1,5 @@
+//~ question: Can a given disjunction and a denial decide a side beside an unrelated contradiction?
+//~ spec: logic.hole.fact, logic.hole.ruled-out
+//~ rfc: 0255
+
+logic fn unrelated(p: Prop, q: Prop, r: Prop, h: @(p), n: @(!p), o: @(q || r), m: @(!q)) -> @(r) { _ }

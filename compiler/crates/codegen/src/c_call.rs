@@ -206,6 +206,7 @@ mod tests {
             foreign: false,
             align: None,
             shared_writes: false,
+            numbers: vec![],
             fields: (0..n)
                 .map(|i| Field {
                     name: format!("field{i}"),
