@@ -2276,19 +2276,27 @@ fn growing_supertrait_cycles_are_rejected_by_name() {
 fn bounded_struct(st: &mut Store) -> Program {
     use serde_json::json;
     let mut p = Program::default();
+    // an interface over `n` types
+    let family = |n| {
+        let unit = json!({"const": {"name": "PUnit", "levels": [1]}});
+        (0..n).fold(
+            unit,
+            |body, _| json!({"lam": {"domain": {"sort": {"u": 1}}, "body": body}}),
+        )
+    };
     // A depth limit based on the number of traits still permits a large tree.
     for i in 0..10 {
         p.traits.push(from_json(
             st,
             json!({
-                "name": format!("L{i}"), "interface": var_json("iface")
+                "name": format!("L{i}"), "interface": family(1)
             }),
         ));
     }
     p.traits.push(from_json(
         st,
         json!({
-            "name": "G", "params": ["T"], "interface": var_json("iface")
+            "name": "G", "params": ["T"], "interface": family(2)
         }),
     ));
     p.structs.push(from_json(

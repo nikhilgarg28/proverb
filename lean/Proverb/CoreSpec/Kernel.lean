@@ -1974,6 +1974,9 @@ structure Program where
   /-- The type parameters of the function being checked, with their
   bounds. -/
   scope : List TyParam := []
+  /-- Only the parameters of the signature contribute logical variables
+  at entry. A body's other types bring their variables at `open`. -/
+  entryParams : Option (List TyParam) := none
   fns : List (String × FnSig KTm KTy) := []
   /-- Erased functions that must have a body (RFC 0023). They call each
   other with no cycle (`fn.erase.body`). -/
@@ -4433,8 +4436,9 @@ def scopeContextOf (P : Program) (ps : List TyParam) : List (String × KTy) :=
       | none => []
   consts ++ types ++ dicts
 
-/-- The logical variables of the whole scope (`scopeContextOf`). -/
-def scopeContext (P : Program) : List (String × KTy) := scopeContextOf P P.scope
+/-- The variables available before the local logical context. -/
+def scopeContext (P : Program) : List (String × KTy) :=
+  scopeContextOf P (P.entryParams.getD P.scope)
 
 /-! ## Lowering to the kernel -/
 
@@ -5596,13 +5600,9 @@ def baseLogic (P : Program) : Logic KTm KTy where
   occursTm x t := t.anyVar (· == x)
   -- in the scope of the body that opens it: a bound may name the function's
   -- type parameters and the types opened with it
-  typeVarContext v bounds :=
-    let p : TyParam := { name := v, bounds }
-    -- in its own place: the scope's order numbers its level variables
-    let scope := if P.scope.any (·.name == v)
-      then P.scope.map fun q => if q.name == v then p else q
-      else P.scope ++ [p]
-    scopeContextOf { P with scope } [p]
+  typeVarContext binders :=
+    let ps : List TyParam := binders.map fun (v, bounds) => { name := v, bounds }
+    scopeContextOf P ps
   conv L _ A B := accepted (convertible P L A B) = true
   same L a b := accepted (sameIn P L a b) = true
   convTy L _ T U := convTyIn P L T U
@@ -7765,7 +7765,7 @@ partial def stmtNames (s : Stmt KTm KTy) (types := false) : List String :=
 body opens are in scope in all of it, so each has a name of its own
 (`core.any.open`): two of one name would share their bounds. -/
 def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk Unit := do
-  let P := { P with scope := sig.typeParams ++ body.openedScope (logic P) }
+  let P := { P with scope := sig.typeParams ++ body.openedScope (logic P), entryParams := some sig.typeParams }
   unless (P.scope.map (·.name)).Nodup do
     throw (err "core.any.open" "two types that a body opens have one name").here
   -- the logic has variables for each type in scope: `T`, `T::model` and so on
@@ -8607,7 +8607,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
 
 /-- Fill in the holes and current values of a body (`elab.hole`). -/
 def fillFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk (List (Nat × KTm)) :=
-  let P := { P with scope := sig.typeParams ++ body.openedScope (logic P) }
+  let P := { P with scope := sig.typeParams ++ body.openedScope (logic P), entryParams := some sig.typeParams }
   CoreSpec.fillFn (logic P) (decls P) (oracle P) sig body
 
 /-- What each hole and current value of each body resolves to, by function
@@ -9032,6 +9032,10 @@ def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
   for d in P.enums do ok d.name d.typeParams [] (d.variants.flatMap (·.2)) (parts := d.variants.flatMap (·.2.map .type))
   for d in P.statics do ok d.name [] [] [d.ty] (parts := [.type d.ty])
   for t in P.traits do
+    -- a use of an interface gives it its arguments in order and replaces no name
+    -- in it, so a name would mean something else in each function
+    if levels && t.interface.anyVar (fun _ => true) then
+      throw { decl := t.name, rule := "core.syntax.decls", detail := "the trait's interface names a variable" }
     ok t.name t.lead t.indices [] (parts := traitParts t)
     for (m, sig) in t.members do
       -- a default body has the member's parameters and types, and its own

@@ -1,0 +1,13 @@
+//~ exit 42
+
+// The kind of each associated type names a snapshot type, which the trait's
+// interface takes as a parameter.
+trait OfArgument<T> { type At<v: Snap<T>>; fn go(&self) -> bool; }
+trait OfAssociated { type Out; type At<v: Snap<Self::Out>>; fn go(&self) -> bool; }
+trait OfReceiver { type At<v: Snap<Self>>; fn go(&self) -> bool; }
+
+fn argument<T, X: OfArgument<T>>(x: &X) -> bool { x.go() }
+fn associated<X: OfAssociated>(x: &X) -> bool { x.go() }
+fn receiver<X: OfReceiver>(x: &X) -> bool { x.go() }
+
+fn main() -> u32 { 42 }

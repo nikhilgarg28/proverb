@@ -402,9 +402,10 @@ theorem enterAt {ls xs ms} {ps : List (String × L)} {after : Flow T L}
   have o := congrArg State.opened base
   have a := congrArg State.openParams base
   have c := congrArg State.closedVars base
+  have t := congrArg State.typeNames base
   have m := congrArg State.module base
   simp [unlisted,holds,keep]
-  refine ⟨?_,?_,o,a,c,m⟩ <;> symm <;> apply List.filter_eq_self.mpr <;> intro e _ <;> cases e.1.root <;> rfl
+  refine ⟨?_,?_,o,a,c,t,m⟩ <;> symm <;> apply List.filter_eq_self.mpr <;> intro e _ <;> cases e.1.root <;> rfl
 
 macro "enterProof" : tactic => `(tactic| (
   apply enterAt
@@ -454,6 +455,7 @@ private theorem enterOwnedAt {ls xs ms shaped} {ps : List (String × L)} {after 
        opened := S.opened
        openParams := S.openParams
        closedVars := S.closedVars
+       typeNames := S.typeNames
        module := S.module}) :
     Enters K D S ls ps xs ms shaped entry := by
   exact ⟨_,_,after,by simpa using fresh,by simpa using names,

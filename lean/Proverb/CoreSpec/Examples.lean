@@ -31,7 +31,7 @@ def toy : Logic String LTy where
     | .prop n => n == x
     | .snap => false
   occursTm x t := t == x
-  typeVarContext _ _ := []
+  typeVarContext _ := []
   conv _ _ A B := A = B
   convTy _ _ T U := T = U
   const

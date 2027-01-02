@@ -2766,7 +2766,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             &want,
                             &mut mismatch,
                         )
-                    }) && !s.logic.iter().any(|(x, _)| x == super::protection::INTRO)
+                    }) && !s.has_name(super::protection::INTRO)
                     {
                         caller = Some(s.logic.clone());
                         s.logic.push((super::protection::INTRO.into(), intro));
@@ -3844,6 +3844,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             opened: base.opened.clone(),
             open_params: base.open_params.clone(),
             closed_vars: base.closed_vars.clone(),
+            type_names: base.type_names.clone(),
         })
     }
 
@@ -5395,12 +5396,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let s1 = self.writes(s, &rp, Content::AnyOpen(m, w, u, Box::new(payload)))?;
                 // `openedState`
                 let mut s1 = s1;
-                for (x, b) in names.iter().zip(binders) {
-                    s1.logic.extend({
-                        let bs = super::any::bounds_at(self.st, &cs, &ts, &b.0);
-                        k.type_var_context(self.st, x, bs)
-                    });
-                }
+                s1.logic.extend(k.opened_context(self.st, names));
                 let terms: Vec<(String, Tm)> = ts
                     .iter()
                     .enumerate()
@@ -6394,6 +6390,7 @@ fn entry_state(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> State {
             .filter(|x| !sig.closed.iter().any(|y| y == x))
             .collect(),
         closed_vars: sig.closed.clone().into(),
+        type_names: sig.type_params.iter().map(|q| q.name).collect(),
     }
 }
 
@@ -10771,6 +10768,12 @@ fn signature_scoped(
 
 /// `Kernel.traitParts`, after the trait's head.
 fn trait_scoped(k: &Kernel<'_>, st: &mut Store, lead: &[TyParam], t: &super::TraitDecl) -> Chk<()> {
+    // A use of an interface gives it its arguments in order and replaces no
+    // name in it, so a name would mean something else in each function.
+    if t.interface.any_var(st, &|_| true) {
+        let named = "the trait's interface names a variable";
+        return Err(CoreError::new(Rule::SyntaxDecls, named));
+    }
     // a bound on an associated type may name the type's own parameters
     let own = |n: &str| {
         let params = t.assoc_params.iter().find(|e| *e.0 == *n).map(|e| &e.1);
@@ -12382,7 +12385,7 @@ fn check_local(
                         };
                         let job = &jobs[i];
                         let body = &*job.body.read();
-                        kernel.rescope(super::any::fn_scope(&mut local, job.sig, body));
+                        kernel.rescope_body(&mut local, job.sig, body);
                         let BodyResult { mut fills, reads } =
                             check_job(&kernel, &mut local, job.name, job.sig, body, filling)?;
                         if fills.is_empty() {
@@ -12460,7 +12463,7 @@ fn check_local(
             continue;
         }
         let body = body.read();
-        k.rescope(super::any::fn_scope(st, sig, &body));
+        k.rescope_body(st, sig, &body);
         match check_job(&k, st, name, sig, &body, filling) {
             Ok(BodyResult { fills, reads }) => {
                 record(name, reads);
@@ -12502,7 +12505,7 @@ fn first_written(
     before.sort_unstable_by_key(|&(place, _)| place);
     for (_, job) in before {
         let body = job.body.read();
-        k.rescope(super::any::fn_scope(st, job.sig, &body));
+        k.rescope_body(st, job.sig, &body);
         if let Err(e) = check_job(k, st, job.name, job.sig, &body, filling) {
             return e.in_decl(job.name);
         }

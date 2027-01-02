@@ -5657,6 +5657,7 @@ def declarationScopeCases : List TraitCase :=
   let claim (x : KTm) : KTy := .ty (eq boolTy x T)
   let tag (k : KTm) : Ty := .named "Tag" [] [k] []
   let scope := "core.syntax.decls"
+  let one (x : KTm) : KTy := .ty (eq (c "Nat") x (.nat 1))
   let yes : S := .ret (.const (.bool true)) []
   let get := ("pair_get", pairGetSig)
   let getBody := ("pair_get", pairGetBody)
@@ -5743,7 +5744,44 @@ def declarationScopeCases : List TraitCase :=
     { plain name "core.syntax.functions" with
       fns := [get, ("f", { params := [("x", .shr, U)], ret := .owned .bool })]
       bodies := [getBody, ("f", .openAny (loc "x") U xs [] yes)] }
-  [ { name := "a field names a variable of one function, and another function has another", expect := scope
+  -- Only the Yes arm receives the evidence for S. The caller supplies No.
+  let never : TraitDecl := { name := "Never", interface := .lam (.sort 1) (eq boolTy F T) }
+  let packed : Ty := .any [([("Never", [], [])], {})] [] .bool
+  let may : EnumDecl := { name := "May", variants := [("No", []), ("Yes", [packed])] }
+  let mayTy : Ty := .named "May" [] [] []
+  let call (target : Target KTm KTy) (arg : Arg KTm KTy) : S :=
+    .var "r" .bool (.assign (loc "r") (.call target [arg] [] ["q"] []) (.ret (.copy (loc "r")) [.term (v "q")]))
+  let arms (name : String) (outside : Bool) : TraitCase :=
+    let sig := { falseSig with gives := [("pf", claim (if outside then F else T))] }
+    let done_ : S := .ret (.const (.bool true)) [.term (if outside then v "S::Never" else refl boolTy T)]
+    let inside := Stmt.openAny (loc "d") packed ["S"] [] <| .pack (loc "d") [] <|
+      .letE "law" (claim F) (v "S::Never") done_
+    { name, expect := if outside then "core.check.join" else "ok", sig, traits := [never], enums := [may]
+      fns := [get, ("f", { sig with params := [("o", .val, mayTy)] })]
+      bodies := [getBody, ("f", .case (.move (loc "o")) "h" [("No", some [], done_), ("Yes", some ["d"], inside)])]
+      body := .var "o" mayTy (.assign (loc "o") (.variant mayTy "No" [] [])
+        (call { callee := .fn "f" } (.val (.move (loc "o"))))) }
+  -- A fresh final value of x cannot be the function's const parameter.
+  let natL : Ty := .logical nat .plain
+  let put : Sig := { generic := [("y", nat)], params := [("x", .mut, natL)], ret := .owned .bool
+                     gives := [("pf", .ty (eq (c "Nat") (.nat 5) (v "final x")))] }
+  let afterCall (name n expect : String) (closed : List String := []) : TraitCase :=
+    { name, expect, fns := [get, ("put", put)]
+      sig := { typeParams := [{ name := n, const := true }], closed, params := [("x", .val, natL)]
+               ret := .owned .bool, gives := [("pf", .ty (eq (c "Nat") (.nat 5) (v n)))] }
+      body := call { callee := .fn "put", indices := [.nat 5] } (.mut (loc "x")) }
+  let payload (name n expect : String) : TraitCase :=
+    { name, expect, enums := [may]
+      traits := [never], sig := { typeParams := [{ name := n }], params := [("o", .val, mayTy)], ret := .owned .bool }
+      body := .case (.move (loc "o")) "h" [("No", some [], yes), ("Yes", some ["d"], .endE "d" yes)] }
+  [ arms "an opened dictionary stays in its arm" false,
+    arms "an opened dictionary is used in a sibling arm" true,
+    afterCall "a fresh final value has a const parameter's name" "%0" "core.ctx",
+    afterCall "a fresh final value has a closed const parameter's name" "%0" "core.ctx" ["%0"],
+    afterCall "a fresh final value proves nothing about a different const parameter" "N" "core.check.join",
+    payload "a payload name belongs to a type parameter" "h.0" "core.check.case",
+    payload "a payload name differs from a type parameter" "h.1" "ok",
+    { name := "a field names a variable of one function, and another function has another", expect := scope
       structs := [pfDecl, holder (pf (v "Z"))], sig := falseSig, fns := [get, ("close", { ret := .owned hold })]
       bodies := [getBody, ("close", close (.struct hold [("t", .move (loc "x"))] []))]
       body := opened (.unpack (loc "h") (.var "y" (pf F) (.assign (loc "y") (.use (.move (.field (loc "h") "t"))) (finish "y")))) },
@@ -5807,6 +5845,27 @@ def declarationScopeCases : List TraitCase :=
     { plain "an associated type's own parameter has the name of its trait's" with
       traits := [{ name := "Family", interface := .lam (.sort 1) (.lam (.pi boolTy (.sort 1)) boolTy), indices := [("n", .ty boolTy)]
                    assocs := ["A"], assocParams := [("A", [("n", .logical (.ty boolTy) .plain)])] }] },
+    -- `trait Loose { logic fn fact() -> Pf<Z == 1>; }`, and a function `<const Z: usize, T: Loose>`
+    { name := "a trait's interface names an index of its implementation and a const parameter of a function", expect := scope
+      structs := [{ name := "Own", indices := [("i", nat), ("h", one (v "i"))], fields := [("b", .bool)], proofIndices := ["h"] }]
+      traits := [{ name := "Loose", interface := .lam (.sort 1) (eq (c "Nat") (v "Z") (.nat 1)) }]
+      impls := [flagImpl, { name := "loose_own", ty := .named "Own" [] [v "Z", v "h"] [], trait := "Loose"
+                            indices := [("Z", nat), ("h", one (v "Z"))], witness := v "h" }]
+      fns := [get, ("bad", {
+        typeParams := [{ name := "Z", const := true }, { name := "T", bounds := ["Loose"] }]
+        ret := .owned .bool, gives := [("pf", one (v "Z"))] })]
+      bodies := [getBody, ("bad", .ret (.const (.bool true)) [.term (v "T::Loose")])]
+      sig := { ret := .owned .bool, gives := [("pf", one (.nat 2))] }
+      body := .var "s" .bool (.assign (loc "s")
+        (.call { callee := .fn "bad", types := [.const (.lit 2), .named "Own" [] [.nat 1, refl (c "Nat") (.nat 1)] []]
+                 evidence := [.impl "loose_own" [] [.nat 1, refl (c "Nat") (.nat 1)] []] } [] [] ["q"] [])
+        (.ret (.const (.bool false)) [.term (v "q")])) },
+    { plain "a trait's interface names an undeclared variable" with
+      traits := [{ name := "Loose", interface := .lam (.sort 1) (eq (c "Nat") (v "Z") (.nat 1)) }] },
+    { plain "a trait's interface names the trait's own type parameter" with
+      traits := [{ name := "Loose", params := ["A"], interface := .lam (.sort 1) (.lam (.sort 1) (eq (.sort 1) (v "A") (.bound 0))) }] },
+    { plain "a trait's interface names the trait's logical index" with
+      traits := [{ name := "Loose", indices := [("k", nat)], interface := .lam (.sort 1) (eq (c "Nat") (v "k") (.nat 1)) }] },
     reads "a body binds the model reader of a logical parameter that is a type" "A::model_of",
     reads "a body binds another name of a logical parameter that is a type" "A::other",
     rereads "a body binds the model reader of a type that it defines" "A::model_of",
