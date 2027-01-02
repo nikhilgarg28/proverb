@@ -1,0 +1,11 @@
+// `#[derive(Structural)]` proves its law only for the derived model.
+
+#[derive(PartialEq, Eq, Structural)]
+pub struct Tag { id: u32, note: u32 }
+// the model is faithful: both fields, so `==` derived field by field
+// agrees with it, and only the written model is reported
+impl Model for Tag {
+    type M = (Nat, Nat);
+    logic fn model(s: Snap<Tag>) -> (Nat, Nat) { (<u32 as Model>::model(s.id), <u32 as Model>::model(s.note)) }
+}
+fn main() {}

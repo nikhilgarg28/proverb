@@ -46,7 +46,7 @@ def prelude : List (String × String) :=
    ("Malloc", "alloc"), ("Ptr", "mem"), ("Static", "mem"), ("size_of", "mem"), ("align_of", "mem"),
    ("Copy", "marker"), ("Discard", "marker"), ("Send", "marker"), ("Drop", "marker"), ("Logical", "marker"),
    ("Literal", "marker"), ("Phantom", "marker"), ("Closed", "marker"),
-   ("PartialEq", "cmp"), ("Eq", "cmp"), ("PartialOrd", "cmp"), ("Ord", "cmp"),
+   ("PartialEq", "cmp"), ("Eq", "cmp"), ("Structural", "cmp"), ("PartialOrd", "cmp"), ("Ord", "cmp"),
    ("Clone", "clone"), ("Hash", "hash"), ("Debug", "fmt"),
    ("Iterator", "iter"), ("Iterate", "iter"), ("IterateMut", "iter"), ("Consume", "iter"),
    ("assert", "ops"), ("unreachable", "ops"),

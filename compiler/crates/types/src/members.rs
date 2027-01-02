@@ -33,7 +33,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         let Some(arguments) = &imp.interface_args else {
             continue;
         };
-        if tr.generics.iter().any(|g| g.kind != GenericKind::Type)
+        if tr.generics.iter().any(|g| g.kind == GenericKind::Logical)
             || arguments.len() != tr.generics.len()
         {
             continue;

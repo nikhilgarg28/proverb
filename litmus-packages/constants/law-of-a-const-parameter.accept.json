@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "trait Window<const N: usize> {\n    logic fn start(i: Nat) -> Nat;\n    logic fn inside(i: Nat, h: @(i < N)) -> @(Self::start(i) < N);\n}\nstruct Whole {}\nimpl<const N: usize> Window<N> for Whole {\n    logic fn start(i: Nat) -> Nat { i }\n    logic fn inside(i: Nat, h: @(i < N)) -> @(i < N) { h }\n}\nlogic fn twice<const N: usize, W: Window<N>>(i: Nat, h: @(i < N)) -> @(W::start(W::start(i)) < N) {\n    W::inside(W::start(i), W::inside(i, h))\n}\nfn main() -> u32 { 0 }\n"
+    "app/src/main.prvb": "trait Window<const N: usize> {\n    open logic fn start(i: Nat) -> Nat;\n    logic fn inside(i: Nat, h: @(i < N)) -> @(Self::start(i) < N);\n}\nstruct Whole {}\nimpl<const N: usize> Window<N> for Whole {\n    open logic fn start(i: Nat) -> Nat { i }\n    logic fn inside(i: Nat, h: @(i < N)) -> @(i < N) { h }\n}\nlogic fn twice<const N: usize, W: Window<N>>(i: Nat, h: @(i < N)) -> @(W::start(W::start(i)) < N) {\n    W::inside(W::start(i), W::inside(i, h))\n}\nfn main() -> u32 { 0 }\n"
   }
 }

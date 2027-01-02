@@ -2456,6 +2456,11 @@ pub struct TraitDecl {
     pub marked_params: Vec<Name>,
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub marked_assocs: Vec<Name>,
+    /// Those of `Self`, `params` and `assocs` whose snapshots or models its
+    /// logical members name: its interface takes the snapshot type and the
+    /// model function of each (`core.check.trait`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub model_fns: Vec<Name>,
     pub name: String,
     pub interface: Tm,
     /// The trait's type parameters after the receiver.

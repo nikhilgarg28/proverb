@@ -1373,8 +1373,8 @@ types-class/literal-generic-argument.reject.prvb:8 P0262: reported
 types-class/literal-pointer-field.reject.prvb:6 P0260: reported
 types-class/literal-with-drop.reject.prvb:6 P0260: reported
 types-class/not-discard-dropped.reject.prvb:7 P0311: reported
-types-class/structural-bound-float.reject.prvb:10 P0225: stopped: P0100 on line 5
-types-class/structural-written-model.reject.prvb:6 P0261: stopped: P0100 on line 5
+types-class/structural-bound-float.reject.prvb:10 P0225: reported
+types-class/structural-written-model.reject.prvb:6 P0261: reported
 types-class/use-handle-after-remove.reject.prvb:7 P0310: stopped: P0100 on line 4
 types-finite/direct.reject.prvb:5 P0248: reported
 types-finite/through-argument.reject.prvb:7 P0248: reported

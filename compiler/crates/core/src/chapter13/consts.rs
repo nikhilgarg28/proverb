@@ -10,7 +10,7 @@ use super::kernel::{lead, usize_max};
 use super::lookup::declared;
 use super::naming::Table;
 use super::{
-    Arg, Callee, FnSig, Len, Operand, Program, RVal, Stmt, Target, Ty, TyParam, kinds_match,
+    Arg, Bound, Callee, FnSig, Len, Operand, Program, RVal, Stmt, Target, Ty, TyParam, kinds_match,
 };
 use proverb_store::terms::Store;
 
@@ -244,12 +244,19 @@ impl<'p> Consts<'p> {
                 Some(params) => kinds_match(params, args) && self.args(scope, args),
                 None => all(args),
             },
-            Ty::Tuple { elems: ts, .. } | Ty::Assoc { args: ts, .. } => all(ts),
+            Ty::Tuple { elems, .. } => all(elems),
+            Ty::Assoc { r#trait, args, .. } => match args.split_first() {
+                Some((me, args)) => self.ty(scope, me) && self.trait_args(scope, r#trait, args),
+                None => true,
+            },
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 all(params) && self.ty(scope, ret)
             }
             Ty::Any { binders, body, .. } => {
-                binders.iter().all(|b| b.0.iter().all(|e| all(&e.1))) && self.ty(scope, body)
+                let mut bounds = binders.iter().flat_map(|b| &b.0);
+                bounds.all(|super::AnyBound(i, args, fixed)| {
+                    self.trait_args(scope, i, args) && fixed.iter().all(|(_, t)| self.ty(scope, t))
+                }) && self.ty(scope, body)
             }
             _ => true,
         }
@@ -277,6 +284,11 @@ impl<'p> Consts<'p> {
             && self.args(scope, args)
     }
 
+    fn bound(&self, scope: &[TyParam], b: &Bound) -> bool {
+        self.trait_args(scope, &b.r#trait, &b.args)
+            && b.bindings.iter().all(|(_, t)| self.ty(scope, t))
+    }
+
     /// The parameters of a declaration and the types `ts` it writes.
     fn declaration<'t>(
         &self,
@@ -291,10 +303,7 @@ impl<'p> Consts<'p> {
             return Err(bad("a const parameter with a bound or a mark").in_decl(decl));
         }
         let mut bounds = scope.iter().flat_map(|q| &q.bounds);
-        let ok = bounds.all(|b| {
-            self.trait_args(scope, &b.r#trait, &b.args)
-                && b.bindings.iter().all(|(_, t)| self.ty(scope, t))
-        }) && ts.into_iter().all(|t| self.ty(scope, t));
+        let ok = bounds.all(|b| self.bound(scope, b)) && ts.into_iter().all(|t| self.ty(scope, t));
         match ok {
             true => Ok(()),
             false => Err(misplaced().in_decl(decl)),
@@ -327,6 +336,11 @@ impl<'p> Consts<'p> {
                 let t = &p.traits[i];
                 let lead = lead(st, t);
                 self.declaration(&t.name, &lead, [])?;
+                let bounds = t.supers.iter().chain(&t.super_dicts);
+                let mut bounds = bounds.chain(t.assoc_bounds.iter().map(|(_, b)| b));
+                if !bounds.all(|b| self.bound(&lead, b)) {
+                    return Err(misplaced().in_decl(&t.name));
+                }
                 for (m, sig) in &t.members {
                     let decl = format!("{}::{m}", t.name);
                     let scope = [&*lead, &*sig.type_params].concat();

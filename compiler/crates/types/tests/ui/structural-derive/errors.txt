@@ -1,0 +1,7 @@
+error[P0261]: the model of `Tag` is written by hand
+ --> app/main.prvb:4:12
+  |
+4 | pub struct Tag { id: u32, note: u32 }
+  |            ^^^ `Structural` is derived for this type
+help: implement `Structural` and prove its law
+

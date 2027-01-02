@@ -105,6 +105,9 @@ pub const UNREACHABLE_STATEMENT: Code = Code(255);
 /// RFC 0052 `types.class.literal`: `Literal` derived for a type with a part
 /// that cannot be written out
 pub const LITERAL_FIELD: Code = Code(260);
+/// RFC 0052 `types.class.structural`: `Structural` derived for a type whose
+/// model is written by hand
+pub const WRITTEN_MODEL: Code = Code(261);
 /// RFC 0052 `const.item`, `static.class`: a constant or a static of a type
 /// that is not `Literal`
 pub const NOT_LITERAL: Code = Code(262);
@@ -265,6 +268,7 @@ pub const ALL: &[Code] = &[
     UNREACHABLE_STATEMENT,
     PHANTOM_FIELD,
     LITERAL_FIELD,
+    WRITTEN_MODEL,
     NOT_ERASABLE,
     NOT_FUNGIBLE,
     LOGIC_REFERENCE,

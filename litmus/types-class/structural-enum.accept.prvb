@@ -2,8 +2,9 @@
 //~ spec: types.class.structural
 //~ rfc: 0052
 
-#[derive(Model, PartialEq, Eq, Literal, Structural)]
-#[model(derive(PartialEquiv, Equiv))]
+use std::logical::{PartialEquiv, Equiv};
+
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
 enum Level { Off, On(u8) }
 
 fn same<T: Literal + Structural>(a: &T, b: &T) -> bool { a == b }

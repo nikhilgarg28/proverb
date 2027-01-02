@@ -605,9 +605,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             return Err("unrepresented trait Self requirement".into());
         }
         self.generic_bounds(t.file, &t.generics)?;
-        if t.generics.iter().any(|p| p.kind == GenericKind::Const) {
-            return Err("unrepresented const parameter of a trait".into());
-        }
         // Logical binders occupy index slots, including those with a
         // dependent domain. Each actual must still encode as an index.
         let ps = parameters(&t.generics, false)?;

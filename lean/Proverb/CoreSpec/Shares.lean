@@ -67,7 +67,7 @@ private def charterFieldAt (u : ProofKernel.Univ) : KTerm → KTerm
   | .pi d b => .pi (charterFieldAt u d) (charterFieldAt u b)
   | t => t
 
-/-- `Charter`'s interface as elaboration builds a trait's (`TraitDecl.dictTy`):
+/-- `Charter`'s interface as elaboration builds a trait's (`Program.interfaceAt`):
 the one-constructor inductive `Charter.interface C` over the carrier, its
 constructor `mk` taking the fields in order. `std`'s `Charter`, bound to it
 by its language item, must elaborate to this declaration exactly. -/

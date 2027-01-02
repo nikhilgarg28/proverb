@@ -56,6 +56,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("Closed", "marker"),
     ("PartialEq", "cmp"),
     ("Eq", "cmp"),
+    ("Structural", "cmp"),
     ("PartialOrd", "cmp"),
     ("Ord", "cmp"),
     ("Clone", "clone"),
