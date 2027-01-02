@@ -10,3 +10,9 @@ pub extern fn byte(bytes: &[u8], i: usize) -> Option<u8> {
     // The bound holds here.
     Some(at(&bytes, i))
 }
+
+#[test]
+fn proved_read() needs(Abort) {
+    let data = [42u8];
+    assert(at(&data[0..1], 0) == 42u8);
+}
