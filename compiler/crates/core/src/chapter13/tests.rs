@@ -2691,3 +2691,25 @@ fn snapshot_projections_use_the_level_of_each_field_under_prior_binders() {
         }
     });
 }
+
+#[test]
+fn scratch_review() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let prelude = super::prelude();
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../scratch-core");
+    let mut paths: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+    paths.sort();
+    for only_scope in [false, true] {
+        super::lower::SCRATCH_ONLY_SCOPE.store(only_scope, Relaxed);
+        println!("== reader only for a type in scope: {only_scope}");
+        for path in &paths {
+            let mut st = super::new_store();
+            let fixture: Fixture = from_json(&mut st, read(path));
+            let whole = fixture.program.complete_after(&mut st, prelude);
+            let got = super::check::check_program(&mut st, &whole);
+            let same = same_error(fixture.error.as_ref(), got.as_ref().err());
+            println!("{}: same={same} rust={}", fixture.name, got.as_ref().map_or_else(|e| e.to_string(), |_| "ok".into()));
+            if !same { println!("    lean={:?}", fixture.error); }
+        }
+    }
+}

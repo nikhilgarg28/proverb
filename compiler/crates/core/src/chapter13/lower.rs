@@ -30,6 +30,9 @@ use std::rc::Rc;
 /// During elaboration, logical declarations can still be waiting for
 /// their constructors. Only their result sorts are needed for products.
 /// Core itself always reads the admitted declarations.
+pub static SCRATCH_SCOPE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub static SCRATCH_VALUE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub static SCRATCH_ONLY_SCOPE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub trait ResultSorts: Sync {
     fn result_sort(&self, name: &str, arity: usize) -> Option<crate::proof_kernel::Level>;
 }
@@ -1438,7 +1441,17 @@ impl Lo<'_> {
             ShapeView::Scalar { r#type } => {
                 if let View::Var { x } = self.st.tm_view(r#type) {
                     let reader = model_fn_name(self.st.name(x));
-                    if self.scope.names.contains(&reader) {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    let place = |n: &str| self.scope.l.iter().position(|e| e.0 == n);
+                    // a type in scope: its variable isn't defined, and its reader comes two after it
+                    let of_scope = place(self.st.name(x)).is_some_and(|i| {
+                        matches!(self.scope.l[i].1, LogicalTy::Ty { .. }) && place(&reader) == Some(i + 2)
+                    });
+                    let read = self.scope.names.contains(&reader);
+                    if read {
+                        if of_scope { &SCRATCH_SCOPE } else { &SCRATCH_VALUE }.fetch_add(1, Relaxed);
+                    }
+                    if read && (of_scope || !SCRATCH_ONLY_SCOPE.load(Relaxed)) {
                         let reader = mk::var(self.st, &reader);
                         let f = self.term_at(ctx, k, reader)?;
                         return Ok(mk::app(self.st, f, value));
