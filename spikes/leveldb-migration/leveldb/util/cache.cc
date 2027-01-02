@@ -107,12 +107,6 @@ class LRUCache {
     entries_.DrainRetired();
   }
 
-  // Separate from constructor so caller can easily make an array of LRUCache
-  void SetInitialCapacity(size_t capacity) {
-    lru_set_capacity(rep_, &entries_, capacity);
-    entries_.DrainRetired();
-  }
-
   // Like Cache methods, but with an extra "hash" parameter.
   Cache::Handle* Insert(const Slice& key, uint32_t hash, void* value,
                         size_t charge,
@@ -206,7 +200,7 @@ class ShardedLRUCache : public Cache {
   explicit ShardedLRUCache(size_t capacity) : last_id_(0) {
     const size_t per_shard = (capacity + (kNumShards - 1)) / kNumShards;
     for (int s = 0; s < kNumShards; s++) {
-      shard_[s].SetInitialCapacity(per_shard);
+      shard_[s].SetCapacity(per_shard);
     }
   }
   ~ShardedLRUCache() override {}
