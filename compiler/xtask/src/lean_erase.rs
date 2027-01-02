@@ -432,6 +432,18 @@ impl Canon<'_> {
             .map(|s| s.name.as_str())
             .collect();
         shared.sort_unstable();
+        // the fields whose numbers a proof bounds, by the name of the struct
+        let mut numbers: Vec<(&str, J)> = (self.p.structs.iter())
+            .filter(|s| !s.numbers.is_empty())
+            .map(|s| {
+                let fields = s.numbers.iter().map(|(i, range)| match range {
+                    Some((a, b)) => json!([i, a.to_string(), b.to_string()]),
+                    None => json!([i]),
+                });
+                (s.name.as_str(), fields.collect())
+            })
+            .collect();
+        numbers.sort_unstable_by_key(|(name, _)| *name);
         Ok(json!({
             "statics": statics,
             "structs": structs.into_values().collect::<Vec<_>>(),
@@ -442,6 +454,7 @@ impl Canon<'_> {
             "never": never,
             "aligned": aligned,
             "shared": shared,
+            "numbers": numbers,
             "functions": functions.into_values().collect::<Vec<_>>(),
         }))
     }
@@ -731,7 +744,7 @@ mod tests {
             serde_json::to_vec(&empty).unwrap(),
         )
         .unwrap();
-        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[], "tags":[], "tagValues":[], "never":[], "aligned":[], "shared":[]});
+        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[], "tags":[], "tagValues":[], "never":[], "aligned":[], "shared":[], "numbers":[]});
         let answer =
             |name: &str| json!({"name":name, "erased":ir, "shared":ir, "threshold":ir}).to_string();
         for name in ["first", "second"] {

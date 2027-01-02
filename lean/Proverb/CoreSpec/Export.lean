@@ -375,7 +375,17 @@ instance (priority := high) : FromJson OwnModel where
     | .obj kvs => instFromJsonOwnModel.fromJson? (.obj (if kvs.contains "form" then kvs else kvs.insert "form" "plain"))
     | _ => instFromJsonOwnModel.fromJson? j
 
+section
+/-- A number of a bound is written in text, as a constant is. -/
+local instance (priority := high) : ToJson Int where toJson n := toJson (toString n)
+local instance (priority := high) : FromJson Int where
+  fromJson? j := do
+    let text ← j.getStr?
+    let some n := text.toInt? | throw s!"not an integer: {text}"
+    return n
+
 deriving instance ToJson, FromJson for SpareValues.Compare, BoundOp, NumBound, Condition
+end
 deriving instance ToJson, FromJson for StructDecl, TraitDecl, Impl, StaticDecl
 
 /-- `shared` is written only when it holds. -/

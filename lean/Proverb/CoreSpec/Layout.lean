@@ -126,7 +126,16 @@ partial def layout (P : IProgram) : IType → Except String Layout
   | .struct n => do
     let some fs := P.structs.lookup n | throw s!"no struct {n}"
     let l ← tuple P (fs.map (·.2))
-    let parts := l.parts.aligned ((P.aligned.lookup n).getD 1)
+    let bounded := (P.numbers.lookup n).getD []
+    -- a proof of the struct bounds the number (`layout.spare.read`)
+    let all ← fs.zipIdx.mapM fun ((_, t), i) => do
+      let part := (← layout P t).parts
+      pure <| match bounded.lookup i with
+        | some range => { part with spare := range.map fun (first, last) =>
+            { bytes := part.size, first, last } }
+        | none => part
+    let parts := if bounded.isEmpty then l.parts else SpareValues.product all
+    let parts := parts.aligned ((P.aligned.lookup n).getD 1)
     let parts := if P.shared.contains n then parts.bare else parts
     pure { ← checked parts with fields := l.fields }
   | .enum n => do

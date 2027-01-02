@@ -602,6 +602,11 @@ structure IProgram where
   /-- The structs whose bytes change behind a `&`, by name: the `StaticMut`s
   (`static.mut.handle`). -/
   shared : List String := []
+  /-- The fields of structs whose numbers a proof field bounds
+  (`layout.spare.read`), by the name of the struct and the position of the
+  field: the first and the last number that a value has there, or `none`
+  where no number is left over. -/
+  numbers : List (String × List (Nat × Option (Nat × Nat))) := []
   functions : List IFunction
 
 /-! ## One function -/
@@ -1000,6 +1005,17 @@ def structFields (t : Kernel.Ty) : Except String (List (String × Kernel.Ty)) :=
       pure (d.stored.map fun (f, ft) => (f, normTy P (P.substTyEv s [] evs d.typeParams ft)))
     | none => .error (unsupported "a field of a value that is not a struct")
   | _ => .error (unsupported "a field of a value that is not a struct")
+
+/-- The spare values that the proofs of a struct leave its field `f` of type `ft`
+(`core.check.spare`), or `none` where they say nothing of it. -/
+def boundedNumber (t : Kernel.Ty) (f : String) (ft : Kernel.Ty) :
+    Except String (Option (Option SpareValues.Spare)) := do
+  let .named n args _ _ := t | return none
+  let some d := P.structs.find? (·.name == n) | return none
+  match Kernel.conditionedField P d args f ft with
+  | none => pure none
+  | some (some (_, spare)) => pure (some spare)
+  | some none => .error (unsupported "an unsubstituted const parameter")
 
 /-- Whether a place of this type is held as a descriptor, the address of its
 data and a length: a slice, text, or a struct around one of them (the
@@ -1673,6 +1689,8 @@ structure Reg where
   /-- Those among `structs` whose bytes change behind a `&`: each `StaticMut`
   and each content of a cell (`cell.holds`). -/
   shared : List String := []
+  /-- The bounded numbers among `structs`. -/
+  numbers : List (String × List (Nat × Option (Nat × Nat))) := []
   /-- The width of the target's `usize`. -/
   word : Nat := 64
 
@@ -1770,9 +1788,15 @@ partial def itype : RTy → RM (Option IType)
           modify fun r => { r with shared := r.shared ++ [name] }
         let fs ← liftM (structFields P ty)
         let mut fields := []
+        let mut numbers := []
         for (f, ft) in fs do
-          if let some t ← itype (← liftM (rty P ft)) then fields := fields ++ [(f, t)]
+          if let some t ← itype (← liftM (rty P ft)) then
+            if let some spare ← liftM (boundedNumber P ty f ft) then
+              numbers := numbers ++ [(fields.length, spare.map fun s => (s.first, s.last))]
+            fields := fields ++ [(f, t)]
         setStruct name fields
+        if !numbers.isEmpty then
+          modify fun r => { r with numbers := r.numbers ++ [(name, numbers)] }
       pure (some (.struct name))
     else
       if !((← get).enums.any (·.1 == name)) then
@@ -2018,7 +2042,13 @@ partial def spares (t : Kernel.Ty) : FxM (List IOperand) := do
     | .named n _ _ _ =>
       match P.structs.find? (·.name == n) with
       | some d => do
-        let all ← productSpares ((← liftM (structFields P t)).map (·.2))
+        let fields ← liftM (structFields P t)
+        -- a proof of the struct bounds the number (`layout.spare.read`)
+        let known ← fields.mapM fun (f, ft) => do
+          return (← liftM (boundedNumber P t f ft)).map fun
+            | some s => [s.start, s.bytes, s.first, s.last, 0].map fun n => u64C (n % 2 ^ 64)
+            | none => noSpares
+        let all ← productSpares (fields.map (·.2)) known
         -- what lies in a cell gives no spare values (`cell.bytes`)
         pure (if d.cell.isSome then noSpares.take 4 ++ all.drop 4 else all)
       | none => (·.spares) <$> layout t
@@ -2026,20 +2056,27 @@ partial def spares (t : Kernel.Ty) : FxM (List IOperand) := do
   modifySh fun sh => { sh with spares := sh.spares ++ [(tyKey t, s)] }
   pure s
 
-/-- The same for a struct or a tuple of these fields. -/
-partial def productSpares (ts : List Kernel.Ty) : FxM (List IOperand) := do
-  match ← ts.filterM (hasForm P) with
+/-- The same for a struct or a tuple of these fields, where `known` has what
+is known of a field beside its type. -/
+partial def productSpares (ts : List Kernel.Ty) (known : List (Option (List IOperand)) := []) :
+    FxM (List IOperand) := do
+  let all := ts.zipIdx.map fun (t, i) => (t, known[i]?.join)
+  let some_ ← all.filterM fun (t, _) => hasForm P t
+  match some_ with
   | [] => pure noSpares
-  | [t] => spares t
-  | some_ => (·.spares) <$> computed [some_]
+  | [(_, some s)] => pure s
+  | [(t, none)] => spares t
+  | _ => (·.spares) <$> computed [some_.map (·.1)] (some_.map (·.2))
 
 /-- The layout of an enum with these variants, by the one function that
-computes them (`enumLayout`). -/
-partial def computed (variants : List (List Kernel.Ty)) : FxM DynLayout := do
+computes them (`enumLayout`). `known` has the spare values of the fields of
+the first one, where their types don't say them. -/
+partial def computed (variants : List (List Kernel.Ty)) (known : List (Option (List IOperand)) := []) :
+    FxM DynLayout := do
   let mut words := List.replicate resultWords (u64C 0)
-  for ts in variants do
+  for (ts, v) in variants.zipIdx do
     let mut parts := []
-    for t in ts do
+    for (t, i) in ts.zipIdx do
       if !(← hasForm P t) then
         -- as large as a field without bytes, in its own place
         parts := parts ++ [u64C 0, u64C 1] ++ noSpares
@@ -2047,7 +2084,11 @@ partial def computed (variants : List (List Kernel.Ty)) : FxM DynLayout := do
       let (size, align) ← witness t
       let size ← entryConvert P size 64
       let align ← entryConvert P align 64
-      parts := parts ++ [size, align] ++ (← spares t)
+      let given := if v == 0 then known[i]?.join else none
+      let spare ← match given with
+        | some s => pure s
+        | none => spares t
+      parts := parts ++ [size, align] ++ spare
     words := words ++ [u64C (parts.length / partWords), u64C 0, u64C 1, u64C 0, u64C 0, u64C 0, u64C 0] ++ parts
   let rt : RTy := .array (.int 64 false) words.length
   let table ← temp rt
@@ -6554,7 +6595,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
   pure { word, scalarAlign := P.scalarAlign, bigEndian := P.bigEndian, statics, structs := byName reg.structs, enums := byName reg.enums
          untagged := reg.untagged.toArray.qsort (· < ·) |>.toList, aligned := byName reg.aligned
          tags := byName reg.tags, tagValues := byName reg.tagValues, never := byName reg.never
-         shared := reg.shared.toArray.qsort (· < ·) |>.toList
+         shared := reg.shared.toArray.qsort (· < ·) |>.toList, numbers := byName reg.numbers
          functions := functions.toArray.qsort (·.name < ·.name) |>.toList }
 
 /-! ## The canonical JSON form -/
@@ -6700,6 +6741,10 @@ def IProgram.json (p : IProgram) : Json :=
     ("never", toJson p.never),
     ("aligned", arr (p.aligned.map fun (n, a) => arr [toJson n, toJson a])),
     ("shared", arr (p.shared.map toJson)),
+    ("numbers", arr (p.numbers.map fun (n, fs) => arr [toJson n, arr (fs.map fun (i, range) =>
+      arr (toJson i :: match range with
+        | some (first, last) => [toJson (toString first), toJson (toString last)]
+        | none => []))])),
     ("functions", arr (p.functions.map fun f => Json.mkObj [
       ("name", toJson f.name), ("cAbi", toJson f.cAbi), ("through", toJson f.through),
       ("params", arr (f.params.map fun (l, m) => arr ([toJson l, toJson m.name] ++
