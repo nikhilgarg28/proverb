@@ -71,6 +71,10 @@ def ScopedType (rs : Records) : CTy Term SortOf → Prop
   | _ => False
 
 def ScopedTerm (rs : Records) (xs : List String) : Term → Prop
+  | .intro _ x ann body => ScopedTerm rs xs ann ∧ ScopedTerm rs (x :: xs) body
+  | .formula _ t u | .select _ t u | .combine _ t u
+  | .less t u | .guardFact t u | .clash t u => ScopedTerm rs xs t ∧ ScopedTerm rs xs u
+  | .contradiction t => ScopedTerm rs xs t
   | .var x | .unfoldDef x => x ∈ xs
   | .recordBase n => n ∈ rs.map Prod.fst
   | .reflexivity t | .symmetry t | .project t _ | .field t _ => ScopedTerm rs xs t
@@ -83,7 +87,9 @@ def ScopedSort (rs : Records) (xs : List String) : SortOf → Prop
   | .definition ty t => DataTy rs ty ∧ ScopedTerm rs xs t
   | .arbitrary ty | .unknown ty | .snap ty => DataTy rs ty
   | .arm t _ => ScopedTerm rs xs t
-  | .unavailable => True
+  | .conj a b | .disj a b | .imp a b => ScopedSort rs xs a ∧ ScopedSort rs xs b
+  | .neg a => ScopedSort rs xs a
+  | .falseProp | .unavailable => True
 
 /-- Check annotations before projection erases logical lets and call
 arguments. Only parameters and prior logical bindings name snapshots.
