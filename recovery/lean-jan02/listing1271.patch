@@ -1,0 +1,52 @@
+diff --git a/compiler/crates/elab/src/from_typed.rs b/compiler/crates/elab/src/from_typed.rs
+index bb25d9251c..33cd677ee8 100644
+--- a/compiler/crates/elab/src/from_typed.rs
++++ b/compiler/crates/elab/src/from_typed.rs
+@@ -15919,12 +15919,18 @@ impl<'a> Body<'a> {
+         &mut self,
+         xs: impl Iterator<Item = &'x String>,
+         written: &Writes,
++        joined: &Flow,
+         head: impl Fn(&str) -> Option<String>,
+     ) -> Vec<c::Listed> {
+         let mut out = vec![];
+         for x in xs {
+             let mut paths = written.since(&self.seg.flow.written, x);
+-            if !paths.is_empty() && !self.seg.flow.whole.contains(x) {
++            if !joined.whole.contains(x) {
++                if joined.open.get(x) != self.seg.flow.open.get(x) {
++                    continue;
++                }
++                paths.retain(|path| !path.is_empty() && Self::path_live(joined, x, path));
++            } else if !paths.is_empty() && !self.seg.flow.whole.contains(x) {
+                 paths = vec![vec![]];
+             }
+             for fields in paths {
+@@ -15975,10 +15981,10 @@ impl<'a> Body<'a> {
+         let places: Vec<String> = base
+             .iter()
+             .chain(holds)
+-            .filter(|x| flow.whole.contains(*x))
++            .filter(|x| flow.whole.contains(*x) || flow.open.contains_key(*x))
+             .cloned()
+             .collect();
+-        let listed = self.listed(places.iter(), &flow.written, |_| None);
++        let listed = self.listed(places.iter(), &flow.written, &flow, |_| None);
+         // Core joins a partly moved product by its remaining shape.
+         // After repacking it, the old projections need not be definitionally
+         // equal to the new ones. An enclosing loop or join must therefore
+@@ -18985,12 +18991,12 @@ impl<'a> Body<'a> {
+             .scope
+             .iter()
+             .chain(holds)
+-            .filter(|x| head.whole.contains(*x))
++            .filter(|x| head.whole.contains(*x) || head.open.contains_key(*x))
+             .cloned()
+             .collect();
+         self.joins_no_tuple(&back)?;
+         let steps = |x: &str| carried.as_ref().filter(|cr| x == cr.local);
+-        let listed = self.listed(changed.iter(), &back, |x| Some(steps(x)?.head.clone()));
++        let listed = self.listed(changed.iter(), &back, &head, |x| Some(steps(x)?.head.clone()));
+         let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks)?;
+         // No `break` leaves the loop, so its exit takes a proof of `False`
+         // that nothing can give, and the code after it is that dead end.

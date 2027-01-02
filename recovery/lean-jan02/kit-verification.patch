@@ -1,0 +1,75 @@
+diff --git a/compiler/crates/testkit/tests/source-runs/own-corp.prvb b/compiler/crates/testkit/tests/source-runs/own-corp.prvb
+index 9497fae3e8..57bf8c0f62 100644
+--- a/compiler/crates/testkit/tests/source-runs/own-corp.prvb
++++ b/compiler/crates/testkit/tests/source-runs/own-corp.prvb
+@@ -696,10 +696,10 @@ logic fn claimed_both(a: Part, b: Part, h: @(both(a, b) !== Part::Bad)) -> @(
+         Part::Nothing => prove!(_) by |g: Goal| g.search(names!(both, claimed)),
+         Part::Whole(_n, _al, _f) => match b {
+             Part::Nothing => prove!(_) by |g: Goal| g.search(names!(both, claimed)),
+-            Part::Whole(_m, _am, _k) => prove!(_) by |g: Goal| g.search(names!(both, claimed)),
+-            Part::Bad => prove!(_) by |g: Goal| g.search(names!(both, claimed)),
++            Part::Whole(_m, _am, _k) => unreachable(prove!(_) by |g: Goal| g.search(names!(both))),
++            Part::Bad => unreachable(prove!(_) by |g: Goal| g.search(names!(both))),
+         },
+-        Part::Bad => prove!(_) by |g: Goal| g.search(names!(both, claimed)),
++        Part::Bad => unreachable(prove!(_) by |g: Goal| g.search(names!(both))),
+     }
+ }
+ 
+diff --git a/std/lifetime/body.prvb b/std/lifetime/body.prvb
+index c4e2c0a565..56905a0ab2 100644
+--- a/std/lifetime/body.prvb
++++ b/std/lifetime/body.prvb
+@@ -476,7 +476,9 @@ impl State {
+                 unreachable(prove!(_) by |g: Goal| g.search(names!(State::live_live, State::valid)))
+             },
+             arm: State::Ended => {
+-                unreachable(prove!(_) by |g: Goal| g.search(names!(State::live_ended, State::valid)))
++                unreachable(
++                    prove!(_) by |g: Goal| g.search(names!(State::live_ended, State::valid)),
++                )
+             },
+             arm: State::Conflict => {
+                 prove!(_) by |g: Goal| g.search(names!(State::conflict_right, State::valid))
+diff --git a/std/result.prvb b/std/result.prvb
+index 3d77f4bbc7..eaf36cb943 100644
+--- a/std/result.prvb
++++ b/std/result.prvb
+@@ -128,12 +128,16 @@ impl<T: ?Discard + ?Send + PartialEq, E: ?Discard + ?Send + PartialEq> PartialEq
+                     },
+                 },
+                 Err(_) => {
+-                    unreachable(prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)))
++                    unreachable(
++                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)),
++                    )
+                 },
+             },
+             Err(x) => match b {
+                 Ok(_) => {
+-                    unreachable(prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)))
++                    unreachable(
++                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)),
++                    )
+                 },
+                 Err(y) => match c {
+                     Ok(_) => {
+@@ -197,12 +201,16 @@ where ModelOf<T>: ExactEquiv, ModelOf<E>: ExactEquiv
+                     _
+                 },
+                 Err(_) => {
+-                    unreachable(prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)))
++                    unreachable(
++                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)),
++                    )
+                 },
+             },
+             Err(x) => match b {
+                 Ok(_) => {
+-                    unreachable(prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)))
++                    unreachable(
++                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)),
++                    )
+                 },
+                 Err(y) => {
+                     let k: @(x == y) = prove!(_)

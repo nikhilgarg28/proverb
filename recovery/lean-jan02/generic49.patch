@@ -1,0 +1,80 @@
+diff --git a/compiler/crates/types/src/check/patterns.rs b/compiler/crates/types/src/check/patterns.rs
+index c971612659..f1b7b556ec 100644
+--- a/compiler/crates/types/src/check/patterns.rs
++++ b/compiler/crates/types/src/check/patterns.rs
+@@ -968,12 +968,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
+     /// Only the positions that affect Discard carry an opaque obligation.
+     /// In particular a pointer to a linear witness is still discardable.
+     pub(super) fn opaque_linear(&self, ty: Ty) -> bool {
++        self.linear_witness(ty, false)
++    }
++
++    // In a pattern a ?Discard parameter also carries an obligation,
++    // including inside a tuple or a payload (types.class.discard.param).
++    fn linear_witness(&self, ty: Ty, include_params: bool) -> bool {
+         match self.kind(ty) {
+             Kind::Opaque(f, k, _) => {
+                 self.cx.sigs.fns[f.0 as usize].opaques[k as usize].maybe_linear
+             }
+             Kind::Param(i) => {
+-                self.local_witness(i).is_some() && self.f.generics[i as usize].maybe_linear
++                (include_params || self.local_witness(i).is_some())
++                    && self
++                        .f
++                        .generics
++                        .get(i as usize)
++                        .is_some_and(|g| g.maybe_linear)
+             }
+             Kind::Associated(id, member, l, _) => {
+                 let mut receiver = self.tys.list(l).first().copied();
+@@ -999,13 +1010,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
+                 }
+                 false
+             }
+-            Kind::Tuple(l) => self.tys.list(l).iter().any(|&t| self.opaque_linear(t)),
+-            Kind::Array(e, _) | Kind::Slice(e) => self.opaque_linear(e),
++            Kind::Tuple(l) => self
++                .tys
++                .list(l)
++                .iter()
++                .any(|&t| self.linear_witness(t, include_params)),
++            Kind::Array(e, _) | Kind::Slice(e) => self.linear_witness(e, include_params),
+             Kind::Adt(id, l) => self.cx.sigs.adts.get(&id).is_some_and(|a| {
+                 a.generics
+                     .iter()
+                     .zip(self.tys.list(l))
+-                    .any(|(g, &t)| g.maybe_linear && self.opaque_linear(t))
++                    .any(|(g, &t)| g.maybe_linear && self.linear_witness(t, include_params))
+             }),
+             _ => false,
+         }
+@@ -1015,7 +1030,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
+     /// go (`values.drop.discard`).
+     pub(super) fn linear_ty(&mut self, ty: Ty) -> bool {
+         let ty = self.final_type(ty);
+-        self.opaque_linear(ty)
++        self.linear_witness(ty, true)
+             || ending(&mut self.tys, self.cx.sigs, &self.f.bounds, ty) == Some(Ending::Linear)
+     }
+ 
+diff --git a/compiler/crates/types/tests/ui/match-forms/app/main.prvb b/compiler/crates/types/tests/ui/match-forms/app/main.prvb
+index 5bfc72a23e..baef62ad56 100644
+--- a/compiler/crates/types/tests/ui/match-forms/app/main.prvb
++++ b/compiler/crates/types/tests/ui/match-forms/app/main.prvb
+@@ -171,3 +171,16 @@ fn copied(t: (Ticket, u32)) -> u32 {
+ fn dropped_tuple(t: (Ticket, u32)) -> u32 {
+     match { t } { (_, n) => n }
+ }
++
++fn ignored_tuple<T: ?Discard>(t: (T, u32)) -> (T, u32) {
++    let (_, n) = t;
++    t
++}
++
++fn ignored_payload<T: ?Discard>(o: Option<T>) -> Option<T> {
++    match o { None => o, Some(_) => o }
++}
++
++fn discardable_payload<T>(o: Option<T>) -> Option<T> {
++    match o { None => o, Some(_) => o }
++}
