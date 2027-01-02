@@ -532,6 +532,100 @@ prop End { Done => { 1 === 1 } }
     );
 }
 
+// All three comparisons depend on the type supplied by the pattern.
+// The first two still compile if a printer loses the annotations.
+#[test]
+fn tuple_widths_and_else_if_agree_with_c() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture(
+        root,
+        "widths",
+        &[(
+            "lib.prvb",
+            r#"
+pub extern fn invert_byte() -> bool {
+    let (x, y): (u8, u8) = (1, 2);
+    !x > y
+}
+pub extern fn shift_word() -> bool {
+    let (x, y): (u64, u64) = (1, 2);
+    (x << 31u32) > y
+}
+pub extern fn wrap_byte() -> bool {
+    let (x, y): (u8, u8) = (255, 1);
+    x.wrapping_add(y) == 0
+}
+pub extern fn pick(a: bool, b: bool) -> bool {
+    if a { false } else if b { true } else { false }
+}
+"#,
+        )],
+    );
+    for (emit, ext) in [("c", "c"), ("header", "h")] {
+        run(
+            Command::new(env!("CARGO_BIN_EXE_proverb"))
+                .current_dir(root)
+                .args(["build", "widths", "--offline", "--emit", emit, "-o"])
+                .arg(format!("widths.{ext}")),
+            true,
+        );
+    }
+    write(
+        root.join("caller.c"),
+        r#"#include "widths.h"
+#include <stdio.h>
+int main(void) {
+    printf("%d%d%d %d%d%d%d\n", invert_byte(), shift_word(), wrap_byte(),
+           pick(0,0), pick(0,1), pick(1,0), pick(1,1));
+}
+"#,
+    );
+    run(
+        Command::new("cc").current_dir(root).args([
+            "-std=c11", "widths.c", "caller.c", "-lm", "-pthread", "-o", "caller",
+        ]),
+        true,
+    );
+    let expected = run(&mut Command::new(root.join("caller")), true);
+    assert_eq!(expected, "111 0100\n");
+    run(&mut command(root, "widths"), true);
+    let out = root.join("widths-out");
+    cargo(&out, &["check", "--locked", "--all-features"], true);
+    let client = root.join("client");
+    write(
+        client.join("Cargo.toml"),
+        r#"[package]
+name = "client"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+widths = { path = "../widths-out/widths" }
+"#,
+    );
+    write(
+        client.join("src/main.rs"),
+        r#"#![forbid(unsafe_code)]
+use widths::*;
+fn main() {
+    println!("{}{}{} {}{}{}{}", invert_byte() as u8, shift_word() as u8,
+        wrap_byte() as u8, pick(false,false) as u8, pick(false,true) as u8,
+        pick(true,false) as u8, pick(true,true) as u8);
+}
+"#,
+    );
+    for args in [&["run", "--quiet"][..], &["run", "--quiet", "--release"]] {
+        assert_eq!(cargo(&client, args, true), expected);
+    }
+    let path = out.join("widths/src/lib.rs");
+    let printed = fs::read_to_string(&path).unwrap();
+    let damaged = printed
+        .replacen(": (u8, u8) =", " =", 1)
+        .replace(": (u64, u64) =", " =");
+    write(path, damaged);
+    assert_eq!(cargo(&client, &["run", "--quiet"], true), "001 0100\n");
+}
+
 #[test]
 fn integer_constants_ranges_and_slices() {
     let tmp = tempfile::tempdir().unwrap();

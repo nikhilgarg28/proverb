@@ -86,7 +86,20 @@ impl Body<'_, '_, '_> {
                     if matches!(pat.kind, PatKind::Wild | PatKind::Tuple(_)) {
                         let pattern = self.pattern(pat)?;
                         let value = self.expr(e, 0)?;
-                        out += &format!("let {pattern} = {value};");
+                        // The checked widths can be the only constraint on
+                        // unsuffixed literals. Rust would default them to i32.
+                        let annotated = syntax.parent().is_some_and(|n| {
+                            n.kind() == Kind::LetStmt && n.child(Kind::Colon).is_some()
+                        });
+                        let ty = if annotated
+                            || matches!(pat.kind, PatKind::Tuple(_))
+                                && !matches!(e.kind, E::Call { .. })
+                        {
+                            format!(": {}", self.item.ty(pat.ty)?)
+                        } else {
+                            String::new()
+                        };
+                        out += &format!("let {pattern}{ty} = {value};");
                         self.item.comments.finish(span.end, &mut out, start);
                         continue;
                     }
