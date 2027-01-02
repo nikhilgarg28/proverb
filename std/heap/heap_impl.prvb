@@ -17036,7 +17036,6 @@ logic fn front_in<T: ?Discard + ?Send, U: ?Discard + ?Send>(
     place: @(a.elem<T>(1) === a.elem<U>(1)),
     h: @(opts_held<U>(m, a.elem<T>(1), ys, hjoin(cell_of<U>(a, slot_in<U>(y)), rest))),
 ) -> @(opts_held<U>(m, a, List::Cons(y, ys), rest)) {
-    let c = cell_of<U>(a, slot_in<U>(y));
     let h0: @(
         unfold!(opts_held<U>(m, a.elem<T>(1), ys, hjoin(cell_of<U>(a, slot_in<U>(y)), rest)))
     ) = h;
