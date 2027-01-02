@@ -1,0 +1,16 @@
+{
+  "question": "Must an active implementation supply the unused test?",
+  "spec": [
+    "mod.spec.proof-test"
+  ],
+  "rfc": "0190",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    #[proof_test]\n    fn law(x: u32) { prove!(x === x) by { todo }; }\n}\nimpl mod m {\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is not completed by the implementation"
+  }
+}

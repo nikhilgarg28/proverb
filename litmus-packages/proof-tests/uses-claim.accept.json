@@ -1,0 +1,12 @@
+{
+  "question": "Can an ordinary proof after a filled block use its claim?",
+  "spec": [
+    "mod.spec.proof-test.check"
+  ],
+  "rfc": "0190",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub prop Mark(x: Nat) { Yes => { x === x } }\n    #[proof_test]\n    fn law(x: u32) {\n        prove!(Mark(model!(x))) by { todo };\n        prove!(Mark(model!(x)));\n    }\n}\nimpl mod m {\n    logic fn make(x: Nat) -> @Mark(x) { Mark::Yes @ _ }\n    #[proof_test]\n    fn law(x: u32) {\n        prove!(Mark(model!(x))) by { make(model!(x)) };\n        prove!(Mark(model!(x)));\n    }\n}\n"
+  }
+}

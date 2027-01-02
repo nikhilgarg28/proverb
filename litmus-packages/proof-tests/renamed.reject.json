@@ -1,0 +1,16 @@
+{
+  "question": "Can the copy consistently rename a parameter as ordinary restatements allow?",
+  "spec": [
+    "mod.spec.proof-test.copy"
+  ],
+  "rfc": "0190",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    #[proof_test]\n    fn law(x: u32) { prove!(x === x) by { todo }; }\n}\nimpl mod m {\n    #[proof_test]\n    fn law(y: u32) { prove!(y === y) by { _ }; }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "differs from the proof test"
+  }
+}

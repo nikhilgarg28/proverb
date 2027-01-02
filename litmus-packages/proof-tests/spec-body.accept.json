@@ -1,0 +1,12 @@
+{
+  "question": "May a protected goal open a definition given in full in the spec?",
+  "spec": [
+    "mod.spec.proof-test.scope"
+  ],
+  "rfc": "0190",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub logic fn positive(x: Nat) -> Prop { x + 1 > 0 }\n    #[proof_test]\n    fn law(x: u32) { prove!(unfold!(positive(model!(x)))) by { todo }; }\n}\nimpl mod m {\n    #[proof_test]\n    fn law(x: u32) { prove!(unfold!(positive(model!(x)))) by { _ }; }\n}\n"
+  }
+}

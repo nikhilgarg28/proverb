@@ -1,0 +1,16 @@
+{
+  "question": "May the implementation choose what the protected goal expands to?",
+  "spec": [
+    "mod.spec.proof-test.scope"
+  ],
+  "rfc": "0190",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub logic fn positive(x: Nat) -> Prop;\n    #[proof_test]\n    fn law(x: u32) { prove!(unfold!(positive(model!(x)))) by { todo }; }\n}\nimpl mod m {\n    logic fn positive(x: Nat) -> Prop { x + 1 > 0 }\n    #[proof_test]\n    fn law(x: u32) { prove!(unfold!(positive(model!(x)))) by { _ }; }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "the body of `positive` is not written in the spec"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "May an ordinary command in the test select a private implementation function?",
+  "spec": [
+    "mod.spec.proof-test.scope"
+  ],
+  "rfc": "0190",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    #[proof_test]\n    fn read(x: u32) {\n        let y # (h) = get(x);\n        prove!(y === x) by { todo };\n    }\n}\nimpl mod m {\n    fn get(x: u32) -> (r: u32) gives(@(r === x)) { x }\n    logic fn keep<a: Nat, b: Nat>(h: @(a === b)) -> @(a === b) { h }\n    #[proof_test]\n    fn read(x: u32) {\n        let y # (h) = get(x);\n        prove!(y === x) by { keep(h) };\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "is declared in the implementation"
+  }
+}

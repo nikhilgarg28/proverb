@@ -1,0 +1,12 @@
+{
+  "question": "Does a local named todo remain usable outside the marker position?",
+  "spec": [
+    "mod.spec.proof-test"
+  ],
+  "rfc": "0190",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    #[proof_test]\n    fn law(todo: u32) { prove!(todo === todo) by { todo }; }\n}\nimpl mod m {\n    #[proof_test]\n    fn law(todo: u32) { prove!(todo === todo) by { _ }; }\n}\n"
+  }
+}

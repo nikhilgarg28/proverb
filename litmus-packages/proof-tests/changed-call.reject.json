@@ -1,0 +1,16 @@
+{
+  "question": "May the copy invoke a different operation with the same contract?",
+  "spec": [
+    "mod.spec.proof-test.copy"
+  ],
+  "rfc": "0190",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    pub fn get(x: u32) -> (r: u32) gives(@(r === x));\n    pub fn also(x: u32) -> (r: u32) gives(@(r === x));\n    #[proof_test]\n    fn read(x: u32) {\n        let y # (h) = get(x);\n        prove!(y === x) by { todo };\n    }\n}\nimpl mod m {\n    fn get(x: u32) -> (r: u32) gives(@(r === x)) { x }\n    fn also(x: u32) -> (r: u32) gives(@(r === x)) { x }\n    #[proof_test]\n    fn read(x: u32) {\n        let y # (h) = also(x);\n        prove!(y === x) by { h };\n    }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "differs from the proof test"
+  }
+}

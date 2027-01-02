@@ -1,0 +1,16 @@
+{
+  "question": "May a restatement leave a marker unchanged?",
+  "spec": [
+    "mod.spec.proof-test.copy"
+  ],
+  "rfc": "0190",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub spec mod m {\n    #[proof_test]\n    fn law(x: u32, todo: @(x === x)) { prove!(x === x) by { todo }; }\n}\nimpl mod m {\n    #[proof_test]\n    fn law(x: u32, todo: @(x === x)) { prove!(x === x) by { todo }; }\n}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "missing proof replacement"
+  }
+}
