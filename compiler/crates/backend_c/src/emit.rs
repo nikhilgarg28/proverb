@@ -737,11 +737,28 @@ impl<'p> Emit<'p> {
                     tag
                 };
                 let held = number.and_then(|tag| tag.held);
+                // A 16-byte spare number is sign-extended from its low word.
+                // A payload with the same low word can have any high word.
+                let wide = number.is_some_and(|tag| tag.bytes == 16);
+                if wide {
+                    self.line(format!("uint64_t pv_hi{tmp}; memcpy(&pv_hi{tmp}, &({source}.payload.pv_tag.pv_high), sizeof pv_hi{tmp});"));
+                    let otherwise = if arms.iter().any(|a| held == Some(a.variant)) {
+                        format!("goto pv_held{tmp}")
+                    } else {
+                        r#"pv_abort("invalid enum tag")"#.into()
+                    };
+                    self.line(format!(
+                        "if (pv_hi{tmp} != (UINT64_C(0) - ({variant} >> 63))) {otherwise};"
+                    ));
+                }
                 self.line(format!("switch ({variant}) {{"));
                 self.depth += 1;
                 self.switches += 1;
                 for arm in arms {
                     if held == Some(arm.variant) {
+                        if wide {
+                            self.line(format!("pv_held{tmp}:"));
+                        }
                         self.line("default:");
                     } else if number.is_none_or(|tag| tag.values[arm.variant].is_some()) {
                         let tag = names::tag(self.p, id, arm.variant);

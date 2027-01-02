@@ -2669,13 +2669,26 @@ def dynTag (l : Nat) (ly : DynLayout) : LM Nat := do
     let from_ ← offsetL l offset (.int 8 false)
     let to ← if P.bigEndian then lastBytes to bytes else pure to
     emit (.copyBytes to (.read ⟨from_, []⟩) bytes)
-    -- the lowest 8 bytes of the 16
+    -- A 16-byte tag is sign-extended. Payloads may agree in just the low word.
+    let high : IOperand := .read ⟨n, [.element (.literal (if P.bigEndian then 0 else 1))]⟩
     let low : IOperand := .read ⟨n, [.element (.literal (if P.bigEndian then 1 else 0))]⟩
+    let (sign, st) ← primL .shr .wrapping low (.u32 63) u64t
+    emit st
+    let (sign, st) ← primL .sub .wrapping (u64C 0) sign u64t
+    emit st
+    let (same, st) ← primL .eq .checked high sign .bool
+    emit st
+    let (short, st) ← primL .lt .checked (word bytesWord) (u64C 16) .bool
+    emit st
+    let (valid, st) ← primL .or .checked short same .bool
+    emit st
     let (d, st) ← primL .sub .wrapping low (word firstWord) u64t
     emit st
     let (d, st) ← primL .and .checked d (word maskWord) u64t
     emit st
     let (is, st) ← primL .lt .checked d (word countWord) .bool
+    emit st
+    let (is, st) ← primL .and .checked is valid .bool
     emit st
     let v ← liftM (temp u64t)
     let (sum, st) ← primL .add .wrapping d (word fromWord) u64t

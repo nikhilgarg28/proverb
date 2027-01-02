@@ -407,6 +407,10 @@ fn main() -> u32 needs(Abort) {
     assert(is(made(5u8)));
     assert(!is(made(0u8)));
     assert(is(made(-5i128)));
+    assert(is(made(-170141183460469231731687303715884105728i128)));
+    assert(is(made(18446744073709551616u128)));
+    assert(!is(made(0u128)));
+    assert(is(made(18446744073709551615u64)));
     assert(!is(made(0i128)));
     assert(is(made(5usize)));
     assert(!is(made(0usize)));
