@@ -67,13 +67,13 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main<T>() -> (result: val bool; pf: @29a68b41) {
+fn main<T>() -> (result: val bool; pf: @cf13945c) {
     return (true; Eq.refl.{1} Bool Bool.true)
 }
 
 @82b013ef := Layout.field 9223372036854775807 (Layout.placed 1 0 0 Layout.nothing) (Layout.make 9223372036854775807 0 9223372036854775808)
 @2cc91922 := Layout.scan 9223372036854775807 (Layout.scanned 9223372036854775807) @82b013ef 0
-@ce8f6ad8 := Layout.beside 9223372036854775807 @2cc91922 Layout.alone @82b013ef 0
+@bd31e5aa := Layout.beside 9223372036854775807 @2cc91922 Layout.beside_none @82b013ef 0
 @d7b425c6 := Layout.after 9223372036854775807 (Layout.tag 0) @82b013ef @82b013ef
-@d2a56397 := Layout.enum 9223372036854775807 Bool.true Bool.true @2cc91922 @ce8f6ad8 @d7b425c6 0
-@29a68b41 := Layout.in_range 9223372036854775807 @d2a56397
+@a56ce262 := Layout.enum 9223372036854775807 Bool.true Bool.true @2cc91922 @bd31e5aa @d7b425c6 0
+@cf13945c := Layout.in_range 9223372036854775807 @a56ce262

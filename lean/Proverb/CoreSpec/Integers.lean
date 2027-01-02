@@ -1281,8 +1281,8 @@ def layoutScan : ProofKernel.Definition :=
 def besideTypes : List N := [nat, nat]
 def besideTy : N := .c "Layout.Beside"
 def layoutBesideTy : ProofKernel.Definition := defn "Layout.Beside" (.sort 1) (nested besideTypes)
-def layoutAlone : ProofKernel.Definition :=
-  defn "Layout.alone" besideTy (nestedMk besideTypes [.nat 0, .nat 0] yes)
+def layoutBesideNone : ProofKernel.Definition :=
+  defn "Layout.beside_none" besideTy (nestedMk besideTypes [.nat 0, .nat 0] yes)
 
 def layoutBeside : ProofKernel.Definition :=
   let (max, st, b, p, i) : N × N × N × N × N := (.v "max", .v "st", .v "b", .v "p", .v "i")
@@ -1413,8 +1413,165 @@ def layoutPackage : ProofKernel.Definition :=
 def layoutDefinitions : List ProofKernel.Definition :=
   [layoutSpareTy, layoutNiche, layoutNothing, layoutFamily, layoutSpare, layoutInRange, layoutInherit, layoutLog, layoutCount, layoutAlign, layoutSize, layoutFitsProof, layoutZero,
    layoutOverflow, layoutMake, layoutScalar, layoutSpared, layoutBare, layoutNever, layoutSlice, layoutPointer, layoutArray, layoutParts, layoutPlaced, layoutField, layoutOffset,
-   layoutVariant, layoutWhole, layoutScanTy, layoutScanned, layoutScan, layoutBesideTy, layoutAlone, layoutBeside, layoutAfterTy, layoutTag,
+   layoutVariant, layoutWhole, layoutScanTy, layoutScanned, layoutScan, layoutBesideTy, layoutBesideNone, layoutBeside, layoutAfterTy, layoutTag,
    layoutAfter, layoutTagLog, layoutEnum, layoutExponent, layoutAligned, layoutPackage]
+
+/-- Three numbers of parts without spare values. -/
+def layoutPlain : ProofKernel.Definition :=
+  defn "Layout.plain" (.pi "bytes" nat (.pi "k" nat (.pi "valid" bool partsTy))) <|
+    .lam "bytes" nat <| .lam "k" nat <| .lam "valid" bool <|
+      partsMk (.v "bytes") (.v "k") (.nat 0) (spareNone no) (.v "valid")
+
+def plainParts (bytes k valid : N) : N := ap (.c "Layout.plain") [bytes, k, valid]
+
+/-- `Layout.extent max l`: the count, the exponent and the range flag of a
+layout, without its spare values. -/
+def layoutExtentOf : ProofKernel.Definition :=
+  let (m, l) : N × N := (.v "max", .v "l")
+  defn "Layout.extent" (.pi "max" nat (.pi "l" (layoutTy m) partsTy)) <|
+    .lam "max" nat <| .lam "l" (layoutTy m) <| plainParts (countOf m l) (logOf m l) (inRangeOf m l)
+
+/-- `Layout.reach p`, the same of parts being placed. -/
+def layoutReach : ProofKernel.Definition :=
+  let p : N := .v "p"
+  defn "Layout.reach" (.pi "p" partsTy partsTy) <|
+    .lam "p" partsTy <| plainParts (partsBytes p) (partsLog p) (partsInRange p)
+
+def extentAt (m l : N) : N := ap (.c "Layout.extent") [m, l]
+def reachOf (p : N) : N := .app (.c "Layout.reach") p
+
+/-- `Layout.Same max a b`: two layouts of one extent. Only their spare values
+may differ. -/
+def layoutSame : ProofKernel.Definition :=
+  let (m, a, b) : N × N × N := (.v "max", .v "a", .v "b")
+  defn "Layout.Same" (.pi "max" nat (.pi "a" (layoutTy m) (.pi "b" (layoutTy m) prop))) <|
+    .lam "max" nat <| .lam "a" (layoutTy m) <| .lam "b" (layoutTy m) <|
+      eqT partsTy (extentAt m a) (extentAt m b)
+
+/-- `Layout.PartsSame p q`, of parts being placed. -/
+def layoutPartsSame : ProofKernel.Definition :=
+  let (p, q) : N × N := (.v "p", .v "q")
+  defn "Layout.PartsSame" (.pi "p" partsTy (.pi "q" partsTy prop)) <|
+    .lam "p" partsTy <| .lam "q" partsTy <| eqT partsTy (reachOf p) (reachOf q)
+
+def sameL (m a b : N) : N := ap (.c "Layout.Same") [m, a, b]
+def sameP (p q : N) : N := ap (.c "Layout.PartsSame") [p, q]
+
+/-- Reflexivity of the two relations, and transitivity. -/
+def layoutSameLaws : List ProofKernel.Definition :=
+  let (m, a, b, c) : N × N × N × N := (.v "max", .v "a", .v "b", .v "c")
+  let T := layoutTy m
+  [defn "Layout.same_refl" (.pi "max" nat <| .pi "a" T <| sameL m a a) <|
+     .lam "max" nat <| .lam "a" T <| reflT partsTy (extentAt m a),
+   defn "Layout.same_trans" (.pi "max" nat <| .pi "a" T <| .pi "b" T <| .pi "c" T <|
+       .pi "_" (sameL m a b) <| .pi "_" (sameL m b c) <| sameL m a c) <|
+     .lam "max" nat <| .lam "a" T <| .lam "b" T <| .lam "c" T <|
+       .lam "h" (sameL m a b) <| .lam "g" (sameL m b c) <|
+         ap (.c "Eq.rec" [0, 1]) [partsTy, extentAt m b,
+           .lam "x" partsTy (.lam "_" (eqT partsTy (extentAt m b) (.v "x")) (eqT partsTy (extentAt m a) (.v "x"))),
+           .v "h", extentAt m c, .v "g"],
+   defn "Layout.parts_refl" (.pi "p" partsTy <| sameP (.v "p") (.v "p")) <|
+     .lam "p" partsTy <| reflT partsTy (reachOf (.v "p"))]
+
+/-- A record or a union with the extent of one layout `l` has just that. -/
+def layoutWholeOf : ProofKernel.Definition :=
+  let (m, l) : N × N := (.v "max", .v "l")
+  let (k, n, ok, flag) : N × N × N × N := (logOf m l, countOf m l, inRangeOf m l, .v "ok")
+  let of (r ok : N) : N := plainParts (countOf m r) (logOf m r) (bothFit ok (inRangeOf m r))
+  let p := plainParts (ap (.c "Layout.size") [m, l]) k ok
+  let pass := layoutPass m k (.v "n")
+  let (a, b) := (ap (.c "Nat.ble") [nmul n (npow k), m], ap (.c "Nat.ble") [npow k, succ m])
+  let claim (made ok : N) : N := eqT partsTy (plainParts n k (bothFit ok made)) (plainParts n k ok)
+  defn "Layout.whole_of"
+    (.pi "max" nat <| .pi "l" (layoutTy m) <| sameL m (ap (.c "Layout.whole") [m, p]) l) <|
+    .lam "max" nat <| .lam "l" (layoutTy m) <|
+      ap (.c "Layout.settled") [layoutTy m,
+        .lam "r" (layoutTy m) (eqT partsTy (of (.v "r") ok) (extentAt m l)),
+        m, k, n, .app (.c "Layout.overflow") m, .lam "n" nat pass,
+        .lam "_" (isTrue a) (.lam "_" (isTrue b)
+          (ap (.c "Bool.rec" [0]) [.lam "ok" bool (claim yes flag),
+            reflT partsTy (plainParts n k no), reflT partsTy (plainParts n k yes), ok])),
+        ap (.c "Layout.fits") [m, l]]
+
+/-- A struct of one field, and a union with one payload, have the extent
+of that part. -/
+def layoutAlone (union : Bool) : ProofKernel.Definition :=
+  let (m, l) : N × N := (.v "max", .v "l")
+  let start := ap (.c "Layout.placed") [.nat 0, .nat 0, .nat 0, .c "Layout.nothing"]
+  let p := ap (.c (if union then "Layout.variant" else "Layout.field")) [m, start, l]
+  let size := ap (.c "Layout.size") [m, l]
+  let q := plainParts size (logOf m l) (inRangeOf m l)
+  let whole (p : N) : N := ap (.c "Layout.whole") [m, p]
+  defn (if union then "Layout.only" else "Layout.alone")
+    (.pi "max" nat <| .pi "l" (layoutTy m) <| sameL m (whole p) l) <|
+    .lam "max" nat <| .lam "l" (layoutTy m) <|
+      ap (.c "Layout.same_trans") [m, whole p, whole q, l,
+        ap (.c "Layout.whole_same") [m, p, q,
+          ap (.c (if union then "Layout.first_variant" else "Layout.first_field"))
+            [partsTy, .lam "b" nat (.lam "k" nat (plainParts (.v "b") (.v "k") (inRangeOf m l))),
+             logOf m l, size]],
+        ap (.c "Layout.whole_of") [m, l]]
+
+/-- One more field or variant keeps parts of one extent so. -/
+def layoutPlacedSame (union : Bool) : ProofKernel.Definition :=
+  let (m, p, q, a, b, x) : N × N × N × N × N × N := (.v "max", .v "p", .v "q", .v "a", .v "b", .v "x")
+  let name := if union then "Layout.variant" else "Layout.field"
+  let (bytes, k, size) : N × N × N := (partsBytes p, partsLog x, nmul (partsBytes x) (npow (partsLog x)))
+  let place := if union then larger bytes size else nadd (nmul (units bytes k) (npow k)) size
+  let put : N := .lam "p" partsTy <| .lam "x" partsTy <|
+    plainParts place (larger (partsLog p) k) (bothFit (partsInRange p) (partsInRange x))
+  defn (name ++ "_same")
+    (.pi "max" nat <| .pi "p" partsTy <| .pi "q" partsTy <| .pi "a" (layoutTy m) <| .pi "b" (layoutTy m) <|
+      .pi "_" (sameP p q) <| .pi "_" (sameL m a b) <|
+        sameP (ap (.c name) [m, p, a]) (ap (.c name) [m, q, b])) <|
+    .lam "max" nat <| .lam "p" partsTy <| .lam "q" partsTy <| .lam "a" (layoutTy m) <| .lam "b" (layoutTy m) <|
+      ap (.c "Layout.congr_two") [partsTy, put, reachOf p, reachOf q, extentAt m a, extentAt m b]
+
+/-- Records of parts of one extent, and arrays of such elements. -/
+def layoutBuiltSame (array : Bool) : ProofKernel.Definition :=
+  let (m, x, y, n) : N × N × N × N := (.v "max", .v "x", .v "y", .v "n")
+  if array then
+    let e : N := .v "e"
+    let build : N := .lam "e" partsTy <| extentAt m <| inheritRange m (partsInRange e) <|
+      casesNat (layoutTy m) (nmul n (partsBytes e)) (.app (.c "Layout.zero") m) "p"
+        (ap (.c "Layout.make") [m, partsLog e, succ (.v "p")])
+    let arr (l : N) : N := ap (.c "Layout.array") [m, l, n]
+    defn "Layout.array_same"
+      (.pi "max" nat <| .pi "x" (layoutTy m) <| .pi "y" (layoutTy m) <| .pi "n" nat <|
+        .pi "_" (sameL m x y) <| sameL m (arr x) (arr y)) <|
+      .lam "max" nat <| .lam "x" (layoutTy m) <| .lam "y" (layoutTy m) <| .lam "n" nat <|
+        ap (.c "Layout.congr") [partsTy, partsTy, build, extentAt m x, extentAt m y]
+  else
+    let whole (p : N) : N := ap (.c "Layout.whole") [m, p]
+    defn "Layout.whole_same"
+      (.pi "max" nat <| .pi "x" partsTy <| .pi "y" partsTy <|
+        .pi "_" (sameP x y) <| sameL m (whole x) (whole y)) <|
+      .lam "max" nat <| .lam "x" partsTy <| .lam "y" partsTy <|
+        ap (.c "Layout.congr") [partsTy, partsTy, .lam "p" partsTy (extentAt m (whole (.v "p"))),
+          reachOf x, reachOf y]
+
+/-- Two layouts of one extent have one size and one alignment, and each
+fits where the other does. -/
+def sameReadings (m a b : N) : N :=
+  let fits (x : N) : N := ap (.c "Layout.in_range") [m, x]
+  let same (f : String) : N := eqT nat (ap (.c f) [m, a]) (ap (.c f) [m, b])
+  ap (.c "And") [same "Layout.size", ap (.c "And") [same "Layout.align",
+    ap (.c "And") [.pi "_" (fits a) (fits b), .pi "_" (fits b) (fits a)]]]
+
+def layoutSameRead : ProofKernel.Definition :=
+  let (m, a, b, x) : N × N × N × N := (.v "max", .v "a", .v "b", .v "x")
+  let read (body : N) : N := .lam "x" partsTy body
+  defn "Layout.same_read"
+    (.pi "max" nat <| .pi "a" (layoutTy m) <| .pi "b" (layoutTy m) <|
+      .pi "_" (sameL m a b) (sameReadings m a b)) <|
+    .lam "max" nat <| .lam "a" (layoutTy m) <| .lam "b" (layoutTy m) <|
+      ap (.c "Layout.read_same") [partsTy, read (nmul (partsBytes x) (npow (partsLog x))),
+        read (npow (partsLog x)), read (partsInRange x), extentAt m a, extentAt m b]
+
+def layoutSameDefinitions : List ProofKernel.Definition :=
+  [layoutPlain, layoutExtentOf, layoutReach, layoutSame, layoutPartsSame] ++ layoutSameLaws ++
+  [layoutBuiltSame false, layoutWholeOf, layoutAlone false, layoutAlone true, layoutPlacedSame false,
+   layoutPlacedSame true, layoutBuiltSame true, layoutSameRead]
 
 /-- The range of an integer type (`Kernel.fitsName`): `v <= 2^W - 1`, or
 for a signed type its magnitude (`n` of `ofNat n` and `negSucc n`) at most
@@ -1480,7 +1637,7 @@ def definitions : List ProofKernel.Definition :=
     (Exported.merge VariantLemmas.definitions <| Exported.merge NatLemmas.definitions LinLemmas.definitions)) LayoutLemmas.definitions ++
   [octet, sameSnapshot, layoutMadeSize false, layoutMadeSize true, layoutArraySize,
    layoutMadeSize false true, layoutNonemptyArray, layoutSameArray,
-   layoutUniform false, layoutUniform true, layoutUniformOffset, layoutWholeBound, layoutFieldBound false, layoutFieldBound true]
+   layoutUniform false, layoutUniform true, layoutUniformOffset, layoutWholeBound, layoutFieldBound false, layoutFieldBound true] ++ layoutSameDefinitions
 
 /-- A program with integer order and arithmetic. -/
 def withIntegers (P : Program) : Program :=

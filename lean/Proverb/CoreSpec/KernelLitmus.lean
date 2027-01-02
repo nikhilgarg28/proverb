@@ -6236,7 +6236,7 @@ def layoutCases : List TraitCase :=
     let p := apps (c "Layout.field") [max, placed, over]
     let scan := apps (c "Layout.scan") [max, .app (c "Layout.scanned") max, p, .nat 0]
     apps (c "Layout.enum") [max, c "Bool.true", c "Bool.true", scan,
-      apps (c "Layout.beside") [max, scan, c "Layout.alone", p, .nat 0],
+      apps (c "Layout.beside") [max, scan, c "Layout.beside_none", p, .nat 0],
       apps (c "Layout.after") [max, .app (c "Layout.tag") (.nat 0), p, p], .nat 0]
   let low (n : Nat) := apps (c "PSigma.fst" [1, 0]) [c "Nat", c (fitsName 8 false), .app (c "Bytes.octet") (.nat n)]
   let product (n : Nat) := apps (c "Nat.mul") [.nat n, size]

@@ -4280,6 +4280,9 @@ def glueDyn (x : Nat) (t : Kernel.Ty) : LM IStmt := do
     if P.structs.any (·.name == n) then
       let fs ← liftE (structFields P t)
       return .block (← dropParts P x (fs.map (·.2)) ly.fields)
+    -- A union stores no tag, so no program can end one that may need cleanup
+    -- (`types.union`). Its type's record still has an entry.
+    if P.enums.any fun d => d.name == n && d.union then return .block []
     let vs ← liftE (enumVariants P t)
     let (tag, pre) ← liftM ((dynTag P x ly).run #[])
     let mut arms := []

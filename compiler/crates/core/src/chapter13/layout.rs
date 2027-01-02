@@ -496,7 +496,7 @@ impl Rule<'_> {
                 self.call("Layout.scan", [scan, p, at(i)])
             });
         let beside = (parts.iter().cloned().enumerate())
-            .fold(c("Layout.alone", &[]), |beside, (i, p)| {
+            .fold(c("Layout.beside_none", &[]), |beside, (i, p)| {
                 self.call("Layout.beside", [scan.clone(), beside, p, at(i)])
             });
         // up to 256 variants have a tag of one byte, whichever can have values

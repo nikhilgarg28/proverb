@@ -3523,7 +3523,7 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
     let scan := (parts.zipIdx).foldl (fun st (p, i) => apps (c "Layout.scan") [max, st, p, .nat i])
       (.app (c "Layout.scanned") max)
     let beside := (parts.zipIdx).foldl (fun b (p, i) => apps (c "Layout.beside") [max, scan, b, p, .nat i])
-      (c "Layout.alone")
+      (c "Layout.beside_none")
     -- up to 256 variants have a tag of one byte, whichever can have values
     let tag : KTm := if variants.length ≤ 256 then .nat 0 else apps (c "Layout.tag_log") [max, scan]
     let start : KTm := if variants.length ≤ 256 then .nat 1 else .app (c "pow2") tag

@@ -4220,6 +4220,11 @@ impl Fx<'_, '_> {
                 let stmts = parts(self, &fs, &layout.fields)?;
                 Ok(self.emit(Stmt::Block(stmts)))
             }
+            // A union stores no tag, so no program can end one that may need
+            // cleanup (`types.union`). Its type's record still has an entry.
+            Ty::Named { name, .. } if declared(&self.cx.p.enums, name).is_some_and(|d| d.union) => {
+                Ok(self.emit(Stmt::Block(vec![])))
+            }
             Ty::Named { .. } => {
                 let variants = self.cx.enum_variants(t)?;
                 let start = self.stmts.len();
