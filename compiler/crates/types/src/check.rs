@@ -988,10 +988,9 @@ struct Fcx<'c, 'r> {
     // Contract arguments supplied by the result. Keep the call site until
     // later uses have constrained the variable (fn.contract.determined).
     contract_results: Vec<ContractResult>,
-    /// the places that closures borrow, for which a call could not tell the
-    /// type yet: the argument, its type and what the closure's interface
-    /// says it is
-    closure_places: Vec<(Node<'r>, Ty, Ty)>,
+    /// Check the argument against its projected parameter type once the
+    /// closure interface or the expected result has fixed the receiver.
+    deferred_arguments: Vec<(Node<'r>, Ty, Ty)>,
     /// what an expression's type took from a default, said by a
     /// diagnostic about it
     default_notes: FastMap<u32, String>,
@@ -1546,7 +1545,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             filled: f.filled.clone(),
             call_defaults: Vec::new(),
             contract_results: Vec::new(),
-            closure_places: Vec::new(),
+            deferred_arguments: Vec::new(),
             default_notes: FastMap::default(),
             logic: false,
             hypotheses: Vec::new(),
@@ -5347,7 +5346,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
         }
         // A number can be a part of the interface that fixes these.
-        for (argument, ty, expected) in std::mem::take(&mut self.closure_places) {
+        for (argument, ty, expected) in std::mem::take(&mut self.deferred_arguments) {
             let expected = Exp {
                 ty: expected,
                 why: None,
@@ -12734,9 +12733,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // A type that only what follows the call fixes can stand in the
             // way of that interface.
             let known = self.resolved_type(ty);
-            if places.contains(&pos) && matches!(self.tys.kind(known), Kind::Associated(..)) {
+            // For f<T>(p: T::P) -> T, check p after the result fixes T.
+            // An associated type alone cannot determine its receiver.
+            if let Kind::Associated(_, _, parts, _) = self.tys.kind(known)
+                && (places.contains(&pos)
+                    || (matches!(self.tys.kind(f.ret), Kind::Param(_))
+                        && self.tys.list(parts).first().copied().is_some_and(|base| {
+                            let result = self.tys.subst(f.ret, &targs);
+                            self.shallow(result) == self.shallow(base) && self.unknown_var(base)
+                        })))
+            {
                 let expected = std::mem::replace(&mut ty, self.fresh(VarKind::Any));
-                self.closure_places.push((argument, ty, expected));
+                self.deferred_arguments.push((argument, ty, expected));
             }
             if let Some(rhs) = checked_rhs {
                 debug_assert_eq!(args.len(), 1);
