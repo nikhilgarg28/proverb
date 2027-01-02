@@ -1,0 +1,73 @@
+//~ question: Is it enough that a Corp's books allow one list of new values, where the call may give another?
+//~ spec: corp.convert
+//~ rfc: 0247
+
+use foundation::corp::convert;
+use foundation::corp::{Corp, Holding, convert_at, related, relabels};
+use foundation::logical::{List, Nat};
+use foundation::mem::{
+    Loc,
+    coerces,
+    coerces_layout,
+    layout_align,
+    layout_fits,
+    layout_size,
+    reading_request,
+    reinterprets,
+    request,
+    same_parts,
+    select_parts,
+    takes,
+};
+use foundation::option::Option;
+use foundation::perm::Charter;
+
+// Nothing runs. The author of `K` proves that its books allow the change.
+#[attr(Erase)]
+fn convert<
+    T: ?Discard + ?Send,
+    U: ?Discard + ?Send,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    x: S,
+>(h: Holding<S, K, x>, a: Loc, old: List<Option<Snap<T>>>, after: List<Option<Snap<U>>> -> S) -> (
+    new: List<Option<Snap<U>>>,
+    z: S,
+    ok: @(
+        related<T, U>(old, new, |l: Snap<T>| |r: Snap<U>| same_parts<T, U>(l, r))
+            && z === after(new)
+    ),
+    h2: Holding<S, K, z>,
+)
+    needs(
+        from: @(layout_fits<T>()),
+        to: @(layout_fits<U>()),
+        layout: @(coerces<T, U>()),
+        each: @(forall |u: Snap<T>| takes<T, U>(u)),
+        books: @(
+            forall |new: List<Option<Snap<U>>>| relabels<K, T, U>(x, a, old, List::Nil, after(new))
+        ),
+    )
+{
+    let _equal = coerces_layout<T, U>(layout);
+    let _size: @(layout_size<T>() === layout_size<U>()) = _;
+    let _align: @(layout_align<T>() === layout_align<U>()) = _;
+    let _images: @(
+        forall |i: Nat|
+            forall |u: Snap<T>|
+                convert::holds<T>(old, i, u)
+                    ==> request<U>(
+                        |w: Snap<U>| reinterprets<T, U>(u, w),
+                        |w: Snap<U>| same_parts<T, U>(u, w),
+                    )
+    ) =
+        |_i: Nat| |u: Snap<T>| |_h: @(convert::holds<T>(old, _i, u))| reading_request<T, U>(
+            u,
+            select_parts<T, U>(u, layout, each(u)),
+            from,
+            to,
+        );
+    convert_at<T, U, S, K, x>(h, a, old, |l: Snap<T>| |r: Snap<U>| same_parts<T, U>(l, r), after)
+}
+
+fn main() {}

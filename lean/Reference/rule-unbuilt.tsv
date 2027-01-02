@@ -1,5 +1,4 @@
 rule	rfc	left
-coerce.inner	0247	Rest it on corp.convert.
 const.eval.order	0243	
 const.expr	0243	
 const.fn	0243	
@@ -19,8 +18,6 @@ core.check.join.release	0227	The build comes in steps, and none has finished thi
 core.check.run	0243	
 core.check.static.made	0243	
 core.syntax.static.made	0243	
-corp.convert	0247	
-corp.convert.values	0247	
 corp.trait	0247	Conversion as a way for a claim to change.
 elab.accessor-extent	0227	The build comes in steps, and none has finished this rule.
 elab.loop.writes	0227	The build comes in steps, and none has finished this rule.
@@ -46,7 +43,7 @@ foreign.callback.type	0227	The build comes in steps, and none has finished this 
 foreign.roots	0227	The build comes in steps, and none has finished this rule.
 gen.trait.contract	0227	The build comes in steps, and none has finished this rule. RFC 0229 changes it too.
 gen.trait.default.contract	0229	The build comes in steps, and none has finished this rule.
-heap.convert	0247	
+heap.convert	0247	The map form, reinterpret_cells.
 life.alive-explicit	0227	The build comes in steps, and none has finished this rule.
 life.block	0227	The build comes in steps, and none has finished this rule.
 life.final	0227	The build comes in steps, and none has finished this rule.
@@ -65,7 +62,7 @@ logic.fn.signature	0246	Require written receivers unless Self is logical.
 logic.method.lookup	0246	Select the receiver before falling back to its model.
 logic.unfold.defaults	0229	The build comes in steps, and none has finished this rule.
 logic.version	0227	The build comes in steps, and none has finished this rule.
-mach.value.fits	0247	
+mach.value.fits	0247	The refusal names no place in the source, and a constant is refused for another reason.
 mod.check	0243	
 mod.signature	0243	
 ops.deref	0229	The build comes in steps, and none has finished this rule.
