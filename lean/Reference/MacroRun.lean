@@ -321,7 +321,7 @@ private def refs (p : IProgram) : IOperand → Refs
   | .foreignFn _ => throw "foreign function"
   | .address name => initialRefs p [] (.value (.address name))
   | .read q => placeRefs p q
-  | .u32 _ | .integer .. | .bool _ | .char _ | .unit | .sizeOf _ | .alignOf _ | .isPointer _ => pure []
+  | .u32 _ | .integer .. | .bool _ | .char _ | .unit | .sizeOf _ | .alignOf _ | .offsetOf .. | .spareOf .. | .enumOf .. => pure []
 
 private def args (p : IProgram) (xs : List IArg) : Refs := do
   let rows ← xs.mapM fun
@@ -341,6 +341,7 @@ private def valueRefs (p : IProgram) (f : IFunction) : IValue → Refs
     if (f.locals[i]?.map (·.2)) != some t then throw "pointerCast"
     return []
   | .pointerCast .. | .offset .. | .slot .. | .slotMark | .emptyPtr | .tryAlloc ..
+  | .sliceData .. | .pointerAddress .. | .pointerTag .. | .pointerClear ..
   | .isNull _ | .nullPtr => throw "unsupported compile-time operation"
 
 private partial def bodyRefs (p : IProgram) (f : IFunction) : IStmt → Refs
