@@ -148,9 +148,6 @@ error[P0202]: `t` takes this argument by `&mut`, and it is passed by `&`
    |                                                                             ^^ passed by `&`
    |
    = an argument is written with the mode of its parameter
-help: borrow it exclusively
-   |
-42 | fn moded(t: fn(u32) -> u32 needs(&mut Abort), a: &Abort) { let _x = t(1) # (&mut a); }
 
 error[P0201]: `t` gives 1 entry, and this `let` names 2
   --> app/main.prvb:44:52

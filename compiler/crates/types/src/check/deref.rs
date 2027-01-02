@@ -1073,6 +1073,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         ) || self.is_element(n)
     }
 
+    /// Check the explicit place steps for a proposed edit without
+    /// replacing the shared accessor calls recorded for the program.
+    pub(super) fn mutable_steps_available(&mut self, place: Node<'r>) -> bool {
+        self.steps_to(place).into_iter().all(|step| {
+            let from = self.steps[&step.index()].from.clone();
+            from.into_iter()
+                .all(|ty| matches!(self.lead(ty, DEREF_MUT), Lead::To(_)))
+        })
+    }
+
     /// The place reached by these steps from `base` is changed: each of them
     /// is one by `DerefMut`. False if that is reported as an error.
     pub(super) fn change_steps(&mut self, steps: &[Node<'r>], base: Node<'r>, doing: &str) -> bool {
