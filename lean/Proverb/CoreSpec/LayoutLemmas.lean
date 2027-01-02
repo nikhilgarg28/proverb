@@ -310,7 +310,9 @@ theorem uniformOffset (used k m i count align max offset : Nat)
 
 A slot and its payload, and two records of such parts, have layouts that
 agree in the exponent, the count and the range flag. They need not be one
-term: only the payload may be marked as a pointer. -/
+term: only the payload may be marked as a pointer. The three numbers are
+one value, so that one equation says it. Every program loads these proofs:
+keep them short. -/
 
 theorem cancelLe (i q a : Nat) (ha : Nat.le 1 a) (h : Nat.mul i a = Nat.mul q a) : Nat.le i q :=
   le_of_not_lt _ _ fun out =>
@@ -324,99 +326,62 @@ theorem counted (k m : Nat) :
   let h := aligned (Nat.mul m (pow2' k)) k m rfl
   le_antisymm' _ _ (cancelLe _ _ _ (pow2_pos k) h) (cancelLe _ _ _ (pow2_pos k) h.symm)
 
-/-- An extent within both limits passes both tests of Layout.make. -/
-theorem madeExact (α : Type) (lg ct : α → Nat) (fit : α → Bool) (max k m : Nat) (fail : α)
-    (pass : Nat.ble (Nat.mul m (pow2' k)) max = true →
+/-- `m` units of `2^k` bytes within both limits pass both tests of
+Layout.make: what holds of the layout it then gives holds of the result. -/
+theorem settled (α : Type) (p : α → Prop) (max k m : Nat) (fail : α)
+    (pass : ∀ n, Nat.ble (Nat.mul n (pow2' k)) max = true →
       Nat.ble (pow2' k) (Nat.succ max) = true → α)
-    (good : ∀ x y, And (lg (pass x y) = k) (And (ct (pass x y) = m) (fit (pass x y) = true)))
+    (good : ∀ x y, p (pass m x y))
     (h : And (Nat.le (Nat.mul m (pow2' k)) max) (Nat.le (pow2' k) (Nat.succ max))) :
-    let r := select α (Nat.ble (Nat.mul m (pow2' k)) max) fail fun x =>
-      select α (Nat.ble (pow2' k) (Nat.succ max)) fail (pass x)
-    And (lg r = k) (And (ct r = m) (fit r = true)) :=
-  let p := fun r => And (lg r = k) (And (ct r = m) (fit r = true))
-  selectedYes α p _ fail _ (bleOfLe _ _ h.left)
-    fun x => selectedYes α p _ fail (pass x) (bleOfLe _ _ h.right) fun y => good x y
+    let n := natDiv (Nat.sub (Nat.add (Nat.mul m (pow2' k)) (pow2' k)) 1) (pow2' k)
+    p (select α (Nat.ble (Nat.mul n (pow2' k)) max) fail fun x =>
+      select α (Nat.ble (pow2' k) (Nat.succ max)) fail (pass n x)) :=
+  let q := fun n => p (select α (Nat.ble (Nat.mul n (pow2' k)) max) fail fun x =>
+    select α (Nat.ble (pow2' k) (Nat.succ max)) fail (pass n x))
+  Eq.rec (motive := fun n _ => q n)
+    (selectedYes α p _ fail _ (bleOfLe _ _ h.left)
+      fun x => selectedYes α p _ fail (pass m x) (bleOfLe _ _ h.right) fun y => good x y)
+    (counted k m).symm
 
-/-- Parts with the extent of one layout make that layout's extent. -/
-theorem settled (α : Type) (lg ct : α → Nat) (fit : α → Bool) (make : Nat → Nat → α)
-    (max bytes log k m : Nat) (ok f : Bool)
-    (made : ∀ k m, And (Nat.le (Nat.mul m (pow2' k)) max) (Nat.le (pow2' k) (Nat.succ max)) →
-      And (lg (make k m) = k) (And (ct (make k m) = m) (fit (make k m) = true)))
-    (h : And (bytes = Nat.mul m (pow2' k)) (And (log = k) (ok = f)))
-    (within : And (Nat.le (Nat.mul m (pow2' k)) max) (Nat.le (pow2' k) (Nat.succ max))) :
-    let r := make log (natDiv (Nat.sub (Nat.add bytes (pow2' log)) 1) (pow2' log))
-    And (lg r = k) (And (ct r = m) (Bool.rec (motive := fun _ => Bool) false (fit r) ok = f)) := by
-  rw [h.left, h.right.left, h.right.right, counted k m]
-  have e := made k m within
-  refine And.intro e.left (And.intro e.right.left ?_)
-  rw [e.right.right]
-  cases f <;> rfl
+theorem largerZero (n : Nat) : Bool.rec (motive := fun _ => Nat) 0 n (Nat.ble 0 n) = n :=
+  selectOf (bleOfLe 0 n (zero_le' n))
+where
+  selectOf {b : Bool} (h : b = true) : Bool.rec (motive := fun _ => Nat) 0 n b = n :=
+    Eq.rec (motive := fun c _ => Bool.rec (motive := fun _ => Nat) 0 n c = n) rfl h.symm
 
-theorem largerZero (n : Nat) : Bool.rec (motive := fun _ => Nat) 0 n (Nat.ble 0 n) = n := by
-  rw [bleOfLe 0 n (zero_le' n)]
+theorem congr (α β : Type) (f : α → β) (a b : α) (h : a = b) : f a = f b :=
+  Eq.rec (motive := fun x _ => f a = f x) rfl h
+
+theorem congrTwo (α : Type) (f : α → α → α) (a b c d : α) (h : a = b) (g : c = d) :
+    f a c = f b d :=
+  (congr α α (fun x => f x c) a b h).trans (congr α α (f b) c d g)
 
 /-- The first field of a record starts at 0. -/
-theorem firstField (k size : Nat) (f : Bool) :
-    And (Nat.add (Nat.mul (natDiv (Nat.sub (Nat.add 0 (pow2' k)) 1) (pow2' k)) (pow2' k)) size = size)
-      (And (Bool.rec (motive := fun _ => Nat) 0 k (Nat.ble 0 k) = k)
-        (Bool.rec (motive := fun _ => Bool) false f true = f)) := by
-  refine And.intro ?_ (And.intro (largerZero k) rfl)
-  rw [aligned 0 k 0 (zero_mul' (pow2' k)).symm]
-  exact zero_add' size
+theorem firstField (α : Type) (f : Nat → Nat → α) (k size : Nat) :
+    f (Nat.add (Nat.mul (natDiv (Nat.sub (Nat.add 0 (pow2' k)) 1) (pow2' k)) (pow2' k)) size)
+      (Bool.rec (motive := fun _ => Nat) 0 k (Nat.ble 0 k)) = f size k :=
+  (congr Nat α (fun n => f (Nat.add n size) _) _ 0 (aligned 0 k 0 (zero_mul' (pow2' k)).symm)).trans
+    ((congr Nat α (fun n => f n _) _ size (zero_add' size)).trans
+      (congr Nat α (f size) _ k (largerZero k)))
 
-theorem firstVariant (k size : Nat) (f : Bool) :
-    And (Bool.rec (motive := fun _ => Nat) 0 size (Nat.ble 0 size) = size)
-      (And (Bool.rec (motive := fun _ => Nat) 0 k (Nat.ble 0 k) = k)
-        (Bool.rec (motive := fun _ => Bool) false f true = f)) :=
-  And.intro (largerZero size) (And.intro (largerZero k) rfl)
+theorem firstVariant (α : Type) (f : Nat → Nat → α) (k size : Nat) :
+    f (Bool.rec (motive := fun _ => Nat) 0 size (Nat.ble 0 size))
+      (Bool.rec (motive := fun _ => Nat) 0 k (Nat.ble 0 k)) = f size k :=
+  (congr Nat α (fun n => f n _) _ size (largerZero size)).trans
+    (congr Nat α (f size) _ k (largerZero k))
 
-/-- A part is placed by the three numbers of the parts before it and by
-its own three. -/
-theorem placedSame (place : Nat → Nat → Nat → Nat) (b b' g g' k k' m m' : Nat) (o o' f f' : Bool)
-    (parts : And (b = b') (And (g = g') (o = o')))
-    (part : And (k = k') (And (m = m') (f = f'))) :
-    And (place b k (Nat.mul m (pow2' k)) = place b' k' (Nat.mul m' (pow2' k')))
-      (And (Bool.rec (motive := fun _ => Nat) g k (Nat.ble g k) =
-          Bool.rec (motive := fun _ => Nat) g' k' (Nat.ble g' k'))
-        (Bool.rec (motive := fun _ => Bool) false f o =
-          Bool.rec (motive := fun _ => Bool) false f' o')) := by
-  rw [parts.left, parts.right.left, parts.right.right, part.left, part.right.left, part.right.right]
-  exact And.intro rfl (And.intro rfl rfl)
-
-theorem builtSame (α : Type) (lg ct : α → Nat) (fit : α → Bool) (build : Nat → Nat → α)
-    (x x' y y' : Nat) (o o' : Bool) (h : And (x = x') (And (y = y') (o = o'))) :
-    And (lg (build x y) = lg (build x' y')) (And (ct (build x y) = ct (build x' y'))
-      (Bool.rec (motive := fun _ => Bool) false (fit (build x y)) o =
-        Bool.rec (motive := fun _ => Bool) false (fit (build x' y')) o')) := by
-  rw [h.left, h.right.left, h.right.right]
-  exact And.intro rfl (And.intro rfl rfl)
-
-theorem threeRefl (x y : Nat) (z : Bool) : And (x = x) (And (y = y) (z = z)) :=
-  And.intro rfl (And.intro rfl rfl)
-
-theorem threeSymm (x x' y y' : Nat) (z z' : Bool) (h : And (x = x') (And (y = y') (z = z'))) :
-    And (x' = x) (And (y' = y) (z' = z)) :=
-  And.intro h.left.symm (And.intro h.right.left.symm h.right.right.symm)
-
-theorem threeTrans (x x' x'' y y' y'' : Nat) (z z' z'' : Bool)
-    (h : And (x = x') (And (y = y') (z = z'))) (g : And (x' = x'') (And (y' = y'') (z' = z''))) :
-    And (x = x'') (And (y = y'') (z = z'')) :=
-  And.intro (h.left.trans g.left)
-    (And.intro (h.right.left.trans g.right.left) (h.right.right.trans g.right.right))
-
-/-- What `layout_size`, `layout_align` and `layout_fits` read. -/
-theorem threeRead (k k' m m' : Nat) (f f' : Bool) (h : And (k = k') (And (m = m') (f = f'))) :
-    And (Nat.mul m (pow2' k) = Nat.mul m' (pow2' k')) (And (pow2' k = pow2' k')
-      (And (f = true → f' = true) (f' = true → f = true))) := by
-  rw [h.left, h.right.left, h.right.right]
-  exact And.intro rfl (And.intro rfl (And.intro (fun x => x) (fun x => x)))
+/-- What `layout_size`, `layout_align` and `layout_fits` read of an extent. -/
+theorem sameRead (α : Type) (size align : α → Nat) (fit : α → Bool) (a b : α) (h : a = b) :
+    And (size a = size b) (And (align a = align b)
+      (And (fit a = true → fit b = true) (fit b = true → fit a = true))) :=
+  Eq.rec (motive := fun x _ => And (size a = size x) (And (align a = align x)
+      (And (fit a = true → fit x = true) (fit x = true → fit a = true))))
+    (And.intro rfl (And.intro rfl (And.intro (fun x => x) (fun x => x)))) h
 
 #export_definitions exported [
-  "Layout.made_exact", madeExact; "Layout.settled", settled;
+  "Layout.settled", settled; "Layout.congr", congr; "Layout.congr_two", congrTwo;
   "Layout.first_field", firstField; "Layout.first_variant", firstVariant;
-  "Layout.placed_same", placedSame; "Layout.built_same", builtSame;
-  "Layout.three_refl", threeRefl; "Layout.three_symm", threeSymm;
-  "Layout.three_trans", threeTrans; "Layout.three_read", threeRead;
+  "Layout.read_same", sameRead;
   "Layout.made_offset", madeOffset; "Layout.uniform_offset_eq", uniformOffset;
   "Layout.made_clipped", madeClipped; "Layout.clipped_array", clippedArray;
   "Layout.same_size", sameSize;
