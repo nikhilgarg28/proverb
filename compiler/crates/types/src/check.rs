@@ -7215,9 +7215,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// `|x, h| ..` where a proof is expected: a proof of a `forall` or an
     /// implication (`logic.prop.forall`). Which proposition it proves is
     /// the logical checker's to find, from where the proof stands; a
-    /// parameter not written with its type takes the one its uses give.
+    /// parameter without a type usually takes the one its uses give.
     fn proof_closure(&mut self, n: Node<'r>) -> Ty {
         self.no_needs(n);
+        // In a typed let the forall domains have already been checked.
+        // An index such as y[i] needs its base type before checking the
+        // rest of the proof can constrain y. Use only the leading forall,
+        // leaving implications and the proof itself to elaboration.
+        let mut domains = n
+            .parent()
+            .filter(|p| p.kind() == K::LetStmt)
+            .and_then(|p| p.proof_annotation())
+            .and_then(proposition_of)
+            .map(unparen)
+            .filter(|q| q.kind() == K::QuantExpr && q.child(K::Exists).is_none())
+            .and_then(|q| q.child(K::Params))
+            .into_iter()
+            .flat_map(|ps| ps.children())
+            .filter(|p| p.kind() == K::ClosureParam);
         let outer = self.hypotheses.len();
         for p in n
             .child(K::Params)
@@ -7225,13 +7240,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .flat_map(|ps| ps.children())
             .filter(|c| c.kind() == K::ClosureParam)
         {
+            let stated = domains
+                .next()
+                .and_then(|d| d.child(K::IdentPat)?.child(K::Ident))
+                .and_then(|name| self.locals.get(&name.index()))
+                .map(|local| local.ty)
+                .filter(|&ty| {
+                    matches!(self.kind(ty), Kind::Std(Std::Snap, args)
+                        if matches!(self.kind(self.tys.at(args, 0)), Kind::Array(..) | Kind::Slice(_)))
+                });
             let ty = match p.children().find(|c| crate::items::is_type_node(c.kind())) {
                 Some(t) => self.lower(t),
-                None => {
+                None => stated.unwrap_or_else(|| {
                     let ty = self.fresh(VarKind::Any);
                     self.hypotheses.push(ty);
                     ty
-                }
+                }),
             };
             if let Some(pat) = p.children().find(|c| is_pattern(c.kind())) {
                 self.pattern(pat, ty, Mode::Val);

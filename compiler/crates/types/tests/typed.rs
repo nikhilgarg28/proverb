@@ -316,3 +316,30 @@ fn logic_record_shorthand_preserves_the_proof_binder() {
     }
     assert!(seen);
 }
+
+#[test]
+fn index_a_snapshot_from_the_quantified_type() {
+    for (shape, bound) in [("[T; N]", "N"), ("[T]", "length(snapshots(y))")] {
+        let source = format!(
+            r#"
+use foundation::logical::{{subst, length, snapshots}};
+fn probe<T: ?Discard + ?Send, const N: usize>() {{
+    let law: @(forall |y: Snap<{shape}>| forall |i: Nat| i < {bound} ==> y[i] === y[i]) =
+        |y, i, h| {{
+            let same: @(i === i) = _;
+            subst(same, |_n: Nat| y[i] === y[i], _)
+        }};
+}}
+"#
+        );
+        let resolved = resolve(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let checked = check_beside_checked_std(&resolved, 1, true, proverb_target::Target::host());
+        assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+        let trees = typed_out::emit_all(&resolved, &checked);
+        assert!(!trees.is_empty());
+        for (_, tree) in trees {
+            tree.unwrap();
+        }
+    }
+}
