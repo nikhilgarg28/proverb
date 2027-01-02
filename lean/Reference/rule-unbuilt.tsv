@@ -105,21 +105,21 @@ refs.value	0227	The build comes in steps, and none has finished this rule.
 rust.toolchain	0248	Cross compilation of Rust output.
 rustout.abort	0248	Production assertions, abort-only libraries and additional fallible operations.
 rustout.agreement	0248	Rust publication and validation remain unbuilt.
-rustout.allocator	0248	Allocators beyond Rust global storage for private integer buffers and boxed builders.
+rustout.allocator	0248	Allocators beyond Rust global storage for buffers and boxed records.
 rustout.atomic	0248	Extend rollback to dependency and native outputs.
 rustout.callback	0248	Rust publication and validation remain unbuilt.
 rustout.case	0248	Rust publication and validation remain unbuilt.
 rustout.cleanup	0248	Rust publication and validation remain unbuilt.
 rustout.command	0248	Support additional targets and packages in one workspace.
-rustout.construct	0248	Check construction paths beyond plain Copy C records.
+rustout.construct	0248	Construction beyond plain C records and private fields of boxed builders.
 rustout.copy-allocation	0248	Copies across allocator boundaries. Current storage stays with one allocator.
 rustout.crates	0248	Rust publication and validation remain unbuilt.
 rustout.cross	0248	Rust publication and validation remain unbuilt.
-rustout.drop	0248	Check destructors beyond structural drop of plain records with integer buffers.
+rustout.drop	0248	Destructors beyond structural drop of private buffers and allocation results.
 rustout.environment	0248	Additional signatures, anonymous callbacks and targets beyond ARM64 macOS and Linux and x86-64 Linux.
 rustout.feature	0248	Rust publication and validation remain unbuilt.
 rustout.files	0248	Support configured files, macros and targets beyond the library.
-rustout.forget	0248	Support linear values on the C-only surface.
+rustout.forget	0248	Additional C-only linear forms beyond private boxed records and host handles.
 rustout.generic	0248	Rust publication and validation remain unbuilt.
 rustout.harness	0248	Integration tests and examples.
 rustout.hidden	0248	Rust publication and validation remain unbuilt.
@@ -130,29 +130,29 @@ rustout.inputs	0248	Account for native sources, build scripts and dependency pat
 rustout.language	0248	Rust publication and validation remain unbuilt.
 rustout.layout	0248	Rust publication and validation remain unbuilt.
 rustout.library	0248	Derive alloc requirements, further std uses and requested ceilings.
-rustout.mapping	0248	Mappings beyond machine types, ranges, records, slices, Option and boxed integer buffers.
+rustout.mapping	0248	Mappings beyond machine types, ranges, slices, Option, boxed buffers and host handles.
 rustout.modules	0248	Multiple crates and package dependencies.
-rustout.moves	0248	Rust publication and validation remain unbuilt.
+rustout.moves	0248	Ownership operations beyond private buffers, boxed handles and scalar records.
 rustout.native	0248	Native providers, archive packaging and C signatures beyond the host import subset.
-rustout.operation	0248	Extend the closed list beyond integer and byte operations.
+rustout.operation	0248	Extend the closed list beyond integers, byte operations and private storage.
 rustout.panic	0248	Rust publication and validation remain unbuilt.
-rustout.projection	0248	Check ownership, permissions and callback restrictions.
+rustout.projection	0248	Check additional ownership, permission and callback restrictions.
 rustout.public	0248	Explicit ABI markers, Rust-only signatures and methods.
 rustout.reentry	0248	Rust publication and validation remain unbuilt.
 rustout.report	0248	Report additional transformations as the supported syntax grows.
 rustout.rights	0248	Check the rest of the Rust rights bundle beyond shared Heap and Abort.
 rustout.rustabi	0248	Rust publication and validation remain unbuilt.
-rustout.safe	0248	Check safe clients of allocating, generic and cross-crate interfaces.
+rustout.safe	0248	Check safe clients of generic and cross-crate interfaces.
 rustout.self	0248	Rust publication and validation remain unbuilt.
 rustout.signature	0248	Rust publication and validation remain unbuilt.
 rustout.source	0248	Constants beyond local integer literals and additional source forms.
 rustout.spelling	0248	Rust publication and validation remain unbuilt.
 rustout.stable	0248	Name conflicts and imports for additional item kinds.
-rustout.symbol	0248	Additional C signatures beyond scalar and slice inputs and plain results, binary targets and native dependencies.
+rustout.symbol	0248	Additional C signatures beyond scalars, slices, record results and opaque handles. Binary targets and native dependencies.
 rustout.test-selection	0248	Support cfg selection, test dependencies and integration targets.
 rustout.tests	0248	Test modules, other return types and additional targets.
 rustout.threads	0248	Rust publication and validation remain unbuilt.
-rustout.types	0248	Publication beyond plain Copy C records.
+rustout.types	0248	Publication beyond plain C records and boxed builders with private fields.
 rustout.unsafe	0248	Review further primitive, import and cross-crate adapters.
 rustout.unwind	0248	Classify operations outside the pure library subset.
 rustout.unwind-safety	0248	Rust publication and validation remain unbuilt.

@@ -26,6 +26,24 @@ pub(super) fn object<'a>(d: &'a TypedDecl, t: TyId, records: &Records<'_>) -> Op
         .then_some(path)
 }
 
+pub(super) fn handle(d: &TypedDecl, t: TyId, records: &Records<'_>) -> Option<TyId> {
+    let Ty::Adt {
+        path,
+        args,
+        indices,
+    } = d.ty(t)
+    else {
+        return None;
+    };
+    let [inner] = args.as_slice() else {
+        return None;
+    };
+    (d.path_of(*path) == "std::ffi::Foreign"
+        && indices.is_empty()
+        && object(d, *inner, records).is_some())
+    .then_some(*inner)
+}
+
 pub(super) fn shared_root(d: &TypedDecl, mode: Mode, t: TyId) -> bool {
     mode == Mode::Shr
         && matches!(d.ty(t), Ty::Adt { path, args, indices }
@@ -77,9 +95,16 @@ impl Item<'_, '_> {
         {
             return Err(unsupported());
         }
-        let ret = match d.ty(f.ret) {
-            Ty::Tuple(ts) if ts.is_empty() => String::new(),
-            _ => format!(" -> {}", scalar(d, f.ret).ok_or_else(unsupported)?),
+        let result = handle(d, f.ret, self.records);
+        let (ret, raw_ret, wrap) = if let Some(object) = result {
+            let ty = self.ty(object)?;
+            (format!(" -> {ty}"), " -> *mut core::ffi::c_void".into(), ty)
+        } else {
+            let ret = match d.ty(f.ret) {
+                Ty::Tuple(ts) if ts.is_empty() => String::new(),
+                _ => format!(" -> {}", scalar(d, f.ret).ok_or_else(unsupported)?),
+            };
+            (ret.clone(), ret, String::new())
         };
         let mut params = Vec::new();
         let mut raw = Vec::new();
@@ -89,7 +114,10 @@ impl Item<'_, '_> {
             params.push(format!("{local}: {}{}", sigil(p.mode), self.ty(p.ty)?));
             let mutable = p.mode == Mode::Mut;
             let ptr = if mutable { "*mut" } else { "*const" };
-            if p.mode.is_val() {
+            if p.mode.is_val() && handle(d, p.ty, self.records).is_some() {
+                raw.push(format!("a{i}: *mut core::ffi::c_void"));
+                args.push(format!("{local}.0"));
+            } else if p.mode.is_val() {
                 raw.push(format!(
                     "a{i}: {}",
                     scalar(d, p.ty).ok_or_else(unsupported)?
@@ -113,20 +141,26 @@ impl Item<'_, '_> {
         }
         let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
         self.note(d.node, &format!("final host must supply `{id}`: {reason}"));
+        let invoke = format!("unsafe {{ __proverb_call({}) }}", args.join(", "));
+        let call = if wrap.is_empty() {
+            invoke
+        } else {
+            format!("{wrap}({invoke})")
+        };
         let params = params.join(", ");
         let raw = raw.join(", ");
-        let args = args.join(", ");
+
         Ok(format!(
             r#"
 fn {id}({params}){ret} {{
     unsafe extern "C" {{
         #[link_name = "{id}"]
-        fn __proverb_call({raw}){ret};
+        fn __proverb_call({raw}){raw_ret};
     }}
     // SAFETY: the checked C prototype matches. Loans cover this call.
     // The host must preserve the foreign frame and CPU controls.
     // Trusted declaration: {reason}
-    unsafe {{ __proverb_call({args}) }}
+    {call}
 }}
 "#
         ))

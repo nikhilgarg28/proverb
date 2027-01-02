@@ -25,16 +25,49 @@ fn container(d: &TypedDecl, t: TyId, expected: &str) -> Option<TyId> {
     .then_some(*element)
 }
 
-pub fn vector(d: &TypedDecl, t: TyId) -> Option<TyId> {
-    container(d, t, "std::vec::Vec").filter(|v| matches!(d.ty(*v), Ty::Int(_)))
+// Only elements with no destructor or other observable storage behavior.
+// Parameters occur only in private helpers called with mapped vectors.
+pub fn vector(d: &TypedDecl, t: TyId, records: &Records<'_>) -> Option<TyId> {
+    container(d, t, "std::vec::Vec").filter(|v| match d.ty(*v) {
+        Ty::Int(_) | Ty::Param(_) => true,
+        Ty::Adt {
+            path,
+            args,
+            indices,
+        } if args.is_empty() && indices.is_empty() => records
+            .get(d.path_of(*path))
+            .is_some_and(|decl| plain(decl)),
+        _ => false,
+    })
 }
 
-pub fn owned_record(d: &TypedDecl) -> bool {
+pub fn plain(d: &TypedDecl) -> bool {
+    matches!(&d.kind, DeclKind::Struct(s) if
+        !s.linear && !s.drops && !s.logical && !s.tuple && !s.c_abi && !s.foreign_object &&
+        s.type_params.is_empty() && s.indices.is_empty() && s.fields.iter().all(|f| !f.public && matches!(d.ty(f.ty), Ty::Int(_) | Ty::Bool)))
+}
+
+pub fn host_only(d: &TypedDecl, f: &proverb_typed::FnDecl, records: &Records<'_>) -> bool {
+    restricted(d, f.ret, records) || f.params.iter().any(|p| restricted(d, p.ty, records))
+}
+
+fn restricted(d: &TypedDecl, t: TyId, records: &Records<'_>) -> bool {
+    match d.ty(t) {
+        Ty::Adt { path, args, .. } => {
+            records.get(d.path_of(*path)).is_some_and(
+                |decl| matches!(&decl.kind, DeclKind::Struct(s) if s.linear || s.foreign_object),
+            ) || args.iter().any(|a| restricted(d, *a, records))
+        }
+        Ty::Tuple(ts) => ts.iter().any(|a| restricted(d, *a, records)),
+        _ => false,
+    }
+}
+
+pub fn owned_record(d: &TypedDecl, records: &Records<'_>) -> bool {
     let DeclKind::Struct(s) = &d.kind else {
         return false;
     };
-    s.derived_drop
-        && !s.linear
+    ((s.derived_drop && !s.linear) || (s.linear && !s.drops))
         && !s.copy
         && !s.c_abi
         && !s.logical
@@ -42,9 +75,12 @@ pub fn owned_record(d: &TypedDecl) -> bool {
         && !s.foreign_object
         && s.type_params.is_empty()
         && s.indices.is_empty()
-        && s.fields.iter().any(|f| vector(d, f.ty).is_some())
+        && s.fields.iter().any(|f| vector(d, f.ty, records).is_some())
         && s.fields.iter().all(|f| {
-            !f.public && (matches!(d.ty(f.ty), Ty::Int(_) | Ty::Bool) || vector(d, f.ty).is_some())
+            !f.public
+                && (matches!(d.ty(f.ty), Ty::Int(_) | Ty::Bool)
+                    || vector(d, f.ty, records).is_some()
+                    || s.linear && crate::host::handle(d, f.ty, records).is_some())
         })
 }
 
@@ -58,7 +94,8 @@ pub fn owned<'a>(d: &'a TypedDecl, t: TyId, records: &Records<'_>) -> Option<&'a
         return None;
     };
     let path = d.path_of(*path);
-    (args.is_empty() && indices.is_empty() && owned_record(records.get(path)?)).then_some(path)
+    (args.is_empty() && indices.is_empty() && owned_record(records.get(path)?, records))
+        .then_some(path)
 }
 
 pub fn boxed(d: &TypedDecl, t: TyId, records: &Records<'_>) -> Option<TyId> {
@@ -97,14 +134,20 @@ fn mapped_drop(d: &TypedDecl, t: TyId, records: &Records<'_>) -> bool {
             args.iter().all(|v| mapped_drop(d, *v, records))
         }
         _ => {
-            owned(d, t, records).is_some()
-                || vector(d, t).is_some()
+            crate::host::handle(d, t, records).is_some()
+                || owned(d, t, records).is_some()
+                || vector(d, t, records).is_some()
                 || boxed(d, t, records).is_some()
         }
     }
 }
 
 pub fn drops(d: &TypedDecl, records: &Records<'_>) -> crate::Result<()> {
+    for ty in &d.undropped {
+        if !restricted(d, *ty, records) || !mapped_drop(d, *ty, records) {
+            return Err("unsupported linear value".into());
+        }
+    }
     for drop in &d.drops {
         if !mapped_drop(d, drop.ty, records) {
             return Err(

@@ -100,7 +100,7 @@ checks that a safe client cannot re-export the function.
 ## Owned buffers
 
 A builder with derived drop can have private scalar fields and vectors
-of integers using Malloc. For this subset the source never observes
+of integers or plain scalar records using Malloc. For this subset the source never observes
 capacity or allocator identity. Rust owns the buffers and the box
 throughout. A C host can hold the opaque pointer, lend it, and return it
 for destruction. The adapter reconstructs a box only on that last call.
@@ -110,5 +110,23 @@ The storage helpers reserve fallibly before inserting. A failed push
 returns its element. A failed box allocation returns the original value.
 The caller of `or_abort` asks to end the process on error, so this path
 requires `std`. The generated library never chooses a global allocator.
-A different allocator, a linear object or a handwritten destructor
-requires further checks and is refused in this subset.
+The typed record names its derived destructor. Only that method and
+its implementation disappear. The printer checks both arms of the
+allocation result before mapping destruction to Rust. A different
+allocator or an explicit destructor is outside this subset.
+
+A linear builder or cache has a different interface. The Rust type and
+every function taking or returning it stay inside the crate, including
+through a box. Its C caller must return the handle exactly once. Moving
+the value out of the box releases the box. The checked body takes the
+record apart, clears the vectors and gives each empty buffer back. A
+private helper may take a vector by value with one element parameter.
+The only supported concrete elements have no observable destructor.
+
+An owned opaque C object inside a linear builder stays in the host.
+Its private Rust handle contains the pointer and has no implicit cleanup.
+The checked body borrows the pointer through the host adapter and finally
+transfers it to the imported destructor. A borrowed result returns the
+host pointer, never the address of the Rust handle. The `linear_handles`
+test checks its identity and exactly one release from C. A separate
+Rust client tries to import the handle and all three operations.

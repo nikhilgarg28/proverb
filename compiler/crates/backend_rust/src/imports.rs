@@ -14,7 +14,11 @@ impl Imports {
             if crate::host::permission_use(item, text)
                 || matches!(
                     item.text(text),
-                    "use std::vec::Vec;" | "use std::boxed::Box;" | "use std::ops::abort;"
+                    "use std::vec::Vec;"
+                        | "use std::boxed::Box;"
+                        | "use std::ops::abort;"
+                        | "use std::ffi::Foreign;"
+                        | "use foundation::logical::length;"
                 )
             {
                 continue;

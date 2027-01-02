@@ -83,7 +83,10 @@ impl Body<'_, '_, '_> {
                         self.item.comments.erased(span.end, &mut out);
                         continue;
                     }
-                    if matches!(pat.kind, PatKind::Wild | PatKind::Tuple(_)) {
+                    if matches!(
+                        pat.kind,
+                        PatKind::Wild | PatKind::Tuple(_) | PatKind::Struct { .. }
+                    ) {
                         let pattern = self.pattern(pat)?;
                         let value = self.expr(e, 0)?;
                         out += &format!("let {pattern} = {value};");
@@ -200,6 +203,23 @@ impl Body<'_, '_, '_> {
                     .collect::<Result<Vec<_>>>()?;
                 Ok(format!("({})", fields.join(", ")))
             }
+            PatKind::Struct { fields, rest } => {
+                let ty = self.item.ty(p.ty)?;
+                let mut bindings = Vec::new();
+                for (field, pat) in fields {
+                    let field = name(field)?;
+                    let binding = self.pattern(pat)?;
+                    bindings.push(if binding == field {
+                        binding
+                    } else {
+                        format!("{field}: {binding}")
+                    });
+                }
+                if *rest {
+                    bindings.push("..".to_owned());
+                }
+                Ok(format!("{ty} {{ {} }}", bindings.join(", ")))
+            }
             _ => Err("unsupported binding pattern".into()),
         }
     }
@@ -228,17 +248,11 @@ impl Body<'_, '_, '_> {
             return Ok(None);
         }
         let x = self.expr(a, POSTFIX)?;
-        let count = self.expr(
-            b,
-            if matches!(self.item.decl.ty(b.ty), Ty::Int(proverb_typed::IntTy::U32)) {
-                0
-            } else {
-                CAST
-            },
-        )?;
         let n = match self.item.decl.ty(b.ty) {
-            Ty::Int(proverb_typed::IntTy::U32) => count,
+            // The method's own parentheses group its one argument.
+            Ty::Int(proverb_typed::IntTy::U32) => self.expression(b, 0, false)?,
             Ty::Int(t) if integer(*t).starts_with('u') => {
+                let count = self.expr(b, CAST)?;
                 format!("({count} as u128).min(128) as u32")
             }
             _ => return Err("shift count must be unsigned".into()),
@@ -261,6 +275,10 @@ impl Body<'_, '_, '_> {
     }
 
     fn expr(&mut self, e: &Expr, min: u8) -> Result<String> {
+        self.expression(e, min, true)
+    }
+
+    fn expression(&mut self, e: &Expr, min: u8, preserve_group: bool) -> Result<String> {
         let item = self.item.decl;
         let (mut text, precedence) = match &e.kind {
             E::Local(id) => {
@@ -269,7 +287,9 @@ impl Body<'_, '_, '_> {
             }
             E::Use { place, .. } => return self.expr(place, min),
             E::Borrow { mode, place } => {
-                if matches!(item.ty(place.ty), Ty::Slice(_)) && matches!(place.kind, E::Call { .. })
+                if (matches!(item.ty(place.ty), Ty::Slice(_))
+                    || crate::host::object(item, place.ty, self.item.records).is_some())
+                    && matches!(place.kind, E::Call { .. })
                 {
                     return self.expr(place, min);
                 }
@@ -369,7 +389,8 @@ impl Body<'_, '_, '_> {
             // the selected Index/IndexMut implementation. An arbitrary
             // overloaded index is a Call and cannot take this path.
             E::Index { base, index, .. }
-                if matches!(item.ty(base.ty), Ty::Slice(_))
+                if (matches!(item.ty(base.ty), Ty::Slice(_))
+                    || storage::vector(item, base.ty, self.item.records).is_some())
                     && matches!(item.ty(index.ty), Ty::Int(proverb_typed::IntTy::Usize)) =>
             {
                 (
@@ -429,7 +450,7 @@ impl Body<'_, '_, '_> {
                 if needs.iter().any(|n| matches!(n, Entry::Passed(_))) {
                     return Err(format!("explicit permission argument on call to {path}"));
                 }
-                if self.item.names.contains(path) {
+                if self.item.names.items.contains(path) {
                     if needs.iter().any(|n| matches!(n, Entry::Perm { ty, mode, .. } if !crate::host::shared_root(item,*mode,*ty))) {
                         return Err(format!("permission on call to {path}"));
                     }
@@ -460,26 +481,65 @@ impl Body<'_, '_, '_> {
                         ("result::Result", "is_err", [result]) => {
                             (format!("{}.is_err()", self.receiver(result)?), POSTFIX)
                         }
-                        ("vec::Vec", "new", []) if storage::vector(item, e.ty).is_some() => {
+                        ("vec::Vec", "new", [])
+                            if storage::vector(item, e.ty, self.item.records).is_some() =>
+                        {
                             ("Vec::new()".into(), POSTFIX)
                         }
                         ("vec::Vec", "len" | "clear" | "as_slice", [v])
-                            if storage::vector(item, v.ty).is_some() =>
+                            if storage::vector(item, v.ty, self.item.records).is_some() =>
                         {
                             (format!("{}.{method}()", self.receiver(v)?), POSTFIX)
                         }
-                        ("vec::Vec", "at", [v, i]) if storage::vector(item, v.ty).is_some() => (
-                            format!("{}[{}]", self.receiver(v)?, self.expr(i, 0)?),
-                            POSTFIX,
-                        ),
+                        ("vec::Vec", "at", [v, i])
+                        | ("ops::Index", "index", [v, i])
+                        | ("ops::IndexMut", "index_mut", [v, i])
+                            if storage::vector(item, v.ty, self.item.records).is_some()
+                                && matches!(
+                                    item.ty(i.ty),
+                                    Ty::Int(proverb_typed::IntTy::Usize)
+                                ) =>
+                        {
+                            (
+                                format!("{}[{}]", self.receiver(v)?, self.expr(i, 0)?),
+                                POSTFIX,
+                            )
+                        }
                         ("vec::Vec", "push" | "extend_from_slice", [v, x])
-                            if storage::vector(item, v.ty).is_some() =>
+                            if storage::vector(item, v.ty, self.item.records).is_some() =>
                         {
                             (
                                 format!(
                                     "crate::proverb_storage::try_{method}({}, {})",
                                     self.expr(v, 0)?,
                                     self.expr(x, 0)?
+                                ),
+                                POSTFIX,
+                            )
+                        }
+                        ("", "$foreign.get" | "$foreign.get_mut", [v])
+                            if crate::host::handle(item, v.ty, self.item.records).is_some() =>
+                        {
+                            return self.expr(v, min);
+                        }
+                        ("boxed::Box", "into_inner", [v])
+                            if storage::boxed(item, v.ty, self.item.records).is_some() =>
+                        {
+                            (format!("*{}", self.expr(v, PREFIX)?), PREFIX)
+                        }
+                        ("vec::Vec", "deinit", [v])
+                            if storage::vector(item, v.ty, self.item.records).is_some() =>
+                        {
+                            (format!("core::mem::drop({})", self.expr(v, 0)?), POSTFIX)
+                        }
+                        ("mem", "replace", [dest, value])
+                            if storage::vector(item, value.ty, self.item.records).is_some() =>
+                        {
+                            (
+                                format!(
+                                    "core::mem::replace({}, {})",
+                                    self.expr(dest, 0)?,
+                                    self.expr(value, 0)?
                                 ),
                                 POSTFIX,
                             )
@@ -559,7 +619,10 @@ impl Body<'_, '_, '_> {
                 }
             }
             E::Assign { place, value } => {
-                if !matches!(place.kind, E::Local(_) | E::Index { .. } | E::Field { .. })
+                let vector_index = matches!(&place.kind, E::Call { callee, .. }
+                    if item.path_of(callee.item) == "std::ops::IndexMut::index_mut");
+                if !(vector_index
+                    || matches!(place.kind, E::Local(_) | E::Index { .. } | E::Field { .. }))
                     || !matches!(
                         value.kind,
                         E::Local(_)
@@ -569,6 +632,7 @@ impl Body<'_, '_, '_> {
                             | E::Call { .. }
                             | E::Cast { .. }
                             | E::Field { .. }
+                            | E::If { .. }
                     )
                 {
                     return Err("assignment with an unsupported evaluation order".into());
@@ -693,13 +757,19 @@ impl Body<'_, '_, '_> {
                 ));
             }
         };
-        let node = self.item.file.parsed.tree.node(e.node.0);
-        let grouped = matches!(e.kind, E::Prim { .. } | E::Cast { .. })
-            && (node.kind() == Kind::ParenExpr
-                || node.parent().is_some_and(|n| n.kind() == Kind::ParenExpr));
-        if precedence < min || grouped || (precedence == CAST && matches!(min, 3 | 7)) {
+        if precedence < min
+            || (preserve_group && self.grouped(e))
+            || (precedence == CAST && matches!(min, 3 | 7))
+        {
             text = format!("({text})");
         }
         Ok(text)
+    }
+
+    fn grouped(&self, e: &Expr) -> bool {
+        let node = self.item.file.parsed.tree.node(e.node.0);
+        matches!(e.kind, E::Prim { .. } | E::Cast { .. })
+            && (node.kind() == Kind::ParenExpr
+                || node.parent().is_some_and(|n| n.kind() == Kind::ParenExpr))
     }
 }

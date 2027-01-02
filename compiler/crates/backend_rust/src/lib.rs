@@ -95,7 +95,7 @@ fn sigil(mode: Mode) -> &'static str {
 struct Item<'s, 't> {
     decl: &'s TypedDecl,
     file: &'s File,
-    names: &'s BTreeSet<&'s str>,
+    names: &'s Names<'s>,
     records: &'s host::Records<'s>,
     imports: &'s Imports,
     constants: &'s Constants,
@@ -115,7 +115,7 @@ impl Item<'_, '_> {
     }
 
     fn reference(&self, path: &str) -> Result<String> {
-        if !self.names.contains(path) {
+        if !self.names.items.contains(path) {
             return Err(format!("reference to `{path}`"));
         }
         let (module, id) = path
@@ -146,13 +146,17 @@ impl Item<'_, '_> {
 
     fn ty(&self, id: TyId) -> Result<String> {
         let d = self.decl;
-        if let Some(elem) = storage::vector(d, id) {
+        if let Some(elem) = host::handle(d, id, self.records) {
+            return self.ty(elem);
+        }
+        if let Some(elem) = storage::vector(d, id, self.records) {
             return Ok(format!("Vec<{}>", self.ty(elem)?));
         }
         if let Some(elem) = storage::boxed(d, id, self.records) {
             return Ok(format!("Box<{}>", self.ty(elem)?));
         }
         Ok(match d.ty(id) {
+            Ty::Param(n) => name(n)?.to_owned(),
             Ty::Int(i) => integer(*i).into(),
             Ty::Bool => "bool".into(),
             Ty::Slice(t) if matches!(d.ty(*t), Ty::Int(_)) => format!("[{}]", self.ty(*t)?),
@@ -201,13 +205,9 @@ impl Item<'_, '_> {
             }
             DeclKind::Fn(f) if foreign && visibility.is_empty() => return self.import(f, node),
             _ if foreign => return Err(format!("unsupported C import `{id}`")),
-            DeclKind::Struct(s) if s.linear => {
-                return Err(format!(
-                    "a `!Discard` record like `{id}` requires a C-only interface"
-                ));
-            }
             DeclKind::Struct(s)
-                if storage::owned_record(d)
+                if storage::owned_record(d, self.records)
+                    || storage::plain(d)
                     || ((s.c_abi && s.copy) || (visibility.is_empty() && !s.c_abi))
                         && !s.linear
                         && !s.tuple
@@ -222,6 +222,14 @@ impl Item<'_, '_> {
                 if s.c_abi {
                     out += "#[repr(C)]\n";
                 }
+                let visibility = if visibility == "pub"
+                    && !s.c_abi
+                    && !self.names.exposed.contains(d.path_of(d.path))
+                {
+                    "pub(crate)"
+                } else {
+                    visibility
+                };
                 out += &format!("{visibility} struct {id} {{\n");
                 let mut fields = node
                     .child(Kind::FieldList)
@@ -253,24 +261,41 @@ impl Item<'_, '_> {
                     return Err("only unit tests returning () are supported".into());
                 }
                 storage::drops(d, self.records)?;
+                let generics = match f.type_params.as_slice() {
+                    [] => String::new(),
+                    [t] if visibility.is_empty()
+                        && !f.attrs.c_abi
+                        && !test
+                        && t.bounds.is_empty()
+                        && !(t.copy
+                            || t.r#const
+                            || t.logical
+                            || t.maybe_linear
+                            || t.maybe_local
+                            || t.maybe_foreign)
+                        && t.default.is_none()
+                        && matches!(d.ty(f.ret), Ty::Tuple(ts) if ts.is_empty())
+                        && matches!(f.params.as_slice(), [p] if p.mode.is_val() && storage::vector(d,p.ty,self.records).is_some_and(|e| matches!(d.ty(e), Ty::Param(n) if n == &t.name))) =>
+                    {
+                        format!("<{}>", name(&t.name)?)
+                    }
+                    _ => return Err("unsupported generic function".into()),
+                };
                 if f.attrs.trusted
-                    || !f.type_params.is_empty()
                     || !f.generic.is_empty()
                     || !(f.ret_mode.is_val()
-                        || f.ret_mode == Mode::Shr && matches!(d.ty(f.ret), Ty::Slice(_)))
+                        || f.ret_mode == Mode::Shr
+                            && (matches!(d.ty(f.ret), Ty::Slice(_))
+                                || host::object(d, f.ret, self.records).is_some()))
                     || !f.ret_places.is_empty()
                     || !f.logical_results.is_empty()
                     || !f.opaque.is_empty()
                     || !f.wheres.is_empty()
-                    || !d.undropped.is_empty()
                 {
                     return Err("trusted, generic, linear or borrowed-result function".into());
                 }
                 let exported = visibility == "pub" && f.attrs.c_abi;
-                let host_only = f
-                    .params
-                    .iter()
-                    .any(|p| host::object(d, p.ty, self.records).is_some());
+                let host_only = storage::host_only(d, f, self.records);
                 if f.needs.iter().any(|n| match d.ty(n.ty) {
                     _ if n.after.is_none() && host::shared_root(d, n.mode, n.ty) => false,
                     Ty::Proof(_) => exported,
@@ -300,7 +325,10 @@ impl Item<'_, '_> {
                     out += "#[cfg(test)]\n#[test]\n";
                 }
                 if exported && host_only {
-                    self.note(d.node, "C only: requires a foreign object");
+                    self.note(
+                        d.node,
+                        "C only: requires a foreign object or !Discard value",
+                    );
                     out += "pub(crate) ";
                 } else if exported {
                     out += "pub ";
@@ -318,6 +346,22 @@ impl Item<'_, '_> {
                 } else if visibility == "pub(crate)" {
                     out += "pub(crate) ";
                 }
+                // With multiple loans, the checked place may depend on any
+                // input. Reborrow all of them for the common call lifetime.
+                let tied = !f.ret_mode.is_val()
+                    && f.params.iter().filter(|p| !p.mode.is_val()).count() > 1;
+                let loan = |mode| {
+                    if tied {
+                        match mode {
+                            Mode::Shr => "&'a ",
+                            Mode::Mut => "&'a mut ",
+                            Mode::Val => "",
+                        }
+                    } else {
+                        sigil(mode)
+                    }
+                };
+                let generics = if tied { "<'a>" } else { &generics };
                 let mut loans = vec![Mode::Val; f.locals.len()];
                 let mut params = Vec::new();
                 for p in &f.params {
@@ -326,7 +370,7 @@ impl Item<'_, '_> {
                         && !matches!(d.ty(p.ty), Ty::Slice(_))
                         && host::object(d, p.ty, self.records).is_none()
                         && storage::owned(d, p.ty, self.records).is_none()
-                        && storage::vector(d, p.ty).is_none()
+                        && storage::vector(d, p.ty, self.records).is_none()
                     {
                         return Err("a non-slice reference".into());
                     }
@@ -334,7 +378,7 @@ impl Item<'_, '_> {
                     params.push(format!(
                         "{}: {}{}",
                         name(&f.locals[p.local.0 as usize].name)?,
-                        sigil(p.mode),
+                        loan(p.mode),
                         self.ty(p.ty)?
                     ));
                 }
@@ -355,10 +399,10 @@ impl Item<'_, '_> {
                         text.insert_str(0, "#[expect(unused_variables)] ");
                     }
                 }
-                out += &format!("fn {id}({})", params.join(", "));
+                out += &format!("fn {id}{generics}({})", params.join(", "));
                 let ret = self.ty(f.ret)?;
                 if ret != "()" {
-                    out += &format!(" -> {}{ret}", sigil(f.ret_mode));
+                    out += &format!(" -> {}{ret}", loan(f.ret_mode));
                 }
                 out.push(' ');
                 out += &printed;
@@ -373,13 +417,21 @@ fn written(file: &File, span: Span) -> Span {
     file.text.map().map_or(span, |map| map.shown(span))
 }
 
+#[derive(Default)]
+struct Names<'a> {
+    items: BTreeSet<&'a str>,
+    // A Proverb pub record becomes nameable outside the crate only when
+    // explicitly exported or required by a safe signature.
+    exposed: BTreeSet<&'a str>,
+}
+
 type Declarations<'d> = BTreeMap<u32, (&'d TypedDecl, &'d File)>;
 
 fn module(
     list: Node<'_>,
     path: &mut Vec<String>,
     decls: &mut Declarations<'_>,
-    names: &BTreeSet<&str>,
+    names: &Names<'_>,
     records: &host::Records<'_>,
     comments: &mut Trivia<'_>,
     out: &mut String,
@@ -457,6 +509,16 @@ fn module(
                 comments.note(span.start, "abort mapped to std::process::abort");
                 comments.erased(span.end, out);
             }
+            Kind::UseItem
+                if vis.is_empty()
+                    && matches!(
+                        node.text(comments.text),
+                        "use std::ffi::Foreign;" | "use foundation::logical::length;"
+                    ) =>
+            {
+                comments.note(span.start, "import erased by the type or proof mapping");
+                comments.erased(span.end, out);
+            }
             Kind::UseItem if vis.is_empty() && host::permission_use(node, comments.text) => {
                 comments.note(span.start, "shared permission import erased");
                 comments.erased(span.end, out);
@@ -475,7 +537,7 @@ fn module(
                         node.text(comments.text).lines().next().unwrap_or("")
                     )
                 })?;
-                if test == names.contains(decl.path_of(decl.path)) {
+                if test == names.items.contains(decl.path_of(decl.path)) {
                     return Err(format!(
                         "test selection differs for `{}`",
                         decl.path_of(decl.path)
@@ -527,15 +589,21 @@ pub fn emit(
             .entry(&file.path)
             .or_insert((file, Declarations::new()));
     }
-    let mut names = BTreeSet::new();
-    let mut records = BTreeMap::new();
+    let mut names = Names::default();
+    let records: BTreeMap<_, _> = trees
+        .iter()
+        .filter(|d| matches!(d.kind, DeclKind::Struct(_)))
+        .map(|d| (d.path_of(d.path), d))
+        .collect();
     // A derived Drop contributes an impl and its method after the physical
     // source. Only the exact method identified by the checked record can
     // be replaced by Rust's field destruction. A written impl still fails.
     let derived: BTreeSet<_> = trees
         .iter()
         .filter_map(|d| match &d.kind {
-            DeclKind::Struct(s) if storage::owned_record(d) => s.drop.map(|id| d.path_of(id)),
+            DeclKind::Struct(s) if s.derived_drop && storage::owned_record(d, &records) => {
+                s.drop.map(|id| d.path_of(id))
+            }
             _ => None,
         })
         .collect();
@@ -570,11 +638,25 @@ pub fn emit(
                 ),
             });
         }
-        if matches!(d.kind, DeclKind::Struct(_)) {
-            records.insert(d.path_of(d.path), d);
-        }
         let f = world.file(FileId(d.file));
         let node = f.parsed.tree.node(d.node.0);
+        if let DeclKind::Fn(fun) = &d.kind
+            && fun.attrs.c_abi
+            && fun.body.is_some()
+            && !fun.attrs.erase
+            && !fun.attrs.erased
+            && node
+                .child(Kind::Vis)
+                .is_some_and(|v| v.text(&f.text) == "pub")
+            && !storage::host_only(d, fun, &records)
+        {
+            for t in fun.params.iter().map(|p| p.ty).chain([fun.ret]) {
+                let t = storage::boxed(d, t, &records).unwrap_or(t);
+                if let Some(path) = storage::owned(d, t, &records) {
+                    names.exposed.insert(path);
+                }
+            }
+        }
         let end = written(f, node.span()).end;
         let (_, decls) = files
             .get_mut(&f.path)
@@ -588,7 +670,7 @@ pub fn emit(
         // Calling a test as a helper could let a marked assertion
         // unwind through another function. Only the harness may call it.
         if !tests.contains(d.path_of(d.path)) {
-            names.insert(d.path_of(d.path));
+            names.items.insert(d.path_of(d.path));
         }
     }
     if !output.needs_std && has_storage {

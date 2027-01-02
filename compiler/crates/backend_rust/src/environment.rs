@@ -84,7 +84,9 @@ fn entry(d: &TypedDecl, records: &BTreeMap<&str, &TypedDecl>) -> Result<String> 
         )
     };
     if !(f.ret_mode.is_val()
-        || f.ret_mode == proverb_typed::Mode::Shr && matches!(d.ty(f.ret), Ty::Slice(_)))
+        || f.ret_mode == proverb_typed::Mode::Shr
+            && (matches!(d.ty(f.ret), Ty::Slice(_))
+                || crate::host::object(d, f.ret, records).is_some()))
         || !f.attrs.c_abi
         || f.attrs.trusted
         || f.attrs.erased
@@ -167,6 +169,11 @@ fn entry(d: &TypedDecl, records: &BTreeMap<&str, &TypedDecl>) -> Result<String> 
             format!(" -> crate::proverb_c_api::View<{elem}>"),
             slots.to_string(),
         )
+    } else if f.ret_mode == proverb_typed::Mode::Shr
+        && crate::host::object(d, f.ret, records).is_some()
+    {
+        call = format!("{call}.0");
+        (" -> *const core::ffi::c_void".to_owned(), slots.to_string())
     } else if let Some(ret) = scalar(d, f.ret) {
         (format!(" -> {ret}"), slots.to_string())
     } else if let Some(ret) = record(d, f.ret, records)

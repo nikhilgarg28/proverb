@@ -858,7 +858,10 @@ pub extern fn builder_new() -> Box<Builder, Malloc> needs(&Heap, &Abort) {
 pub extern fn builder_free(_b: Box<Builder, Malloc>) {}
 
 pub extern fn builder_add(b: &mut Builder, key: &[u8]) needs(&Heap, &Abort) {
-    b.buffer.push(42).or_abort();
+    b.buffer.push(40).or_abort();
+    if b.buffer.len() > 0 {
+        b.buffer[0] = b.buffer[0] | 2;
+    }
     if b.buffer.extend_from_slice(&key).is_err() {
         abort();
     }
@@ -952,11 +955,171 @@ int main(void) {
         true,
     );
     run(&mut Command::new(root.join("host")), true);
-    let bad = program.replace("derive(Drop)", "derive(!Discard)").replace(
+    // Without a destructor, only the C host can take ownership.
+    let linear = program.replace("derive(Drop)", "derive(!Discard)").replace(
         "pub extern fn builder_free(_b: Box<Builder, Malloc>) {}",
         "",
     );
-    write(root.join("builder/src/lib.prvb"), bad);
-    let error = run(&mut command(root, "builder"), false);
-    assert!(error.contains("!Discard"), "{error}");
+    write(root.join("builder/src/lib.prvb"), linear);
+    run(&mut command(root, "builder"), true);
+    let generated = fs::read_to_string(out.join("builder/src/lib.rs")).unwrap();
+    assert!(
+        generated.contains("pub(crate) fn builder_new("),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("pub(crate) fn builder_add("),
+        "{generated}"
+    );
+}
+
+#[cfg(all(
+    target_pointer_width = "64",
+    any(
+        all(target_arch = "x86_64", target_os = "linux"),
+        all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))
+    )
+))]
+#[test]
+fn linear_handles() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let program = r#"use std::boxed::Box;
+use std::ffi::Foreign;
+use std::perm::{Abort, Heap};
+use std::vec::Vec;
+
+import c "host.h" {
+    pub trusted "the host allocates each payload once" struct payload;
+    trusted "makes an owned payload" fn make_payload() -> Foreign<payload> needs(&Heap, &Abort);
+    trusted "destroys a payload" fn free_payload(p: Foreign<payload>);
+}
+
+#[derive(!Discard)]
+pub struct Handle {
+    buffer: Vec<u8, Malloc>,
+    inner: Foreign<payload>,
+}
+
+pub extern fn create() -> Box<Handle, Malloc> needs(&Heap, &Abort) {
+    Box::new(Handle { buffer: Vec::new(), inner: make_payload() }).or_abort()
+}
+
+pub extern fn view(b: &Handle) -> &payload {
+    b.inner.get()
+}
+
+fn end<T>(v: Vec<T, Malloc>) {
+    let mut v = v;
+    v.clear();
+    v.deinit();
+}
+
+pub extern fn finish(b: Box<Handle, Malloc>) {
+    let Handle { buffer, inner } = b.into_inner();
+    end(buffer);
+    free_payload(inner);
+}
+"#;
+    fixture(
+        root,
+        "handles",
+        &[
+            ("lib.prvb", program),
+            (
+                "host.h",
+                r#"
+struct payload;
+struct payload *make_payload(void);
+void free_payload(struct payload *p);
+"#,
+            ),
+        ],
+    );
+    run(&mut command(root, "handles"), true);
+    let out = root.join("handles-out");
+    let report = fs::read_to_string(out.join("report.json")).unwrap();
+    assert!(
+        report.contains("c-api available") && report.contains("!Discard"),
+        "{report}"
+    );
+    let link = root.join("link");
+    write(
+        link.join("Cargo.toml"),
+        r#"[package]
+name = "consumer"
+version = "1.0.0"
+edition = "2024"
+
+[lib]
+crate-type = ["staticlib"]
+
+[profile.release]
+panic = "abort"
+
+[dependencies]
+handles = { path = "../handles-out/handles", features = ["c-api"] }
+"#,
+    );
+    write(
+        link.join("src/lib.rs"),
+        "pub use handles::{create, view, finish, Handle};",
+    );
+    let failure = cargo(&link, &["check"], false);
+    for item in ["create", "view", "finish", "Handle"] {
+        assert!(
+            failure.contains(&format!("`{item}` is private")),
+            "{failure}"
+        );
+    }
+    // The same client must compile if the printer loses its visibility
+    // restrictions. Leave the C host the original, checked version.
+    let path = out.join("handles/src/lib.rs");
+    let original = fs::read_to_string(&path).unwrap();
+    write(&path, original.replace("pub(crate)", "pub"));
+    cargo(&link, &["check"], true);
+    write(&path, original);
+    write(link.join("src/lib.rs"), "extern crate handles;");
+    cargo(&link, &["build", "--release"], true);
+    write(
+        root.join("host.c"),
+        r#"#include "api.h"
+#include "host.h"
+#include <assert.h>
+struct payload { int alive; };
+static struct payload value;
+struct payload *make_payload(void) {
+    assert(!value.alive);
+    value.alive=1;
+    return &value;
+}
+void free_payload(struct payload *p) {
+    assert(p == &value && p->alive);
+    p->alive = 0;
+}
+int main(void) {
+    struct Handle *b = create();
+    assert(view(b) == &value && value.alive);
+    finish(b);
+    assert(!value.alive);
+}
+"#,
+    );
+    run(
+        Command::new("cc").current_dir(root).args([
+            "-std=c11",
+            "-Werror",
+            "-Ihandles-out/handles",
+            "-Ihandles/src",
+            "host.c",
+            "target/release/libconsumer.a",
+            "-lm",
+            "-lpthread",
+            "-ldl",
+            "-o",
+            "host",
+        ]),
+        true,
+    );
+    run(&mut Command::new(root.join("host")), true);
 }
