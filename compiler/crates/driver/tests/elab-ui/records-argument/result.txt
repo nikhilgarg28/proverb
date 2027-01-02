@@ -1,8 +1,13 @@
 exit: 1
-error[P0336]: `Holding<HeapStake, Heap, x>` has an argument that holds typed records, so it can't be given to `id`
+error[P0225]: `Holding<HeapStake, Heap, x>` does not satisfy `Send` required by `id`
   --> app/main.prvb:10:5
    |
+ 5 | fn id<T: ?Discard>(x: T) -> T {
+   |       - `T` requires `Send` by default
+...
 10 |     id(claim)
-   |     ^^^^^^^^^ here
-help: Generic code may store what it is given, and memory can't record this type. Write a function that names the type, or take the value apart first.
+   |     ^^^^^^^^^ `Holding<HeapStake, Heap, x>` is not known to satisfy `Send`
+   |
+   = `Holding<HeapStake, Heap, x>` doesn't say what it owns
+help: use a type with `Send` evidence, or change the function's declared requirements and check its body again
 
