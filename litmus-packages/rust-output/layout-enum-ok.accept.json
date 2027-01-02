@@ -1,0 +1,16 @@
+{
+  "question": "Does this enum name a language?",
+  "spec": [
+    "rustout.language",
+    "foreign.value.enum"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[repr(u8)]\n#[derive(Copy)]\nextern \"C\" enum Bit { Zero, One }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0248 proposes an explicit language after extern. Its grammar is pending."
+  }
+}

@@ -398,6 +398,9 @@ pub struct FnSig {
     /// where the result type is written
     pub ret_span: Option<Span>,
     pub logic: bool,
+    /// A promise to callers, checked locally (const.fn).
+    #[serde(default)]
+    pub const_fn: bool,
     /// `#[attr(Erase)]`: the function's calls are removed from the
     /// compiled program (`fn.erase`, RFC 0080).
     #[serde(default)]
@@ -6943,6 +6946,7 @@ fn constant_fn(
             .find(|c| is_type_node(c.kind()))
             .map(|t| t.span()),
         logic,
+        const_fn: false,
         erase: false,
         open: false,
         owner: owner.map(|(id, _)| id),
@@ -7486,6 +7490,7 @@ fn function(
         ret_places,
         ret_span,
         logic,
+        const_fn: n.child(K::Const).is_some(),
         erase: proverb_resolve::erase_attr(n, text),
         open: n.child(K::OpenMark).is_some(),
         owner,

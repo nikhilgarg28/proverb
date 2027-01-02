@@ -1,0 +1,18 @@
+{
+  "question": "Can a client use the returned handle twice?",
+  "spec": [
+    "rustout.safe"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn id(x: u32) -> u32 { x }\n",
+    "app/request.txt": "The checked library assumes that each registration is ended at most once. A hidden safe function supplies a handle.\n",
+    "app/candidate.txt": "End borrows a handle and trusts that no safe caller can end it again.\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "twice"
+  }
+}
