@@ -1855,6 +1855,8 @@ impl Env {
                         && let Some(name) = f.attrs.lang.as_deref().and_then(logic::logic_lang_item)
                         // a layout's takes the target's largest size first
                         && !name.starts_with("Layout.")
+                        && name != "Ptr.blk"
+                        && name != "Ptr.off"
                     {
                         env.prelude_fns.insert(path.clone(), name.to_string());
                     }
@@ -3345,7 +3347,9 @@ fn ends_in_if(e: &t::Expr) -> bool {
     }
 }
 
+#[track_caller]
 fn unsupported<T>(node: t::NodeId, construct: &'static str) -> R<T> {
+    if construct.contains("snapshot type of") { eprintln!("DBG {}", std::panic::Location::caller()); }
     Err(Unsupported {
         node,
         construct: construct.into(),

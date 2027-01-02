@@ -54,6 +54,10 @@ impl Loc {
         self.addr
     }
 
+    pub logic fn at(addr: Addr, cell: Nat) -> Loc {
+        Loc { addr: addr, cell: cell }
+    }
+
     // Which cell of its address it is.
     pub logic fn cell(self) -> Nat {
         self.cell

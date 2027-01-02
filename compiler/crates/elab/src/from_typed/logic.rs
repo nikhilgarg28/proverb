@@ -7312,7 +7312,7 @@ impl Types<'_> {
         let args = (snap.params.iter())
             .map(|x| match terms.iter().find(|(y, _)| y == x) {
                 Some((_, t)) => Ok(t.clone()),
-                None => unsupported(node, "the snapshot type of an indexed type"),
+                None => { eprintln!("DBG missing {name} {x} have {:?} types {:?}", terms.iter().map(|t| &t.0).collect::<Vec<_>>(), snap.params); unsupported(node, "the snapshot type of an indexed type") }
             })
             .collect::<R<Vec<_>>>()?;
         Ok(c::ShapeTree::Named {
@@ -11887,6 +11887,10 @@ impl Types<'_> {
                         layouts,
                     )
                 }
+                Some(name @ ("Ptr.blk" | "Ptr.off")) => t_::lam(
+                    t_::c("Ptr", &[]),
+                    t_::app(t_::c(name, &[]), t_::bound(0)),
+                ),
                 Some(name) => t_::apps(
                     prelude_constant(name),
                     binders.iter().map(|(x, _)| c::TmTree::Var { x: x.clone() }),
@@ -12828,6 +12832,8 @@ pub(super) fn logic_lang_item(item: &str) -> Option<&'static str> {
         "int.bytes_signed" => "Int.bytes_signed",
         // of a type's layout (`mach.value`)
         "mem.base" => "Ptr.base",
+        "mem.ptr_block" => "Ptr.blk",
+        "mem.ptr_offset" => "Ptr.off",
         "layout.size" => "Layout.size",
         "layout.align" => "Layout.align",
         "layout.log" => "Layout.log",

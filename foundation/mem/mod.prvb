@@ -175,15 +175,26 @@ pub struct Frac {
 #[attr(Lang { item: "mem.base" })]
 logic fn base(blk: Nat) -> Nat;
 
+// Where a pointer points, whatever it is a pointer to.
+#[attr(Lang { item: "mem.ptr_block" })]
+logic fn ptr_block<T: ?Discard + ?Send>(p: Ptr<T>) -> Nat;
+
+#[attr(Lang { item: "mem.ptr_offset" })]
+logic fn ptr_offset<T: ?Discard + ?Send>(p: Ptr<T>) -> Nat;
+
+logic fn cell_of<T: ?Discard + ?Send>(p: Ptr<T>) -> Nat {
+    ..
+}
+
 // A pointer's logical description (RFC 0082 `mach.model`): `p.loc`, with
 // `p.loc.addr() === p.addr()`.
 impl<T: ?Discard + ?Send> Ptr<T> {
     pub logic fn loc(self) -> Loc {
-        ..
+        Loc::at(self.block_addr(), cell_of(self))
     }
 
     pub logic fn block_addr(self) -> Addr {
-        self.loc().addr()
+        Addr { blk: ptr_block(self), off: ptr_offset(self) }
     }
 
     #[attr(Lang { item: "mem.ptr_addr" })]
