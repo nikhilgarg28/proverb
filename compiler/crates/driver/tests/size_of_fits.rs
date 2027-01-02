@@ -61,7 +61,7 @@ fn no_backend_builds_a_size_that_does_not_fit() {
             // the number is not used, which an optimizer could drop
             w.write(
                 "main.prvb",
-                &format!(
+                format!(
                     "use foundation::mem::{of};\n\
                      struct Holds {{ n: u8, none: [{HUGE}; 0] }}\n\
                      struct Two {{ a: [u8; 4611686018427387904], b: [u8; 4611686018427387904] }}\n\
