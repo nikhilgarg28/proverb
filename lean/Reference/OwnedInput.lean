@@ -88,6 +88,19 @@ def signature (h : Shared.Header) : FnSig KTm KTy :=
     ret := .owned h.result.core
     dropDef := h.dropDef }
 
+def runtime (base : Program) (w : Shared.World) (fns : List (String × Shared.Header))
+    (bodies : List (String × Owned.Body)) (imports : List (String × FnSig KTm KTy) := []) :
+    Program :=
+  let structs := w.records.map fun (n,d) =>
+    { name := n, fields := d.fields.map fun (f,t) => (f,t.core)
+      linear := w.linearNames.contains n, copy := d.copy
+      drop := if d.drop then some ("$method." ++ n) else none : StructDecl }
+  let enums := w.enums.map fun (n,d) =>
+    { name := n, variants := d.variants.map fun (v,ts) => (v,ts.map Shared.Ty.core)
+      linear := w.linearNames.contains n, copy := d.copy : EnumDecl }
+  let glue := w.glueSigs.map fun (n,h) => (n,{signature h with intrinsic := some .drop})
+  {base with structs, enums, bodies, fns := glue ++ imports ++ fns.map fun (n,h) => (n,signature h)}
+
 def project (base : Program) (inputs : List Shared.Input) : Result Program := do
   let some p := inputs.head? | throw "empty program"
   let w := p.world
@@ -104,14 +117,6 @@ def project (base : Program) (inputs : List Shared.Input) : Result Program := do
   if let some h := (w.functions.drop inputs.length).lookup "swap" then
     imports := [("swap",signature h)]
     bodies := ("swap",swapU32)::bodies
-  let structs := w.records.map fun (n,d) =>
-    { name := n, fields := d.fields.map fun (f,t) => (f,t.core)
-      linear := w.linearNames.contains n, copy := d.copy
-      drop := if d.drop then some ("$method." ++ n) else none : StructDecl }
-  let enums := w.enums.map fun (n,d) =>
-    { name := n, variants := d.variants.map fun (v,ts) => (v,ts.map Shared.Ty.core)
-      linear := w.linearNames.contains n, copy := d.copy : EnumDecl }
-  let glue := w.glueSigs.map fun (n,h) => (n,{signature h with intrinsic := some .drop})
-  return {base with structs, enums, bodies, fns := glue ++ imports ++ fns.map fun (n,h) => (n,signature h)}
+  return runtime base w fns bodies imports
 
 end Reference.Owned.Input

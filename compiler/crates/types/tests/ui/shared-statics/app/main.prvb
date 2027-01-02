@@ -1,0 +1,21 @@
+use std::perm::Globals;
+use std::sync::Atomic;
+
+struct Stats {
+    hits: Atomic<u64>,
+    limit: u64,
+}
+
+pub static HITS: Atomic<u64> = Atomic::new(0);
+
+static STATS: Stats = Stats { hits: Atomic::new(0), limit: 10 };
+
+pub fn written() needs(&Globals) {
+    STATS.limit = 3;
+}
+
+pub fn exclusive() -> &mut u64 needs(&Globals) {
+    HITS.get_mut()
+}
+
+pub fn in_logic() needs(&Globals, @(snap!(HITS) === snap!(HITS))) {}

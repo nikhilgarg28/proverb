@@ -15681,18 +15681,18 @@ std/lifetime/api.prvb:
   1203:38 y: RefMut<the key of a `using` block, [B]>
   1204:43 z: RefMut<the key of a `using` block, [A]>
 std/mem.prvb:
-  31:20 p: Snap<T>
-  31:35 v: Snap<T>
-  35:15 self: Static<T>, held by `&`
-  35:25 r: T
-  57:37 dest: T, held by `&mut`
-  57:51 value: T
-  57:65 old: T
-  60:9 old: T
-  66:34 a: T, held by `&mut`
-  66:45 b: T, held by `&mut`
-  69:9 x: T
-  76:41 _x: T
+  33:20 p: Snap<T>
+  33:35 v: Snap<T>
+  37:15 self: Static<T>, held by `&`
+  37:25 r: T
+  64:37 dest: T, held by `&mut`
+  64:51 value: T
+  64:65 old: T
+  67:9 old: T
+  73:34 a: T, held by `&mut`
+  73:45 b: T, held by `&mut`
+  76:9 x: T
+  83:41 _x: T
 std/representation.prvb:
   24:5 x: Snap<R>
   25:5 y: Snap<R>
