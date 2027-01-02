@@ -69,16 +69,20 @@ def witnesses (h : Shared.Header) : Except String (List (String × Nat)) := do
     let mut domain := []
     for need in h.needs do
       match need with
-      | .equal y n => if x == y then domain := [n]
+      | .equal y n | .equalU32 y n => if x == y then domain := [n]
       | .bound y n => if x == y && domain.isEmpty then domain := List.range (min n 5)
       | _ => pure ()
     if !domain.isEmpty then
       choices := choices.flatMap fun a => domain.map fun n => (x,n)::a
   let some values := choices.find? (fun a => h.needs.all fun
-    | .equal x n => a.lookup x == some n
+    | .equal x n | .equalU32 x n => a.lookup x == some n
     | .bound x n => (a.lookup x).any (· < n)
     | .apart x y => (a.lookup x).any fun i => (a.lookup y).any (· != i)
-    | .lt x y => (a.lookup x).any fun i => (a.lookup y).any (i < ·))
+    | .lt x y => (a.lookup x).any fun i => (a.lookup y).any (i < ·)
+    -- This sampler only constructs index witnesses. Report a coverage
+    -- gap for other contracts, even when the index constraints hold.
+    | .conj .. | .disj .. | .imp .. | .neg .. | .falseProp
+    | .above .. | .same .. => false)
     | throw "entry precondition"
   return values
 
