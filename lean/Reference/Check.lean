@@ -5913,9 +5913,10 @@ partial def qualifiedMember (n : Nat) : B (Option QualifiedMember) := do
       (.tuple (actual :: ordinary arguments))
   let members := ((w.traitMembers[key]?).getD #[]).filter fun i => w.fns[i]!.name == f.text tok
   -- every type has a model (`types.logical.model`), so a type parameter
-  -- has the bound `Model` without writing it
+  -- has the bound `Model` without writing it, and `bool` meets it without
+  -- an implementation of its own
   let implicitModel := w.lang.get? "model" == some key &&
-    (match receiver with | .param _ => true | _ => false)
+    (candidates.isEmpty || match receiver with | .param _ => true | _ => false)
   let inherited := !explicit && candidates.size != 1 &&
     (implicitModel ||
       ((candidates.size > 1 || !(← bounds).isEmpty) &&

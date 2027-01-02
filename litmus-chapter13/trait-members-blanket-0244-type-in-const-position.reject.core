@@ -26,7 +26,7 @@ trait Flag {
 }
 
 trait A<const N: usize> {
-    interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
+    interface := fun _: Sort 1 => fun _: Nat => fun _: u64.fits #0 => Bool;
 }
 
 impl<T, const N: usize> A<T> for T {

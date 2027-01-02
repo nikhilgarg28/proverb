@@ -2,9 +2,10 @@
 //~ spec: types.class.structural
 //~ rfc: 0052
 
-#[derive(Model, Literal, Structural)]
-#[model(derive(PartialEquiv, Equiv))]
-struct Tag { id: u32, note: u32 }
+use std::logical::{PartialEquiv, Equiv};
+
+#[derive(Model(derive(PartialEquiv, Equiv)), Literal, Structural)]
+pub struct Tag { id: u32, note: u32 }
 
 impl PartialEq for Tag {
     fn eq(&self, other: &Tag) -> (r: bool)
