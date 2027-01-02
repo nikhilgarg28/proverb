@@ -158,9 +158,19 @@ fn std_typed_tree_coverage_meets_its_floor() {
         reasons.is_empty(),
         "standard-library trees missing: {reasons:?}"
     );
+    let meets_floor = |minimum| trees >= minimum;
     assert!(
-        trees >= floor,
+        meets_floor(floor),
         "standard-library typed trees: {trees}, minimum: {floor}"
+    );
+    // Exercise both sides of the floor with this scan of the library.
+    assert!(
+        !meets_floor(trees + 1),
+        "the coverage floor accepted one missing tree"
+    );
+    assert!(
+        meets_floor(trees.saturating_sub(1)),
+        "the coverage floor rejected an extra tree"
     );
 }
 
