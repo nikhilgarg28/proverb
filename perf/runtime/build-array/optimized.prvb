@@ -16,12 +16,13 @@ logic fn full_after(
 ) -> @(matches!(read_at(modify(xs, k, |_old: Snap<Slot<u32>>| s), j, b), Slot::Init(_))) {
     let _at = modified_at(xs, k, s, j, b, c);
     if decide!(j === k) {
-        let e: @(read_at(modify(xs, k, |_old: Snap<Slot<u32>>| s), j, b) === s) =
-            prove!(_) by |g: Goal| g.search(names!());
+        let e: @(read_at(modify(xs, k, |_old: Snap<Slot<u32>>| s), j, b) === s) = prove!(_)
+            by |g: Goal| g.search(names!());
         subst(sym(e), |z: Snap<Slot<u32>>| matches!(z, Slot::Init(_)), full)
     } else {
-        let e: @(read_at(modify(xs, k, |_old: Snap<Slot<u32>>| s), j, b) === read_at(xs, j, c)) =
-            prove!(_) by |g: Goal| g.search(names!());
+        let e: @(
+            read_at(modify(xs, k, |_old: Snap<Slot<u32>>| s), j, b) === read_at(xs, j, c)
+        ) = prove!(_) by |g: Goal| g.search(names!());
         subst(sym(e), |z: Snap<Slot<u32>>| matches!(z, Slot::Init(_)), was(_))
     }
 }
@@ -30,8 +31,11 @@ logic fn full_after(
 fn fill_back(out: &mut [Slot<u32>], first: u32)
     gives(
         @(final!(out).len() === out.len()),
-        @(forall |j: Nat| forall |b: @(j < length(snapshots<Slot<u32>>(snap!(final!(out)))))|
-            matches!(read_at(snapshots<Slot<u32>>(snap!(final!(out))), j, b), Slot::Init(_))),
+        @(
+            forall |j: Nat|
+                forall |b: @(j < length(snapshots<Slot<u32>>(snap!(final!(out)))))|
+                    matches!(read_at(snapshots<Slot<u32>>(snap!(final!(out))), j, b), Slot::Init(_))
+        ),
     )
 {
     let size = out.len();
@@ -39,8 +43,12 @@ fn fill_back(out: &mut [Slot<u32>], first: u32)
     let mut left = size;
     let mut same: @(out.len() === size) = _;
     let mut small: @(left <= size) = _;
-    let mut done: @(forall |j: Nat| forall |b: @(j < length(snapshots<Slot<u32>>(snap!(out))))|
-        left <= j ==> matches!(read_at(snapshots<Slot<u32>>(snap!(out)), j, b), Slot::Init(_))) =
+    let mut done: @(
+        forall |j: Nat|
+            forall |b: @(j < length(snapshots<Slot<u32>>(snap!(out))))|
+                left <= j
+                    ==> matches!(read_at(snapshots<Slot<u32>>(snap!(out)), j, b), Slot::Init(_))
+    ) =
         |_j, _b, _h| unreachable(_);
     while left > 0 {
         let i = left - 1;
@@ -50,7 +58,11 @@ fn fill_back(out: &mut [Slot<u32>], first: u32)
         let s = snap!(v);
         let _size: @(length(old) === out.len()) = _;
         let full: @(matches!(s, Slot::Init(_))) = _;
-        let was: @(forall |j: Nat| forall |c: @(j < length(old))| k + 1 <= j ==> matches!(read_at(old, j, c), Slot::Init(_))) =
+        let was: @(
+            forall |j: Nat|
+                forall |c: @(j < length(old))|
+                    k + 1 <= j ==> matches!(read_at(old, j, c), Slot::Init(_))
+        ) =
             |j, c, h| done(j, c, _);
         out[i] = v;
         x = x.wrapping_mul(33).wrapping_add(1);
@@ -59,16 +71,24 @@ fn fill_back(out: &mut [Slot<u32>], first: u32)
         small = _;
         done = |j, b, h| full_after(old, k, s, full, j, b, _, |_other| was(j, _, _));
     }
-    let _all: @(forall |j: Nat| forall |b: @(j < length(snapshots<Slot<u32>>(snap!(out))))|
-        matches!(read_at(snapshots<Slot<u32>>(snap!(out)), j, b), Slot::Init(_))) = |j, b| done(j, b, _);
+    let _all: @(
+        forall |j: Nat|
+            forall |b: @(j < length(snapshots<Slot<u32>>(snap!(out))))|
+                matches!(read_at(snapshots<Slot<u32>>(snap!(out)), j, b), Slot::Init(_))
+    ) =
+        |j, b| done(j, b, _);
 }
 
 // Folds the first `n` words. The proof says that each of them was written.
 fn fold(xs: &[Slot<u32>], n: usize) -> u32
     needs(
         @(n <= xs.len()),
-        full: @(forall |j: Nat| forall |b: @(j < length(snapshots<Slot<u32>>(snap!(xs))))|
-            j < n ==> matches!(read_at(snapshots<Slot<u32>>(snap!(xs)), j, b), Slot::Init(_))),
+        full: @(
+            forall |j: Nat|
+                forall |b: @(j < length(snapshots<Slot<u32>>(snap!(xs))))|
+                    j < n
+                        ==> matches!(read_at(snapshots<Slot<u32>>(snap!(xs)), j, b), Slot::Init(_))
+        ),
     )
 {
     let mut sum = 0u32;
@@ -76,7 +96,10 @@ fn fold(xs: &[Slot<u32>], n: usize) -> u32
     while i < n {
         let _at: @(matches!(snap!(xs[i]), Slot::Init(_))) = full(model!(i), _, _);
         let _full: @(matches!(xs[i], Slot::Init(_))) = _;
-        let v = match xs[i] { Slot::Init(v) => v, Slot::Uninit => unreachable(_) };
+        let v = match xs[i] {
+            Slot::Init(v) => v,
+            Slot::Uninit => unreachable(_),
+        };
         sum = sum.wrapping_mul(31).wrapping_add(v);
         i += 1;
     }
@@ -88,7 +111,8 @@ fn make(n: u32) -> (r: [Slot<u32>; 1024])
 {
     let mut a: [Slot<u32>; 1024] = [Slot::Uninit; 1024];
     let _u # (_len, full) = fill_back(&mut a[..], n);
-    let _all: @(forall |j: Nat| j < 1024 ==> matches!(snap!(a[j]), Slot::Init(_))) = |j, h| full(j, _);
+    let _all: @(forall |j: Nat| j < 1024 ==> matches!(snap!(a[j]), Slot::Init(_))) =
+        |j, h| full(j, _);
     a
 }
 
@@ -98,7 +122,11 @@ pub extern fn bench(n: u32) -> u32 {
     }
     let a # full = make(n);
     let s = &a[..];
-    let _full: @(forall |j: Nat| forall |b: @(j < length(snapshots<Slot<u32>>(snap!(s))))|
-        j < 1024 ==> matches!(read_at(snapshots<Slot<u32>>(snap!(s)), j, b), Slot::Init(_))) = |j, _b, h| full(j, h);
+    let _full: @(
+        forall |j: Nat|
+            forall |b: @(j < length(snapshots<Slot<u32>>(snap!(s))))|
+                j < 1024 ==> matches!(read_at(snapshots<Slot<u32>>(snap!(s)), j, b), Slot::Init(_))
+    ) =
+        |j, _b, h| full(j, h);
     fold(&s, 1024)
 }
