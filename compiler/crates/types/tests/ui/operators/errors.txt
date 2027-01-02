@@ -249,30 +249,3 @@ error[P0206]: `==` is not defined for `Conditional<Missing>`
     = equality is defined on primitive types, and on types that implement `PartialEq`
 help: check the bounds on the `PartialEq` implementation for `Conditional`
 
-error[P0200]: `*` is written before the value, not behind it
-   --> app/main.prvb:118:48
-    |
-118 | fn read_through(n: &mut u32, r: &u32) -> u32 { n.* = r.* + 1u32; n.* }
-    |                                                ^^^ the value that this leads to
-help: write `*n`
-    |
-118 | fn read_through(n: &mut u32, r: &u32) -> u32 { *n = r.* + 1u32; n.* }
-
-error[P0200]: `*` is written before the value, not behind it
-   --> app/main.prvb:118:54
-    |
-118 | fn read_through(n: &mut u32, r: &u32) -> u32 { n.* = r.* + 1u32; n.* }
-    |                                                      ^^^ the value that this leads to
-help: write `*r`
-    |
-118 | fn read_through(n: &mut u32, r: &u32) -> u32 { n.* = *r + 1u32; n.* }
-
-error[P0200]: `*` is written before the value, not behind it
-   --> app/main.prvb:118:66
-    |
-118 | fn read_through(n: &mut u32, r: &u32) -> u32 { n.* = r.* + 1u32; n.* }
-    |                                                                  ^^^ the value that this leads to
-help: write `*n`
-    |
-118 | fn read_through(n: &mut u32, r: &u32) -> u32 { n.* = r.* + 1u32; *n }
-

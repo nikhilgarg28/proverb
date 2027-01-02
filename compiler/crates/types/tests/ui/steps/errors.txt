@@ -12,32 +12,13 @@ error[P0200]: `self` must be a `Point`, or of a type that leads to one
    |             ^^^^ `u32` does not implement `Deref`
 help: write `self`, `&self` or `&mut self`, or take the value as an ordinary parameter
 
-error[P0200]: `*` is written before the value, not behind it
-  --> app/main.prvb:29:14
-   |
-29 |     let _p = p.*;
-   |              ^^^ the value that this leads to
-help: write `*p`
-   |
-29 |     let _p = *p;
-
-error[P0200]: `*` is written before the value, not behind it
+error[P0225]: `u32` does not implement `Deref`
   --> app/main.prvb:30:14
    |
-30 |     let _n = n.*;
-   |              ^^^ the value that this leads to
-help: write `*n`
-   |
 30 |     let _n = *n;
-
-error[P0200]: `*` is written before the value, not behind it
-  --> app/main.prvb:32:34
+   |              ^ `*` on `u32`
    |
-32 | fn generic<T>(t: &T) { let _t = &t.*; }
-   |                                  ^^^ the value that this leads to
-help: write `*t`
-   |
-32 | fn generic<T>(t: &T) { let _t = &*t; }
+   = `*x` is the value that `x` leads to, as a `Box` or a `Ref` does
 
 error[P0200]: expected `Point`, found `Box<Point, Malloc>`
   --> app/main.prvb:33:55
@@ -49,23 +30,14 @@ error[P0200]: expected `Point`, found `Box<Point, Malloc>`
    |                                                       ^ this is `Box<Point, Malloc>`
 help: write `&**b`
 
-error[P0200]: `*` is written before the value, not behind it
+error[P0225]: `u32` does not implement `Deref`
   --> app/main.prvb:37:14
    |
-37 |     let _y = b.y.*;
-   |              ^^^^^ the value that this leads to
-help: write `*b.y`
-   |
 37 |     let _y = *b.y;
-
-error[P0200]: `*` is written before the value, not behind it
-  --> app/main.prvb:38:14
+   |              ^ `*` on `u32`
    |
-38 |     b.at.x + b.*.x
-   |              ^^^ the value that this leads to
-help: write `(*b)`
-   |
-38 |     b.at.x + (*b).x
+   = `*x` is the value that `x` leads to, as a `Box` or a `Ref` does
+help: `b.y` is the place it was lent, so write `b.y`
 
 error[P0203]: `Point` has no field `z`
   --> app/main.prvb:41:16
@@ -83,23 +55,20 @@ error[P0203]: `Point` has no method `go`
    |
    = the functions of `Point` are `len`, `kept`, `other`, `none`
 
-error[P0200]: `*` is written before the value, not behind it
-  --> app/main.prvb:43:14
-   |
-43 |     let _c = b.*.z;
-   |              ^^^ the value that this leads to
-help: write `(*b)`
+error[P0203]: `Point` has no field `z`
+  --> app/main.prvb:43:19
    |
 43 |     let _c = (*b).z;
-
-error[P0200]: `*` is written before the value, not behind it
-  --> app/main.prvb:46:5
+   |                   ^ not a field
    |
-46 |     s.* = Point { x: 1, y: 2 };
-   |     ^^^ the value that this leads to
-help: write `*s`
+   = its fields are `x`, `y`
+
+error[P0200]: expected `Shared`, found `Point`
+  --> app/main.prvb:46:10
    |
 46 |     *s = Point { x: 1, y: 2 };
+   |     -- the place assigned
+   |          ^^^^^^^^^^^^^^^^^^^^ this is `Point`
 
 error[P0225]: `Shared` does not implement `DerefMut`
   --> app/main.prvb:47:6
@@ -109,14 +78,13 @@ error[P0225]: `Shared` does not implement `DerefMut`
    |
    = a place is changed through `*x` where the type of `x` implements `DerefMut`, as `Box` and `RefMut` do
 
-error[P0200]: `*` is written before the value, not behind it
-  --> app/main.prvb:48:5
-   |
-48 |     s.*.x = 3;
-   |     ^^^ the value that this leads to
-help: write `(*s)`
+error[P0225]: `Shared` does not implement `DerefMut`
+  --> app/main.prvb:48:9
    |
 48 |     (*s).x = 3;
+   |         ^ the value it leads to is assigned
+   |
+   = a place is changed through `*x` where the type of `x` implements `DerefMut`, as `Box` and `RefMut` do
 
 error[P0210]: `b` is held by `&`, so `b.x` cannot be assigned
   --> app/main.prvb:49:5
@@ -128,33 +96,15 @@ error[P0210]: `b` is held by `&`, so `b.x` cannot be assigned
    |     ^^^ assigned here
 help: take `b` by `&mut` to change it
 
-error[P0200]: `*` is written before the value, not behind it
-  --> app/main.prvb:50:5
-   |
-50 |     b.*.x = 3;
-   |     ^^^ the value that this leads to
-help: write `(*b)`
-   |
-50 |     (*b).x = 3;
-
-error[P0210]: `b` is held by `&`, so `b.*.x` cannot be assigned
+error[P0210]: `b` is held by `&`, so `(*b).x` cannot be assigned
   --> app/main.prvb:50:5
    |
 45 | fn shared(s: &mut Shared, b: &Box<Point, Malloc>) {
    |                           - taken by `&`
 ...
-50 |     b.*.x = 3;
-   |     ^^^^^ assigned here
+50 |     (*b).x = 3;
+   |     ^^^^^^ assigned here
 help: take `b` by `&mut` to change it
-
-error[P0200]: `*` is written before the value, not behind it
-  --> app/main.prvb:53:15
-   |
-53 |     let one = b.*[0];
-   |               ^^^ the value that this leads to
-help: write `(*b)`
-   |
-53 |     let one = (*b)[0];
 
 error[P0225]: `Point` does not satisfy `Index<usize>` required by `index`
    --> app/main.prvb:55:16
@@ -178,32 +128,37 @@ error[P0225]: `Point` does not satisfy `Copy` required by `get`
    |                   - `T` requires `Copy`
 help: use a type with `Copy` evidence, or change the function's declared requirements and check its body again
 
-error[P0200]: `*` is written before the value, not behind it
-  --> app/main.prvb:61:5
-   |
-61 |     b.* = true;
-   |     ^^^ the value that this leads to
-help: write `*b`
+error[P0200]: expected `Box<u32, Malloc>`, found `bool`
+  --> app/main.prvb:61:10
    |
 61 |     *b = true;
+   |     -- the place assigned
+   |          ^^^^ this is `bool`
 
-error[P0200]: `*` is written before the value, not behind it
-  --> app/main.prvb:62:5
-   |
-62 |     b.* += 1u8;
-   |     ^^^ the value that this leads to
-help: write `*b`
+error[P0206]: `+=` is not defined for `Box<u32, Malloc>`
+  --> app/main.prvb:62:8
    |
 62 |     *b += 1u8;
+   |        ^^ `+=` on `Box<u32, Malloc>`
+   |
+   = the arithmetic operators are defined on integers and floats of one type
+help: write `**b`, which is a `u32`
 
-error[P0200]: `*` is written before the value, not behind it
+error[P0200]: expected `Box<u32, Malloc>`, found `u8`
+  --> app/main.prvb:62:11
+   |
+62 |     *b += 1u8;
+   |     -- the place assigned
+   |           ^^^ this is `u8`
+
+error[P0200]: expected `bool`, found `Box<u32, Malloc>`
   --> app/main.prvb:63:5
    |
-63 |     b.*
-   |     ^^^ the value that this leads to
-help: write `*b`
-   |
+60 | fn mistyped(b: &mut Box<u32, Malloc>) -> bool {
+   |                                          ---- the function returns `bool`
+...
 63 |     *b
+   |     ^^ this is `Box<u32, Malloc>`
 
 error[P0200]: expected `Box<Point, Malloc>`, found `Point`
   --> app/main.prvb:67:14
@@ -214,32 +169,26 @@ error[P0200]: expected `Box<Point, Malloc>`, found `Point`
 67 |     let _p = p.kept();
    |              ^ this is `Point`
 
-error[P0200]: `*` is written before the value, not behind it
+error[P0230]: logical code cannot follow a value with `*`
   --> app/main.prvb:69:55
    |
-69 | logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { b.* === b.* }
-   |                                                       ^^^ the value that this leads to
-help: write `*b`
-   |
-69 | logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { *b === b.* }
+69 | logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { *b === *b }
+   |                                                       ^^ this step runs `Deref::deref`
+help: write `Box::value(b)`
 
-error[P0200]: `*` is written before the value, not behind it
-  --> app/main.prvb:69:63
+error[P0230]: logical code cannot follow a value with `*`
+  --> app/main.prvb:69:62
    |
-69 | logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { b.* === b.* }
-   |                                                               ^^^ the value that this leads to
-help: write `*b`
-   |
-69 | logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { b.* === *b }
+69 | logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { *b === *b }
+   |                                                              ^^ this step runs `Deref::deref`
+help: write `Box::value(b)`
 
-error[P0200]: `*` is written before the value, not behind it
+error[P0230]: logical code names a borrowed value without `*`
   --> app/main.prvb:70:46
    |
-70 | fn in_contract(b: &Box<u32, Malloc>) needs(@(b.* === 0)) {}
-   |                                              ^^^ the value that this leads to
-help: write `*b`
-   |
 70 | fn in_contract(b: &Box<u32, Malloc>) needs(@(*b === 0)) {}
+   |                                              ^^ here the name stands for the value
+help: write `b`
 
 error[P0203]: `Point` has no method `nope`
   --> app/main.prvb:73:13

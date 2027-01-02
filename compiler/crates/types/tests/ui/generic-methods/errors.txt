@@ -1,11 +1,3 @@
-error[P0225]: `<T as Family<u32>>::Out` does not implement `Deref`
- --> app/associated.prvb:2:90
-  |
-2 | fn identity<T: Family<u32>>(value: <T as Family<u32>>::Out) -> <T as Family<u32>>::Out { *value }
-  |                                                                                          ^ `*` on `<T as Family<u32>>::Out`
-  |
-  = `*x` is the value that `x` leads to, as a `Box` or a `Ref` does
-
 error[P0200]: expected `<T as Family<bool>>::Out`, found `<T as Family<u32>>::Out`
  --> app/associated.prvb:4:117
   |

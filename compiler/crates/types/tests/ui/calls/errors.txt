@@ -1,34 +1,32 @@
 warning[W0002]: the parameter `a` is never used
  --> app/main.prvb:9:8
   |
-9 | fn sum(a: u32, b: &u32, c: &mut u32) { c.*; }
+9 | fn sum(a: u32, b: &u32, c: &mut u32) { *c; }
   |        ^ unused parameter
 help: begin its name with `_` if callers must still pass it, or remove it
   |
-9 | fn sum(_a: u32, b: &u32, c: &mut u32) { c.*; }
+9 | fn sum(_a: u32, b: &u32, c: &mut u32) { *c; }
 
 warning[W0002]: the parameter `b` is never used
  --> app/main.prvb:9:16
   |
-9 | fn sum(a: u32, b: &u32, c: &mut u32) { c.*; }
+9 | fn sum(a: u32, b: &u32, c: &mut u32) { *c; }
   |                ^ unused parameter
 help: begin its name with `_` if callers must still pass it, or remove it
   |
-9 | fn sum(a: u32, _b: &u32, c: &mut u32) { c.*; }
+9 | fn sum(a: u32, _b: &u32, c: &mut u32) { *c; }
 
-error[P0200]: `*` is written before the value, not behind it
+error[P0289]: this statement ignores a value
  --> app/main.prvb:9:40
   |
-9 | fn sum(a: u32, b: &u32, c: &mut u32) { c.*; }
-  |                                        ^^^ the value that this leads to
-help: write `*c`
-  |
 9 | fn sum(a: u32, b: &u32, c: &mut u32) { *c; }
+  |                                        ^^ nothing uses this `u32`
+help: Use the value; `let _ =` in front ignores it on purpose.
 
 error[P0202]: `sum` takes `b` by `&`, and the argument is passed by value
   --> app/main.prvb:14:12
    |
- 9 | fn sum(a: u32, b: &u32, c: &mut u32) { c.*; }
+ 9 | fn sum(a: u32, b: &u32, c: &mut u32) { *c; }
    |                   ---- taken by `&`
 ...
 14 |     sum(x, x, &mut x);
@@ -42,7 +40,7 @@ help: borrow it
 error[P0202]: `sum` takes `a` by value, and the argument is passed by `&`
   --> app/main.prvb:15:9
    |
- 9 | fn sum(a: u32, b: &u32, c: &mut u32) { c.*; }
+ 9 | fn sum(a: u32, b: &u32, c: &mut u32) { *c; }
    |           --- taken by value
 ...
 15 |     sum(&x, &x, &mut x);
@@ -56,7 +54,7 @@ help: pass the value
 error[P0202]: `sum` takes `b` by `&`, and the argument is passed by `&mut`
   --> app/main.prvb:16:12
    |
- 9 | fn sum(a: u32, b: &u32, c: &mut u32) { c.*; }
+ 9 | fn sum(a: u32, b: &u32, c: &mut u32) { *c; }
    |                   ---- taken by `&`
 ...
 16 |     sum(x, &mut x, &x);
@@ -70,7 +68,7 @@ help: borrow it shared
 error[P0202]: `sum` takes `c` by `&mut`, and the argument is passed by `&`
   --> app/main.prvb:16:20
    |
- 9 | fn sum(a: u32, b: &u32, c: &mut u32) { c.*; }
+ 9 | fn sum(a: u32, b: &u32, c: &mut u32) { *c; }
    |                            -------- taken by `&mut`
 ...
 16 |     sum(x, &mut x, &x);
@@ -84,7 +82,7 @@ help: borrow it exclusively
 error[P0201]: `sum` takes 3 arguments, and 2 are given
   --> app/main.prvb:17:8
    |
- 9 | fn sum(a: u32, b: &u32, c: &mut u32) { c.*; }
+ 9 | fn sum(a: u32, b: &u32, c: &mut u32) { *c; }
    |    --- declared here
 ...
 17 |     sum(x, &x);

@@ -1,12 +1,3 @@
-error[P0200]: `*` is written before the value, not behind it
-  --> app/main.prvb:56:20
-   |
-56 |     n.limits.low + n.limits.*.high + n.limits.get().high
-   |                    ^^^^^^^^^^ the value that this leads to
-help: write `(*n.limits)`
-   |
-56 |     n.limits.low + (*n.limits).high + n.limits.get().high
-
 error[P0200]: expected `Static<str>`, found `str`
   --> app/main.prvb:60:41
    |
@@ -77,24 +68,12 @@ error[P0210]: a shared accessor yields a read-only place, so this place cannot b
 68 | fn written(s: Static<Limits>) { s.get().low = 3; }
    |                                 ^^^^^^^^^^^ the accessor returns by `&`
 
-error[P0200]: `*` is written before the value, not behind it
-  --> app/main.prvb:69:33
-   |
-69 | fn stepped(s: Static<Limits>) { s.*.low = 3; }
-   |                                 ^^^ the value that this leads to
-help: write `(*s)`
+error[P0228]: a value that `Static<Limits>` leads to cannot be assigned
+  --> app/main.prvb:69:34
    |
 69 | fn stepped(s: Static<Limits>) { (*s).low = 3; }
-
-error[P0210]: `s` is not declared `mut`, so `s.*.low` cannot be assigned
-  --> app/main.prvb:69:33
-   |
-69 | fn stepped(s: Static<Limits>) { s.*.low = 3; }
-   |            - declared here
-   |                                 ^^^^^^^ assigned here
-help: declare `s` with `mut`
-   |
-69 | fn stepped(mut s: Static<Limits>) { s.*.low = 3; }
+   |                                  ^ it is part of the compiled program, and is never written
+help: copy it into a local first, or keep it in a `static mut`
 
 error[P0228]: a value that `Static<Limits>` leads to cannot be borrowed by `&mut`
   --> app/main.prvb:70:43

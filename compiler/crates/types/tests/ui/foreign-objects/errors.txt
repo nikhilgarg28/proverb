@@ -108,6 +108,15 @@ error[P0333]: only foreign code makes a `list`
 help: call a foreign function that gives one
 
 error[P0263]: `list` has no known size
+  --> app/main.prvb:27:30
+   |
+27 | fn moved(a: &mut list) { let _b = *a; }
+   |                              ^^ a value is needed here
+   |
+   = foreign code makes each `list`, and Proverb knows only where one is
+help: use `&list`, `&mut list` or `Ptr<list>`
+
+error[P0263]: `list` has no known size
   --> app/main.prvb:28:43
    |
 28 | fn assigned(a: &mut list, b: &mut list) { *a = *b; }
