@@ -8884,6 +8884,21 @@ def entry (P : Program) (f : String) : Option Ty := do
   guard (!t.isLogical && rootFree P t && independent P [] [f])
   return t
 
+/-- Float data carries the exact unsigned word of the same width. A run
+does not perform a numeric conversion or give the word a logical value. -/
+def scalar (T : Ty) (c : Const) : Bool :=
+  let expected : Ty := match T with
+    | .float w => .int w false false
+    | _ => T
+  (constTy c : Chk Ty).toOption == some expected
+
+#guard scalar (.float 32) (.int 0x7fc12345 32 false false)
+#guard scalar (.float 64) (.int 0x8000000000000000 64 false false)
+#guard !scalar (.float 64) (.int 0 32 false false)
+#guard !scalar (.float 32) (.int 0 32 true false)
+#guard !scalar (.float 32) (.int 0 32 false true)
+#guard !scalar (.float 32) (.int 0x100000000 32 false false)
+
 /-- No term is built from made data. In particular an absent field cannot
 be projected to obtain a proof. Explicit proofs are checked in empty scope. -/
 partial def shape (P : Program) (T : Ty) (d : Datum) : Bool := Id.run do
@@ -8897,7 +8912,7 @@ partial def shape (P : Program) (T : Ty) (d : Datum) : Bool := Id.run do
   let each (us : List Ty) (xs : List Datum) :=
     us.length == xs.length && (us.zip xs).all fun (u, x) => shape P u x
   match d with
-  | .const c => return (constTy c : Chk Ty).toOption == some T
+  | .const c => return scalar T c
   | .address _ => return (datumValue P T d).toOption.isSome
   | .pointer o =>
     unless o matches .fnAddr .. | .staticAddr _ do return false

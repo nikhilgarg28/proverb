@@ -901,3 +901,131 @@ fn limit() -> (r: u32) needs(&Globals) gives(@(r === 3)) { STATS.limit }";
         "{message}"
     );
 }
+
+#[test]
+fn made_float_literals() {
+    runs(
+        "const fn make() -> f64 { 1.5 }
+static mut X: f64 = make();
+fn main() -> u32 needs(Globals) {
+    let Some(s) = X.acquire() else { return 1; };
+    let bits = s.get().to_bits();
+    X.release(s);
+    if bits == 0x3ff8_0000_0000_0000 { 42 } else { 2 }
+}",
+    );
+}
+
+#[test]
+fn made_nested_float_literal() {
+    runs(
+        "const fn make() -> Option<f32> { Some(1.5) }
+static mut X: Option<f32> = make();
+fn main() -> u32 needs(Globals) {
+    let Some(s) = X.acquire() else { return 1; };
+    let n = s.get();
+    X.release(s);
+    match n { Some(v) => if v.to_bits() == 0x3fc00000 { 42 } else { 2 }, None => 3 }
+}",
+    );
+}
+
+#[test]
+fn made_float_payloads_and_zero_signs() {
+    runs(
+        "struct Pair { a: f32, b: f64, c: f32, d: f64 }
+const fn make() -> Pair { Pair {
+    a: f32::from_bits(0x7fc12345), b: f64::from_bits(0xfff8_0000_0000_0042),
+    c: -0.0, d: -0.0
+} }
+static mut X: Pair = make();
+fn main() -> u32 needs(Globals) {
+    let Some(s) = X.acquire() else { return 1; };
+    let ok = s.get().a.to_bits() == 0x7fc12345 && s.get().b.to_bits() == 0xfff8_0000_0000_0042
+        && s.get().c.to_bits() == 0x80000000 && s.get().d.to_bits() == 0x8000_0000_0000_0000;
+    X.release(s);
+    if ok { 42 } else { 2 }
+}",
+    );
+}
+
+#[test]
+fn made_nested_enums_and_character() {
+    runs(
+        "const fn make() -> Option<Option<(char, bool)>> { Some(Some(('λ', true))) }
+static mut X: Option<Option<(char, bool)>> = make();
+fn main() -> u32 needs(Globals) {
+    let Some(s) = X.acquire() else { return 1; };
+    let n = s.get();
+    X.release(s);
+    match n { Some(Some((c, b))) => if c == 'λ' && b { 42 } else { 2 }, _ => 3 }
+}",
+    );
+}
+
+#[test]
+fn made_handles_to_a_plain_static() {
+    runs(
+        "static DATA: [u32; 2] = [20,22];
+const fn make() -> (Static<[u32; 2]>, Static<[u32]>) { (DATA, DATA) }
+static mut X: (Static<[u32; 2]>, Static<[u32]>) = make();
+fn main() -> u32 needs(Globals, Abort) {
+    let Some(s) = X.acquire() else { return 1; };
+    let (a,b) = (s.get().0, s.get().1);
+    X.release(s);
+    if b.get().len() == 2 { a.get()[0].wrapping_add(b.get()[1]) } else { 2 }
+}",
+    );
+}
+
+#[test]
+fn made_depth_error_counts_recursion() {
+    refused(
+        "const fn pick(n: u32) -> u32 { if n == 0 { pick(0) } else { n } }
+static mut L: u32 = pick(0);",
+        "P0330",
+        "while calling `pick` (511 calls)",
+    );
+}
+
+#[test]
+fn made_union_bytes() {
+    runs(
+        "#[repr(C)]
+union Choice { A(u32), B([u8; 4]) }
+const fn make() -> Choice { Choice::B([1, 42, 3, 4]) }
+static mut X: Choice = make();
+fn main() -> u32 needs(Globals) {
+    let Some(s) = X.acquire() else { return 1; };
+    let n: u8 = s.get().common(1);
+    X.release(s);
+    if n == 42 { 42 } else { 2 }
+}",
+    );
+}
+
+#[test]
+fn made_depth_error_bounds_mutual_recursion() {
+    refused(
+        "const fn a() -> u32 { b() }
+const fn b() -> u32 { a() }
+static mut L: u32 = a();",
+        "P0330",
+        "(503 calls omitted)",
+    );
+}
+
+#[test]
+fn made_unwritten_block() {
+    runs(
+        "use std::mem::MemBlock;
+const fn make() -> MemBlock<32, 8> { MemBlock::UNINIT }
+static mut X: MemBlock<32, 8> = make();
+fn main() -> u32 needs(Globals, Heap, Abort) {
+    let Some(mut s) = X.acquire() else { return 1; };
+    using <_b> *s.get_mut() as _q { }
+    X.release(s);
+    42
+}",
+    );
+}

@@ -93,7 +93,13 @@ fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree, text: &SourceTex
             span = Span::new(span.end - 1, span.end);
         }
     }
-    let mut d = Diagnostic::new(Code(error.code), error.message.render(), span, "here");
+    let mut message = error.message.render();
+    if matches!(error.message, SourceMessage::UnstorableStatic)
+        && let Some(ty) = at.children().find(|n| n.kind().is_type_node())
+    {
+        message.push_str(&format!(" as `{}`", ty.text(text)));
+    }
+    let mut d = Diagnostic::new(Code(error.code), message, span, "here");
     if let Some(by) = used {
         d = d.also(tree.node(by.0).span(), "this used the permission up");
     }

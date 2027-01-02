@@ -3288,6 +3288,7 @@ pub struct SourceError {
 /// typed proposition and its node, including during incremental builds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceMessage {
+    UnstorableStatic,
     Unsupported(Box<str>),
     Plain(&'static str),
     Text(Box<str>),
@@ -3361,6 +3362,9 @@ impl SourceMessage {
             Self::ArithmeticBound(goal) => format!("this term does not prove `{goal}`"),
             Self::Plain(text) => (*text).to_owned(),
             Self::Text(text) => text.to_string(),
+            Self::UnstorableStatic => {
+                "the initializer returned a value that cannot be stored".into()
+            }
             Self::Unfound(e) => e.message.clone(),
             Self::NotMut(name) => {
                 format!("`{name}` is not declared `mut`, so it cannot be lent by `&mut`")

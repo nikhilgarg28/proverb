@@ -19,7 +19,18 @@ pub(crate) struct Cache {
     pub(crate) evaluations: usize,
 }
 
-fn failure<'a>(mut origins: impl Iterator<Item = &'a FnOrigins>, name: &str, why: String) -> Stop {
+fn failure<'a>(
+    mut origins: impl Iterator<Item = &'a FnOrigins>,
+    name: &str,
+    message: SourceMessage,
+) -> Stop {
+    let why = message.render();
+    let help = match message {
+        SourceMessage::UnstorableStatic => {
+            "Use a handle to a whole plain static. For a generic function, store the address of a non-generic wrapper."
+        }
+        _ => "Use a constant initializer that returns a value within the evaluation limits.",
+    };
     let at = origins.find(|o| o.name == name).map(|o| (o.file, o.decl));
     Stop {
         input_error: None,
@@ -28,10 +39,8 @@ fn failure<'a>(mut origins: impl Iterator<Item = &'a FnOrigins>, name: &str, why
             let error = SourceError {
                 file,
                 code: 330,
-                message: SourceMessage::Text(why.clone().into()),
-                help:
-                    "Use a constant initializer that returns a value within the evaluation limits."
-                        .into(),
+                message,
+                help: help.into(),
             };
             (Box::new(error), node)
         }),
@@ -55,6 +64,26 @@ fn reason(stop: proverb_eval::Stop) -> String {
         ),
         Stuck(_) => {
             "the static initializer uses an operation unavailable during compilation".into()
+        }
+    }
+}
+
+fn trace(message: &mut String, ir: &proverb_erase::Program, calls: &[usize]) {
+    use std::fmt::Write;
+    let groups: Vec<_> = calls.chunk_by(|a, b| a == b).collect();
+    for (i, group) in groups.iter().enumerate() {
+        if groups.len() > 8 && (4..groups.len() - 4).contains(&i) {
+            if i == 4 {
+                let omitted: usize = groups[4..groups.len() - 4].iter().map(|g| g.len()).sum();
+                write!(message, " … ({omitted} calls omitted) …").unwrap();
+            }
+            continue;
+        }
+        let path = &ir.functions[group[0]].name;
+        let called = path.rsplit("::").next().unwrap_or(path);
+        write!(message, " while calling `{called}`").unwrap();
+        if group.len() > 1 {
+            write!(message, " ({} calls)", group.len()).unwrap();
         }
     }
 }
@@ -106,13 +135,19 @@ pub(crate) fn finish<'a, I: Iterator<Item = &'a FnOrigins>>(
         .map_err(rejected)?;
     let mut values = Vec::new();
     {
-        let input = Checked13::again(st, &checked, positions);
+        let input = Checked13::again(st, &checked, positions.clone());
         let plan = Erasure::new(&input, input.target(), Specialization::AlwaysSpecialize)
-            .map_err(|e| failure(origins(), &pending[0].1, e.message))?
+            .map_err(|e| {
+                failure(
+                    origins(),
+                    &pending[0].1,
+                    SourceMessage::Text(e.message.into()),
+                )
+            })?
             .for_initializers(&cache.inputs);
         let mut old = std::mem::take(&mut cache.results);
         for (i, name) in pending {
-            let fail = |why| failure(origins(), &name, why);
+            let fail = |why: String| failure(origins(), &name, SourceMessage::Text(why.into()));
             let ir = plan
                 .root(&name)
                 .ok_or_else(|| fail("the static initializer has no executable body".into()))?
@@ -130,11 +165,7 @@ pub(crate) fn finish<'a, I: Iterator<Item = &'a FnOrigins>>(
                         .map_err(|e| {
                             let mut message = reason(e);
                             // The entry is synthetic. Show only the calls in source.
-                            for &g in calls.iter().skip(1) {
-                                let path = &ir.functions[g].name;
-                                let called = path.rsplit("::").next().unwrap_or(path);
-                                message.push_str(&format!(" while calling `{called}`"));
-                            }
+                            trace(&mut message, &ir, calls.get(1..).unwrap_or_default());
                             fail(message)
                         })?
                 }
@@ -146,20 +177,14 @@ pub(crate) fn finish<'a, I: Iterator<Item = &'a FnOrigins>>(
     let k = Kernel::of_types(&checked);
     for (i, name) in values {
         let (ir, val) = &cache.results[&name];
-        let fail = || {
-            failure(
-                origins(),
-                &name,
-                "the initializer did not return storable data of the declared type".into(),
-            )
-        };
+        let fail = || failure(origins(), &name, SourceMessage::UnstorableStatic);
         let d = &checked.statics[i];
         let ty = if d.mutable {
             k.static_mut_of(st, &d.ty).ok_or_else(fail)?
         } else {
             d.ty.clone()
         };
-        let data = datum(&k, st, ir, &ty, val).ok_or_else(fail)?;
+        let data = datum(&k, st, &positions, ir, &ty, val).ok_or_else(fail)?;
         p.statics[i].init = Datum::Run {
             f: name,
             x: Box::new(data),
@@ -171,6 +196,7 @@ pub(crate) fn finish<'a, I: Iterator<Item = &'a FnOrigins>>(
 fn datum(
     k: &Kernel<'_>,
     st: &mut Store,
+    positions: &c::check::FunctionPositions,
     ir: &proverb_erase::Program,
     t: &Ty,
     v: &Val,
@@ -196,7 +222,7 @@ fn datum(
             xs.push(if erased {
                 Datum::Absent
             } else {
-                datum(k, st, ir, &u, vs.next()?)?
+                datum(k, st, positions, ir, &u, vs.next()?)?
             });
         }
         vs.next().is_none().then_some(xs)
@@ -220,12 +246,18 @@ fn datum(
                 size: *size,
             })
         }
+        (Val::Int(bits), Ty::Float { width }) => scalar(Const::Int {
+            value: c::Integer::new(false, *bits)?,
+            width: *width,
+            signed: false,
+            size: false,
+        }),
         (Val::Bool(b), Ty::Bool) => scalar(Const::Bool { value: *b }),
         (Val::Char(x), Ty::Char) => scalar(Const::Char { scalar: *x }),
         (Val::Array(vs), Ty::Array { elem, .. }) => Some(Datum::Array {
             xs: vs
                 .iter()
-                .map(|v| datum(k, st, ir, elem, v))
+                .map(|v| datum(k, st, positions, ir, elem, v))
                 .collect::<Option<_>>()?,
         }),
         (Val::Struct(vs), _) => {
@@ -248,14 +280,24 @@ fn datum(
                 xs: parts(st, ts, vs)?,
             })
         }
-        (Val::Fn(i), Ty::FnPtr { .. }) => Some(Datum::Pointer {
-            o: Box::new(c::Operand::FnAddr {
-                g: ir.functions.get(*i)?.name.clone(),
-                types: Default::default(),
-                indices: Default::default(),
-                evidence: Default::default(),
-            }),
-        }),
+        (Val::Fn(i), Ty::FnPtr { .. }) => {
+            // A specialized IR name need not name a source declaration.
+            // Only rebuild addresses whose arguments are known to be empty.
+            let g = ir.functions.get(*i)?.name.clone();
+            let (index, _) = positions.positions(&g)?;
+            let (_, sig) = k.program().fns.get(index)?;
+            if !sig.type_params.is_empty() || !sig.generic.is_empty() {
+                return None;
+            }
+            Some(Datum::Pointer {
+                o: Box::new(c::Operand::FnAddr {
+                    g,
+                    types: Default::default(),
+                    indices: Default::default(),
+                    evidence: Default::default(),
+                }),
+            })
+        }
         (Val::Ref(r), Ty::Static { .. }) if r.path.is_empty() => Some(Datum::Address {
             x: ir.statics.get(r.cell)?.name.clone(),
         }),

@@ -302,7 +302,17 @@ pub(super) fn shape(k: &Kernel<'_>, st: &mut Store, t: &Ty, d: &Datum) -> bool {
         us.len() == xs.len() && us.iter().zip(xs).all(|(u, x)| shape(k, st, u, x))
     };
     match d {
-        Datum::Const { c } => const_ty(c).is_ok_and(|u| u == t),
+        Datum::Const { c } => const_ty(c).is_ok_and(|u| {
+            u == match t {
+                // Floats have no logical constants. Their data is the exact bit word.
+                Ty::Float { width } => Ty::Int {
+                    width,
+                    signed: false,
+                    size: false,
+                },
+                _ => t,
+            }
+        }),
         Datum::Address { .. } => k.datum(st, &t, d, false).is_ok(),
         Datum::Pointer { o } => {
             if !matches!(**o, Operand::FnAddr { .. } | Operand::StaticAddr { .. }) {
@@ -357,5 +367,54 @@ pub(super) fn shape(k: &Kernel<'_>, st: &mut Store, t: &Ty, d: &Datum) -> bool {
         Datum::Null | Datum::Empty => matches!(t, Ty::Ptr { .. }),
         Datum::Unwritten => k.slot_of(st, &t).is_some(),
         Datum::Within { .. } | Datum::Run { .. } | Datum::Proof { .. } | Datum::Absent => false,
+    }
+}
+
+#[test]
+fn float_data_requires_exact_unsigned_bits() {
+    let p = Program::default();
+    let k = Kernel::of_types(&p);
+    let mut st = super::new_store();
+    let mut accepts = |float, width, signed, size, bits| {
+        shape(
+            &k,
+            &mut st,
+            &Ty::Float { width: float },
+            &Datum::Const {
+                c: super::Const::Int {
+                    value: super::Integer::new(false, bits).unwrap(),
+                    width,
+                    signed,
+                    size,
+                },
+            },
+        )
+    };
+    assert!(accepts(32, 32, false, false, 0x7fc12345));
+    assert!(accepts(64, 64, false, false, 1 << 63));
+    assert!(!accepts(64, 32, false, false, 0));
+    assert!(!accepts(32, 32, true, false, 0));
+    assert!(!accepts(32, 32, false, true, 0));
+    assert!(!accepts(32, 32, false, false, 1 << 32));
+}
+
+#[test]
+fn made_pointer_sentinels_and_repeats() {
+    let p = Program::default();
+    let k = Kernel::of_types(&p);
+    let mut st = super::new_store();
+    let ptr = Ty::Ptr {
+        target: Box::new(Ty::Char),
+    };
+    let array = Ty::Array {
+        elem: Box::new(ptr.clone()),
+        len: Len::Lit { n: 2 },
+    };
+    for d in [Datum::Null, Datum::Empty] {
+        assert!(!shape(&k, &mut st, &Ty::Char, &d));
+        assert!(shape(&k, &mut st, &ptr, &d));
+        let repeated = Datum::Repeated { x: Box::new(d) };
+        assert!(shape(&k, &mut st, &array, &repeated));
+        assert!(!shape(&k, &mut st, &ptr, &repeated));
     }
 }

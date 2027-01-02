@@ -12594,6 +12594,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let sigs = self.cx.sigs;
         let f = &sigs.fns[fid.0 as usize];
         if self.f.const_fn && !self.logic && !f.logic && !f.erase && !f.const_fn
+            // A read of an associated constant can lower to a call to
+            // its initializer (const.use).
+            && self.cx.reader.node(f.file, f.node).kind() != K::ConstItem
             // Brackets on arrays and slices are supplied, even when the
             // ordinary check uses the Index or IndexMut signature.
             && !(n.kind() == K::IndexExpr && receiver.is_some_and(|(ty, _)|
