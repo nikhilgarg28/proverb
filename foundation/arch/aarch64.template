@@ -115,7 +115,7 @@ pub use foundation::arch::{
     adjacent, consecutive, mem_aligned, no_constant, no_memory, only_constant, only_memory,
     only_register, signed, swap16, swap32, swap64,
 };
-use foundation::logical::{ModelOf, bit, bit_and, bit_or, bit_xor, pow, pred};
+use foundation::logical::{ModelOf, bit_and, bit_or, bit_xor, pow, pred};
 
 // One empty struct for each register, so each has a type of its own.
 pub mod names {
