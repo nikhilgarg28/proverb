@@ -94,6 +94,31 @@ pub enum Compare {
     Ne,
 }
 
+impl Compare {
+    /// What holds where this doesn't.
+    pub fn opposite(self) -> Self {
+        match self {
+            Self::Lt => Self::Ge,
+            Self::Le => Self::Gt,
+            Self::Gt => Self::Le,
+            Self::Ge => Self::Lt,
+            Self::Eq => Self::Ne,
+            Self::Ne => Self::Eq,
+        }
+    }
+
+    /// The comparison with its sides exchanged.
+    pub fn turned(self) -> Self {
+        match self {
+            Self::Lt => Self::Gt,
+            Self::Le => Self::Ge,
+            Self::Gt => Self::Lt,
+            Self::Ge => Self::Le,
+            c => c,
+        }
+    }
+}
+
 /// Where a bound is among the numbers of a type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bound {

@@ -178,7 +178,7 @@ impl Reading<'_> {
                 return None;
             }
             let (field, compare, bound) = self.comparison(inner)?;
-            return Some((field, opposite(compare), bound));
+            return Some((field, compare.opposite(), bound));
         }
         let compare = match op {
             Lt => Compare::Lt,
@@ -192,7 +192,7 @@ impl Reading<'_> {
         let [a, b] = &args[..] else { return None };
         match (self.number(a), self.number(b)) {
             (Some(field), None) => Some((field, compare, self.bound(b)?)),
-            (None, Some(field)) => Some((field, turned(compare), self.bound(a)?)),
+            (None, Some(field)) => Some((field, compare.turned(), self.bound(a)?)),
             _ => None,
         }
     }
@@ -301,25 +301,3 @@ impl Reading<'_> {
 const SNAPSHOT: &str = c::conditions::SNAPSHOT;
 /// The comparison as it is written. No source name has this form.
 const FACT: &str = "%fact";
-
-fn opposite(c: Compare) -> Compare {
-    match c {
-        Compare::Lt => Compare::Ge,
-        Compare::Le => Compare::Gt,
-        Compare::Gt => Compare::Le,
-        Compare::Ge => Compare::Lt,
-        Compare::Eq => Compare::Ne,
-        Compare::Ne => Compare::Eq,
-    }
-}
-
-/// The comparison with its sides exchanged.
-fn turned(c: Compare) -> Compare {
-    match c {
-        Compare::Lt => Compare::Gt,
-        Compare::Le => Compare::Ge,
-        Compare::Gt => Compare::Lt,
-        Compare::Ge => Compare::Le,
-        c => c,
-    }
-}

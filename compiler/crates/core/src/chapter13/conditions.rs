@@ -2,27 +2,16 @@
 //! (`core.check.spare`, `Kernel.Condition`).
 
 use num_bigint::BigInt;
-use num_traits::{Signed, ToPrimitive, Zero};
 use serde::{Deserialize, Serialize};
 
 use super::terms::mk;
-use proverb_target::layout::{Bound, Compare, Spare, conditioned};
+pub use proverb_target::bounds::BoundOp;
+use proverb_target::bounds::place;
+use proverb_target::layout::{Compare, Spare, conditioned};
 
 use super::kernel::{apps, c};
 use super::{Integer, Len, Name, StructDecl, Tm, Ty};
 use proverb_store::terms::Store;
-
-/// An operator in a bound (`layout.spare.read`), on `Int`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum BoundOp {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Rem,
-    Shl,
-}
 
 /// A bound of a number in a struct, as it was written. A constant stands in
 /// it as its value.
@@ -90,12 +79,6 @@ mod compare {
             .map(|(c, _)| *c)
             .ok_or_else(|| D::Error::custom(format!("no comparison {name}")))
     }
-}
-
-/// A number, or nothing where it is over the limit of `layout.spare.read`.
-fn within(n: BigInt) -> Option<BigInt> {
-    (n.magnitude().bits() <= 128 || *n.magnitude() == num_bigint::BigUint::from(1u8) << 128)
-        .then_some(n)
 }
 
 impl NumBound {
@@ -188,20 +171,7 @@ impl NumBound {
                 let (Some(a), Some(b)) = (a.value(known)?, b.value(known)?) else {
                     return Some(None);
                 };
-                match o {
-                    BoundOp::Add => within(a + b),
-                    BoundOp::Sub => within(a - b),
-                    BoundOp::Mul => within(a * b),
-                    // as the operators on `Int` do (`logic.ops.total`)
-                    BoundOp::Div if b.is_zero() => Some(b),
-                    BoundOp::Div => Some(a / b),
-                    BoundOp::Rem if b.is_zero() => Some(a),
-                    BoundOp::Rem => Some(a % b),
-                    BoundOp::Shl => match b.to_u32() {
-                        Some(b @ ..=128) => within(a << b),
-                        _ => None,
-                    },
-                }
+                o.apply(a, b)
             }
         })
     }
@@ -244,22 +214,6 @@ impl StructDecl {
         };
         let at = (self.type_params.iter()).position(|p| *p.name == **name)?;
         args.get(at)
-    }
-}
-
-/// Where a bound is among the numbers of a type.
-fn place(n: &BigInt, bytes: u32, signed: bool) -> Bound {
-    let low = match signed {
-        true => -(BigInt::from(1u8) << (8 * bytes - 1)),
-        false => BigInt::zero(),
-    };
-    let distance = n - low;
-    if distance.is_negative() {
-        return Bound::Below;
-    }
-    match distance.to_u128() {
-        Some(d) if d <= u128::MAX >> (128 - 8 * bytes) => Bound::At(d),
-        _ => Bound::Above,
     }
 }
 

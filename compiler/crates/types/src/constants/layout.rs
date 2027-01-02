@@ -1,6 +1,8 @@
 //! `size_of<T>()` and `align_of<T>()` in constants (`const.eval.supplied`):
 //! the layout of a type, read from the declarations that it leads to.
 
+mod spare;
+
 use std::rc::Rc;
 
 use proverb_resolve::{FileId, ItemId, ItemKind};
@@ -196,7 +198,9 @@ impl<'r> Eval<'_, 'r> {
         }
         let kind = self.reader.item(id).kind;
         if kind == ItemKind::Struct {
-            let mut layout = self.product(self.fields(id, args))?;
+            let mut fields = self.fitting(&self.fields(id, args))?;
+            self.bounded(id, args, &mut fields)?;
+            let mut layout = self.rule().product(fields);
             // what lies in a cell gives no spare values (`cell.bytes`)
             if self.reader.unrecorded().world.lang_item("cell.content") == Some(id) {
                 layout = layout.bare();

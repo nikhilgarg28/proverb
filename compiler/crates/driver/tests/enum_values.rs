@@ -336,9 +336,149 @@ fn a_tag_of_four_bytes_for_more_than_65536_variants() {
     assert_eq!(out.status.code(), Some(42), "{found}");
 }
 
-/// The package examples of RFC 0212 that need no order of fields and no bound
-/// in a proof field. `function-pointer.accept` waits for the snapshot type of a
-/// function pointer.
+/// Bounds of numbers in structs (`layout.spare.read`), also in shared code.
+#[test]
+fn bounds_in_proofs_give_spare_values() {
+    runs(
+        r#"use foundation::mem::size_of;
+const SECOND: u32 = 1_000;
+struct Nanos { nanos: u32, ok: @(nanos < SECOND) }
+struct Near { n: i8, ok: @(n >= -5 && !(n == 5)) }
+struct Q<const N: usize> { n: usize, ok: @(n < N) }
+struct W<T> { t: T, n: u8, ok: @(3 <= n <= 9) }
+enum Due { At(Nanos), Soon, Never }
+fn code<T>(x: Option<T>) -> u32 { match x { Some(_) => 1, None => 0 } }
+fn wrap<T>(t: T, some: bool) -> Option<W<T>> { if some { Some(W { t, n: 4, ok: _ }) } else { None } }
+fn inner<T>(x: Option<W<T>>) -> u32 { match x { Some(w) => w.n as u32, None => 100 } }
+fn due(d: &Due) -> u32 { match d { Due::At(n) => n.nanos, Due::Soon => 5000, Due::Never => 6000 } }
+fn seven() -> Q<7> { Q { n: 6, ok: _ } }
+fn main() -> u32 needs(Abort) {
+    assert(size_of<Option<Nanos>>() == 4);
+    assert(size_of<Due>() == 4);
+    assert(size_of<Option<Near>>() == 1);
+    assert(size_of<Option<Q<7>>>() == 8);
+    assert(size_of<Option<W<u16>>>() == 4);
+    assert(code(Some(Nanos { nanos: 999, ok: _ })) == 1);
+    assert(code<Nanos>(None) == 0);
+    assert(code(Some(Near { n: -5, ok: _ })) == 1);
+    assert(code<Near>(None) == 0);
+    assert(code(Some(seven())) == 1);
+    assert(code<Q<7>>(None) == 0);
+    assert(inner(wrap(9u16, true)) == 4);
+    assert(inner(wrap(9u16, false)) == 100);
+    assert(inner(wrap((), true)) == 4);
+    assert(inner(wrap(7u128, false)) == 100);
+    assert(due(&Due::At(Nanos { nanos: 999, ok: _ })) == 999);
+    assert(due(&Due::Soon) == 5000);
+    assert(due(&Due::Never) == 6000);
+    42
+}
+"#,
+    );
+}
+
+/// A field whose type is a type parameter has the spare values of the integer type it is.
+/// Shared code reads which one from the record of the type.
+#[test]
+fn a_type_parameter_that_is_an_integer_is_bounded() {
+    runs(
+        r#"use foundation::mem::{size_of};
+use std::num::{NonZero, Zeroable};
+fn size<T: Copy + Zeroable>() -> usize { size_of<NonZero<T>>() }
+fn made<T: Copy + Zeroable>(x: T) -> Option<NonZero<T>> { NonZero::new(x) }
+fn is<T: Copy + Zeroable>(x: Option<NonZero<T>>) -> bool { match x { Some(_) => true, None => false } }
+struct Cells<T: Copy + Zeroable> { a: u8, x: T, ok: @(!(x === T::zero_value()) && a < 200) }
+fn cells<T: Copy + Zeroable>(x: Option<Cells<T>>) -> u32 { match x { Some(c) => c.a as u32, None => 999 } }
+fn main() -> u32 needs(Abort) {
+    assert(size_of<Option<NonZero<u16>>>() == 2);
+    assert(size_of<Option<NonZero<i8>>>() == 1);
+    assert(size_of<Option<NonZero<i16>>>() == 2);
+    assert(size_of<Option<NonZero<i32>>>() == 4);
+    assert(size_of<Option<NonZero<i64>>>() == 8);
+    assert(size_of<Option<NonZero<i128>>>() == 16);
+    assert(size_of<Option<NonZero<isize>>>() == 8);
+    assert(size_of<Option<NonZero<u8>>>() == 1);
+    assert(size_of<Option<NonZero<u32>>>() == 4);
+    assert(size_of<Option<NonZero<u64>>>() == 8);
+    assert(size_of<Option<NonZero<u128>>>() == 16);
+    assert(size_of<Option<NonZero<usize>>>() == 8);
+    assert(size_of<Option<Cells<u16>>>() == 4);
+    assert(size<u64>() == 8);
+    assert(is(made(5u8)));
+    assert(!is(made(0u8)));
+    assert(is(made(-5i128)));
+    assert(!is(made(0i128)));
+    assert(is(made(5usize)));
+    assert(!is(made(0usize)));
+    assert(!is(made(0i32)));
+    assert(is(made(1i32)));
+    assert(cells<u16>(None) == 999);
+    assert(cells(Some(Cells { a: 3, x: 7u16, ok: _ })) == 3);
+    42
+}
+"#,
+    );
+}
+
+/// `size_of` in a constant gives what it gives at run time.
+#[test]
+fn a_constant_measures_bounded_structs() {
+    runs(
+        r#"use foundation::mem::size_of;
+use std::num::{NonZero, Zeroable};
+const LIMIT: u32 = 1000;
+const SHIFT: u32 = 200;
+struct Page { a: u8 }
+impl Page { const SIZE: u32 = 4096; }
+struct A { n: u32, ok: @(n < LIMIT) }
+struct B { n: u32, ok: @(n < 1 << SHIFT) }
+struct C { n: u32, ok: @(((0 <= n) && (n < Page::SIZE * 2 - 1))) }
+struct D { n: i8, ok: @(-5 <= n <= 5) }
+struct F { d: u8, ok: @(b'0' <= d <= b'9') }
+struct G { n: u64, ok: @(!(n === 0)) }
+struct H { n: u64, ok: @(n != 0 || n == 0) }
+struct I<const N: usize> { n: usize, ok: @(n < N) }
+struct J { n: u16, m: u16, ok: @(n <= m), no: @(m !== 7) }
+struct K<T: Copy + Zeroable> { a: u8, x: T, ok: @(a < 200 && !(x === T::zero_value())) }
+struct L { n: u32, ok: @(5 > n) }
+struct M { n: u32, ok: @(n <= 4294967295) }
+const SA: usize = size_of<Option<A>>();
+const SB: usize = size_of<Option<B>>();
+const SC: usize = size_of<Option<C>>();
+const SD: usize = size_of<Option<D>>();
+const SF: usize = size_of<Option<Option<F>>>();
+const SG: usize = size_of<Option<G>>();
+const SH: usize = size_of<Option<H>>();
+const SI: usize = size_of<Option<I<7>>>();
+const SJ: usize = size_of<Option<J>>();
+const SK: usize = size_of<Option<K<u16>>>();
+const SL: usize = size_of<Option<L>>();
+const SM: usize = size_of<Option<M>>();
+const SN: usize = size_of<Option<NonZero<i128>>>();
+fn main() -> u32 needs(Abort) {
+    assert(SA == size_of<Option<A>>() && SA == 4);
+    assert(SB == size_of<Option<B>>() && SB == 8);
+    assert(SC == size_of<Option<C>>() && SC == 4);
+    assert(SD == size_of<Option<D>>() && SD == 1);
+    assert(SF == size_of<Option<Option<F>>>() && SF == 1);
+    assert(SG == size_of<Option<G>>() && SG == 8);
+    assert(SH == size_of<Option<H>>() && SH == 16);
+    assert(SI == size_of<Option<I<7>>>() && SI == 8);
+    assert(SJ == size_of<Option<J>>() && SJ == 4);
+    assert(SK == size_of<Option<K<u16>>>() && SK == 4);
+    assert(SL == size_of<Option<L>>() && SL == 4);
+    assert(SM == size_of<Option<M>>() && SM == 8);
+    assert(SN == size_of<Option<NonZero<i128>>>() && SN == 16);
+    42
+}
+"#,
+    );
+}
+
+/// The package examples of RFCs 0212 and 0219 that need no order of fields and no
+/// part of the language that isn't built: constants with parameters, const
+/// parameters of other types than `usize`, and the snapshot type of a function pointer.
+/// `nonzero-of-parameter` and `read-equal-layouts` are refused as not supported yet.
 #[test]
 fn the_examples_of_spare_values_check() {
     let root = concat!(
@@ -352,7 +492,27 @@ fn the_examples_of_spare_values_check() {
         "maybe-empty-array.reject",
         "nested.accept",
         "no-such-variant.accept",
+        "nonzero.accept",
         "proof-does-not-remove-a-variant.reject",
+        "read-arithmetic.reject",
+        "read-around-the-end.accept",
+        "read-bound.accept",
+        "read-chain.accept",
+        "read-circle-by-limit.reject",
+        "read-circle.reject",
+        "read-forms.accept",
+        "read-hidden-field.accept",
+        "read-logic-fn.reject",
+        "read-logical-parameter.reject",
+        "read-longest-run.reject",
+        "read-no-circle.accept",
+        "read-nothing-left.reject",
+        "read-nothing-ruled-out.reject",
+        "read-or.reject",
+        "read-other-spellings.accept",
+        "read-own-trait.reject",
+        "read-second-proof.accept",
+        "read-two-fields.reject",
         "several-variants.accept",
         "small-tag.accept",
         "tag-is-stored.reject",
@@ -375,7 +535,9 @@ fn the_examples_of_spare_values_check() {
         let expected = case.get("error").is_none();
         assert_eq!(out.status.success(), expected, "{name}: {found}");
         assert!(
-            expected || found.contains("error[P0312]"),
+            expected
+                || found.contains("error[P0312]")
+                || found.contains(case["error"]["contains"].as_str().unwrap()),
             "{name}: {found}"
         );
     }
