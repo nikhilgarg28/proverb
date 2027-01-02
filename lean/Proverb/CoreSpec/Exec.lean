@@ -510,10 +510,10 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
   | .sliceBound, [T], [(.shr, t)] => isParam T t && unit sig.ret
   | .coerceRef, [T, U], [(.shr, p)]
   | .view, [T, U], [(.shr, p)] =>
-    isParam T p && (match sig.ret with | .places [(false, r)] => isParam U r | _ => false)
+    isParam T p && (match sig.ret with | .places [(false, r)] none => isParam U r | _ => false)
   | .coerceMut, [T, U], [(.mut, p)]
   | .viewMut, [T, U], [(.mut, p)] =>
-    isParam T p && (match sig.ret with | .places [(true, r)] => isParam U r | _ => false)
+    isParam T p && (match sig.ret with | .places [(true, r)] none => isParam U r | _ => false)
   | .common, [T, U], [(.shr, p), (.val, i)] =>
     isParam T p && usize i && (match sig.ret with | .owned r => isParam U r | _ => false)
   | .transmute, [U], [(.shr, .slice (.int 8 false false))] =>
@@ -543,9 +543,9 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
   | .offset, T :: _, [(.val, p), (.shr, claim), (.val, i)] =>
     ptr T p && phantom claim && usize i && (match sig.ret with | .owned q => ptr T q | _ => false)
   | .via, T :: _, [(.val, p), (.shr, claim)] =>
-    ptr T p && phantom claim && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
+    ptr T p && phantom claim && (match sig.ret with | .places [(false, r)] none => isParam T r | _ => false)
   | .viaMut, T :: _, [(.val, p), (.mut, claim)] =>
-    ptr T p && phantom claim && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
+    ptr T p && phantom claim && (match sig.ret with | .places [(true, r)] none => isParam T r | _ => false)
   | .cellNew, [T], [(.val, v)] =>
     isParam T v && (match sig.ret with | .owned r => (cell r).any (isParam T) | _ => false)
   | .cellInto, [T], [(.val, c)] =>
@@ -553,16 +553,16 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
   | .cellAt, [T], [(.shr, c)] =>
     (cell c).any (isParam T) && (match sig.ret with | .owned q => ptr T q | _ => false)
   | .cellGet, T :: _, [(.shr, c), (.shr, right)] =>
-    (cell c).any (isParam T) && phantom right && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
+    (cell c).any (isParam T) && phantom right && (match sig.ret with | .places [(false, r)] none => isParam T r | _ => false)
   | .cellGetMut, T :: _, [(.shr, c), (.mut, right)] =>
-    (cell c).any (isParam T) && phantom right && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
+    (cell c).any (isParam T) && phantom right && (match sig.ret with | .places [(true, r)] none => isParam T r | _ => false)
   | .staticGet, [T], [(.val, .static h)] =>
-    isParam T h && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
+    isParam T h && (match sig.ret with | .places [(false, r)] none => isParam T r | _ => false)
   -- which static it is, and its type, is for the program to say
   -- (`sharedPlaceOk`)
   | .sharedStatic _, [], needs =>
     needs.all (fun (m, t) => m == .shr && phantom t) && sig.generic.isEmpty && sig.needs.isEmpty && sig.gives.isEmpty &&
-      (match sig.ret with | .places [(false, _)] => true | _ => false)
+      (match sig.ret with | .places [(false, _)] none => true | _ => false)
   | .sameType, [_, _], [] => (sig.ret matches .owned .bool)
   | .sizeOf, [_], [] | .alignOf, [_], [] | .viewStride, [_], [] =>
     match sig.ret with | .owned r => usize r | _ => false

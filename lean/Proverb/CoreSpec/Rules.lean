@@ -234,8 +234,8 @@ bytes. The bound belongs to its incoming snapshot. It does not apply to
 a different snapshot in a contract or under a binder. -/
 def partsLoan (fs : FnSig Tm LT) : Option (String × String × String) :=
   match fs.params, fs.ret with
-  | [(x,.shr,.param a)], .places [(false,.param b)]
-  | [(x,.mut,.param a)], .places [(true,.param b)] => some (x,a,b)
+  | [(x,.shr,.param a)], .places [(false,.param b)] none
+  | [(x,.mut,.param a)], .places [(true,.param b)] none => some (x,a,b)
   | _, _ => none
 
 /-- The logical arguments of a call against its `needs` block

@@ -7543,7 +7543,7 @@ def staticValue (P : Program) (d : StaticDecl) : KTm :=
 its type (`static.shared`). -/
 def sharedPlaceOk (P : Program) (sig : FnSig KTm KTy) : Bool :=
   match sig.intrinsic, sig.ret with
-  | some (.mem (.sharedStatic x)), .places [(_, T)] =>
+  | some (.mem (.sharedStatic x)), .places [(_, T)] none =>
     P.statics.any fun d => d.name == x && d.shared && normTy P d.ty == normTy P T
   | some (.mem (.sharedStatic _)), _ => false
   | _, _ => true
@@ -8358,7 +8358,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
             && fs.params.map (fun q => (q.2.1, normTy P q.2.2)) == msig.params.map (fun q => (q.2.1, normTy P q.2.2))
             && (match fs.ret, msig.ret with
                 | .owned a, .owned b => normTy P a == normTy P b
-                | .places a, .places b =>
+                | .places a v, .places b w =>
+                  v.map (normTy P) == w.map (normTy P) &&
                   a.map (fun (m,t) => (m, normTy P t)) == b.map (fun (m,t) => (m, normTy P t))
                 | _, _ => false)
             && fs.erased == msig.erased do

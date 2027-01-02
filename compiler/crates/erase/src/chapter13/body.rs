@@ -2953,7 +2953,10 @@ impl<'p> Fx<'_, 'p> {
         if let Some(c::Intrinsic::Mem {
             op: c::MemOp::SharedStatic { x: name },
         }) = f.sig.intrinsic
-            && let FnResult::Places { components } = &f.sig.ret
+            && let FnResult::Places {
+                components,
+                value: None,
+            } = &f.sig.ret
             && let [(_, of)] = components.as_slice()
         {
             // the place of a shared static, known here (`static.shared`)

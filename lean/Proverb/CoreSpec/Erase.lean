@@ -3031,7 +3031,7 @@ knows of each. -/
 def sharedEnums (sig : FnSig KTm KTy) : List Kernel.Ty :=
   let ret := match sig.ret with
     | .owned t => [t]
-    | .places cs => cs.map (·.2)
+    | .places cs v => cs.map (·.2) ++ v.toList
   (sig.params.map (·.2.2) ++ ret).foldl (fun out t => passedEnums P t out) []
 
 /-- The type of the words of an enum. -/

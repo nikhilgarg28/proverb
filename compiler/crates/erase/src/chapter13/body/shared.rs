@@ -65,8 +65,8 @@ pub(super) fn shared_sig(
     }
     match &closed.ret {
         FnResult::Owned { ty } => passed_enums(cx, ty, &mut enums),
-        FnResult::Places { components } => {
-            for (_, t) in components {
+        FnResult::Places { components, value } => {
+            for t in components.iter().map(|(_, t)| t).chain(value) {
                 passed_enums(cx, t, &mut enums);
             }
         }

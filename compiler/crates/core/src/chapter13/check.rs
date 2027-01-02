@@ -2731,7 +2731,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     }
                     let mut mismatch = None;
                     use super::coerce::rules::{Call, Position, entry};
-                    let position = if let FnResult::Places { components } = &fs.ret
+                    let position = if let FnResult::Places {
+                        components,
+                        value: None,
+                    } = &fs.ret
                         && let [(exclusive, Ty::Param { name: to })] = components.as_slice()
                         && let [(x, (mode, Ty::Param { name: from }))] = fs.params.as_slice()
                         && matches!((mode, exclusive), (Mode::Shr, false) | (Mode::Mut, true))
@@ -6690,7 +6693,8 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 FnResult::Owned { ty } => FnResult::Owned {
                     ty: k.norm_ty(st, ty),
                 },
-                FnResult::Places { components } => FnResult::Places {
+                FnResult::Places { components, value } => FnResult::Places {
+                    value: value.as_ref().map(|t| k.norm_ty(st, t)),
                     components: components
                         .iter()
                         .map(|(m, t)| (*m, k.norm_ty(st, t)))
@@ -7786,7 +7790,7 @@ fn mem_op_ok(
                 && sig.generic.is_empty()
                 && sig.needs.is_empty()
                 && sig.gives.is_empty()
-                && matches!(&sig.ret, FnResult::Places { components }
+                && matches!(&sig.ret, FnResult::Places { components, value: None }
                     if matches!(components.as_slice(), [(false, _)]))
         }
         (M::SameType, [_, _], []) => matches!(sig.ret, FnResult::Owned { ty: Ty::Bool }),
@@ -11011,7 +11015,13 @@ fn shared_place_ok(k: &Kernel<'_>, st: &mut Store, name: &str, sig: &FnSig) -> C
         return Ok(());
     };
     let of = (k.program().static_position(&x)).map(|i| &k.program().statics[i]);
-    if let (Some(d), FnResult::Places { components }) = (of.filter(|d| d.shared), &sig.ret)
+    if let (
+        Some(d),
+        FnResult::Places {
+            components,
+            value: None,
+        },
+    ) = (of.filter(|d| d.shared), &sig.ret)
         && let [(_, t)] = components.as_slice()
         && k.norm_ty(st, &d.ty) == k.norm_ty(st, t)
     {

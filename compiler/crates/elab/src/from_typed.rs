@@ -10362,8 +10362,14 @@ impl Types<'_> {
 /// checks the equality, and the caller gets only the postconditions the
 /// checker can establish for this yield and its eventual writeback.
 fn array_loan_body(st: &mut Store, node: t::NodeId, sig: &c::FnSig) -> R<c::Stmt> {
-    let ([(source, _)], [need], c::FnResult::Places { components }) =
-        (&sig.params[..], &sig.needs[..], &sig.ret)
+    let (
+        [(source, _)],
+        [need],
+        c::FnResult::Places {
+            components,
+            value: None,
+        },
+    ) = (&sig.params[..], &sig.needs[..], &sig.ret)
     else {
         return unsupported(node, "an array loan without its slice and length");
     };
@@ -10385,7 +10391,11 @@ fn array_loan_body(st: &mut Store, node: t::NodeId, sig: &c::FnSig) -> R<c::Stmt
             t: c::tree::id(st, &c::TmTree::Hole { id }),
         })
         .collect();
-    Ok(c::Stmt::RetPlaces { ps: vec![p], gives })
+    Ok(c::Stmt::RetPlaces {
+        ps: vec![p],
+        gives,
+        value: None,
+    })
 }
 
 /// The body of a `std` function that is a primitive operation and states
@@ -13891,6 +13901,7 @@ impl<'a> Body<'a> {
             needs: vec![],
             ret: c::FnResult::Places {
                 components: vec![(false, ty)],
+                value: None,
             },
             result: "result".into(),
             gives: vec![],
