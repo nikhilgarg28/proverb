@@ -1,0 +1,3 @@
+fn f(n: u32) needs(@(n > 3)) {
+    prove!(n > 4);
+}
