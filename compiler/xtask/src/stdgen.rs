@@ -100,7 +100,9 @@ fn scalar_partials(root: &Path) -> Result<String, String> {
     for ty in INTS
         .iter()
         .map(|t| t.0)
-        .chain(["bool", "char", "f32", "f64"])
+        // Restore f32 and f64 when holds_own / holdsOwn use the float
+        // model for Slot<F> as they do for Slot<T> instantiated at F.
+        .chain(["bool", "char"])
     {
         out.push_str(&implementation.replace("{T}", ty));
         out.push('\n');

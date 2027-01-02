@@ -3382,9 +3382,7 @@ impl Types<'_> {
     /// function in the contract before substituting the argument.
     fn needs_conversion(&self, ty: t::TyId) -> bool {
         match self.d.ty(ty) {
-            // A float snapshot has the type of its bits. Preserve the
-            // reader when composing a model, as core_needs_conversion does.
-            t::Ty::Param(_) | t::Ty::Assoc { .. } | t::Ty::Float { .. } => true,
+            t::Ty::Param(_) | t::Ty::Assoc { .. } => true,
             t::Ty::Adt { path, args, .. } => {
                 self.env.declares_own(self.d.path_of(*path))
                     || args.iter().any(|&a| self.needs_conversion(a))
