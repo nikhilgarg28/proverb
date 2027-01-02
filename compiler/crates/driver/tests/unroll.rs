@@ -98,10 +98,12 @@ fn suggests_only_on_known_ranges() {
     );
     let unknown = litmus!("parameter.reject").replace("prove!(_) by unroll", "_");
     let shown = check(&unknown, false);
-    assert!(!shown.contains("by unroll"), "{shown}");
+    let help = shown.lines().find(|s| s.starts_with("help:")).unwrap();
+    assert!(!help.contains("unroll"), "{shown}");
     let wrong = litmus!("hole.reject").replace("i < 3", "i <= 2");
     let shown = check(&wrong, false);
-    assert!(!shown.contains("by unroll"), "{shown}");
+    let help = shown.lines().find(|s| s.starts_with("help:")).unwrap();
+    assert!(!help.contains("unroll"), "{shown}");
 }
 
 #[test]
@@ -122,6 +124,9 @@ fn unroll_is_explicit_and_bounded() {
             "{shown}"
         );
     }
+    let signed = "logic fn signed(p: Int -> Prop, h: @(p(-2))) -> @(forall |i: Int| i < 2 ==> -2 <= i ==> p(i)) { prove!(_) by unroll }";
+    let shown = check(signed, false);
+    assert!(shown.contains("`check` could not prove `p(-1)`"), "{shown}");
     let huge = "logic fn many() -> @(forall |i: Nat| i < 1000000000000 ==> i === i) { prove!(_) by unroll }";
     let shown = run(huge, false);
     assert!(
