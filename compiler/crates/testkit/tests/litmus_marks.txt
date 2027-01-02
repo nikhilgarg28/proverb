@@ -1022,7 +1022,6 @@ partial/derive-with-permission.reject.prvb:8 P0225: reported
 partial/derive-with-phantom.reject.prvb:10 P0225: reported
 partial/derive-with-proof.reject.prvb:7 P0225: reported
 partial/drop.reject.prvb:15 P0311: wrong: reports P0312
-partial/finish-array.reject.prvb:11 P0312: wrong: reports P0203
 partial/finish.reject.prvb:13 P0312: stopped: P0100 on line 5
 partial/generic.reject.prvb:9 P0312: stopped: P0100 on line 5
 partial/lookalike.reject.prvb:13 P0200: stopped: P0100 on line 5

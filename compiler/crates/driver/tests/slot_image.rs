@@ -59,3 +59,44 @@ fn trust_report_names_the_erased_function() {
         serde_json::from_str(row["signature_json"].as_str().unwrap()).unwrap();
     assert_eq!(sig["erased"], true);
 }
+
+#[test]
+fn slot_array_round_trip_erases() {
+    let w = workspace::Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"
+fn back<T: ?Discard + ?Send, const N: usize>(a: [T; N]) -> [T; N] {
+    a.open().finish()
+}
+
+pub extern fn round_trip(seed: u32) -> u32 {
+    let a = back<u32, 3>([3u32, 4u32, seed]);
+    a[2]
+}
+"#,
+    );
+    let out = w.run(&[
+        "build",
+        "main.prvb",
+        "--profile=release",
+        "--backend=llvm",
+        "--emit=llvm-ir",
+        "-o",
+        "array.ll",
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ir = std::fs::read_to_string(w.0.join("array.ll")).unwrap();
+    let (_, rest) = ir.split_once("@round_trip(").unwrap();
+    let (body, _) = rest.split_once("\n}").unwrap();
+    let mut ops = body.lines().filter(|line| line.starts_with("  "));
+    assert!(
+        ops.next().unwrap().trim().starts_with("ret i32 %"),
+        "{body}"
+    );
+    assert!(ops.next().is_none(), "{body}");
+}
