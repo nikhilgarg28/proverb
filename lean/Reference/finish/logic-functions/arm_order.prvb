@@ -1,0 +1,23 @@
+#[derive(Logical)]
+enum Chain {
+    End,
+    Link(bool, Chain),
+}
+
+logic fn f(x: Chain) -> bool {
+    match x {
+        Chain::End => true,
+        Chain::Link(a, b) => a,
+    }
+}
+
+logic fn g(x: Chain) -> bool {
+    match x {
+        Chain::Link(a, b) => a,
+        Chain::End => true,
+    }
+}
+
+logic fn t(c: Chain) -> @(unfold!(f(c)) === unfold!(g(c))) {
+    _
+}
