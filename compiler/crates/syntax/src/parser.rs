@@ -291,11 +291,23 @@ impl<'a> P<'a> {
         m
     }
 
-    /// Take the current token into the tree.
+    /// Take the current token into the tree. Inlined into every rule that
+    /// reads a token, so the two rare kinds are handled out of line.
+    #[inline]
     pub(crate) fn bump(&mut self) {
+        if matches!(self.nth(0), Kind::Eof | Kind::Label) {
+            return self.bump_rare();
+        }
+        self.events.push(Event::Token);
+        self.pos += 1;
+    }
+
+    /// The end of the file stays where it is. A label is taken, after a
+    /// report unless something was missing before it and that was said.
+    #[cold]
+    fn bump_rare(&mut self) {
         match self.nth(0) {
             Kind::Eof => return,
-            // unless something was missing before it, and that was said
             Kind::Label if !self.asm_code || self.last_error != self.pos => self.stray_label(),
             _ => {}
         }

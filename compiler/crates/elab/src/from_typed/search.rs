@@ -2689,7 +2689,13 @@ pub(super) fn integers_of_equations(
     let mut equations = fields_of_equations(k, st, l, known);
     for &(h, q) in known {
         if let Some((level, [of, x, y])) = eq_at(st, q) {
-            let equation = Along { level, ty: of, t: x, v: y, h };
+            let equation = Along {
+                level,
+                ty: of,
+                t: x,
+                v: y,
+                h,
+            };
             for Along { ty, t, v, h, .. } in payload_equations(k, st, equation) {
                 let ty = match st.tm_view(ty) {
                     View::ShapeTy { s } => field_type(st, s),
