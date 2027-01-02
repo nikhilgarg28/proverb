@@ -328,6 +328,7 @@ fn.closure.needs	outside the fragment
 fn.closure.needs.about	outside the fragment
 fn.closure.needs.lent	outside the fragment
 fn.closure.needs.method	outside the fragment
+fn.closure.needs.one	outside the fragment
 fn.closure.needs.type	outside the fragment
 fn.closure.no-consume	outside the fragment
 fn.closure.result	outside the fragment
@@ -486,6 +487,7 @@ gen.trait.logical	outside the fragment
 gen.trait.members	outside the fragment
 gen.trait.perm	outside the fragment
 gen.trait.perm.modes	outside the fragment
+gen.trait.perm.one	outside the fragment
 gen.trait.super	outside the fragment
 heap.bytes	outside the fragment
 heap.grant	outside the fragment
@@ -568,13 +570,13 @@ logic.hole.fact	partly	Reference.Shared.Sample.formProof	Bounded connective clos
 logic.hole.goal	partly	Reference.Shared.Sample.proveForm	Conjunction, disjunction, implication and negation with scoped assumptions.
 logic.hole.laws	outside the fragment
 logic.hole.length	partly	Reference.Shared.Goal.prop	An array-index obligation uses the literal length from the array type. General proof search is deferred.
-logic.hole.linear	applies, not modelled		Represented bounds and inequality reach the named linear assumption, which the sample does not supply.
-logic.hole.linear.certificate	applies, not modelled		Array bounds can need a generated linear certificate. No generator or certificate rule is supplied.
-logic.hole.linear.facts	applies, not modelled		Facts from needs can be relevant to linear. The solver's relevance closure is unmodelled.
+logic.hole.linear	partly	Reference.Shared.LinearEvidence.decideEvidence	One natural comparison at a call, return, addition or assertion. Search completeness and signed arithmetic remain open.
+logic.hole.linear.certificate	partly	Reference.Shared.LinearEvidence.replay	Replays Lin.ok and checks the statement against the goal and reached premises for one application.
+logic.hole.linear.facts	partly	Reference.Shared.LinearEvidence.Problem.reached	Closes over shared atoms. The rules omit snapshot upper bounds and the initial facts for False. See issues/linear-integer-bounds.md.
 logic.hole.linear.fail	applies, not modelled		Represented goals can stop at linear. The spec's diagnostic evidence is unmodelled.
-logic.hole.linear.goal	applies, not modelled		Represented comparisons can reach linear. Its negated-goal semantics are unmodelled.
+logic.hole.linear.goal	partly	Reference.Shared.LinearEvidence.comparison	Natural inequalities and False. Equality goals and case splits remain open.
 logic.hole.linear.method	applies, not modelled		Represented numeric goals can require linear. The integer refutation procedure is unmodelled.
-logic.hole.linear.never	applies, not modelled		Relevant hypotheses can reach the named linear assumption. Its operation restrictions are unmodelled.
+logic.hole.linear.never	partly	Reference.Shared.LinearEvidence.arithmetic	Keeps products of two variables opaque and ignores disjunctions. Calls inside sums remain outside the sample.
 logic.hole.linear.split	applies, not modelled		The element separation fact is a disequality. The solver's splitting is unmodelled.
 logic.hole.narrow	partly	Reference.Shared.fill	Search considers a fact, compute, then linear. The sample solver has no compute or linear backend.
 logic.hole.principle	partly	Reference.Shared.Sample.proveForm	Bounded structural search with checked terms. No completeness claim.
@@ -922,6 +924,10 @@ partial.trait	outside the fragment
 partial.trait.array	outside the fragment
 partial.trait.std	outside the fragment
 perm.asset	outside the fragment
+perm.borrows	outside the fragment
+perm.borrows.again	outside the fragment
+perm.borrows.entry	outside the fragment
+perm.borrows.merged	outside the fragment
 perm.charter	outside the fragment
 perm.charter.empty	outside the fragment
 perm.deed	outside the fragment
@@ -1397,6 +1403,7 @@ values.drop.discard	outside the fragment
 values.drop.discharges	outside the fragment
 values.drop.fields	outside the fragment
 values.drop.fields-out	applies, not modelled		Drop bodies are read, but the fragment does not model cleanup of live fields inside an opened receiver.
+values.drop.needs	outside the fragment
 values.drop.order	partly	Reference.Shared.endOrder	Orders function and arm cleanup newest first. Permission and gives ordering are deferred.
 values.drop.param	outside the fragment
 values.drop.trait	partly	Reference.Shared.JsonInput.convert	Recognizes the single drop method and mutable receiver. Trait resolution and other signature diagnostics are deferred.

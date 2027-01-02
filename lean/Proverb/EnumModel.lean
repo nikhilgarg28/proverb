@@ -157,13 +157,13 @@ def markerValue : Term → Except String Term
   | _ => throw "a marker that is not a marker type"
 
 /-- The components of `r` where it is the type of a tuple's models, pairs
-ending in the tuple's marker (`RuntimeModel.productType`), when no
-component's type depends on those before it; and the marker. -/
-partial def tupleParts (r : Term) : Option (List Term × Term) :=
-  let rec go (acc : List Term) (t : Term) : Option (List Term × Term) :=
+ending in the tuple's marker (`RuntimeModel.telescopeType`), each with its
+level, when no component's type depends on those before it; and the marker. -/
+partial def tupleParts (r : Term) : Option (List (Term × ProofKernel.Univ) × Term) :=
+  let rec go (acc : List (Term × ProofKernel.Univ)) (t : Term) : Option (List (Term × ProofKernel.Univ) × Term) :=
     match spine t with
-    | (.constant "PSigma" [1, 1], [a, .lam _ b]) => do
-      go (acc ++ [a]) (← dropBinder b)
+    | (.constant "PSigma" [u, _], [a, .lam _ b]) => do
+      go (acc ++ [(a, u)]) (← dropBinder b)
     | _ => if !acc.isEmpty && isMarker t then some (acc, t) else none
   go [] r
 

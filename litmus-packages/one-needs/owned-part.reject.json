@@ -1,0 +1,20 @@
+{
+  "question": "May a group of borrows hold a permission by value?",
+  "spec": [
+    "perm.borrows"
+  ],
+  "rfc": "0245",
+  "issue": "issues/one-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Borrows, Fungible, Merged};\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\n#[derive(Phantom, Fungible)]\npub struct Cache { _seal: () }\n\npub trait Source {\n    type Needs<'a>: ?Send + Borrows<'a>;\n    fn next(&mut self) -> u32 needs(Self::Needs<'_>);\n}\n\npub struct Owner;\nimpl Source for Owner {\n    type Needs<'a> = (&'a Cache, Journal);\n    fn next(&mut self) -> u32 needs(Self::Needs<'_>) { 1 }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "is not a borrow"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}
