@@ -4165,7 +4165,7 @@ partial def letStmt (n : Nat) : B Bool := do
   -- each binder's opaque type
   let logicLet := (← get).logic
   let borrow := ann.filter fun a => !logicLet && f.kind a == "RefType" &&
-    init.isSome && pat.any (fun p => f.kind p == "IdentPat")
+    init.isSome && name.isSome
   let ann := (borrow.bind fun a => (f.nodes a)[0]?) <|> ann
   let annTy := ann.map (readTy cx.w { (← scope) with someAt := if logicLet then .no else .value } ·)
   let mut hiddenAs : Option Ty := none
@@ -4185,7 +4185,10 @@ partial def letStmt (n : Nat) : B Bool := do
   | some e =>
     if let some a := borrow then
       mode := if f.has a "Mut" then .mut else .shr
-      t ← lentPlace e mode annTy
+      let found ← lentPlace e mode annTy
+      diverges := (← shallow found) == .never
+      -- A rejected initializer does not change the declared local type.
+      t := annTy.getD found
     else if f.kind e == "RefExpr" then
       -- `let r = &p;` names a place (`values.alias`)
       if f.has e "Mut" then changesPlace (f.nodes e)[0]!
@@ -5712,11 +5715,7 @@ partial def lentPlace (g : Nat) (m : Mode) (exp : Option Ty) : B Ty := do
   -- is (`refs.reborrow`)
   let bare := written == .val && m != .val
   if written == .mut || (bare && m == .mut) then changesPlace inner
-  let t ← if written == .shr && m == .mut then do
-      let t ← exprR inner none false
-      if let some want := exp then discard (tryUnify t want)
-      pure t
-    else borrowExpr g inner m exp
+  let t ← borrowExpr g inner m exp
   let held ← if bare then borrowedMode inner else pure none
   let written := if held.any (fun h => h == m || m == .shr) then m else written
   let fits ← borrowModeFits g written m

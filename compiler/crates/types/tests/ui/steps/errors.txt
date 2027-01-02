@@ -267,3 +267,37 @@ help: borrow it
     |
 131 | fn missing_borrow(x: u32) -> u32 { let y: &u32 = &x; *y }
 
+error[P0202]: `put` takes `x` by `&mut`, and the argument is passed by `&`
+   --> app/main.prvb:132:34
+    |
+129 | fn put(x: &mut u32) { *x = 42; }
+    |           -------- taken by `&mut`
+...
+132 | fn wrong_type(mut b: bool) { put(&b); }
+    |                                  ^^ passed by `&`
+    |
+    = an argument is written with the mode of its parameter
+
+error[P0200]: expected `u32`, found `bool`
+   --> app/main.prvb:132:35
+    |
+129 | fn put(x: &mut u32) { *x = 42; }
+    |           -------- the parameter `x` is `u32`
+...
+132 | fn wrong_type(mut b: bool) { put(&b); }
+    |                                   ^ this is `bool`
+
+error[P0202]: this binding requires an exclusive borrow
+   --> app/main.prvb:133:56
+    |
+133 | fn wrong_type_binding(mut b: bool) { let y: &mut u32 = &b; *y = 42; }
+    |                                             -------- this type requires an exclusive borrow
+    |                                                        ^^ initialized by `&`
+
+error[P0200]: expected `u32`, found `bool`
+   --> app/main.prvb:133:57
+    |
+133 | fn wrong_type_binding(mut b: bool) { let y: &mut u32 = &b; *y = 42; }
+    |                                                  --- annotated as `u32`
+    |                                                         ^ this is `bool`
+

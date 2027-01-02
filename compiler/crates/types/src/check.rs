@@ -7791,12 +7791,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // local has each binder's opaque type
         let mut hidden_as = None;
         // A typed alias uses the same mode and place as a borrowed parameter.
-        let alias = annot.filter(|t| {
-            !self.logic
-                && t.kind() == K::RefType
-                && init.is_some()
-                && pat.is_some_and(|p| p.kind() == K::IdentPat)
-        });
+        let alias = annot
+            .filter(|t| !self.logic && t.kind() == K::RefType && init.is_some() && name.is_some());
         let annot = alias
             .and_then(|a| a.children().find(|c| is_type_node(c.kind())))
             .or(annot);
@@ -13875,19 +13871,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(e) = inner else {
             return self.unknown();
         };
-        let t = if reborrowed || written == mode || written == Mode::Mut && mode == Mode::Shr {
-            self.check_borrow(a, e, mode, exp)
-        } else if written == Mode::Shr && mode == Mode::Mut {
-            // Report the wrong borrow once. The shared place may have a
-            // different type before the suggested exclusive borrow follows it.
-            let ty = self.check_place(e, None, false);
-            if let Some(exp) = exp {
-                self.try_unify(ty, exp.ty);
-            }
-            ty
-        } else {
-            self.check_place(e, exp, written == Mode::Mut)
-        };
+        // Check the target even when the borrow mode is wrong. Changing
+        // `&` to `&mut` only suffices if every required step is available.
+        let before = self.diags.len();
+        let t = self.check_borrow(a, e, mode, exp);
         let held = reborrowed.then(|| self.borrowed(e)).flatten();
         let written = match held {
             Some(held) if held == mode || mode == Mode::Shr => mode,
@@ -13896,7 +13883,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let fits = self.borrow_mode_fits(a, written, mode);
         if !fits {
-            self.wrong_mode(a, inner, fname, pname, mode, written, file, span);
+            let target_ok = !self.errors_since(before) && !self.unsaid(t);
+            self.wrong_mode(a, e, fname, pname, mode, written, file, span, target_ok);
         }
         if is_ref && !self.is_place(e) {
             self.report(
@@ -13928,13 +13916,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn wrong_mode(
         &mut self,
         arg: Node<'r>,
-        inner: Option<Node<'r>>,
+        inner: Node<'r>,
         fname: Option<&str>,
         pname: &str,
         mode: Mode,
         written: Mode,
         file: FileId,
         span: Span,
+        target_ok: bool,
     ) {
         let mut d = if let Some(fname) = fname {
             let message = if pname.is_empty() {
@@ -13973,14 +13962,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .also(span, format!("this type requires {needs}"))
         };
         let start = arg.span().start;
-        let inner_start = inner.map_or(start, |i| i.span().start);
+        let inner_start = inner.span().start;
         d = match (mode, written) {
             (Mode::Val, _) => d.fix("pass the value", Span::new(start, inner_start), ""),
             (Mode::Shr, Mode::Val) => d.fix("borrow it", Span::at(start), "&"),
             (Mode::Mut, Mode::Val) => d.fix("borrow it exclusively", Span::at(start), "&mut "),
             (Mode::Shr, Mode::Mut) => d.fix("borrow it shared", Span::new(start, inner_start), "&"),
             // a name held by `&` cannot be lent by `&mut` either
-            (Mode::Mut, Mode::Shr) if arg.kind() == K::RefExpr => d.fix(
+            (Mode::Mut, Mode::Shr) if target_ok && arg.kind() == K::RefExpr => d.fix(
                 "borrow it exclusively",
                 Span::new(start, inner_start),
                 "&mut ",

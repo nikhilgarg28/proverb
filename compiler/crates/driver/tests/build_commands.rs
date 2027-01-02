@@ -18620,6 +18620,37 @@ fn main() -> u32 needs(Heap, Abort) {
     assert!(!message.contains("argument"), "{message}");
 }
 
+/// Changing a shared borrow to an exclusive one cannot turn a bool into a u32.
+#[test]
+fn wrong_borrow_mode_keeps_an_independent_type_error() {
+    let w = Workspace::new();
+    for body in [
+        "put(&b);",
+        "let y: &mut u32 = &b; *y = 42;",
+        "let ((y)): &mut u32 = &b; *y = 42;",
+    ] {
+        w.write(
+            "main.prvb",
+            format!("fn put(x: &mut u32) {{ *x = 42; }}\nfn f(mut b: bool) {{ {body} }}"),
+        );
+        let out = w.run(&["check", "main.prvb"]);
+        let message = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{message}");
+        assert!(message.contains("error[P0202]"), "{message}");
+        assert!(
+            message.contains("error[P0200]: expected `u32`, found `bool`"),
+            "{message}"
+        );
+        assert!(!message.contains("&mut b"), "{message}");
+    }
+    w.write(
+        "main.prvb",
+        "fn main() -> u32 { let mut b = 1u32; { let ((y)): &mut u32 = &mut b; *y = 42; } b }",
+    );
+    let run = w.run(&["run", "main.prvb"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+}
+
 /// Coercions are ordinary accessor calls. Check both the proof from a
 /// write and the runtime value, through two boxes and a returned borrow.
 #[test]
