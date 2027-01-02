@@ -14606,7 +14606,34 @@ fn deref_packages_reach_their_verdicts() {
         // which type parameters stand for an unsized type (P0263)
         "target-size.reject.json",
     ];
-    assert_eq!(packages_reach_their_verdicts("deref", &pending), 38);
+    assert_eq!(packages_reach_their_verdicts("deref", &pending), 37);
+
+    // RFC 0229 retires RFC 0148's argument-unfollowed rejection. Keep
+    // checking the original program, now accepted by ops.deref.coerce.
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write(
+        "Proverb.toml",
+        "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    );
+    w.write(
+        "src/main.prvb",
+        r#"use std::boxed::Box;
+use std::perm::{Abort, Heap};
+
+struct Point { x: u32, y: u32 }
+fn width(p: &Point) -> (n: u32) gives(@(n === p.x)) { p.x }
+fn reset(p: &mut Point) gives(@(final!(p).x === 0)) { p.x = 0; }
+
+fn main() -> u32 needs(Heap, Abort) {
+    let b: Box<Point, Malloc> = Box::new(Point { x: 3, y: 4 }).or_abort();
+    let n = width(&b);
+    let p = b.into_inner();
+    if p.x == n { 0 } else { 1 }
+}
+"#,
+    );
+    success(w.run(&["check", "--threads", "1", "--json"]));
 }
 
 /// A built-in operation may read a shared integer reference once. Its
