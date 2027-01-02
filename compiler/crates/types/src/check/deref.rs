@@ -1213,14 +1213,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The help for an operator that the type `ty` of its operand `n` does not
     /// have, where that type leads to another.
-    pub(super) fn operand_step(&mut self, n: Node<'r>, ty: Ty) -> Option<(String, String)> {
+    pub(super) fn operand_step(&mut self, n: Node<'r>, ty: Ty) -> Option<(Ty, String, String)> {
         if self.logic {
             return None;
         }
         let to = self.led(ty)?;
         let shown = self.show(to);
         let value = self.stepped(n, 1);
-        Some((format!("write `{value}`, which is a `{shown}`"), value))
+        Some((to, format!("write `{value}`, which is a `{shown}`"), value))
     }
 
     /// Whether one of two types is a number the other one leaves open.

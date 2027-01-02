@@ -291,3 +291,60 @@ help: write `**b`, which is a `u32`
     |
 135 | fn compare_box(b: &Box<u32, Malloc>) -> bool { **b == 3 }
 
+error[P0206]: `-` is not defined for `Box<u32, Malloc>`
+   --> app/main.prvb:138:49
+    |
+138 | fn neg_unsigned(b: &Box<u32, Malloc>) -> u32 { -b }
+    |                                                - `Box<u32, Malloc>` leads to a `u32`
+    |                                                 ^ this borrows a `Box<u32, Malloc>`
+    |
+    = negation is defined on signed integers and floats
+
+error[P0206]: `+` is not defined for `Box<u32, Malloc>`
+   --> app/main.prvb:139:44
+    |
+139 | fn add_bool(b: &Box<u32, Malloc>) -> u32 { b + true }
+    |                                            ^ this borrows a `Box<u32, Malloc>`
+    |                                              - `Box<u32, Malloc>` leads to a `u32`
+    |
+    = the arithmetic operators are defined on integers and floats of one type
+
+error[P0200]: expected `Box<u32, Malloc>`, found `bool`
+   --> app/main.prvb:139:48
+    |
+139 | fn add_bool(b: &Box<u32, Malloc>) -> u32 { b + true }
+    |                                            - this side determines the expected type
+    |                                                ^^^^ this is `bool`
+
+error[P0206]: `==` is not defined for `Box<u32, Malloc>`
+   --> app/main.prvb:140:49
+    |
+140 | fn compare_bool(b: &Box<u32, Malloc>) -> bool { b == false }
+    |                                                 ^ this borrows a `Box<u32, Malloc>`
+    |                                                   -- `Box<u32, Malloc>` leads to a `u32`
+    |
+    = equality is defined on primitive types, and on types that implement `PartialEq`
+
+error[P0200]: expected `Box<u32, Malloc>`, found `bool`
+   --> app/main.prvb:140:54
+    |
+140 | fn compare_bool(b: &Box<u32, Malloc>) -> bool { b == false }
+    |                                                 - this side determines the expected type
+    |                                                      ^^^^^ this is `bool`
+
+error[P0206]: `+` is not defined for `Box<u32, Malloc>`
+   --> app/main.prvb:141:47
+    |
+141 | fn other_width(b: &Box<u32, Malloc>) -> u32 { b + 1u8 }
+    |                                               ^ this borrows a `Box<u32, Malloc>`
+    |                                                 - `Box<u32, Malloc>` leads to a `u32`
+    |
+    = the arithmetic operators are defined on integers and floats of one type
+
+error[P0200]: expected `Box<u32, Malloc>`, found `u8`
+   --> app/main.prvb:141:51
+    |
+141 | fn other_width(b: &Box<u32, Malloc>) -> u32 { b + 1u8 }
+    |                                               - this side determines the expected type
+    |                                                   ^^^ this is `u8`
+

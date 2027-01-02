@@ -8868,6 +8868,30 @@ def bindsBorrows (p : Nat) : B (Option Mode) := do
   let modes := (binderToks (← file) p).filterMap fun t => (st.locals[t]?).map (·.mode)
   return if modes.contains .mut then some .mut else if modes.contains .shr then some .shr else none
 
+/-- Whether the target and the other operand justify a dereference edit. -/
+def operandRepairFits (n : Nat) (op : String) (target : Ty) : B Bool := do
+  let f ← file
+  if f.kind n == "PrefixExpr" then
+    if f.has n "Bang" then return isInt target || target == .bool
+    let .int name := target | return false
+    return f.has n "Minus" && signed name
+  if f.kind n != "BinExpr" then return false
+  let some rhs := (f.nodes n)[1]? | return false
+  let shift := op == "<<" || op == ">>"
+  let allowed := if ["&", "|", "^", "==", "!="].contains op then isInt target || target == .bool
+    else ["+", "-", "*", "/", "%", "<<", ">>", "<", "<=", ">", ">="].contains op && isInt target
+  if !allowed || (← borrowedMode rhs).isSome then return false
+  if let some tok := f.child rhs "Int" then
+    if (suffix (f.text tok)).isNone then
+      let some magnitude := intValue (f.text tok) | return false
+      let .int name := target | return false
+      return literalFits (if shift then "u32" else name) magnitude false (← read).w.pointerBits
+  let some other ← recorded rhs | return false
+  if shift then
+    let .int name := other | return false
+    return !signed name
+  return other == target
+
 /-- The operator error on a borrowed handle explains both steps to the
 value. Discard mismatches caused by expecting the result type on the
 handle or its type on the right. Shift counts have their own type. -/
@@ -8876,9 +8900,12 @@ def explainedOperand (n c : Nat) (op : String) : B Bool := do
   let errors := st.errorNodes.zip st.errors
   unless errors.any (fun (at_, e) => at_ == n && e.1 == "P0206") do return false
   let some t ← recorded c | return false
-  let .to _ _ _ ← leadOf t | return false
+  let .to member application target ← leadOf t | return false
+  let sig := (← read).w.fns[member]!
+  let to ← zonk (← resolvedType (target.getD (sig.ret.subst application)))
+  let fits ← operandRepairFits n op to
   let f ← file
-  let rhs := if f.kind n == "BinExpr" && op != "<<" && op != ">>" then (f.nodes n)[1]? else none
+  let rhs := if fits && f.kind n == "BinExpr" && op != "<<" && op != ">>" then (f.nodes n)[1]? else none
   let keep := errors.filter fun (at_, e) => e.1 != "P0200" || (at_ != c && rhs != some at_)
   modify fun s => {s with errorNodes := keep.map Prod.fst, errors := keep.map Prod.snd}
   return true

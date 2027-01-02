@@ -14693,6 +14693,38 @@ fn main() -> u32 {
     assert!(text(&out).contains("error[P0312]"), "{}", text(&out));
 }
 
+/// Only offer two stars when the operator accepts the resulting operands.
+#[test]
+fn borrowed_handle_edits_must_fit_the_operator() {
+    let w = Workspace::new();
+    for (op, result, repair) in [
+        ("-b", "u32", false),
+        ("b + true", "u32", false),
+        ("b == false", "bool", false),
+        ("b + 1u8", "u32", false),
+        ("!b", "u32", true),
+        ("b ^ 1", "u32", true),
+        ("b ^ 1u32", "u32", true),
+        ("b == 3", "bool", true),
+    ] {
+        let source =
+            format!("use std::boxed::Box;\nfn f(b: &Box<u32, Malloc>) -> {result} {{ {op} }}");
+        w.write("main.prvb", &source);
+        let out = w.run(&["check", "main.prvb"]);
+        let message = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{message}");
+        assert!(message.contains("error[P0206]"), "{message}");
+        assert_eq!(message.contains("**b"), repair, "{message}");
+        if repair {
+            assert_eq!(message.matches("error[").count(), 1, "{message}");
+            w.write("main.prvb", source.replace(op, &op.replace('b', "**b")));
+            success(w.run(&["check", "main.prvb"]));
+        } else if op != "-b" {
+            assert!(message.contains("error[P0200]"), "{message}");
+        }
+    }
+}
+
 /// The examples of RFC 0229. Those pending need the part of it that is not
 /// built, or a reference as a type (RFC 0227).
 #[test]

@@ -133,3 +133,9 @@ fn missing_borrow(x: u32) -> u32 { let y: &u32 = x; *y }
 // Neither operator reads through both the reference and the box.
 fn add_box(b: &Box<u32, Malloc>) -> u32 { b + 1 }
 fn compare_box(b: &Box<u32, Malloc>) -> bool { b == 3 }
+
+// Following the box would still leave an unsupported operation.
+fn neg_unsigned(b: &Box<u32, Malloc>) -> u32 { -b }
+fn add_bool(b: &Box<u32, Malloc>) -> u32 { b + true }
+fn compare_bool(b: &Box<u32, Malloc>) -> bool { b == false }
+fn other_width(b: &Box<u32, Malloc>) -> u32 { b + 1u8 }

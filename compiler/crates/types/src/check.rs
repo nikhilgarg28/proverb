@@ -16541,6 +16541,56 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .last()
     }
 
+    /// A suggested dereference must give the operator a supported type.
+    /// A literal can take that type if it fits. An already typed right
+    /// operand must agree, except that shifts take any unsigned count.
+    fn operand_repair_fits(&self, e: Node<'r>, op: &str, target: Ty) -> bool {
+        let Some(parent) = e.parent() else {
+            return false;
+        };
+        let kind = self.kind(self.shallow(target));
+        if parent.kind() == K::PrefixExpr {
+            return match op {
+                "-" => matches!(kind, Kind::Int(i) if i.signed()),
+                "!" => matches!(kind, Kind::Int(_) | Kind::Bool),
+                _ => false,
+            };
+        }
+        if parent.kind() != K::BinExpr {
+            return false;
+        }
+        let Some(rhs) = exprs(parent).get(1).copied() else {
+            return false;
+        };
+        let shift = matches!(op, "<<" | ">>");
+        let allowed = match op {
+            "+" | "-" | "*" | "/" | "%" | "<<" | ">>" => matches!(kind, Kind::Int(_)),
+            "&" | "|" | "^" | "==" | "!=" => matches!(kind, Kind::Int(_) | Kind::Bool),
+            "<" | "<=" | ">" | ">=" => matches!(kind, Kind::Int(_)),
+            _ => false,
+        };
+        if !allowed || self.borrowed(rhs).is_some() {
+            return false;
+        }
+        if let Some(tok) = rhs.child(K::Int)
+            && let Some((value, None)) = int_value(tok.text(self.text))
+        {
+            if shift {
+                return value <= u128::from(u32::MAX);
+            }
+            return matches!(kind, Kind::Int(i) if i.fits_literal(value, false, self.cx.sigs.target));
+        }
+        let Some((_, ty)) = self.exprs.iter().rev().find(|(id, _)| *id == rhs.index()) else {
+            return false;
+        };
+        let other = self.kind(self.shallow(*ty));
+        if shift {
+            matches!(other, Kind::Int(i) if !i.signed())
+        } else {
+            other == kind
+        }
+    }
+
     /// `operand` has the type `t`, where the operator is one of runtime code.
     fn no_operator(&mut self, op: &str, span: Span, t: Ty, operand: Option<Node<'r>>, what: &str) {
         let shown = self.show(t);
@@ -16552,13 +16602,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
         )
         .note(what.to_string());
         if let Some(e) = operand
-            && let Some((help, value)) = self.operand_step(e, t)
+            && let Some((target, help, value)) = self.operand_step(e, t)
         {
             if self.borrowed(e).is_some() {
                 // Point at the borrow so readings::refuse doesn't propose
                 // just one star in front of the two-star repair.
                 d.primary.span = e.span();
                 d.primary.text = format!("this borrows a `{shown}`");
+                if !self.operand_repair_fits(e, op, target) {
+                    let target = self.show(target);
+                    self.report(d.also(span, format!("`{shown}` leads to a `{target}`")));
+                    return;
+                }
                 d = d
                     .also(span, format!("`{op}` needs the value"))
                     .fix(help, e.span(), value);
