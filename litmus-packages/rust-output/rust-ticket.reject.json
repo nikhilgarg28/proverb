@@ -1,0 +1,19 @@
+{
+  "question": "May a Rust entry return this value even if forgetting it costs no storage?",
+  "spec": [
+    "rustout.forget"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(!Discard)]\npub struct Ticket { n: u32 }\npub extern \"Rust\" fn new() -> Ticket { Ticket { n: 1 } }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0248 proposes an explicit language after extern. Its grammar is pending."
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "!Discard"
+  }
+}

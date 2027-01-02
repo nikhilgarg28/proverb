@@ -1,0 +1,13 @@
+{
+  "question": "What is the default test harness for these generated cases?",
+  "spec": [
+    "rustout.harness"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[test]\nfn first() {}\n#[test]\nfn second() {}\n",
+    "app/candidate.txt": "Cargo runs both tests in one test binary.\n"
+  }
+}

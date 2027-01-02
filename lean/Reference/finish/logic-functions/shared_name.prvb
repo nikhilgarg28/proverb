@@ -1,0 +1,12 @@
+#[derive(Logical)]
+enum f {
+    A,
+}
+
+logic fn f(x: bool) -> bool {
+    x
+}
+
+logic fn t(a: bool) -> @(unfold!(f(a)) === a) {
+    _
+}

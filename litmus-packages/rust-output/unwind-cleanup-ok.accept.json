@@ -1,0 +1,14 @@
+{
+  "question": "Is this call safe if a test catches a panic?",
+  "spec": [
+    "rustout.unwind-safety"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn id(x: u32) -> u32 { x }\n",
+    "app/request.txt": "A checked buffer must own each allocation once. An outside callback resumes an unwind while a buffer is replaced, with the unwinding-tests feature selected.\n",
+    "app/candidate.txt": "Use plain calls. Install the new owner before invoking the callback and drop the old owner exactly once on either exit.\n"
+  }
+}

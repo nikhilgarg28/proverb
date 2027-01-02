@@ -60,7 +60,8 @@ use std::num::NonZero;
 fn share(total: u32, among: NonZero<u32>) -> u32 { total / among.get() }
 ```
 
-Reading a zero gives `IntErrorKind::Zero`. No niche layout is assumed.
+Reading a zero gives `IntErrorKind::Zero`. `Option<NonZero<T>>` has the
+size of `T` for an integer type `T`.
 
 `T` is any type with a zero (`Zeroable`), which every integer type is. A
 type of your own can be one too, but its zero is not visible to callers

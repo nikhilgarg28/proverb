@@ -1,0 +1,18 @@
+{
+  "question": "Can a safe caller observe zero after the callback?",
+  "spec": [
+    "rustout.safe"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn id(x: u32) -> u32 { x }\n",
+    "app/request.txt": "A test build allows unwinding. The integer is held exclusively. The function sets it to zero, calls f(), then writes one. Its normal postcondition is one. No memory safety argument uses the integer.\n",
+    "app/candidate.txt": "The callback catches its own panic and returns normally. The function returns without the final write, and the caller observes zero.\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "normal return"
+  }
+}

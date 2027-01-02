@@ -1,0 +1,17 @@
+{
+  "question": "The C host selected FE_UPWARD. How does the adapter run and return?",
+  "spec": [
+    "rustout.environment"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub extern \"C\" fn plus(x: f64, y: f64) -> f64 { x + y }\n",
+    "app/client.c": "#include <fenv.h>\n#include \"api.h\"\nint main(void) { fesetround(FE_UPWARD); double x = plus(1.0, 0x1p-53); return x != 1.0 || fegetround() != FE_UPWARD; }\n",
+    "app/candidate.txt": "Use nearest, ties to even. Restore FE_UPWARD before return.\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0248 proposes an explicit language after extern. Its grammar is pending."
+  }
+}
