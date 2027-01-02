@@ -1057,6 +1057,12 @@ rust.generic.values	outside the fragment
 rust.instances	outside the fragment
 rust.names	outside the fragment
 rust.never	outside the fragment
+rust.owned	outside the fragment
+rust.owned.allocator	outside the fragment
+rust.owned.capacity	outside the fragment
+rust.owned.map	outside the fragment
+rust.owned.parts	outside the fragment
+rust.owned.target	outside the fragment
 rust.package	outside the fragment
 rust.panic	outside the fragment
 rust.references	outside the fragment

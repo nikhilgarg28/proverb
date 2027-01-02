@@ -1,0 +1,12 @@
+{
+  "question": "Does a length of zero keep reserved storage?",
+  "spec": [
+    "rust.owned.parts"
+  ],
+  "rfc": "0252",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nstd = true\n",
+    "app/src/main.prvb": "use rust::std::vec::Vec as RustVec;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let mut v: Vec<u32, Malloc> = Vec::new();\n    v.reserve(16).or_abort();\n    let cap = v.capacity();\n    let r: RustVec<u32> = RustVec::from(v);\n    let w: Vec<u32, Malloc> = Vec::from(r);\n    if w.capacity() == cap { 0 } else { 1 }\n}\n"
+  }
+}

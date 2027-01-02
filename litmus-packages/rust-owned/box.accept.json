@@ -1,0 +1,12 @@
+{
+  "question": "Does a box keep its one initialized value?",
+  "spec": [
+    "rust.owned.parts"
+  ],
+  "rfc": "0252",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nstd = true\n",
+    "app/src/main.prvb": "use std::boxed::Box;\nuse rust::std::boxed::Box as RustBox;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let b = Box<u32, Malloc>::new(7).or_abort();\n    let r: RustBox<u32> = RustBox::from(b);\n    let c: Box<u32, Malloc> = Box::from(r);\n    if *c.get() == 7 { 0 } else { 1 }\n}\n"
+  }
+}
