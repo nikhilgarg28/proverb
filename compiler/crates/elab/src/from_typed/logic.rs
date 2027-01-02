@@ -7302,8 +7302,9 @@ impl Types<'_> {
                             let path = self.d.path_of(*path);
                             self.witness_selected(node, path, &[*a], args, impls, None)
                         }
-                        t::ImplRef::Bound(by, ty) => (self.bound_given(node, by, *ty, None))
-                            .map(|(vals, w)| (w, vals)),
+                        t::ImplRef::Bound(by, ty) => {
+                            (self.bound_given(node, by, *ty, None)).map(|(vals, w)| (w, vals))
+                        }
                         t::ImplRef::Builtin { .. } => continue,
                     };
                     let Ok((dict, assocs)) = found else { continue };
