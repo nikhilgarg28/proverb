@@ -1733,7 +1733,10 @@ pub fn erase_attr(decl: proverb_syntax::Node<'_>, text: &str) -> bool {
 
 /// `#[instruction("adc {d}, {s}")]` on a function: the assembler text of
 /// the one machine instruction it is (`asm.instr`, RFC 0121).
-pub fn instruction_attr(decl: proverb_syntax::Node<'_>, text: &str) -> Option<String> {
+pub fn instruction_attr(
+    decl: proverb_syntax::Node<'_>,
+    text: &(impl std::ops::Index<std::ops::Range<usize>, Output = str> + ?Sized),
+) -> Option<String> {
     use proverb_syntax::Kind as K;
     decl.children()
         .filter(|c| c.kind() == K::Attr)

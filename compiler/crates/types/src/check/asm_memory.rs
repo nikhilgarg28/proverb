@@ -29,7 +29,7 @@ pub(super) fn neighbours(f: &FnSig, parameter: &str) -> Option<i64> {
 }
 
 /// The place `p` of `p.ptr()`.
-pub(crate) fn pointed<'r>(e: Node<'r>, text: &str) -> Option<Node<'r>> {
+pub(crate) fn pointed<'r>(e: Node<'r>, text: &proverb_syntax::SourceText) -> Option<Node<'r>> {
     let named = method(e)?.text(text) == "ptr";
     let empty = e.child(K::Args).is_none_or(|args| exprs(args).is_empty());
     (named && empty).then(|| first_expr(e))?
@@ -51,7 +51,7 @@ pub(crate) struct Operand<'r> {
 impl<'r> Operand<'r> {
     /// The operand that `e` is, if it is a call of `mem` of some path. An
     /// address alone is one that lends nothing.
-    pub(crate) fn of(e: Node<'r>, text: &str) -> Option<Self> {
+    pub(crate) fn of(e: Node<'r>, text: &proverb_syntax::SourceText) -> Option<Self> {
         let arguments = |call: Node<'r>| call.child(K::Args).map(exprs).unwrap_or_default();
         let (mut base, lent, surplus) = match method(e)?.text(text) {
             "mem" => {
@@ -77,7 +77,7 @@ impl<'r> Operand<'r> {
 
     /// The address that `e` is, a register alone included, if it lends
     /// nothing.
-    pub(crate) fn address(e: Node<'r>, text: &str) -> Option<Self> {
+    pub(crate) fn address(e: Node<'r>, text: &proverb_syntax::SourceText) -> Option<Self> {
         if e.kind() == K::PathExpr {
             return Some(Self {
                 base: e,
@@ -90,7 +90,7 @@ impl<'r> Operand<'r> {
     }
 
     /// The register that `index` adds, with its scale.
-    pub(crate) fn index(&self, text: &str) -> Option<(Node<'r>, u64)> {
+    pub(crate) fn index(&self, text: &proverb_syntax::SourceText) -> Option<(Node<'r>, u64)> {
         let (_, args) = self.steps.iter().find(|(m, _)| m.text(text) == "index")?;
         let [register, scale] = args[..] else {
             return None;
@@ -99,7 +99,7 @@ impl<'r> Operand<'r> {
     }
 
     /// The constant that `at` adds.
-    pub(crate) fn offset(&self, text: &str) -> Option<i64> {
+    pub(crate) fn offset(&self, text: &proverb_syntax::SourceText) -> Option<i64> {
         match self.steps.iter().find(|(m, _)| m.text(text) == "at") {
             Some((_, args)) => i64::try_from(constant(*args.first()?, text)?).ok(),
             None => Some(0),
@@ -114,7 +114,7 @@ impl<'r> Operand<'r> {
 }
 
 /// The number that a literal is, with or without a sign.
-fn constant(e: Node<'_>, text: &str) -> Option<i128> {
+fn constant(e: Node<'_>, text: &proverb_syntax::SourceText) -> Option<i128> {
     match e.kind() {
         K::ParenExpr => constant(first_expr(e)?, text),
         K::PrefixExpr if e.child(K::Minus).is_some() => {
