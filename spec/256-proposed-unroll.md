@@ -1,6 +1,6 @@
 # 256. Proposed: a strategy for each number in a range (RFC 0256)
 
-**This chapter is from [RFC 0256](../design/rfcs/0256-unroll.md), which Nikhil accepted on 2027-01-02.** It isn't built yet. It adds
+**This chapter is from [RFC 0256](../design/rfcs/0256-unroll.md), which Nikhil accepted on 2027-01-02.** It adds
 one step and one strategy to [chapter 101](101-proposed-proof-strategies.md). `_` stays as it is.
 
 r[logic.strategy.unroll]
@@ -45,7 +45,9 @@ suggestion has the path `std::proof::unroll`.
 
 ## Amended rules
 
-`logic.prove.strategy`: "`check`, `compute`, `linear` and `search` are strategies of `std::proof`" gains `unroll`, and so does the row of `mod.prelude`.
+`logic.prove.strategy`: "`check`, `compute`, `linear` and `search` are strategies of `std::proof`" gains `unroll`.
+
+`mod.prelude`: the table gains the row "`unroll` | `std::proof`".
 
 `logic.strategy.steps`: the table of the steps that finish a goal gains the row "`g.unroll()` | Proves a goal for each number in a known range
 (`logic.strategy.unroll`)", and `unroll` joins the built-in steps and the fns that can follow `by`.
