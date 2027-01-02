@@ -15,6 +15,15 @@ facts against safe callers. A test unwind can expose a partial update.
 Memory safety still holds. See [chapter 248](spec/248-proposed-rust-output.md)
 for the rules. The compiler work and spelling migration follow separately.
 
+### One `Needs` with a lifetime (RFC 0245, accepted)
+
+Traits such as `Iterator`, `Allocator` and `Drop` previously separated
+`Needs` and `NeedsMut`. They now express both modes in a single type,
+for example `type Needs<'a> = (&'a Heap, &'a mut Suspend);`. Calls
+reborrow tuples of references and permission groups. The same permission
+can still serve successive exclusive sides of a `Merged`. The
+[chapter 245](spec/245-proposed-one-needs.md) migration follows RFC 0227.
+
 ## 2027-01-01
 
 ### Blanket implementations by header (RFC 0244, accepted)

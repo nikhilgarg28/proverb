@@ -1,0 +1,16 @@
+{
+  "question": "Is a type `Discard` if its `drop` needs a group without parts?",
+  "spec": [
+    "values.drop.needs"
+  ],
+  "rfc": "0245",
+  "issue": "issues/one-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Borrows, Fungible, Merged};\n\npub struct Plain { n: u32 }\nimpl Drop for Plain {\n    type Needs<'a> = ((), ());\n    type Gives = ();\n    fn drop(&mut self) needs(Self::Needs<'_>) gives(Self::Gives) {}\n}\n\nfn first<T>(a: T, b: T) -> T { a }\npub fn client(a: Plain, b: Plain) -> Plain { first(a, b) }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}

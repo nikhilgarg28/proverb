@@ -31,6 +31,7 @@ fn.capture.storage	0227	The build comes in steps, and none has finished this rul
 fn.closure.generic	0227	The build comes in steps, and none has finished this rule.
 fn.closure.needs	0227	The build comes in steps, and none has finished this rule.
 fn.closure.needs.lent	0227	The build comes in steps, and none has finished this rule.
+fn.closure.needs.one	0245	Infer or check the borrowed group for a closure.
 fn.closure.second-class	0227	The build comes in steps, and none has finished this rule.
 fn.closure.type	0227	The build comes in steps, and none has finished this rule.
 fn.contract.final	0227	The build comes in steps, and none has finished this rule.
@@ -48,6 +49,7 @@ foreign.value.enum	0248	Rust publication and validation remain unbuilt.
 foreign.value.struct	0248	Rust publication and validation remain unbuilt.
 gen.trait.contract	0227	The build comes in steps, and none has finished this rule. RFC 0229 changes it too.
 gen.trait.default.contract	0229	The build comes in steps, and none has finished this rule.
+gen.trait.perm.one	0245	Check trait contracts and bounds with one lifetime-indexed Needs.
 life.alive-explicit	0227	The build comes in steps, and none has finished this rule.
 life.block	0227	The build comes in steps, and none has finished this rule.
 life.final	0227	The build comes in steps, and none has finished this rule.
@@ -82,6 +84,10 @@ ops.deref.trait.shows	0229	The build comes in steps, and none has finished this 
 ops.pat.modes	0227	A name bound by a pattern is the borrow and `*` gives its value. It still lasts to the end of its block, and can't be kept in a value.
 ops.receiver.only	0227	The build comes in steps, and none has finished this rule.
 ops.using.period.only	0227	The build comes in steps, and none has finished this rule.
+perm.borrows	0245	Check Borrows, split associated types and enforce the Copy and Send bounds.
+perm.borrows.again	0245	Reborrow tuple arguments by part and unknown groups as a whole.
+perm.borrows.entry	0245	Find the parts of a group and limit their loans to the call.
+perm.borrows.merged	0245	Check both sides as one place and reject sharing across modes.
 refs.alive	0227	The build comes in steps, and none has finished this rule.
 refs.alive.trait	0227	The build comes in steps, and none has finished this rule.
 refs.closure	0227	The build comes in steps, and none has finished this rule.
@@ -186,6 +192,7 @@ values.alias.tuple	0227	`let (a, b) = v.split_at_mut(k);` takes the places apart
 values.alias.whole	0227	The build comes in steps, and none has finished this rule.
 values.drop.contract	0227	The build comes in steps, and none has finished this rule.
 values.drop.discard	0227	The build comes in steps, and none has finished this rule.
+values.drop.needs	0245	Check and derive Drop with one Needs and a separate Gives.
 values.drop.param	0227	The build comes in steps, and none has finished this rule.
 values.exclusive.extent	0227	The build comes in steps, and none has finished this rule.
 values.match.assign	0227	The build comes in steps, and none has finished this rule.
