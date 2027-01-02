@@ -525,7 +525,7 @@ impl Sigs {
         self.pending = Some(pending.clone());
         inherit_values(self);
         inherit_bounds(self, resolved);
-        runtime_parameters_in_logic(self);
+        runtime_parameters_in_logic(self, resolved);
         if !functions_only {
             self.solver = Default::default();
             crate::finite::hold_inline(self);

@@ -521,9 +521,9 @@ life.types	outside the fragment
 logic.call.infer	outside the fragment
 logic.call.infer.agree	outside the fragment
 logic.call.infer.proposition	outside the fragment
-logic.capture	partly	Reference.Shared.logicVersion	Uses snapshots of the current contents in the represented calls and bounds. Explicit forms and other capture sites are deferred.
+logic.capture	partly	Reference.Shared.logicVersion	Uses snapshots of the current contents in the represented calls and bounds. The shared fragment lacks explicit capture and dot calls. Reference.Types.logicalDot selects the receiver in the surface reference.
 logic.capture.perm	outside the fragment
-logic.capture.written	outside the fragment
+logic.capture.written	outside the fragment		The shared fragment has no explicit model or snapshot expressions or logic method calls. Reference.Types.expect and Reference.Types.logicalDot check the surface forms.
 logic.choice	outside the fragment
 logic.classical	outside the fragment
 logic.classify	partly	Reference.Shared.Sample.oracle	Separates the fragment's snapshot types and proposition types. General logical and permission classes are deferred.
@@ -554,7 +554,7 @@ logic.fn.opaque	outside the fragment
 logic.fn.open	outside the fragment		No logical function declarations or bodies.
 logic.fn.open.privacy	outside the fragment		No logical function bodies or cross-module visibility.
 logic.fn.recursive	outside the fragment		No recursion in logical functions.
-logic.fn.signature	outside the fragment
+logic.fn.signature	outside the fragment		The shared fragment imports only drop methods. Reference.Types.validLogicReceiver checks logic receiver declarations in the surface reference.
 logic.fn.step.calls	outside the fragment
 logic.fn.step.results	outside the fragment
 logic.fn.total	outside the fragment
@@ -594,7 +594,7 @@ logic.match.refine	outside the fragment
 logic.match.rest	outside the fragment
 logic.matches	outside the fragment
 logic.matches.use	outside the fragment
-logic.method.lookup	outside the fragment
+logic.method.lookup	outside the fragment		The shared fragment has no logic methods, trait lookup or user models. Reference.Types.logicalDot checks dot calls in the surface reference.
 logic.ops.total	outside the fragment
 logic.prop	partly	Reference.Shared.Header.sig	Models needs propositions and proof parameters. First-class proof values are deferred.
 logic.prop.build	outside the fragment
