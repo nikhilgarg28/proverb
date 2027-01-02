@@ -4,7 +4,7 @@ use crate::util::coding::fixed64;
 
 /// The two halves of an internal key: the user's part is `user` bytes long.
 /// `ok` is false for a key with no room for the second half.
-#[derive(Copy, Discard)]
+#[derive(Copy)]
 pub extern struct InternalParts {
     pub ok: bool,
     pub user: usize,

@@ -214,6 +214,69 @@ files.
 **One difference.** The log reader takes a record's type from a signed `char`, so its
 message for type 129 says "unknown record type 4294967169". The port says 129.
 
+## Chunk 5: the LRU cache
+
+`util/cache.cc`. The hash table, the two lists and the reference counts are in
+`util/cache.prvb`. C++ owns the keys, values, deleters and public handles and
+holds each shard's `port::Mutex` around every call. Proverb returns slot
+numbers, and C++ uses them to find its own handles. The Proverb lists link
+slot numbers and check them against the vector length on each use.
+
+LevelDB's tests pass. `compare/cache_trace.cc`, run against LevelDB with and
+without the change, does 1.5 million random inserts, lookups, releases, erases
+and capacity changes. It compares deletion counts and order-sensitive hashes
+and checks that handles remain usable when their entry is replaced or erased.
+The trace also checks that an erase waits for a sleeping deleter to finish.
+On Linux, build the ported trace with `-DCHECK_CACHE_CALLBACK_BOUNDARY` and
+`-Wl,--wrap=cache_entry_retire` to check that deleters run outside the import.
+The pointer-owning version measured about 120 ns against 100 ns for lookup
+and release, and 195 ns against 160 ns for insert and release in one thread
+with 20,000 keys. The slot interface uses a separate C++ payload table.
+
+The cache crosses the C boundary with these explicit trust claims:
+
+- The shard owns `cache_entries` and its mutex serializes concurrent calls.
+  The constructor and destructor have exclusive access.
+- `cache_entry_matches` compares the payload's key with the borrowed bytes.
+  It aborts for an empty or out-of-range slot.
+- `cache_entry_retire` clears the slot and appends its payload to a list of
+  retired entries. It aborts for an empty or out-of-range slot.
+
+Proverb increments the slot's reference count on a lookup and asks C++ to
+retire the payload when the last reference goes away. After Proverb returns,
+C++ installs any new payload, then invokes the retired entries' deleters in
+order and frees their payloads before releasing the shard lock. During
+destruction, C++ does the same with exclusive access to the shard.
+
+The tests check the lists and counts. The slot check catches empty and
+out-of-range slots. An incorrect slot that still names a live payload passes
+that check. C++ callers must release each handle exactly once.
+
+## Chunk 6: decoding manifest records
+
+`db/version_edit.cc`. `VersionEdit::DecodeFrom` reads a record of the manifest,
+which comes from disk. The decoder is now in `db/version_edit.prvb` and calls the
+public setters of `VersionEdit`. Every index into the record is proven in bounds.
+Encoding stays in C++.
+
+LevelDB's tests pass. `compare/edit_trace.cc` writes length-delimited input,
+status, and re-encoded output for each record. Run it against the two libraries
+and compare the binary outputs with `cmp`. It exercises one million random,
+damaged and truncated records, plus two structured edits whose debug
+renderings are identical.
+
+The manifest decoder trusts eight C++ setters. `edit_set_comparator` sets the
+comparator name. `edit_set_log_number`, `edit_set_prev_log_number`,
+`edit_set_next_file`, and `edit_set_last_sequence` set their respective
+counters. `edit_add_compact_pointer` copies the key for the level,
+`edit_remove_file` records a deletion, and `edit_add_file` records the new
+file with copies of both keys.
+
+Version and compaction picking (`db/version_set.cc`) need no lock of their own,
+but they walk C++ vectors of files and compare keys through C++. Porting them
+before the file metadata moves to Proverb would add calls across the boundary
+and prove little.
+
 ## What stopped the rest
 
 - **Holding what C++ gave.** A C++ iterator, table or database keeps pointers to

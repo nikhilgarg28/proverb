@@ -1,0 +1,422 @@
+//! `util/cache.cc`: one shard of the LRU cache. C++ holds a `LruCache` by its
+//! address and holds the shard's mutex around every call here.
+//!
+//! The lists and hash chains refer to slots by number. C++ owns each payload
+//! and lends its slot table only for the duration of a call.
+use foundation::logical::length;
+use std::boxed::Box;
+use std::ops::abort;
+use std::perm::{Abort, Heap};
+use std::vec::Vec;
+
+import c "cache_entry_c.h" {
+    /// The table of payloads owned by one C++ shard.
+    pub trusted "the shard owns the table and its mutex serializes concurrent calls"
+    struct cache_entries;
+
+    trusted "compares the key of this slot's payload with these bytes, or aborts if it is absent"
+    fn cache_entry_matches(entries: &cache_entries, slot: usize, key: &[u8]) -> bool
+        needs(&Abort);
+
+    trusted "clears the C++ slot and queues its payload for deletion after the call, or aborts if it is absent"
+    fn cache_entry_retire(entries: &mut cache_entries, slot: usize)
+        needs(&Abort);
+}
+
+/// The head of the list of entries that only the cache refers to, oldest next.
+const LRU: usize = 0;
+/// The head of the list of entries that a caller refers to.
+const IN_USE: usize = 1;
+/// The end of a hash chain, and of the list of free slots.
+const NONE: usize = 0;
+
+pub struct Slot {
+    prev: usize,
+    next: usize,
+    /// The next entry in the same bucket, or the next free slot.
+    next_hash: usize,
+    hash: u32,
+    charge: usize,
+    /// One for the cache while it holds the entry, and one for each handle.
+    refs: u32,
+    in_cache: bool,
+}
+
+#[derive(!Discard)]
+pub struct LruCache {
+    slots: Vec<Slot, Malloc>,
+    buckets: Vec<usize, Malloc>,
+    free: usize,
+    elems: usize,
+    capacity: usize,
+    usage: usize,
+}
+
+fn empty_slot(at: usize) -> Slot {
+    Slot {
+        prev: at,
+        next: at,
+        next_hash: NONE,
+        hash: 0,
+        charge: 0,
+        refs: 0,
+        in_cache: false,
+    }
+}
+
+/// A link that does not name a slot would mean the lists are broken.
+fn slot(c: &LruCache, i: usize) -> (j: usize) gives(@(j === i), @(j < length(model!(c.slots))))
+    needs(&Abort)
+{
+    let n = c.slots.len();
+    let same: @(n === length(model!(c.slots))) = _;
+    if i >= n {
+        abort();
+    }
+    i
+}
+
+pub extern fn lru_new(capacity: usize) -> Box<LruCache, Malloc> needs(&Heap, &Abort) {
+    let mut slots: Vec<Slot, Malloc> = Vec::new();
+    slots.push(empty_slot(LRU)).or_abort();
+    slots.push(empty_slot(IN_USE)).or_abort();
+    let mut buckets: Vec<usize, Malloc> = Vec::new();
+    buckets.push(NONE).or_abort();
+    buckets.push(NONE).or_abort();
+    buckets.push(NONE).or_abort();
+    buckets.push(NONE).or_abort();
+    Box::new(
+        LruCache {
+            slots: slots,
+            buckets: buckets,
+            free: NONE,
+            elems: 0,
+            capacity: capacity,
+            usage: 0,
+        },
+    )
+        .or_abort()
+}
+
+fn unlink(c: &mut LruCache, i: usize) needs(&Abort) {
+    let i = slot(&c, i);
+    let p = c.slots[i].prev;
+    let n = c.slots[i].next;
+    let p = slot(&c, p);
+    c.slots[p].next = n;
+    let n = slot(&c, n);
+    c.slots[n].prev = p;
+}
+
+/// Puts slot `i` at the new end of the list with this head.
+fn append(c: &mut LruCache, head: usize, i: usize) needs(&Abort) {
+    let head = slot(&c, head);
+    let last = c.slots[head].prev;
+    let i = slot(&c, i);
+    c.slots[i].next = head;
+    c.slots[i].prev = last;
+    let last = slot(&c, last);
+    c.slots[last].next = i;
+    let head = slot(&c, head);
+    c.slots[head].prev = i;
+}
+
+/// Moves an entry that a caller takes to the list of those in use.
+fn acquire(c: &mut LruCache, i: usize) needs(&Abort) {
+    let i = slot(&c, i);
+    if c.slots[i].refs == 1 && c.slots[i].in_cache {
+        unlink(&mut c, i);
+        append(&mut c, IN_USE, i);
+    }
+    let i = slot(&c, i);
+    c.slots[i].refs = c.slots[i].refs.wrapping_add(1);
+}
+
+/// Drops one reference. The last one retires the payload and frees its slot.
+fn unref(c: &mut LruCache, entries: &mut cache_entries, i: usize) needs(&Abort) {
+    let i = slot(&c, i);
+    let refs = c.slots[i].refs;
+    if refs == 0 {
+        abort();
+    }
+    c.slots[i].refs = refs - 1;
+    if refs == 1 {
+        cache_entry_retire(&mut entries, i);
+        let i = slot(&c, i);
+        c.slots[i].next_hash = c.free;
+        c.free = i;
+    } else if refs == 2 {
+        let i = slot(&c, i);
+        if c.slots[i].in_cache {
+            // no longer in use
+            unlink(&mut c, i);
+            append(&mut c, LRU, i);
+        }
+    }
+}
+
+/// Takes an entry that is no longer in the table out of the cache.
+fn finish_erase(c: &mut LruCache, entries: &mut cache_entries, i: usize) needs(&Abort) {
+    unlink(&mut c, i);
+    let i = slot(&c, i);
+    c.slots[i].in_cache = false;
+    c.usage = c.usage.wrapping_sub(c.slots[i].charge);
+    unref(&mut c, &mut entries, i);
+}
+
+fn bucket(c: &LruCache, hash: u32) -> (b: usize) gives(@(b < length(model!(c.buckets))))
+    needs(&Abort)
+{
+    let n = c.buckets.len();
+    if n == 0 {
+        abort();
+    }
+    let b = (hash as usize) % n;
+    b
+}
+
+/// What comes before an entry in its chain: an entry, or the bucket itself.
+#[derive(Copy)]
+struct Place {
+    before: usize,
+    found: usize,
+}
+
+fn find(c: &LruCache, entries: &cache_entries, key: &[u8], hash: u32) -> Place
+    needs(&Abort)
+{
+    let b = bucket(&c, hash);
+    let mut before = NONE;
+    let mut i = c.buckets[b];
+    while i != NONE {
+        let j = slot(&c, i);
+        if c.slots[j].hash == hash && cache_entry_matches(&entries, j, &key) {
+            break;
+        }
+        before = j;
+        i = c.slots[j].next_hash;
+    }
+    Place { before: before, found: i }
+}
+
+/// Makes what stood before `at` point to `to`.
+fn relink(c: &mut LruCache, hash: u32, at: Place, to: usize) needs(&Abort) {
+    if at.before == NONE {
+        let b = bucket(&c, hash);
+        c.buckets[b] = to;
+    } else {
+        let p = slot(&c, at.before);
+        c.slots[p].next_hash = to;
+    }
+}
+
+/// Takes the entry at `at` out of the table.
+fn take_out(c: &mut LruCache, hash: u32, at: Place) needs(&Abort) {
+    let i = slot(&c, at.found);
+    let after = c.slots[i].next_hash;
+    relink(&mut c, hash, at, after);
+    c.elems = c.elems.wrapping_sub(1);
+}
+
+/// Takes slot `i`, which is in the table, out of it.
+fn remove_slot(c: &mut LruCache, i: usize) needs(&Abort) {
+    let i = slot(&c, i);
+    let hash = c.slots[i].hash;
+    let b = bucket(&c, hash);
+    let mut before = NONE;
+    let mut at = c.buckets[b];
+    while at != i {
+        let j = slot(&c, at);
+        before = j;
+        at = c.slots[j].next_hash;
+        if at == NONE {
+            abort();
+        }
+    }
+    take_out(&mut c, hash, Place { before: before, found: i });
+}
+
+/// Twice as many buckets as before, and every chain made again.
+fn grow(c: &mut LruCache) needs(&Heap, &Abort) {
+    let n = c.buckets.len();
+    let wanted = n.wrapping_mul(2);
+    let mut fresh: Vec<usize, Malloc> = Vec::new();
+    let mut k = 0usize;
+    while k < wanted {
+        fresh.push(NONE).or_abort();
+        k = k + 1;
+    }
+    let old = std::mem::replace(&mut c.buckets, fresh);
+    let mut b = 0usize;
+    while b < old.len() {
+        let mut i = old.at(b);
+        while i != NONE {
+            let j = slot(&c, i);
+            let after = c.slots[j].next_hash;
+            let to = bucket(&c, c.slots[j].hash);
+            let first = c.buckets[to];
+            let j = slot(&c, j);
+            c.slots[j].next_hash = first;
+            let to = bucket(&c, c.slots[j].hash);
+            c.buckets[to] = j;
+            i = after;
+        }
+        b = b + 1;
+    }
+    end(old);
+}
+
+/// Gives the memory of a vector back.
+fn end<T>(v: Vec<T, Malloc>) {
+    let mut v = v;
+    v.clear();
+    v.deinit();
+}
+
+/// A slot that no entry has.
+fn new_slot(c: &mut LruCache) -> usize needs(&Heap, &Abort) {
+    if c.free != NONE {
+        let i = slot(&c, c.free);
+        c.free = c.slots[i].next_hash;
+        i
+    } else {
+        let i = c.slots.len();
+        c.slots.push(empty_slot(i)).or_abort();
+        i
+    }
+}
+
+fn evict(c: &mut LruCache, entries: &mut cache_entries) needs(&Abort) {
+    while c.usage > c.capacity {
+        let head = slot(&c, LRU);
+        let old = c.slots[head].next;
+        if old == LRU {
+            break;
+        }
+        remove_slot(&mut c, old);
+        finish_erase(&mut c, &mut entries, old);
+    }
+}
+
+/// Reserves a live slot for a payload C++ will install after this call.
+pub extern fn lru_insert(
+    c: &mut LruCache,
+    entries: &mut cache_entries,
+    key: &[u8],
+    hash: u32,
+    charge: usize,
+) -> usize needs(&Heap, &Abort) {
+    let i = new_slot(&mut c);
+    let cached = c.capacity > 0;
+    let mut old = NONE;
+    if cached {
+        let at = find(&c, &entries, &key, hash);
+        old = at.found;
+        let after = if old == NONE {
+            NONE
+        } else {
+            let o = slot(&c, old);
+            c.slots[o].next_hash
+        };
+        let i = slot(&c, i);
+        c.slots[i].next_hash = after;
+        relink(&mut c, hash, at, i);
+        if old == NONE {
+            c.elems = c.elems.wrapping_add(1);
+        }
+    }
+    let i = slot(&c, i);
+    if c.slots[i].refs != 0 {
+        abort();
+    }
+    c.slots[i].hash = hash;
+    c.slots[i].charge = charge;
+    c.slots[i].refs = if cached { 2 } else { 1 };
+    c.slots[i].in_cache = cached;
+    c.slots[i].prev = i;
+    c.slots[i].next = i;
+    if cached {
+        append(&mut c, IN_USE, i);
+        c.usage = c.usage.wrapping_add(charge);
+        if old != NONE {
+            finish_erase(&mut c, &mut entries, old);
+        }
+        if c.elems > c.buckets.len() {
+            grow(&mut c);
+        }
+    }
+    evict(&mut c, &mut entries);
+    i
+}
+
+/// Acquires a reference and returns its slot, or NONE on a miss.
+pub extern fn lru_lookup(
+    c: &mut LruCache, entries: &cache_entries, key: &[u8], hash: u32,
+) -> usize needs(&Abort) {
+    let at = find(&c, &entries, &key, hash);
+    if at.found != NONE {
+        acquire(&mut c, at.found);
+    }
+    at.found
+}
+
+/// Gives back a reference that `lru_insert` or `lru_lookup` left.
+pub extern fn lru_release(c: &mut LruCache, entries: &mut cache_entries, i: usize)
+    needs(&Abort)
+{
+    unref(&mut c, &mut entries, i);
+}
+
+pub extern fn lru_erase(
+    c: &mut LruCache, entries: &mut cache_entries, key: &[u8], hash: u32,
+) needs(&Abort) {
+    let at = find(&c, &entries, &key, hash);
+    if at.found != NONE {
+        take_out(&mut c, hash, at);
+        finish_erase(&mut c, &mut entries, at.found);
+    }
+}
+
+pub extern fn lru_prune(c: &mut LruCache, entries: &mut cache_entries) needs(&Abort) {
+    let head = slot(&c, LRU);
+    let mut old = c.slots[head].next;
+    while old != LRU {
+        remove_slot(&mut c, old);
+        finish_erase(&mut c, &mut entries, old);
+        let head = slot(&c, LRU);
+        old = c.slots[head].next;
+    }
+}
+
+pub extern fn lru_set_capacity(c: &mut LruCache, entries: &mut cache_entries, capacity: usize)
+    needs(&Abort)
+{
+    c.capacity = capacity;
+    evict(&mut c, &mut entries);
+}
+
+pub extern fn lru_total_charge(c: &LruCache) -> usize {
+    c.usage
+}
+
+/// Retires what the cache holds. No handle may be left.
+pub extern fn lru_free(c: Box<LruCache, Malloc>, entries: &mut cache_entries)
+    needs(&Heap, &Abort)
+{
+    let mut c = c.into_inner();
+    let head = slot(&c, IN_USE);
+    if c.slots[head].next != IN_USE {
+        abort();
+    }
+    lru_prune(&mut c, &mut entries);
+    let LruCache { slots, buckets, free: _, elems: _, capacity: _, usage: _ } = c;
+    let mut i = 0usize;
+    while i < slots.len() {
+        if slots.at(i).refs != 0 {
+            abort();
+        }
+        i = i + 1;
+    }
+    end(slots);
+    end(buckets);
+}
