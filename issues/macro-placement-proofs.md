@@ -77,3 +77,22 @@ definition. The exact check on logic `prove!` does not cover a bare `_`
 inside a logic body. The twelve source programs run during this change
 include snapshot-arms, snapshot-payload, snapshot-proof, structural-combined
 and structural-options. They all returned 43 with the driver.
+
+### Proof applications and bounds, 2027-01-02
+
+An application of a local implication could still ask for a premise by
+writing `id(_)`. A regression starts with `a === b` and applies an identity
+proof to that exact premise, then changes the premise to
+`a === b || a === b`. Before this change the second program compiled.
+Both the known-domain path and the path that waits for the fill pass now
+request the exact fact. Explicit `# (_)` entries, logical slice bounds and
+index bounds use the same restriction.
+
+The enum Clone experiment has a separate obstacle. In a match arm,
+`at_match` can transport the branch equation to the model using `congr`
+as in `macro-model-constructor.prvb`. A payload's guarantee concerns its
+model. It gives no equality of the two payload snapshots. To substitute
+one payload in the model constructor at a time, an element fragment needs
+to carry the logical binder of the substitution with the payload's model
+type. A runtime variable substitution cannot do that. Keep the controls
+for swapped payloads and for reading proof variables as runtime values.

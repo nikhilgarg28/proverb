@@ -3286,3 +3286,38 @@ fn main() -> u32 { 43u32 }
 "#;
     program_runner()(src, 1, Some(("error[P0200]", "slot")));
 }
+
+#[test]
+fn generated_logic_explicit_entries_cannot_bypass_exact_preconditions() {
+    let src = include_str!("../../testkit/tests/source-runs/macro-computed-law.prvb")
+        .replace(
+            "trait Law",
+            "logic fn require(p: Prop) -> Prop needs(@(p)) { p }\ntrait Law",
+        )
+        .replace("let k:", "let _v = require(a === b) # (_); let k:");
+    let run = program_runner();
+    run(&src, 43, None);
+    run(
+        &src.replace("needs(@(p))", "needs(@(p || p))"),
+        1,
+        Some(("error[P0312]", "matching fact in scope")),
+    );
+}
+
+#[test]
+fn generated_logic_applications_cannot_search_for_a_premise() {
+    let src = include_str!("../../testkit/tests/source-runs/macro-computed-law.prvb").replace(
+        "let k:",
+        "let id: @((a === b) ==> (a === b)) = |x| x; let _v = id(_); let k:",
+    );
+    let run = program_runner();
+    run(&src, 43, None);
+    run(
+        &src.replace(
+            "((a === b) ==> (a === b))",
+            "((a === b || a === b) ==> (a === b || a === b))",
+        ),
+        1,
+        Some(("error[P0312]", "matching fact in scope")),
+    );
+}

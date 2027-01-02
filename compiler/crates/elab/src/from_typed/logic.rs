@@ -6280,10 +6280,7 @@ impl Types<'_> {
         if self.open_proof(proof, s) {
             for a in args {
                 let t = match a.kind {
-                    t::ExprKind::Hole => {
-                        let id = self.fresh_hole(a.node, "", s)?;
-                        self.hole_at(id, a.node, s)?
-                    }
+                    t::ExprKind::Hole => self.pending_premise(a.node, s)?,
                     _ => self.term(a, s)?,
                 };
                 value = t_::app(value, t);
@@ -6304,10 +6301,9 @@ impl Types<'_> {
             // value now.
             let mut t = match &a.kind {
                 t::ExprKind::Hole if s.holes.is_none() && super::reads_now(&domain) => {
-                    let id = self.fresh_hole(a.node, "", s)?;
-                    self.hole_at(id, a.node, s)?
+                    self.pending_premise(a.node, s)?
                 }
-                t::ExprKind::Hole => self.hole(a.node, (*domain).clone(), "", s)?,
+                t::ExprKind::Hole => self.placed_hole(a.node, (*domain).clone(), "", s)?,
                 _ => {
                     // a proof written as a function proves the premise
                     if matches!(self.d.ty(a.ty), t::Ty::Proof(_)) {
@@ -6541,6 +6537,22 @@ impl Types<'_> {
         Some((ty, args[n + 3..].to_vec()))
     }
 
+    fn placed_declaration(&self) -> bool {
+        matches!(&self.d.kind, t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)
+            if f.attrs.derived_method || f.attrs.module_output)
+    }
+
+    /// The fill pass reads this premise from the proof being applied.
+    /// Keep the placement restriction even when its domain is not yet known.
+    fn pending_premise(&self, node: t::NodeId, s: &mut Scope) -> R<c::TmTree> {
+        let id = self.fresh_hole(node, "", s)?;
+        if self.placed_declaration() {
+            Ok(super::strategy::exact_request(id))
+        } else {
+            self.hole_at(id, node, s)
+        }
+    }
+
     /// Generated calls and explicit proof requests must use an exact fact,
     /// including requests nested inside a proof or a logic method.
     fn placed_hole(
@@ -6550,9 +6562,7 @@ impl Types<'_> {
         callee: &str,
         s: &mut Scope,
     ) -> R<c::TmTree> {
-        if matches!(&self.d.kind, t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)
-            if f.attrs.derived_method || f.attrs.module_output)
-        {
+        if self.placed_declaration() {
             s.asked += 1;
             let id = self.fresh_hole(node, callee, s)?;
             return Ok(super::holes::written(
@@ -6639,7 +6649,7 @@ impl Types<'_> {
     /// The proof `p` written for `goal`, which a proof left to find is of.
     fn given_proof(&self, p: &t::Expr, goal: c::TmTree, s: &mut Scope) -> R<c::TmTree> {
         match p.kind {
-            t::ExprKind::Hole => self.hole(p.node, goal, "", s),
+            t::ExprKind::Hole => self.placed_hole(p.node, goal, "", s),
             _ => self.term(p, s),
         }
     }
@@ -8340,7 +8350,7 @@ impl Types<'_> {
                 t_::nat_le(lo.clone(), hi.clone()),
                 t_::nat_le(hi.clone(), n),
             );
-            let proof = self.hole(e.node, goal.clone(), "slice bounds", s)?;
+            let proof = self.placed_hole(e.node, goal.clone(), "slice bounds", s)?;
             let taken = t_::apps(t_::c("List.take", &[1]), [ty.clone(), hi, xs]);
             let sub = t_::apps(t_::c("List.drop", &[1]), [ty.clone(), lo, taken]);
             let checked = t_::apps(
@@ -8414,7 +8424,7 @@ impl Types<'_> {
                 t_::apps(t_::c("List.modify", &[1]), [ty.clone(), xs, lo, f]),
             )
         };
-        let proof = self.hole(e.node, goal.clone(), "slice bounds", s)?;
+        let proof = self.placed_hole(e.node, goal.clone(), "slice bounds", s)?;
         let checked = t_::apps(
             t_::lam(goal, t_::lam(t_::list_ty(ty), t_::bound(0))),
             [proof, ys],
@@ -9741,7 +9751,7 @@ impl Types<'_> {
                     args.push(value);
                 }
             }
-            self.hole(node, bound, callee, s)
+            self.placed_hole(node, bound, callee, s)
         })
     }
 
