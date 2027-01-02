@@ -1,0 +1,18 @@
+{
+  "question": "Can a dependent crate attach an inherent proof method to an imported family?",
+  "spec": [
+    "logic.proof.method"
+  ],
+  "rfc": "0182",
+  "entry": "app",
+  "files": {
+    "lib/Proverb.toml": "[package]\nname = \"facts\"\n",
+    "lib/src/lib.prvb": "pub prop Mark(i: Nat) { Here => { true } }\n",
+    "app/Proverb.toml": "[package]\nname = \"app\"\n\n[dependencies]\nfacts = { path = \"../lib\", public = false }\n",
+    "app/src/lib.prvb": "use facts::Mark;\nimpl<i: Nat> @(Mark(i)) { logic fn keep(self) -> @(Mark(i)) { self } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "defining crate"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "May an inherent proof impl select only the literal zero?",
+  "spec": [
+    "logic.proof.method"
+  ],
+  "rfc": "0182",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "pub prop Mark(i: Nat) { Here => { true } }\nimpl @(Mark(0)) { pub logic fn keep(self) -> @(Mark(0)) { self } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "must cover all arguments"
+  }
+}

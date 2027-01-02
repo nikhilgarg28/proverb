@@ -1,0 +1,12 @@
+{
+  "question": "Can an inherent proof method return another proof?",
+  "spec": [
+    "logic.proof.member"
+  ],
+  "rfc": "0182",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "prop Mark(i: Nat) { Here => { true } }\nimpl<i: Nat> @(Mark(i)) { logic fn keep(self) -> @(Mark(i)) { self } }\n"
+  }
+}

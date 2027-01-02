@@ -1,0 +1,19 @@
+//~ question: Does a returned fact support a method in an executable function?
+//~ spec: logic.proof.lookup
+//~ rfc: 0182
+
+prop Zero(n: Nat) { Value => { n === 0 } }
+impl<n: Nat> @(Zero(n)) {
+    logic fn value(self) -> @(n === 0) {
+        let Zero::Value @ equal = self;
+        equal
+    }
+}
+fn zero() -> (r: u32) gives(@(Zero(r))) {
+    let h: @(Zero(0)) = Zero::Value @ _;
+    0u32
+}
+fn client() {
+    let x # (h) = zero();
+    let _ok: @(x === 0) = h.value();
+}

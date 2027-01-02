@@ -1,0 +1,23 @@
+//~ question: Does a bound proof method result remember the value before the write?
+//~ spec: logic.proof.result
+//~ rfc: 0182
+
+prop Equal(a: Nat, b: Nat) { Same => { a === b } }
+
+impl<a: Nat, b: Nat> @(Equal(a, b)) {
+    logic fn flip(self) -> @(Equal(b, a)) {
+        let Equal::Same @ e = self;
+        Equal::Same @ (std::logical::sym(e))
+    }
+    logic fn equal(self) -> @(a === b) {
+        let Equal::Same @ e = self;
+        e
+    }
+}
+fn example(mut x: u32, y: u32) needs(h: @(Equal(x, y))) {
+    let before = snap!(x);
+    let saved = h.flip();
+    x = 1;
+    let _prior: @(y === u32::model(before)) = saved.equal();
+    let _now: @(x === 1) = _;
+}

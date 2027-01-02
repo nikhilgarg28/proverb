@@ -1,0 +1,18 @@
+{
+  "question": "Does publishing a proposition publish a private proof method?",
+  "spec": [
+    "logic.proof.lookup"
+  ],
+  "rfc": "0182",
+  "entry": "app",
+  "files": {
+    "lib/Proverb.toml": "[package]\nname = \"facts\"\n",
+    "lib/src/lib.prvb": "pub prop Mark(i: Nat) { Here => { true } }\nimpl<i: Nat> @(Mark(i)) { logic fn keep(self) -> @(Mark(i)) { self } }\n",
+    "app/Proverb.toml": "[package]\nname = \"app\"\n\n[dependencies]\nfacts = { path = \"../lib\", public = false }\n",
+    "app/src/lib.prvb": "use facts::Mark;\nlogic fn client<i: Nat>(h: @(Mark(i))) -> @(Mark(i)) { h.keep() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "visible only"
+  }
+}

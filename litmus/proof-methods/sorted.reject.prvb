@@ -1,0 +1,32 @@
+//~ question: Can a non-strict comparison exclude an equal key from the left prefix?
+//~ spec: logic.proof.apply
+//~ rfc: 0182
+
+use std::logical::{List, length, read_at};
+
+pub prop Sorted(xs: List<Nat>) {
+    Pairs => {
+        forall |i: Nat, j: Nat|
+            (i <= j && j < length(xs)) ==>
+                read_at(xs, i, _) <= read_at(xs, j, _)
+    }
+}
+
+impl<xs: List<Nat>> @(Sorted(xs)) {
+    pub logic fn at<i: Nat, j: Nat>(
+        self, order: @(i <= j), end: @(j < length(xs)),
+    ) -> @(read_at(xs, i, _) <= read_at(xs, j, _)) {
+        let Sorted::Pairs @ pairs = self;
+        pairs(i, j, _)
+    }
+
+    pub logic fn prefix_lt<i: Nat, key: Nat>(
+        self, valid: @(i < length(xs)), small: @(read_at(xs, i, _) <= key),
+    ) -> @(forall |j: Nat| j <= i ==> read_at(xs, j, _) < key) {
+        |j: Nat, le: @(j <= i)| {
+            let ord: @(read_at(xs, j, _) <= read_at(xs, i, _)) = self.at(le, valid);
+            prove!(_) by |g: std::proof::Goal| g.search(names!()) //~ error[P0312]: the strategy found no proof
+        }
+    }
+}
+//~ if-run: no runtime effect, a search could skip an earlier copy of the key

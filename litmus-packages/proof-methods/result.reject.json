@@ -1,0 +1,16 @@
+{
+  "question": "Can a proof impl define a runtime method?",
+  "spec": [
+    "logic.proof.member"
+  ],
+  "rfc": "0182",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"app\"\n",
+    "app/src/lib.prvb": "prop Mark(i: Nat) { Here => { true } }\nimpl<i: Nat> @(Mark(i)) { fn number(self) -> u32 { 0u32 } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "pure logic function"
+  }
+}

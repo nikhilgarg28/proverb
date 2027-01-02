@@ -1,0 +1,15 @@
+//~ question: Can a bare proposition parameter acquire methods from the desired result?
+//~ spec: logic.proof.lookup
+//~ rfc: 0182
+
+prop Zero(n: Nat) { Value => { n === 0 } }
+impl<n: Nat> @(Zero(n)) {
+    logic fn value(self) -> @(n === 0) {
+        let Zero::Value @ equal = self;
+        equal
+    }
+}
+logic fn client(p: Prop, h: @(p)) -> @(0 === 0) {
+    h.value() //~ error[P0203]: value
+}
+//~ if-run: no runtime effect, the call has no family from which to select a method
