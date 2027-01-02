@@ -552,8 +552,10 @@ impl Kernel {
             },
             Node::Nat(n) => View::Nat { value: n.sym },
         };
+        crate::prof::add(0, 1);
         let i = self.store.mk(view);
         if !self.taken(i) {
+            crate::prof::add(1, 1);
             self.fill(i, &n);
         }
         i
@@ -851,6 +853,7 @@ impl Kernel {
         if let Some(&v) = self.instantiated.get(&(e, list, depth)) {
             return Ok(v);
         }
+        crate::prof::add(8, 1);
         let node = match self.node(e) {
             Node::Bound(i) => {
                 // not below `depth`: `e` needs more binders than that
@@ -921,6 +924,7 @@ impl Kernel {
         if let Some(&v) = cache.get(&key) {
             return Ok(v);
         }
+        crate::prof::add(7, 1);
         let mut value = e;
         loop {
             let next = match self.node(value) {
@@ -1418,10 +1422,12 @@ impl Kernel {
         Ok(ty)
     }
     fn infer(&mut self, context: &mut Context, e: Id) -> Result<Id> {
+        crate::prof::add(4, 1);
         let key = (context.id(), e, self.preserve_definitions);
         if let Some(&ty) = self.inferred.get(&key) {
             return Ok(ty);
         }
+        crate::prof::add(5, 1);
         let ty = self.infer_uncached(context, e)?;
         self.inferred.insert(key, ty);
         Ok(ty)
@@ -1620,10 +1626,12 @@ impl Kernel {
         if a == b {
             return Ok(true);
         }
+        crate::prof::add(2, 1);
         let key = (context.id(), a, b, self.preserve_definitions);
         if let Some(&same) = self.compared.get(&key) {
             return Ok(same);
         }
+        crate::prof::add(3, 1);
         let same = self.equal_uncached(context, a, b)?;
         self.compared.insert(key, same);
         Ok(same)
@@ -2602,9 +2610,9 @@ impl CheckedLogicEnv {
         }
         self.telescope.truncate(keep);
         let mut context = std::mem::take(&mut self.telescope);
-        let result = more.iter().try_for_each(|(d, v)| {
+        let result = crate::prof::time(19, 20, || more.iter().try_for_each(|(d, v)| {
             check_entry_with(&mut self.kernel, &mut context, d, v.as_ref(), &input)
-        });
+        }));
         self.telescope = context;
         result
     }
@@ -2619,10 +2627,10 @@ impl CheckedLogicEnv {
         let mut context = std::mem::take(&mut self.telescope);
         let keep = context.entries.len();
         let kernel = &mut self.kernel;
-        let result = extra
+        let result = crate::prof::time(19, 20, || extra
             .iter()
             .try_for_each(|(d, v)| check_entry(kernel, &mut context, d, v.as_ref()))
-            .and_then(|()| f(kernel, &mut context));
+            .and_then(|()| f(kernel, &mut context)));
         context.truncate(keep);
         self.telescope = context;
         result

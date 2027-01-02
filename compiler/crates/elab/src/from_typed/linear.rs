@@ -2087,6 +2087,18 @@ fn checked(
     store: Option<&Plans>,
     output: Output,
 ) -> Result<(c::Tm, Option<c::TmTree>), GaveUp> {
+    let r = proverb_core::prof::time(11, 12, || checked_(k, st, l, goal, store, output));
+    if r.is_ok() { proverb_core::prof::add(13, 1); }
+    r
+}
+fn checked_(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: &c::TmTree,
+    store: Option<&Plans>,
+    output: Output,
+) -> Result<(c::Tm, Option<c::TmTree>), GaveUp> {
     let goal = normal(k, st, l, goal);
     let a = super::search::prop(st, &goal);
     // A kernel rejection can fall back to the previous encoding. A

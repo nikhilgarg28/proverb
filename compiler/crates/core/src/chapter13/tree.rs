@@ -12,7 +12,7 @@ use proverb_store::terms::Store;
 
 /// The tree in the store.
 pub fn id(st: &mut Store, t: &Tm) -> TmId {
-    intern(st, t).expect("a built term fits the store")
+    crate::prof::time(17, 18, || intern(st, t).expect("a built term fits the store"))
 }
 
 /// The variable `x`.
@@ -778,7 +778,7 @@ impl Shape {
 
 /// The tree of the term `t` of the store `st`.
 pub fn tree(st: &Store, t: TmId) -> Tm {
-    super::terms::unfold(st, t)
+    crate::prof::time(15, 16, || super::terms::unfold(st, t))
 }
 
 /// The shape tree `s` in the store.
