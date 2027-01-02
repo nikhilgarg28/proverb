@@ -649,7 +649,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
         context.hole = Some(id);
         let found = match self.search {
-            Some(f) => f.solve_or_why(context, self.st, &s.logic, a),
+            Some(f) => {
+                let goal = format!("{id}\t{}", super::print::logical_ty(self.st, a).chars().take(300).collect::<String>().replace('\n', " ").replace('\t', " "));
+                let l = s.logic.len();
+                crate::prof::span("hole", &format!("{l}\t{goal}"), || crate::prof::time(9, 10, || f.solve_or_why(context, self.st, &s.logic, a)))
+            }
             None => Err(None),
         };
         let p = match found {
@@ -664,7 +668,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 return Err(e);
             }
         };
-        if let Err(e) = self.k.check(self.st, &s.logic, &p, a) {
+        if let Err(e) = crate::prof::time(23, 14, || self.k.check(self.st, &s.logic, &p, a)) {
             return Err(CoreError::new(
                 Rule::ElabHole,
                 format!("the proof found for the hole does not prove it: {e}"),
@@ -8185,7 +8189,7 @@ fn check_local(
                         let job = &jobs[i];
                         kernel.scope = super::any::fn_scope(&mut local, job.sig, job.body);
                         let BodyResult { mut fills, reads } =
-                            check_job(&kernel, &mut local, job.sig, job.body, search)?;
+                            crate::prof::span("body", job.name, || check_job(&kernel, &mut local, job.sig, job.body, search))?;
                         if fills.is_empty() {
                             return Ok(Some((reads, None)));
                         }
@@ -8247,7 +8251,7 @@ fn check_local(
             continue;
         }
         k.scope = super::any::fn_scope(st, sig, body);
-        match check_job(&k, st, sig, body, search) {
+        match crate::prof::span("body", name, || check_job(&k, st, sig, body, search)) {
             Ok(BodyResult { fills, reads }) => {
                 record(name, reads);
                 if !fills.is_empty() {

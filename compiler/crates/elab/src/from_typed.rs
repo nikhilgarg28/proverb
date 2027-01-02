@@ -1825,6 +1825,16 @@ fn elaborate_with_reads(
     reads: Option<&live::Reads>,
     prepared: Option<Bindings>,
 ) -> R<Elaborated> {
+    let n = d.path_of(d.path).to_string();
+    proverb_core::prof::span("elab", &n, || elaborate_with_reads_(st, env, d, reads, prepared))
+}
+fn elaborate_with_reads_(
+    st: &mut Store,
+    env: &Env,
+    d: &t::TypedDecl,
+    reads: Option<&live::Reads>,
+    prepared: Option<Bindings>,
+) -> R<Elaborated> {
     let tys = Types {
         reads,
         ..Types::new(env, d)

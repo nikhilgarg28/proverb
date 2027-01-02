@@ -60,12 +60,14 @@ usage: proverb <command>
 /// allocator took about a quarter of it. This serves the compiler alone:
 /// the programs it builds or runs name their own allocator.
 #[global_allocator]
-static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static ALLOCATOR: prof_alloc::Alloc<mimalloc::MiMalloc> = prof_alloc::Alloc(mimalloc::MiMalloc);
+mod prof_alloc;
 
 /// The pages of `diagnostics/`, by code.
 const PAGES: &[(&str, &str)] = &include!(concat!(env!("OUT_DIR"), "/pages.rs"));
 
 fn main() -> ExitCode {
+    prof_alloc::start();
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(feature = "jitter")]
     if args == ["--image-worker"] {

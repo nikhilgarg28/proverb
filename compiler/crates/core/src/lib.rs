@@ -7,5 +7,6 @@ pub mod chapter13;
 pub mod generics;
 pub mod intern;
 pub use proverb_layered as layered;
+pub mod prof;
 pub mod proof_kernel;
 pub mod runtime_model;

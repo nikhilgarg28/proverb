@@ -637,9 +637,10 @@ fn intern_parts(s: &mut Store, parts: &[(String, Shape)]) -> Result<Parts, Strin
 
 /// The term `t` names in `s`, as a tree.
 pub fn unfold(s: &Store, t: TmId) -> Tm {
+    crate::prof::add(22, 1);
     let bx = |t| Box::new(unfold(s, t));
     let all = |l| s.tms_items(l).into_iter().map(|t| unfold(s, t)).collect();
-    let name = |x: Sym| s.name(x).to_owned();
+    let name = |x: Sym| { crate::prof::add(20, 1); s.name(x).to_owned() };
     match s.tm_view(t) {
         View::Var { x } => Tm::Var { x: name(x) },
         View::Bound { i } => Tm::Bound { i },
