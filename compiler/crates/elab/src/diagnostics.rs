@@ -147,16 +147,36 @@ fn shadows_unroll(at: Node<'_>, text: &str) -> bool {
         pat.subtree()
             .any(|n| n.kind() == Kind::IdentPat && named(n))
     };
+    let let_binds = |binding: Node<'_>| {
+        binding
+            .children()
+            .take_while(|n| n.kind() != Kind::Eq)
+            .any(binds)
+    };
     for scope in std::iter::successors(at.parent(), |n| n.parent()) {
+        // A successful let link binds its pattern in later links and
+        // the body, but not in its own initializer, loop gives or else.
+        if let Some((condition, body, _)) = scope.conditional_parts()
+            && (at.index() < condition.end_index()
+                || (body.index()..body.end_index()).contains(&at.index()))
+        {
+            let mut links = vec![condition];
+            while let Some(link) = links.pop() {
+                match link.kind() {
+                    Kind::BinExpr => links.extend(link.children().filter(|n| !n.is_token())),
+                    Kind::LetExpr if link.end_index() <= at.index() && let_binds(link) => {
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+        }
         for child in scope.children() {
             let shadow = match child.kind() {
                 Kind::Params | Kind::Needs | Kind::Generics => {
                     child.children().any(|n| named(n) || binds(n))
                 }
-                Kind::LetStmt if child.end_index() <= at.index() => child
-                    .children()
-                    .take_while(|n| n.kind() != Kind::Eq)
-                    .any(binds),
+                Kind::LetStmt if child.end_index() <= at.index() => let_binds(child),
                 Kind::FnItem | Kind::UseItem if scope.kind() == Kind::Block => declares(child),
                 _ if matches!(scope.kind(), Kind::MatchArm | Kind::ForExpr)
                     && child.end_index() <= at.index() =>

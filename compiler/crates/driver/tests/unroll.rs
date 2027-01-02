@@ -233,6 +233,36 @@ fn caller(unroll: u32, t: [u32; 3]) needs(@(t[0] < 7), @(t[1] < 7), @(t[2] < 7))
 }
 
 #[test]
+fn conditional_pattern_shadow_at_the_call() {
+    for (body, strategy) in [
+        ("if let Some(unroll) = v { req(t); }", "std::proof::unroll"),
+        (
+            "while let Some(unroll) = v { req(t); break; }",
+            "std::proof::unroll",
+        ),
+        (
+            "if let Some(unroll) = v && unroll < 4 { req(t); }",
+            "std::proof::unroll",
+        ),
+        ("if let Some(unroll) = v {} else { req(t); }", "unroll"),
+        ("if let Some(n) = v { req(t); }", "unroll"),
+    ] {
+        let program = format!(
+            r#"fn req(t: [u32; 3]) needs(@(forall |k: Nat| k < 3 ==> t[k] < 7)) {{}}
+fn caller(v: Option<u32>, t: [u32; 3])
+    needs(@(t[0] < 7), @(t[1] < 7), @(t[2] < 7)) {{ {body} }}"#
+        );
+        let shown = check(&program, false);
+        let edit = format!("req(t) # (prove!(_) by {strategy})");
+        assert!(
+            shown.contains(&format!("write `{edit}`")),
+            "{body}\n{shown}"
+        );
+        check(&program.replace("req(t)", &edit), true);
+    }
+}
+
+#[test]
 fn guarantee_after_a_sum() {
     let source = r#"fn ret(t: [u32; 3]) -> (r: u32)
     needs(@(t[0] < 7), @(t[1] < 7), @(t[2] < 7))
