@@ -7632,10 +7632,12 @@ fn class_impl_error(
     if let Some((class, _, _)) = std_name(Some(def)).filter(|(name, _, _)| {
         matches!(
             *name,
-            "Copy" | "Discard" | "Send" | "Logical" | "Ambient" | "Literal"
+            "Copy" | "Discard" | "Send" | "Logical" | "Ambient" | "Literal" | "DerivedModel"
         )
     }) {
-        let help = if class == "Discard" {
+        let help = if class == "DerivedModel" {
+            "use the structural model instead of implementing `Model` by hand".to_string()
+        } else if class == "Discard" {
             "every type is `Discard` unless it is declared `#[derive(!Discard)]`".to_string()
         } else if class == "Send" {
             "a type has `Send` unless one of its parts has to stay on one thread".to_string()
@@ -7650,7 +7652,7 @@ fn class_impl_error(
                 "a class",
             )
             .help(help)
-            .note("the compiler derives `Copy`, `Logical` and `!Discard`, and checks what each requires of the fields"),
+            .note(if class == "DerivedModel" { "the compiler supplies this class for a structural model" } else { "the compiler derives `Copy`, `Logical` and `!Discard`, and checks what each requires of the fields" }),
         );
     }
     None

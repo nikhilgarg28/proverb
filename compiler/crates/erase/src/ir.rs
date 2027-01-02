@@ -148,7 +148,9 @@ pub struct Struct {
     /// (`layout.spare.read`), by position, with the first and the last
     /// number that a value has there, where 0 follows the largest. None where no
     /// number is left over.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    // Postcard stores fields by position in the cached macro program.
+    // The empty list must occupy its position too.
+    #[serde(default)]
     pub numbers: Vec<(usize, Option<(u128, u128)>)>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

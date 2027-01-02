@@ -3,9 +3,9 @@ error[P0225]: this implementation of `PartialEq` needs `<Holder as Model>::M: Pa
     |
  10 | #[derive(PartialEq)]
     |          ^^^^^^^^^ the requirement is not met here
-   ::: foundation/cmp/mod.prvb:291:6
+   ::: foundation/cmp/mod.prvb:269:6
     |
-291 |     `impl<$gens> PartialEq for S {
+269 |     `impl<$gens> PartialEq for S {
     |      ---------------------------- implementation generated from here
     |
     = `PartialEq` requires `<Self as Model>::M: PartialEquiv` of every type that implements it

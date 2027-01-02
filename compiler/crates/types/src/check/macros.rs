@@ -167,7 +167,7 @@ fn computation(
     invalid_call: &dyn Fn(Node<'_>) -> Option<Box<Diagnostic>>,
 ) -> Result<(), Box<Diagnostic>> {
     match n.kind() {
-        K::PathPat | K::TupleStructPat => {}
+        K::PathPat | K::TupleStructPat | K::StructPat | K::FieldPat | K::RestPat => {}
         K::ForExpr if arrays => {}
         K::IndexExpr => {}
         // Method lookup must run before we know whether this is an

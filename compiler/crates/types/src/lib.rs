@@ -3487,9 +3487,17 @@ fn unsized_signatures(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
         if let (Some((Mode::Val, _)), Some(ty)) = (f.receiver, f.written_receiver.or(f.self_ty)) {
             check(ty, f.name_span);
         }
-        for p in &f.params {
+        for (index, p) in f.params.iter().enumerate() {
             if p.mode == Mode::Val {
-                check(p.ty, p.span);
+                // A Name is passed by value to the guest. Its caller-side
+                // type is str so the call accepts a literal spelling.
+                let ty = match sigs.macro_code.get(&(f.file.0, f.node)) {
+                    Some(templates::Code::Entry {
+                        params, constants, ..
+                    }) if constants.contains(&index) => params[index],
+                    _ => p.ty,
+                };
+                check(ty, p.span);
             }
         }
         if f.ret_mode == Mode::Val

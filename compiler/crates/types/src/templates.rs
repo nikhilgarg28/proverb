@@ -923,7 +923,7 @@ fn attribute_rows(
             let mut row = Vec::new();
             for value in field
                 .children()
-                .filter(|n| n.kind() == K::Attr)
+                .filter(|n| n.kind() == K::Attr && n.child(K::FieldCheck).is_none())
                 .flat_map(|a| a.children())
                 .filter(|n| !n.is_token())
             {

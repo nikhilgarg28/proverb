@@ -3521,7 +3521,11 @@ impl<'w> R<'w> {
             }
             Kind::ConstItem | Kind::StaticItem => {
                 let around = self.constant;
-                if site == DeclarationSite::Block {
+                // A quoted module constant is not a block-local constant.
+                // Its splices refer to bindings of the producer.
+                if site == DeclarationSite::Block
+                    && !n.parent().is_some_and(|p| p.kind() == Kind::TemplateExpr)
+                {
                     self.local_constant(n);
                 }
                 for c in n.children() {

@@ -496,7 +496,12 @@ pub(crate) fn macro_scalar(
     arg: Node<'_>,
     ty: Ty,
 ) -> R<ConstValue> {
-    Eval::new(ConstCx::of_body(reader, sigs)).expr(file, arg, &Want::Type(ty))
+    // Option arguments use the declaration's types. The evaluator
+    // needs that view to follow array elements and immutable handles.
+    let types = crate::ty::Types::new(&sigs.interner);
+    let mut eval = Eval::new(ConstCx::of_body(reader, sigs));
+    eval.types = Some(types.view());
+    eval.expr(file, arg, &Want::Type(ty))
 }
 
 /// The value the constant or static `id` is declared with.
