@@ -1,2 +1,7 @@
-logic fn id(x: bool) -> bool { x }
-logic fn turned(a: bool) -> @(id(a) === unfold!(id(a))) { prove!(unfold!(id(a)) === id(a)) }
+logic fn id(x: bool) -> bool {
+    x
+}
+
+logic fn turned(a: bool) -> @(id(a) === unfold!(id(a))) {
+    prove!(unfold!(id(a)) === id(a))
+}

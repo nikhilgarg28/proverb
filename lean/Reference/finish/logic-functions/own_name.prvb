@@ -1,1 +1,3 @@
-logic fn t(t: bool) -> bool { t }
+logic fn t(t: bool) -> bool {
+    t
+}
