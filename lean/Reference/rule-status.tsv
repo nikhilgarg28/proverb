@@ -1079,12 +1079,14 @@ rust.unsupported	outside the fragment
 rust.waits	outside the fragment
 rustout.abort	outside the fragment
 rustout.agreement	outside the fragment
+rustout.allocator	outside the fragment
 rustout.atomic	outside the fragment
 rustout.callback	outside the fragment
 rustout.case	outside the fragment
 rustout.cleanup	outside the fragment
 rustout.command	outside the fragment
 rustout.construct	outside the fragment
+rustout.copy-allocation	outside the fragment
 rustout.crates	outside the fragment
 rustout.cross	outside the fragment
 rustout.drop	outside the fragment
