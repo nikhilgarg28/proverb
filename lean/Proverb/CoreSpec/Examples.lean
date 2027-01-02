@@ -53,6 +53,7 @@ def toy : Logic String LTy where
     | .elem i => t ++ "[" ++ i ++ "]"
     | _ => t) ++ "}"
   len _ t := "len " ++ t
+  textBytes t := "bytes " ++ t
   count _ t := "len " ++ t
   lenOf
     | .lit n => toString n

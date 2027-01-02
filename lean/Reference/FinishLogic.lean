@@ -785,6 +785,7 @@ def logicFor (w : World) : Logic Term SortOf where
     | _, t, .elem i, g => .write t i (g (.elem t i))
     | _, _, _, _ => .opaque
   len _ _ := .opaque
+  textBytes _ := .opaque
   count _ _ := .opaque
   lenOf
     | .lit n => .numeral n
