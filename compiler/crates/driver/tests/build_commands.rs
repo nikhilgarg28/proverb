@@ -18468,6 +18468,7 @@ fn main() -> u32 needs(Heap, Abort) {
     let held: @(Box::value(snap!(inner)) === snap!(5u32)) = _;
     let mut b: Box<Box<u32, Malloc>, Malloc> = Box::new(inner).or_abort();
     put(&mut b, 42);
+    let deep: @(Box::value(Box::value(snap!(b))) === snap!(42u32)) = _;
     let via_let = { let n: &u32 = &b; *n };
     let k: u32 = pick(&b);
     let m = same(0u32, &b);
