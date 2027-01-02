@@ -407,7 +407,7 @@ impl Body<'_, '_, '_> {
                     return Err(format!("explicit permission argument on call to {path}"));
                 }
                 if self.item.names.contains(path) {
-                    if needs.iter().any(|n| matches!(n, Entry::Perm { .. })) {
+                    if needs.iter().any(|n| matches!(n, Entry::Perm { ty, mode, .. } if !crate::host::shared_root(item,*mode,*ty))) {
                         return Err(format!("permission on call to {path}"));
                     }
                     let target = match self.item.imports.spelling(self.item.written(e.node), path) {

@@ -16,8 +16,7 @@ machine integers, booleans, borrowed slices, plain Copy C records and
 
 A public C entry with a supported signature becomes a safe Rust function.
 An ordinary public function stays inside the crate, with proof obligations
-in its documentation. The C adapters below cover a subset of those signatures. Dependencies,
-generics, allocation, callbacks and trusted bodies are outside this step.
+in its documentation. The C adapters below cover a subset of those signatures. Package dependencies, generics, allocation, arbitrary callbacks and trusted bodies are outside this step.
 Unsupported selections or operations stop publication.
 
 ## Source and meaning
@@ -79,3 +78,19 @@ library with `c-api` enabled, as in `record_results_and_empty_slices`.
 The driver's `controls_on_entry_and_callback` test instruments the printed
 body to read the registers. A C host changes the controls twice, including
 at a nested callback. Removing the restore instruction must fail the test.
+
+## C functions supplied by the host
+
+For an import of scalars, slices or borrowed opaque objects, the driver
+checks the C header before printing. The report lists each header,
+required symbol and trusted contract. The host supplies those symbols at
+the final link. An ordinary wrapper borrows a handle for the duration of
+the call. Only the raw pointer crosses the boundary, so Rust never needs
+a layout for an opaque object. The handle and all functions requiring one
+stay private to the crate. The C caller promises that the handle is live
+and that its thread and borrowing rules hold.
+
+The host must preserve the controls it received, including around any
+nested call, and may never unwind into the generated code. The integration
+test links a writer to a host, exercises null and non-empty buffers, and
+checks that a safe client cannot re-export the function.

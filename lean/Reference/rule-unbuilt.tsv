@@ -133,14 +133,14 @@ rustout.library	0248	Derive alloc and std requirements and check requested ceili
 rustout.mapping	0248	Mappings beyond machine types, integer ranges, records, slices and Option.
 rustout.modules	0248	Multiple crates and package dependencies.
 rustout.moves	0248	Rust publication and validation remain unbuilt.
-rustout.native	0248	Rust publication and validation remain unbuilt.
+rustout.native	0248	Native providers, archive packaging and C signatures beyond the host import subset.
 rustout.operation	0248	Extend the closed list beyond integer and byte operations.
 rustout.panic	0248	Rust publication and validation remain unbuilt.
 rustout.projection	0248	Check ownership, permissions and callback restrictions.
 rustout.public	0248	Explicit ABI markers, Rust-only signatures and methods.
 rustout.reentry	0248	Rust publication and validation remain unbuilt.
 rustout.report	0248	Report additional transformations as the supported syntax grows.
-rustout.rights	0248	Rust publication and validation remain unbuilt.
+rustout.rights	0248	Check the rest of the Rust rights bundle beyond shared Heap and Abort.
 rustout.rustabi	0248	Rust publication and validation remain unbuilt.
 rustout.safe	0248	Check safe clients of allocating, generic and cross-crate interfaces.
 rustout.self	0248	Rust publication and validation remain unbuilt.
@@ -153,7 +153,7 @@ rustout.test-selection	0248	Support cfg selection, test dependencies and integra
 rustout.tests	0248	Test modules, other return types and additional targets.
 rustout.threads	0248	Rust publication and validation remain unbuilt.
 rustout.types	0248	Publication beyond plain Copy C records.
-rustout.unsafe	0248	Rust publication and validation remain unbuilt.
+rustout.unsafe	0248	Review further primitive, import and cross-crate adapters.
 rustout.unwind	0248	Classify operations outside the pure library subset.
 rustout.unwind-safety	0248	Rust publication and validation remain unbuilt.
 rustout.update	0248	Handle additional output kinds and multi-package updates.

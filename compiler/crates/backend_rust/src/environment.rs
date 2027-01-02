@@ -11,7 +11,7 @@ const TARGETS: &str = r#"all(target_pointer_width = "64", any(
     all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))
 ))"#;
 
-fn scalar(d: &TypedDecl, t: TyId) -> Option<&'static str> {
+pub(super) fn scalar(d: &TypedDecl, t: TyId) -> Option<&'static str> {
     match d.ty(t) {
         Ty::Bool => Some("bool"),
         Ty::Int(IntTy::U128 | IntTy::I128) => None,
@@ -88,7 +88,9 @@ fn entry(d: &TypedDecl, records: &BTreeMap<&str, &TypedDecl>) -> Result<String> 
         || f.attrs.trusted
         || f.attrs.erased
         || f.attrs.erase
-        || !f.needs.is_empty()
+        || f.needs
+            .iter()
+            .any(|n| n.after.is_some() || !crate::host::shared_root(d, n.mode, n.ty))
     {
         return Err(unsupported());
     }
@@ -106,6 +108,14 @@ fn entry(d: &TypedDecl, records: &BTreeMap<&str, &TypedDecl>) -> Result<String> 
             params.push(format!("a{i}: {ptr} {ty}"));
             params.push(format!("n{i}: usize"));
             setup.push_str(&slice(i, mutable));
+        } else if let Some(path) = crate::host::object(d, p.ty, records) {
+            let target = path.split_once("::").ok_or_else(unsupported)?.1;
+            let mutable = p.mode == proverb_typed::Mode::Mut;
+            let ptr = if mutable { "*mut" } else { "*const" };
+            params.push(format!("a{i}: {ptr} core::ffi::c_void"));
+            let borrow = crate::sigil(p.mode);
+            args.push(format!("{borrow}crate::{target}(a{i} as *mut _)"));
+            continue;
         } else {
             return Err(unsupported());
         }

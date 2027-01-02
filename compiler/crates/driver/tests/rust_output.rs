@@ -686,3 +686,128 @@ int main(void) {
     );
     run(&mut Command::new(root.join("records")), true);
 }
+
+// A C++ host can lend an opaque object. A safe Rust client cannot
+// manufacture its handle or call the entry that requires it.
+#[cfg(all(
+    target_pointer_width = "64",
+    any(
+        all(target_arch = "x86_64", target_os = "linux"),
+        all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))
+    )
+))]
+#[test]
+fn host_object_and_import() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture(
+        root,
+        "writer",
+        &[
+            (
+                "lib.prvb",
+                r#"use std::perm::{Abort, Heap};
+
+import c "sink.h" {
+    /// The output object.
+    pub struct log_sink;
+
+    trusted "appends the bytes synchronously"
+    fn log_sink_append(to: &mut log_sink, bytes: &[u8]) -> bool needs(&Heap, &Abort);
+}
+
+pub extern fn append(to: &mut log_sink, bytes: &[u8]) -> bool needs(&Heap, &Abort) {
+    log_sink_append(&mut to, &bytes)
+}
+"#,
+            ),
+            (
+                "sink.h",
+                r#"#ifndef SINK_H
+#define SINK_H
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+struct log_sink;
+bool log_sink_append(struct log_sink*, const uint8_t*, size_t);
+#endif
+"#,
+            ),
+        ],
+    );
+    run(&mut command(root, "writer"), true);
+    let out = root.join("writer-out");
+    let report = fs::read_to_string(out.join("report.json")).unwrap();
+    assert!(
+        report.contains("C only")
+            && report.contains("final host must supply `log_sink_append`")
+            && report.contains("c-api available"),
+        "{report}"
+    );
+    let rust = fs::read_to_string(out.join("writer/src/lib.rs")).unwrap();
+    assert!(
+        rust.contains("pub(crate) fn append(")
+            && rust.contains("/// The output object.")
+            && rust.contains("appends the bytes synchronously"),
+        "{rust}"
+    );
+    let link = root.join("link");
+    write(
+        link.join("Cargo.toml"),
+        r#"[package]
+name = "hostlib"
+version = "1.0.0"
+edition = "2024"
+
+[lib]
+crate-type = ["staticlib"]
+
+[profile.release]
+panic = "abort"
+
+[dependencies]
+writer = { path = "../writer-out/writer", features = ["c-api"] }
+"#,
+    );
+    write(link.join("src/lib.rs"), "extern crate writer;\n");
+    cargo(&link, &["build", "--release"], true);
+    write(
+        root.join("host.c"),
+        r#"#include "sink.h"
+#include "api.h"
+#include <assert.h>
+struct log_sink { size_t count; };
+bool log_sink_append(struct log_sink *to, const uint8_t *bytes, size_t n) {
+    assert(bytes != NULL);
+    if (n != 0) assert(bytes[0] == 42);
+    to->count += n;
+    return true;
+}
+int main(void) {
+    struct log_sink s = {0};
+    uint8_t b[3] = {42};
+    assert(append(&s, NULL, 0));
+    assert(append(&s, b, 3));
+    assert(s.count == 3);
+}
+"#,
+    );
+    run(
+        Command::new("cc").current_dir(root).args([
+            "-std=c11",
+            "-Iwriter-out/writer",
+            "-Iwriter/src",
+            "host.c",
+            "target/release/libhostlib.a",
+            "-lm",
+            "-lpthread",
+            "-ldl",
+            "-o",
+            "host",
+        ]),
+        true,
+    );
+    run(&mut Command::new(root.join("host")), true);
+    write(link.join("src/lib.rs"), "pub use writer::append;\n");
+    assert!(cargo(&link, &["check"], false).contains("private"));
+}

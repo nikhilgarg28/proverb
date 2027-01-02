@@ -5,6 +5,7 @@ mod body;
 mod constants;
 mod environment;
 pub use environment::adapters;
+mod host;
 mod imports;
 mod trivia;
 
@@ -90,6 +91,7 @@ struct Item<'s, 't> {
     decl: &'s TypedDecl,
     file: &'s File,
     names: &'s BTreeSet<&'s str>,
+    records: &'s host::Records<'s>,
     imports: &'s Imports,
     constants: &'s Constants,
     comments: &'s mut Trivia<'t>,
@@ -169,7 +171,25 @@ impl Item<'_, '_> {
         let id = name(leaf(d.path_of(d.path)))?;
         let node = self.file.parsed.tree.node(d.node.0);
         let mut out = String::new();
+        let foreign = node
+            .parent()
+            .and_then(|n| n.parent())
+            .is_some_and(|n| n.kind() == Kind::ForeignBlock);
         match &d.kind {
+            DeclKind::Struct(s)
+                if foreign
+                    && s.foreign_object
+                    && s.fields.is_empty()
+                    && s.type_params.is_empty()
+                    && s.indices.is_empty() =>
+            {
+                self.note(d.node, "foreign object borrowed from the C host");
+                out += &format!(
+                    "#[allow(non_camel_case_types)]\npub(crate) struct {id}(pub(crate) *mut core::ffi::c_void);"
+                );
+            }
+            DeclKind::Fn(f) if foreign && visibility.is_empty() => return self.import(f, node),
+            _ if foreign => return Err(format!("unsupported C import `{id}`")),
             DeclKind::Struct(s)
                 if ((s.c_abi && s.copy) || (visibility.is_empty() && !s.c_abi))
                     && !s.linear
@@ -229,7 +249,12 @@ impl Item<'_, '_> {
                     return Err("trusted, generic, linear or borrowed-result function".into());
                 }
                 let exported = visibility == "pub" && f.attrs.c_abi;
+                let host_only = f
+                    .params
+                    .iter()
+                    .any(|p| host::object(d, p.ty, self.records).is_some());
                 if f.needs.iter().any(|n| match d.ty(n.ty) {
+                    _ if n.after.is_none() && host::shared_root(d, n.mode, n.ty) => false,
                     Ty::Proof(_) => exported,
                     Ty::Adt { path, .. } if test => !matches!(
                         d.path_of(*path),
@@ -256,7 +281,10 @@ impl Item<'_, '_> {
                 if test {
                     out += "#[cfg(test)]\n#[test]\n";
                 }
-                if exported {
+                if exported && host_only {
+                    self.note(d.node, "C only: requires a foreign object");
+                    out += "pub(crate) ";
+                } else if exported {
                     out += "pub ";
                     self.note(d.node, "safe Rust entry");
                 } else if visibility == "pub" {
@@ -276,7 +304,10 @@ impl Item<'_, '_> {
                 let mut params = Vec::new();
                 for p in &f.params {
                     // Loans of scalar places need explicit dereferences in Rust.
-                    if !p.mode.is_val() && !matches!(d.ty(p.ty), Ty::Slice(_)) {
+                    if !p.mode.is_val()
+                        && !matches!(d.ty(p.ty), Ty::Slice(_))
+                        && host::object(d, p.ty, self.records).is_none()
+                    {
                         return Err("a non-slice reference".into());
                     }
                     loans[p.local.0 as usize] = p.mode;
@@ -319,6 +350,7 @@ fn module(
     path: &mut Vec<String>,
     decls: &mut Declarations<'_>,
     names: &BTreeSet<&str>,
+    records: &host::Records<'_>,
     comments: &mut Trivia<'_>,
     out: &mut String,
 ) -> Result<()> {
@@ -359,13 +391,36 @@ fn module(
                 if let Some(body) = node.child(Kind::ItemList) {
                     out.push_str(" {\n");
                     path.push(n.text(comments.text).to_owned());
-                    module(body, path, decls, names, comments, out)?;
+                    module(body, path, decls, names, records, comments, out)?;
                     path.pop();
                     comments.before(span.end, out);
                     out.push_str("}\n");
                 } else {
                     out.push_str(";\n");
                 }
+            }
+            Kind::ForeignBlock => {
+                let header = node
+                    .child(Kind::Str)
+                    .ok_or("C import without a header")?
+                    .text(comments.text);
+                comments.note(
+                    span.start,
+                    format!(
+                        "checked C header {header}, implementation required from the final host"
+                    ),
+                );
+                out.push_str(&format!(
+                    "// C imports from {}\n",
+                    header.split_whitespace().collect::<Vec<_>>().join(" ")
+                ));
+                let body = node.child(Kind::ItemList).ok_or("empty C import")?;
+                module(body, path, decls, names, records, comments, out)?;
+                comments.before(span.end, out);
+            }
+            Kind::UseItem if vis.is_empty() && host::permission_use(node, comments.text) => {
+                comments.note(span.start, "shared permission import erased");
+                comments.erased(span.end, out);
             }
             Kind::UseItem | Kind::ConstItem if vis.is_empty() => {
                 out.push_str(node.text(comments.text));
@@ -391,6 +446,7 @@ fn module(
                     decl,
                     file,
                     names,
+                    records,
                     imports: &imports,
                     constants: &constants,
                     comments,
@@ -433,7 +489,11 @@ pub fn emit(
             .or_insert((file, Declarations::new()));
     }
     let mut names = BTreeSet::new();
+    let mut records = BTreeMap::new();
     for d in trees {
+        if matches!(d.kind, DeclKind::Struct(_)) {
+            records.insert(d.path_of(d.path), d);
+        }
         let f = world.file(FileId(d.file));
         let node = f.parsed.tree.node(d.node.0);
         let end = written(f, node.span()).end;
@@ -485,6 +545,7 @@ pub fn emit(
             &mut file.module.logical_path.clone(),
             &mut decls,
             &names,
+            &records,
             &mut comments,
             &mut out,
         )
