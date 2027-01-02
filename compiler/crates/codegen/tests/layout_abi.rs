@@ -307,6 +307,7 @@ fn random_aggregate_layouts() {
                                 vec![]
                             },
                             indices: vec![],
+                            conditions: vec![],
                             proof_indices: vec![],
                             fields,
                             proofs: vec![],

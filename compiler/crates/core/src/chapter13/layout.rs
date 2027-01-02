@@ -11,6 +11,7 @@
 
 use proverb_target::layout as numbers;
 
+use super::conditions::{Read, read};
 use super::tree::{apps, c, nat, var};
 use super::typeid;
 use super::{EnumDecl, Len, Name, StructDecl, TmTree as Tm, Ty};
@@ -215,6 +216,7 @@ pub fn offset_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, field: &str) -> Opt
         if name == field && matches!(placed, Parts::Known(p) if p.bytes == 0) {
             return offset(0);
         }
+        // a place, and no spare value, is asked for
         let ty = walk.d.part(&decl.type_params, &types, &evidence.0, ty);
         let next = of(&mut walk, DEPTH - 1, ty)?;
         if name == field {
@@ -590,12 +592,42 @@ fn of<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> Option
     layout
 }
 
+/// A declaration's parameters, and the types and evidence it is at.
+type At<'t> = (&'t [super::TyParam], &'t [(Name, Ty)], &'t [super::Ev]);
+
+/// The run-time fields of a struct in order, and what a cell holds. The
+/// conditions on a number give it its spare values (`core.check.spare`).
+fn struct_fields<'d, D: Declarations<'d>>(
+    w: &mut Walk<'_, D>,
+    depth: u32,
+    s: &StructDecl,
+    (params, types, es): At<'_>,
+) -> Option<Vec<Layout>> {
+    let stored = s.stored().filter(|(_, t)| !matches!(t, Ty::Logical { .. }));
+    stored
+        .map(|(f, t)| {
+            let t = w.d.part(params, types, es, t);
+            let l = of(w, depth, t.clone())?;
+            if s.conditions.is_empty() {
+                return Some(l);
+            }
+            let t = w.d.normal(t);
+            let (Read::Spare(spare), Layout::Known(l)) = (read(s, types, f, &t, w.d.width()), &l)
+            else {
+                return match read(s, types, f, &t, w.d.width()) {
+                    Read::Open => None,
+                    _ => Some(l),
+                };
+            };
+            Some(Layout::Known(numbers::Layout { spare, ..*l }))
+        })
+        .collect()
+}
+
 /// The layout of `t`, whose associated types are resolved.
 fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> Option<Layout> {
     let rule = rule(w.d, w.exceeded, w.written);
     let known = Layout::Known;
-    // a declaration's parameters, and the types and evidence it is at
-    type At<'t> = (&'t [super::TyParam], &'t [(Name, Ty)], &'t [super::Ev]);
     // the run-time fields in order, at `at` where they are a declaration's;
     // a logical one takes no bytes
     fn fields<'a, 'd, D: Declarations<'d>>(
@@ -679,7 +711,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
                 let types = types(&s.type_params);
                 let at = (&s.type_params[..], &types[..], &evidence.0[..]);
                 let field_types = s.parts();
-                let ls = fields(w, depth, field_types.clone(), Some(at))?;
+                let ls = struct_fields(w, depth, s, at)?;
                 let l = if w.written {
                     // Decide whether the fields repeat on the declaration.
                     // Substitution can make two distinct parameters equal.
@@ -687,7 +719,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
                     match ts.next() {
                         None => Layout::ZERO,
                         Some(_) if ls.len() == 1 => ls[0].clone(),
-                        Some(t) if ts.all(|u| u == t) => {
+                        Some(t) if s.conditions.is_empty() && ts.all(|u| u == t) => {
                             rule.array(ls[0].clone(), &Len::Lit { n: ls.len() as u64 })
                         }
                         _ => rule.r#struct(ls),

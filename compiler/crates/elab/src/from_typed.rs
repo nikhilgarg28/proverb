@@ -4184,6 +4184,7 @@ fn elaborate_with_reads(
                     })
                     .collect::<R<_>>()?,
                 foreign: s.foreign_object,
+                conditions: vec![],
                 proof_indices: (s.indices.iter())
                     .filter(|x| matches!(tys.d.ty(x.ty), t::Ty::Proof(_)))
                     .map(|x| x.name.clone())
