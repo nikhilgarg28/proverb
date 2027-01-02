@@ -1,0 +1,10 @@
+//~ question: Can the bound proof replace equality of the upper endpoints?
+//~ spec: logic.hole.struct
+//~ rfc: 0188
+//~ if-run: No runtime effect. The proof would equate [0, 1) and [0, 2).
+#[derive(Logical)]
+struct Window { lo: Nat, hi: Nat, valid: @(lo <= hi) }
+
+logic fn equal(a: Window, b: Window, l: @(a.lo === b.lo)) -> @(a === b) {
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}

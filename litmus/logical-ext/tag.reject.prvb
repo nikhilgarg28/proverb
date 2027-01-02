@@ -1,0 +1,10 @@
+//~ question: May equality ignore a tag next to a proof?
+//~ spec: logic.hole.struct
+//~ rfc: 0188
+//~ if-run: No runtime effect. Entries with different tags could be identified.
+#[derive(Logical)]
+struct Positive { n: Nat, pos: @(0 < n), tag: Nat }
+
+logic fn equal(a: Positive, b: Positive, h: @(a.n === b.n)) -> @(a === b) {
+    _ //~ error[P0312]: no fact in scope proves what this needs
+}
