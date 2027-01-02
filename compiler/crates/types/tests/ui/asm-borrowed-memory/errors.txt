@@ -1,29 +1,29 @@
-error[P0299]: `none` has no bytes, so nothing points to it
+error[P0292]: `none` has no bytes, so nothing points to it
  --> app/main.prvb:7:48
   |
 7 |     asm x86_64 [rdi = xs.ptr(), rcx = 0, rsi = none.ptr()] {
   |                                                ^^^^ has no address
 
-error[P0299]: this address gives no right to its memory: lend the place with `.mem(&..)`
+error[P0292]: this address gives no right to its memory: lend the place with `.mem(&..)`
  --> app/main.prvb:9:23
   |
 9 |         mov(&mut rax, rdi.at(8));
   |                       ^^^^^^^^^ whose memory is this?
 
-error[P0299]: a memory operand takes no `&mut`: its borrow says it
+error[P0292]: a memory operand takes no `&mut`: its borrow says it
   --> app/main.prvb:11:17
    |
 11 |         mov_mem(&mut rdi.mem(&mut out), 1);
    |                 ^^^^^^^^^^^^^^^^^^^^^^ marked twice
 help: write the address first, as in `rdi.mem(&mut x)`
 
-error[P0299]: `mov_mem` writes this place: lend it as `&mut out`
+error[P0292]: `mov_mem` writes this place: lend it as `&mut out`
   --> app/main.prvb:12:26
    |
 12 |         mov_mem(rdi.mem(&out), 1);
    |                          ^^^ lent in another way
 
-error[P0299]: `mov` only reads this place: lend it as `&out`
+error[P0292]: `mov` only reads this place: lend it as `&out`
   --> app/main.prvb:13:36
    |
 13 |         mov(&mut rax, rdi.mem(&mut out));
@@ -47,13 +47,13 @@ error[P0200]: `mov_mem` writes a `u64`, and `signed` is a `i64`
 18 |         mov_mem(rdi.mem(&mut signed), 1);
    |                              ^^^^^^ this is `i64`
 
-error[P0299]: an index counts in steps of 1, 2, 4 or 8 bytes, not `3`
+error[P0292]: an index counts in steps of 1, 2, 4 or 8 bytes, not `3`
   --> app/main.prvb:20:38
    |
 20 |         mov(&mut rax, rdi.index(rcx, 3).mem(&xs[0]));
    |                                      ^ no part of an address
 
-error[P0299]: 4294967304 does not fit in an address
+error[P0292]: 4294967304 does not fit in an address
   --> app/main.prvb:21:30
    |
 21 |         mov(&mut rax, rdi.at(4294967304).mem(&xs[0]));

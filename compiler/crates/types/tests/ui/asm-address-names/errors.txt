@@ -1,40 +1,40 @@
-error[P0299]: `x` is passed by value, so the caller knows no address of it
+error[P0292]: `x` is passed by value, so the caller knows no address of it
   --> app/main.prvb:13:34
    |
 13 | fn passed(x: u32) -> u32 needs(@(x.ptr().addr() % 32 === 0)) { x }
    |                                  ^ has no address
 
-error[P0299]: `x` is a value that a logic fn takes, and only a place has an address
+error[P0292]: `x` is a value that a logic fn takes, and only a place has an address
   --> app/main.prvb:14:33
    |
 14 | logic fn even(x: u32) -> Prop { x.ptr().addr() % 2 === 0 }
    |                                 ^ has no address
 
-error[P0299]: `r` is a result, and only a place has an address
+error[P0292]: `r` is a result, and only a place has an address
   --> app/main.prvb:15:33
    |
 15 | fn result() -> (r: u32) gives(@(r.ptr().addr() % 2 === 0)) { 1 }
    |                                 ^ has no address
 
-error[P0299]: the address of an element, `xs[0]`, is not supported in a signature yet
+error[P0292]: the address of an element, `xs[0]`, is not supported in a signature yet
   --> app/main.prvb:16:48
    |
 16 | fn element(xs: &[u8]) needs(@(0 < xs.len()), @(xs[0].ptr().addr() % 2 === 0)) {}
    |                                                ^^^^^ has no address
 
-error[P0299]: `x` is a name in logical code, and only a place has an address
+error[P0292]: `x` is a name in logical code, and only a place has an address
   --> app/main.prvb:17:41
    |
 17 | fn quantified() needs(@(forall |x: u32| x.ptr().addr() % 2 === 0)) {}
    |                                         ^ has no address
 
-error[P0299]: `n` is what a pattern found, and proofs can't name its address yet
+error[P0292]: `n` is what a pattern found, and proofs can't name its address yet
   --> app/main.prvb:20:36
    |
 20 |         Shape::Line(n) => { prove!(n.ptr().addr() % 8 === 0); }
    |                                    ^ has no address
 
-error[P0299]: the address of a range, `xs[1..]`, is not supported in proofs yet
+error[P0292]: the address of a range, `xs[1..]`, is not supported in proofs yet
   --> app/main.prvb:24:53
    |
 24 | fn range(xs: &[u8]) needs(@(1 < xs.len())) { prove!(xs[1..].ptr().addr() === 0); }

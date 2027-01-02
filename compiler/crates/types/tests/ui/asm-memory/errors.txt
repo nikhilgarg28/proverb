@@ -22,14 +22,14 @@ error[P0200]: `mov_mem` writes a place in memory, and `rax` is none
 17 |         mov_mem(&mut rax, 1);
    |                      ^^^ not a place in memory
 
-error[P0299]: `q` is borrowed, and an instruction names only the function's own variables
+error[P0292]: `q` is borrowed, and an instruction names only the function's own variables
   --> app/main.prvb:19:22
    |
 19 |         mov_mem(&mut q, rax);
    |                      ^ not in the frame of this function
 help: give the block its address, as in `[rdi = q.ptr()]`, and write `rdi.mem(&mut q)`
 
-error[P0299]: `p.a` is borrowed, and an instruction names only the function's own variables
+error[P0292]: `p.a` is borrowed, and an instruction names only the function's own variables
   --> app/main.prvb:20:23
    |
 20 |         add(&mut rax, p.a);

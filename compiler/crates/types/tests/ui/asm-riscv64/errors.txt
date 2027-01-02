@@ -16,31 +16,31 @@ error[P0100]: `x10` is a register of aarch64, and this code is for riscv64
 32 |         mv(&mut x10, a0);
    |                 ^^^ not a register here
 
-error[P0299]: 2048 does not fit in an address
+error[P0292]: 2048 does not fit in an address
   --> app/main.prvb:19:24
    |
 19 |         ld(&mut t0, a0.at(2048).mem(&xs[0]));
    |                        ^^ the instruction has no room for this
 
-error[P0299]: -2049 does not fit in an address
+error[P0292]: -2049 does not fit in an address
   --> app/main.prvb:21:24
    |
 21 |         ld(&mut t0, a0.at(-2049).mem(&xs[0]));
    |                        ^^ the instruction has no room for this
 
-error[P0299]: an address has no register to add here: `add` makes it first
+error[P0292]: an address has no register to add here: `add` makes it first
   --> app/main.prvb:22:24
    |
 22 |         ld(&mut t0, a0.index(a1, 1).mem(&xs[0]));
    |                        ^^^^^ the instruction has no room for this
 
-error[P0299]: an address has no register to add here: `add` makes it first
+error[P0292]: an address has no register to add here: `add` makes it first
   --> app/main.prvb:23:37
    |
 23 |         ld(&mut t0, a0.index(a1, 8).at(8).mem(&xs[0]));
    |                                     ^^ the instruction has no room for this
 
-error[P0299]: 4096 does not fit in an address
+error[P0292]: 4096 does not fit in an address
   --> app/main.prvb:24:15
    |
 24 |         sd(a0.at(4096).mem(&mut xs[0]), a1);

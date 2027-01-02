@@ -78,14 +78,14 @@ help: begin the name with `_`, or remove it
     |
 106 |         let _taken = je('end);
 
-error[P0299]: the result of a jump is known at the next statement and at its label, and is no value
+error[P0292]: the result of a jump is known at the next statement and at its label, and is no value
    --> app/main.prvb:106:21
     |
 106 |         let taken = je('end);
     |                     ^^^^^^^^ a jump
 help: write the jump alone: `je('end);`
 
-error[P0299]: no `s` is in scope here
+error[P0292]: no `s` is in scope here
    --> app/main.prvb:117:19
     |
 117 |     'end: needs(@(s === s))
@@ -135,14 +135,14 @@ error[P0200]: expected `u64`, found `Label`
 254 | fn mov<D: General>(d: &mut Gpr<D>, s: u64) gives(@(final!(d) === Gpr::Set(s)));
     |                                       --- the parameter `s` is `u64`
 
-error[P0299]: only an instruction takes a `Label`
+error[P0292]: only an instruction takes a `Label`
    --> app/main.prvb:160:22
     |
 160 | fn takes_a_label(to: Label) {}
     |                      ^^^^^ a label is a place in one `asm` block
 help: write the block and its jumps in one function
 
-error[P0299]: only an instruction takes a `Label`
+error[P0292]: only an instruction takes a `Label`
    --> app/main.prvb:162:23
     |
 162 | fn gives_a_label() -> Label { gives_a_label() }

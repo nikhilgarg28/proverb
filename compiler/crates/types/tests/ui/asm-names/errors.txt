@@ -1,4 +1,4 @@
-error[P0299]: `rax` has the name `acc` here, and is used by that name only
+error[P0292]: `rax` has the name `acc` here, and is used by that name only
   --> app/main.prvb:19:23
    |
 18 |         let acc = &mut rax;
@@ -16,7 +16,7 @@ help: begin the name with `_`, or remove it
    |
 20 |         let _last = &mut acc;
 
-error[P0299]: `acc` has the name `last` here, and is used by that name only
+error[P0292]: `acc` has the name `last` here, and is used by that name only
   --> app/main.prvb:21:18
    |
 20 |         let last = &mut acc;
@@ -25,7 +25,7 @@ error[P0299]: `acc` has the name `last` here, and is used by that name only
    |                  ^^^ used by another name
 help: write `last`
 
-error[P0299]: `rax` has the name `last` here, and is used by that name only
+error[P0292]: `rax` has the name `last` here, and is used by that name only
   --> app/main.prvb:22:9
    |
 20 |         let last = &mut acc;
@@ -44,7 +44,7 @@ help: begin the name with `_`, or remove it
    |
 30 |         let _high = &rdx;
 
-error[P0299]: this changes `rax`, which `keep` holds by `&`
+error[P0292]: this changes `rax`, which `keep` holds by `&`
   --> app/main.prvb:31:18
    |
 29 |         let keep = &rax;
@@ -54,7 +54,7 @@ error[P0299]: this changes `rax`, which `keep` holds by `&`
    |                  ^^^ changed here
 help: copy the value to another register before this, or name it with `let keep = &mut rax;`
 
-error[P0299]: `mul` changes `rax`, which `keep` holds by `&`
+error[P0292]: `mul` changes `rax`, which `keep` holds by `&`
   --> app/main.prvb:32:9
    |
 29 |         let keep = &rax;
@@ -64,7 +64,7 @@ error[P0299]: `mul` changes `rax`, which `keep` holds by `&`
    |         ^^^ changed here
 help: copy the value to another register before this, or name it with `let keep = &mut rax;`
 
-error[P0299]: `rax` has the name `acc` here, and is used by that name only
+error[P0292]: `rax` has the name `acc` here, and is used by that name only
   --> app/main.prvb:47:9
    |
 40 |         let acc = &mut rax;
@@ -83,7 +83,7 @@ help: begin the name with `_`, or remove it
    |
 54 |         let _a = &x;
 
-error[P0299]: `a` would name memory, and asm code names only registers: name the place before the block
+error[P0292]: `a` would name memory, and asm code names only registers: name the place before the block
   --> app/main.prvb:54:17
    |
 54 |         let a = &x;
