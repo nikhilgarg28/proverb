@@ -1,0 +1,10 @@
+//~ question: Does an owned block expression get the same storage as a call?
+//~ spec: ops.using.head.owned
+//~ rfc: 0233
+
+use std::lifetime::Scope;
+
+fn run<S: Scope>(scope: S) {
+    using ({ scope }) as _ {} //~ error[P0220]: must name a place
+}
+//~ if-run: enters a scope computed by a block where the proposed owned head forms do not apply

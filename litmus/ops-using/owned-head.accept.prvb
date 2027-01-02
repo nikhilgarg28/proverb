@@ -1,0 +1,11 @@
+//~ question: Can an owned call occupy a head local that is cleaned up if the next head fails?
+//~ spec: ops.using.head.owned
+//~ rfc: 0233
+
+use std::lifetime::Scope;
+
+fn own<S>(s: S) -> S { s }
+
+fn both<S: Scope>(first: S, second: Option<S>) -> Option<u32> {
+    using (own(first), second?) as (_, _) { Some(1u32) }
+}

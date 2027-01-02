@@ -1,0 +1,28 @@
+//~ question: May a call returning a !Discard scope supply an unnamed head?
+//~ spec: ops.using.head.owned
+//~ rfc: 0233
+
+use std::lifetime::Scope;
+use std::logical::ModelOf;
+
+#[derive(!Discard)]
+struct Gate { n: u32 }
+
+impl Scope for Gate {
+    type Key = ();
+    type Inside<k: ()> = u32;
+    type Held<k: ()> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
+    logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.n }
+    fn enter(&self) -> (k: (), x: u32) needs(&Needs, &mut NeedsMut, &mut Holds)
+        gives((), @(x === self.n)) { ((), self.n) }
+    fn exit<k: ()>(&self) needs(_held: (), &Needs, &mut NeedsMut, &mut Holds) {}
+}
+
+fn gate() -> Gate { Gate { n: 1u32 } }
+fn read() -> u32 {
+    using gate() as x { x } //~ error[P0311]: a linear value cannot be an owned head
+}
+//~ if-run: leaves the unnamed Gate live after scope exit

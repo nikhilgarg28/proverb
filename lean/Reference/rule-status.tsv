@@ -888,11 +888,15 @@ ops.using.as	outside the fragment
 ops.using.deed	outside the fragment
 ops.using.exclusive	outside the fragment
 ops.using.head	outside the fragment
+ops.using.head.owned	outside the fragment
+ops.using.head.permissions	outside the fragment
+ops.using.head.try	outside the fragment
 ops.using.kept	outside the fragment
 ops.using.key	outside the fragment
 ops.using.needs	outside the fragment
 ops.using.only	outside the fragment
 ops.using.order	outside the fragment
+ops.using.order.holds	outside the fragment
 ops.using.period	outside the fragment
 ops.using.period.key	outside the fragment
 ops.using.period.one	outside the fragment

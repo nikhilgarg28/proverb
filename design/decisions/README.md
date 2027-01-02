@@ -575,6 +575,7 @@ when it is out of date.
 | [Decision 4 reading A (uniform); `&T` non-receiver params allowed; by-value `self` like `&self`](uniform-receivers-reading-a.md) | 2026-12-15 17:29Z | ch05 | D81 |
 | [`use` also names a module that the compiler makes from foreign code; `import` is for declarations that a person writes](use-names-modules-that-the-compiler-makes.md) | 2026-12-31 19:35Z | `rust.names` (proposed); ch16 `mod.use.c` | — |
 | [Nikhil: a `using` block may use up the permission it holds, as long as it holds one of the same type again at every exit](using-permission-may-be-used-up.md) | 2026-12-23 07:10Z | `ops.using.deed`; Core `core.check.enter.pinned` | — |
+| [Nikhil: `?` in a `using` head propagates from the operand before entry](using-question-marks-the-head-operand.md) | 2026-12-31 | `ops.using`, `ops.using.head`, `ops.try` | — |
 | [Values may change behind `&` inside a cell, a type known to the compiler whose snapshot is an opaque id and whose content is only used with a right that names it](values-may-change-in-a-cell.md) | 2026-12-31 02:30Z | `types.borrow.still`, `values.modes.meaning`, `Atomic<T>`, `Mutex<T>` | — |
 | [Between Proverb functions, values up to four words travel in registers, as arguments and as results](values-up-to-four-words-in-registers.md) | 2026-12-25 04:16Z | `trust.abi.foreign` | — |
 | [Bytes can be viewed as a slice of larger elements, and as a header and the rest, with a proof or a run-time test of length and address](views-may-join-elements.md) | 2026-12-26 08:58Z | `transmute.view`, `transmute.view.try` | — |

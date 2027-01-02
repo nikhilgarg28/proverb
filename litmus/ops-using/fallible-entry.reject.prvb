@@ -1,0 +1,10 @@
+//~ question: Can a question mark on a scope propagate what its entry returns?
+//~ spec: ops.using.head.try
+//~ rfc: 0233
+
+use std::lifetime::Scope;
+
+fn run<S: Scope<Inside = Option<u32>>>(gate: &S) -> Option<u32> {
+    using gate? as x { Some(x) } //~ error[P0225]: let x = t?
+}
+//~ if-run: treats the Option from entry as the operand of the head's question mark
