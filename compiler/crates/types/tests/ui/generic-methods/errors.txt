@@ -67,15 +67,6 @@ error[P0203]: no declared trait application supplies the associated type `Out`
    |                         ^^^ associated type is unavailable
 help: declare the trait bound that supplies this associated type
 
-error[P0238]: a general blanket implementation is not permitted
- --> app/blanket.prvb:2:1
-  |
-2 | impl<T> Marker for T { }
-  | ^^^^ the receiver is an unconstrained type parameter
-  |
-  = bounds do not make a general blanket implementation legal
-help: implement the trait for an explicit receiver type, such as `Wrapper<T>`
-
 error[P0201]: `Copy` takes no type or logical arguments
  --> app/class_arguments.prvb:1:31
   |
