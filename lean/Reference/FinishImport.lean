@@ -53,13 +53,18 @@ def lengthAtom (f : File) (cs : Lengths) (n : Nat) : Except String Nat := do
     (cs.lookup x).require "unresolved array length"
   | _ => throw "nonconstant array length"
 
+-- The parser represents shifts and inclusive comparisons as sequences
+-- of tokens. Match the entire operator, never an individual character.
+private def operatorTokens (f : File) (n : Nat) : List String :=
+  ((f.children n).filter f.isToken).toList.map f.kind
+
 def lengthDecl (f : File) (n : Nat) : Except String (String × Nat) := do
   let x ← ident f n
   let t ← node f n 0
   unless f.kind t == "PathType" && (← simplePath f t) == "usize" do
     throw "constant type outside fragment"
   let e ← node f n 1
-  let len ← if f.kind e == "BinExpr" && f.has e "Plus" then do
+  let len ← if f.kind e == "BinExpr" && operatorTokens f e == ["Plus"] then do
     pure ((← lengthAtom f [] (← node f e 0)) + (← lengthAtom f [] (← node f e 1)))
   else lengthAtom f [] e
   unless len < 2^64 do throw "array length overflows usize"
@@ -113,7 +118,7 @@ private partial def unparen (f : File) (n : Nat) : Except String Nat := do
   if f.kind n == "ParenExpr" then unparen f (← node f n 0) else pure n
 
 def starRoot (f : File) (n : Nat) : Except String String := do
-  unless f.has n "Star" do throw "gap: ops.deref.written"
+  unless operatorTokens f n == ["Star"] do throw "gap: ops.deref.written"
   let x ← unparen f (← node f n 0)
   unless f.kind x == "PathExpr" do throw "gap: ops.deref.trait"
   simplePath f x
@@ -135,11 +140,11 @@ private def importsItem (f : File) (path : List String) : Bool :=
 
 partial def comparison (f : File) (cs : Lengths) (parameters : Params) (n : Nat) : Except String Need := do
   let b ← unparen f n
-  if f.kind b == "PrefixExpr" && f.has b "Bang" then
+  if f.kind b == "PrefixExpr" && operatorTokens f b == ["Bang"] then
     return .neg (← comparison f cs parameters (← node f b 0))
   if f.kind b == "BinExpr" then
-    let pair := fun (token : String) => ((f.children b).filter fun t => f.kind t == token).size == 2
-    if pair "Amp" || pair "Pipe" || f.has b "Implies" then
+    let pair := fun token => operatorTokens f b == [token,token]
+    if pair "Amp" || pair "Pipe" || operatorTokens f b == ["Implies"] then
       unless (f.nodes b).size == 2 do throw "named operands outside fragment"
       let left ← comparison f cs parameters (← node f b 0)
       let right ← comparison f cs parameters (← node f b 1)
@@ -151,25 +156,31 @@ partial def comparison (f : File) (cs : Lengths) (parameters : Params) (n : Nat)
   unless f.kind b == "BinExpr" do throw "noncomparison requirement"
   let x ← simplePath f (← node f b 0)
   let y ← node f b 1
-  if f.has b "Gt" then
-    unless f.kind y == "Lit" do throw "expected literal threshold"
-    return .above x (← literalNat (f.text (← child f y "Int")))
-  if f.has b "EqEqEq" && f.kind y == "PathExpr" then return .same x (← simplePath f y)
-  if f.has b "EqEqEq" then
+  let op := operatorTokens f b
+  if op == ["Gt"] || op == ["Lt","Eq"] then
+    let q ← if f.kind y == "PathExpr" then
+        pure (Need.lt (← simplePath f y) x)
+      else do
+        unless f.kind y == "Lit" do throw "expected literal threshold"
+        pure (.above x (← literalNat (f.text (← child f y "Int"))))
+    return if op == ["Gt"] then q else .neg q
+  if operatorTokens f b == ["EqEqEq"] && f.kind y == "PathExpr" then return .same x (← simplePath f y)
+  if operatorTokens f b == ["EqEqEq"] then
     let .integer n false suffix ← integer (f.text (← child f y "Int")) false
       | throw "expected integer equality"
     match suffix with
     | none => return .equal x n
     | some (.int 32 false false) => return .equalU32 x n
     | _ => throw "unsupported equality suffix"
-  if f.has b "NeEq" then return .apart x (← simplePath f y)
-  unless f.has b "Lt" do throw "non-bound requirement"
+  if operatorTokens f b == ["NeEq"] then return .apart x (← simplePath f y)
+  unless op == ["Lt"] || op == ["Gt","Eq"] do throw "non-bound requirement"
+  let wrap := fun (q : Need) => if op == ["Lt"] then q else .neg q
   if f.kind y == "PathExpr" then
     let name ← simplePath f y
-    if parameters.any (fun (x,_,_) => x == name) then return .lt x name
+    if parameters.any (fun (x,_,_) => x == name) then return wrap (.lt x name)
   match lengthAtom f cs y with
-  | .ok len => return .bound x len
-  | .error _ => return .lt x (← simplePath f y)
+  | .ok len => return wrap (.bound x len)
+  | .error _ => return wrap (.lt x (← simplePath f y))
 
 private def proofName (f : File) (n : Nat) : Except String (Option String) := do
   if f.kind n == "Hole" then return none
@@ -232,7 +243,7 @@ partial def atom (f : File) (n : Nat) : Except String Atom := do
     else if f.has n "False" then pure (.bool false)
     else throw "unsupported literal"
   | "PrefixExpr" =>
-    unless f.has n "Minus" do throw "unsupported prefix expression"
+    unless operatorTokens f n == ["Minus"] do throw "unsupported prefix expression"
     let e ← node f n 0
     integer (f.text (← child f e "Int")) true
   | "DerefExpr" => return .localVar (← starRoot f n)
@@ -284,7 +295,7 @@ partial def atom (f : File) (n : Nat) : Except String Atom := do
     unless f.kind first == "ExprStmt" && f.has first "Semi" &&
         f.kind last == "ExprStmt" && !f.has last "Semi" do throw "unsupported argument block"
     let assign ← child f first "AssignExpr"
-    unless f.has assign "Eq" do throw "expected simple assignment"
+    unless operatorTokens f assign == ["Eq"] do throw "expected simple assignment"
     let x ← simplePath f (← node f assign 0)
     let n ← literalNat (f.text (← child f (← node f assign 1) "Int"))
     return .writeIndex x n (← atom f (← node f last 0))
@@ -301,16 +312,30 @@ def elemArg (f : File) (n : Nat) : Except String (String × String) := do
 
 private def lessName (e : Nat) := "$less." ++ toString e
 
+-- For x >= y the primitive computes x < y and the false arm is
+-- the written then branch. Likewise x <= y uses y < x.
+private def reverseArms : Tree → Tree
+  | .branch c l r k => .branch c r l k
+  | .tailIf c l r => .tailIf c r l
+  | .valueIf c l r d k => .valueIf c r l d k
+  | t => t
+
 private def condition (f : File) (e : Nat) : Except String (String × (Tree → Tree)) := do
+  if f.has e "Colon" then throw "named condition outside fragment"
   let cond ← unparen f (← node f e 0)
   if f.kind cond == "BinExpr" then
-    unless f.has cond "Gt" || f.has cond "Lt" do throw "unsupported comparison"
+    let (swap,negate) ← match operatorTokens f cond with
+      | ["Gt"] => pure (true,false)
+      | ["Lt"] => pure (false,false)
+      | ["Gt","Eq"] => pure (false,true)
+      | ["Lt","Eq"] => pure (true,true)
+      | _ => throw "unsupported comparison"
     let x ← simplePath f (← node f cond 0)
     let rhs ← atom f (← node f cond 1)
     unless rhs matches .integer _ false _ | .localVar _ do throw "comparison operand"
-    let args := if f.has cond "Gt" then [rhs,.localVar x] else [.localVar x,rhs]
+    let args := if swap then [rhs,.localVar x] else [.localVar x,rhs]
     let c := "$guard." ++ toString e
-    return (c,.bind c (.passing (lessName e) [.val,.val] args))
+    return (c,fun t => .bind c (.passing (lessName e) [.val,.val] args) (if negate then reverseArms t else t))
   let c ← if f.kind cond == "DerefExpr" then starRoot f cond else simplePath f cond
   return (c,id)
 
@@ -481,14 +506,14 @@ where
           return wrap (.branch c yes (no.getD .done) (← next ()))
         | "AssignExpr" =>
           unless f.has st "Semi" do throw "assignment outside statement fragment"
-          if f.has e "CaretEq" then
+          if operatorTokens f e == ["CaretEq"] then
             let lhs ← unparen f (← node f e 0)
             unless f.kind lhs == "DerefExpr" do throw "compound assignment outside fragment"
             let x ← starRoot f lhs
             let rhs ← atom f (← node f e 1)
             -- Evaluate the RHS before reading the parameter. XOR commutes.
             return .assign x (.passing (xorName e) [.val,.val] [rhs,.localVar x]) (← next ())
-          unless f.has e "Eq" do throw "assignment outside statement fragment"
+          unless operatorTokens f e == ["Eq"] do throw "assignment outside statement fragment"
           let (x,fields) ← assignmentPlace f (← node f e 0)
           let rhs ← node f e 1
           if fields.isEmpty && f.kind rhs == "ProveExpr" then
@@ -511,10 +536,10 @@ where
           if let #[_,term] := f.nodes e then
             return .statement (.prove (← comparison f cs [] paren) (← proofName f term)) (← next ())
           unless (f.nodes e).size == 1 do throw "unsupported proof statement"
-          if !(f.has (← node f paren 0) "EqEqEq") then
+          if !(operatorTokens f (← node f paren 0) == ["EqEqEq"]) then
             return .statement (.prove (← comparison f cs [] paren) none) (← next ())
           let b ← node f paren 0
-          unless f.kind b == "BinExpr" && f.has b "EqEqEq" && f.has st "Semi" do
+          unless f.kind b == "BinExpr" && operatorTokens f b == ["EqEqEq"] && f.has st "Semi" do
             throw "expected equality proof statement"
           let (x,fields) ← assignmentPlace f (← node f b 0)
           unless fields.length ≤ 1 do throw "expected a local or field"
@@ -600,7 +625,7 @@ def fn (f : File) (cs : Lengths) (item : Nat) : Except String (String × Header 
     let e ← node f (← child f g "ProofType") 0
     let b ← unparen f e
     if let some left := f.child b "FinalExpr" then
-      unless f.has b "EqEqEq" && (← node f b 0) == left && gives.isEmpty do
+      unless operatorTokens f b == ["EqEqEq"] && (← node f b 0) == left && gives.isEmpty do
         throw "expected leading final equality"
       finalEquals := finalEquals ++ [(← simplePath f (← node f left 0), ← simplePath f (← node f b 1))]
     else
@@ -655,6 +680,29 @@ private def checkImplicitArgs (f : File) (w : World) (item : Nat) : Except Strin
       if f.kind a != "PathExpr" then continue
       let some (m,_) := h.params.lookup (← simplePath f a) | continue
       if m != .val then throw "gap: ops.deref.coerce"
+
+-- Determine the primitive's width only from a declared type, a literal
+-- suffix or a copy of a previously typed place in an enclosing block.
+-- The ordinary argument checker still verifies both actual operands.
+private def comparisonType (f : File) (cs : Lengths) (params : Params)
+    (item site : Nat) (x : String) : Except String Ty := do
+  let mut types := params.map fun (name,_,t) => (name,some t)
+  for block in [item:site] do
+    if f.kind block != "Block" || !f.within site block then continue
+    for st in f.nodes block do
+      if f.kind st != "LetStmt" || f.elems[st]!.next > site then continue
+      let some pat := f.child st "IdentPat" | continue
+      let name ← ident f pat
+      let t := if f.has st "Colon" then
+          (node f st 1 >>= ty f cs).toOption
+        else do
+          let value ← (f.nodes st).back?
+          match (← (atom f value).toOption) with
+          | .integer _ _ suffix => suffix
+          | .localVar y => (types.lookup y).join
+          | _ => none
+      types := (name,t)::types
+  (types.lookup x).join.require "comparison operand type outside fragment"
 
 def convert (f : File) : Except String (List Input) := do
   unless f.kind 0 == "File" do throw "invalid compiler tree root"
@@ -760,11 +808,11 @@ def convert (f : File) : Except String (List Input) := do
           let cond ← unparen f (← node f i 0)
           if f.kind cond == "BinExpr" then
             let x ← simplePath f (← node f cond 0)
-            let some (_,ty) := decl.2.1.params.lookup x | throw "comparison outside parameter fragment"
+            let ty ← comparisonType f cs decl.2.1.params n i x
             unless ty matches .int _ false _ do throw "gap: comparison outside unsigned fragment"
             let op : Header := {params := [("a0",.val,ty),("a1",.val,ty)],result := .bool,lessPrimitive := true}
             w := {w with functions := (lessName i,op)::w.functions}
-        if f.kind i == "AssignExpr" && f.has i "CaretEq" then
+        if f.kind i == "AssignExpr" && operatorTokens f i == ["CaretEq"] then
           let x ← starRoot f (← unparen f (← node f i 0))
           let some (_,ty) := decl.2.1.params.lookup x | throw "xor outside parameter fragment"
           unless ty matches .int .. | .bool do throw "gap: nonprimitive xor assignment"
@@ -799,7 +847,7 @@ private def logicalProofType (f : File) (ty : Nat) : Except String SortOf := do
   if ["PathType","PathExpr"].contains (f.kind prop) &&
       (simplePath f prop).toOption == some "False" && importsItem f ["std","logical","False"] then
     return .falseProp
-  unless f.kind prop == "BinExpr" && f.has prop "EqEqEq" do throw "logical proof outside fragment"
+  unless f.kind prop == "BinExpr" && operatorTokens f prop == ["EqEqEq"] do throw "logical proof outside fragment"
   let lit : Nat → Except String Nat := fun i => do
     let v ← node f prop i
     unless f.kind v == "Lit" do throw "expected natural literal"

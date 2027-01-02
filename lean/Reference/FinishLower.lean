@@ -9,6 +9,7 @@ structure Search (T L : Type) where
   fact : List (String × L) → L → Option T
   compute : L → Option T
   linear : List (String × L) → L → Option T
+  pendingRule : List (String × L) → L → Option String := fun _ _ => none
   world : World := {}
   checks : World → List (String × L) → T → L → Bool
   counter : World → List (String × L) → L → Bool := fun _ _ _ => false
@@ -283,7 +284,9 @@ def equalityProof (K : Logic T L) (s : Search T L) (p rule : String) (flow : Flo
     (goal : L) : Build T := do
   let fact := s.fact flow.logic goal
   let some value := fact <|> s.compute goal <|> s.linear flow.logic goal
-    | if let some contradiction := s.fact flow.logic K.falseProp then
+    | if let some pending := s.pendingRule flow.logic goal then
+        return ← .blocked (lowerAt p rule) pending
+      else if let some contradiction := s.fact flow.logic K.falseProp then
         if s.checks s.world flow.logic contradiction K.falseProp then
           return ← .reject (lowerAt p rule)
         else return ← RuleSite.modelError .lower p "invalid contradiction candidate"

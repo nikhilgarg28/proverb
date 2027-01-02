@@ -13,6 +13,12 @@ import shutil
 
 HERE = Path(__file__).resolve().parent
 MUTATIONS = (
+    ("keep a guard on a written place", "FinishLogic",
+     "if visible t then t else match names.find?",
+     'if visible t then (match t with | .var x => ((names.find? fun e => e.2.endsWith ("." ++ x)).map (fun e => Term.var e.2)).getD t | _ => t) else match names.find?'),
+    ("keep the first arriving guard", "FinishSource",
+     "choices.find? fun e => decide (e.2 = goal)",
+     "first.find? fun e => decide (e.2 = goal)"),
     ("prove anything from False", "FinishLower",
      "then\n          return ← .reject (lowerAt p rule)\n        else return ← RuleSite.modelError .lower p \"invalid contradiction candidate\"",
      "then\n          return contradiction\n        else return ← RuleSite.modelError .lower p \"invalid contradiction candidate\""),

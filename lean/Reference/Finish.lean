@@ -408,8 +408,10 @@ def typesPrimitive : Rule TypeInput Ty where
         | .equalU32 x n => (word x || input.locals.lookup x == some (.int 32 false)) && decide (n < 2^32)
         | .equal x n => decide (input.locals.lookup x = some (.int 32 false) ∧ n < 2^32) ||
           (word x && decide (n < 2^64))
-        | .bound x _ => word x
-        | .apart x y => word x && word y
+        | .bound x n => (input.locals.lookup x).any fun
+          | .int bits false _ => decide (n < 2^bits)
+          | _ => false
+        | .apart x y => (input.locals.lookup x).any fun t => scalar t && input.locals.lookup y == some t
         | .lt x y => (input.locals.lookup x).any fun t =>
           (t matches .int _ false _) && input.locals.lookup y == some t)]}
     | _ => {}
@@ -629,12 +631,12 @@ def checkNeed (p : String) (q : Need) (w : World) (env : Names) (rules := typing
     checkNeed p a w env rules
     return ← checkNeed p b w env rules
   | .neg a => return ← checkNeed p a w env rules
-  | .above x n =>
+  | .above x n | .bound x n =>
     if let some (.int bits false _) := env.lookup x then
       if n ≥ 2^bits then return ← .blocked (atType p "types.primitive") "threshold outside snapshot range"
     if let some (.int _ true _) := env.lookup x then
       return ← .blocked (atType p "types.primitive") "signed positivity"
-  | .same x _ =>
+  | .same x _ | .apart x _ =>
     if (env.lookup x).any (fun t => !scalar t) then
       return ← .blocked (atType p "types.primitive") "non-scalar equality"
   | _ => pure ()

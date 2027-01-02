@@ -59,7 +59,6 @@ inductive SortOf where
   | imp (a b : SortOf)
   | neg (a : SortOf)
   | falseProp
-  | notLt (x y : Term)
   | equal (x y : Term)
   | arbitrary (ty : Ty) | unknown (ty : Ty)
   | definition (ty : Ty) (rhs : Term)
@@ -76,7 +75,6 @@ def SortOf.mapTerms (sub : Term → Term) : SortOf → SortOf
   | .definition ty t => .definition ty (sub t)
   | .arm t tag => .arm (sub t) tag
   | .equal a b => .equal (sub a) (sub b)
-  | .notLt a b => .notLt (sub a).index (sub b).index
   | .lt a b => .lt (sub a).index (sub b).index
   | .ne a b => .ne (sub a).index (sub b).index
   | other => other
@@ -187,11 +185,11 @@ def inferIn (world : World) (ctx : List (String × SortOf)) : Term → Option So
       guard (x = y)
       if tag == "true" then return .lt a.index b.index
       guard (tag == "false")
-      return .notLt a.index b.index
+      return .neg (.lt a.index b.index)
     | _, _ => none
   | .clash p q => do
     match ← inferIn world ctx p, ← inferIn world ctx q with
-    | .lt a b, .notLt c d =>
+    | .lt a b, .neg (.lt c d) =>
       if a = c ∧ b = d then some .falseProp else none
     | .arm (.var a) l, .arm (.var b) r =>
       if a = b ∧ l ≠ r then some .falseProp else none
@@ -295,7 +293,6 @@ def holds (w : World) (ctx : Ctx) (env : Env) : SortOf → Eval Bool
   | .snap _ | .arbitrary _ => .ok true
   | .equal a b => do return (← scalar w ctx env a) == (← scalar w ctx env b)
   | .ne a b => do return (← scalar w ctx env a) != (← scalar w ctx env b)
-  | .notLt a b => do return decide ((← scalar w ctx env b) ≤ (← scalar w ctx env a))
   | .lt a b => do return decide ((← scalar w ctx env a) < (← scalar w ctx env b))
   | .arm t tag => do
     if tag != "true" && tag != "false" then throw none
@@ -340,7 +337,7 @@ def literals : Term → List Nat
 def choices : SortOf → List Nat
   | .conj a b | .disj a b | .imp a b => choices a ++ choices b
   | .neg a => choices a
-  | .equal a b | .lt a b | .notLt a b | .ne a b => literals a ++ literals b
+  | .equal a b | .lt a b | .ne a b => literals a ++ literals b
   | _ => []
 
 -- Stop after a bounded number of partial assignments, even for a
@@ -443,7 +440,7 @@ private def rewriteBound (ctx : Counter.Ctx) (x y : Term) : Option Term :=
 -- carries the offending comparison or equation for independent checking.
 private def contradictionProof (ctx : Counter.Ctx) : Option Term := do
   for (proof,q) in (ctx.map fun e => (Term.var e.1,e.2)) ++ branchFacts ctx do
-    if let .notLt a b := q then
+    if let .neg (.lt a b) := q then
       if let some pos := rewriteBound ctx a b then return .clash pos proof
   let literals := ctx.flatMap fun e => match Counter.constraint e with
     | .equal x y => [x,y].filter fun t => (t.index matches .numeral _)
@@ -579,7 +576,21 @@ private def knownBound (ctx : Counter.Ctx) (x y : Term) : Option Term := do
           if let some eq := indexChain ctx b y then return .trans p eq
   none
 
+-- Until the ruling on inconsistent scopes, distinguish a direct denial
+-- of one disjunct from a contradiction found by assuming that disjunct.
+private def pendingDisjunction (ctx : Counter.Ctx) (goal : SortOf) : Option String := do
+  guard (ctx.any fun e => e.2 matches .disj .. | .conj ..)
+  let start := ctx.map (fun (x,q) => (q,Term.var x)) ++ (branchFacts ctx).map Prod.swap
+  let facts := saturate 64 start
+  guard ((facts.lookup .falseProp).isSome || (contradictionProof ctx).isSome)
+  guard (facts.any fun (q,_) => match q with
+    | .disj a b => (a == goal && (byForm facts (.neg b)).isSome) ||
+                   (b == goal && (byForm facts (.neg a)).isSome)
+    | _ => false)
+  return "logic.hole.ruled-out in an inconsistent scope"
+
 def search : Search Term SortOf where
+  pendingRule := pendingDisjunction
   checks w ctx t goal := decide (inferIn w ctx t = some goal)
   fact ctx q := lookup ctx q <|> formProof ctx q <|> (match q with
     | .lt x n =>
@@ -648,14 +659,28 @@ def Term.rename (f : String → String) : Term → Term
   | t => t
 
 instance : JoinOps Term SortOf where
-  exitEvidence base edge := (branchFacts edge).filter fun (_,goal) =>
-    let visible := fun (t : Term) => match t with
+  exitEvidence base edge names :=
+    -- Calls and statement proofs end with their block. Only arm facts
+    -- and propositions carried by earlier joins are candidates.
+    let localFacts := edge.filterMap fun (name,q) => match q with
+      | .arm (.var _) _ => some (Term.var name,q)
+      | _ => if name.startsWith "$exitFact." then some (Term.var name,q) else none
+    let visible : Term → Bool := fun t => match t with
       | .var x => (base.lookup x).isSome
       | .numeral _ => true
       | _ => false
-    match goal with
-    | .notLt a b => visible a && visible b
-    | _ => false
+    -- Preserve the subject of an outer fact even when another place
+    -- receives a copy. Only rebase snapshots leaving scope (loop heads).
+    let rename := fun t => if visible t then t else match names.find? (fun pair => decide (pair.1 = t)) with
+      | some (_,x) => Term.var x
+      | none => t
+    (localFacts ++ branchFacts edge).filterMap fun (proof,q) => do
+      let goal := q.mapTerms rename
+      match goal with
+      | .arm a _ => guard (visible a)
+      | .lt a b | .neg (.lt a b) => guard (visible a && visible b)
+      | _ => none
+      return (proof,goal)
   renameTerm := Term.rename
   renameSort f := SortOf.mapTerms (Term.rename f)
   scope base edge t :=

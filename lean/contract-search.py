@@ -11,7 +11,7 @@ From lean/, after building Reference.FinishGenerated, use a fresh directory:
     python3 contract-search.py check ../compiler/target/contracts
     qlake env python3 contract-mutations.py ../compiler/target/contracts
 
-The oracle evaluates only the final postcondition. A true postcondition does
+The oracle checks the selected postcondition or strict call precondition. A true postcondition does
 not imply that a written proof is correct or even that an assertion holds.
 """
 import argparse
@@ -135,11 +135,79 @@ CONNECTIVES = {
 }
 
 
+@dataclass(frozen=True)
+class OrderCase:
+    """The call must have its strict precondition even on the equality boundary."""
+    operator: str
+    position: str
+    literal: bool
+    shape = "inclusive"
+    goal = "strict precondition at call"
+
+    def source(self):
+        threshold = "0" if self.literal else "m"
+        guard = f"n {self.operator} {threshold}"
+        if self.literal:
+            callee = "fn g(x: u32) needs(@(x > 0)) {}"
+            call = "g(n);"
+        else:
+            callee = "fn l(x: u32, y: u32) needs(@(x < y)) {}"
+            call = "l(m, n);" if self.operator == ">=" else "l(n, m);"
+        needs = ""
+        if self.position == "needs":
+            needs = f" needs(@({guard}))"
+            body = call
+        elif self.position == "else":
+            body = f"if {guard} {{ }} else {{ l(m, n); }}"
+        else:
+            body = f"if {guard} {{ {call} }}"
+        return f"{callee}\nfn f(n: u32, m: u32) -> u32{needs} {{ {body} n }}\n"
+
+    def guard(self, n, m):
+        rhs = 0 if self.literal else m
+        return n >= rhs if self.operator == ">=" else n <= rhs
+
+    def run(self, n, m):
+        if self.position == "else":
+            return n, self.guard(n, m) or m < n
+        rhs = 0 if self.literal else m
+        strict = n > rhs if self.operator == ">=" else n < rhs
+        return n, not self.guard(n, m) or strict
+
+
+@dataclass(frozen=True)
+class ExitFact:
+    shape: str
+    goal = "r > 0"
+
+    def source(self):
+        body = {
+            "both_edges": "if y > 0 { if x > 0 {} else { return 1; } } else { if x > 0 {} else { return 1; } }",
+            "one_edge": "if y > 0 { if x > 0 {} else { return 1; } }",
+            "written": "if x > 0 { x = y; } else { return 1; }",
+            "break_fact": "loop { if x > 0 { break; } else { return 1; } }",
+        }[self.shape]
+        return ("fn f(mut x: u32, y: u32) -> (r: u32) gives(@(r > 0)) "
+                + f"{{ {body} x }}\n")
+
+    def run(self, x, y):
+        if self.shape == "written":
+            result = y if x else 1
+        elif self.shape == "one_edge" and not y:
+            result = x
+        else:
+            result = x if x else 1
+        return result, result > 0
+
+
 def inputs(case):
+    if isinstance(case, OrderCase):
+        return ((n, m) for n, m in product(range(4), repeat=2)
+                if case.position != "needs" or case.guard(n, m))
     if isinstance(case, Connective):
         return ((x, y) for x, y in product(range(4), repeat=2)
                 if CONNECTIVES[case.assumption](x, y))
-    if isinstance(case, Conditional):
+    if isinstance(case, (Conditional, ExitFact)):
         return product(range(4), repeat=2)
     return product(range(1, 4), (False, True))
 
@@ -171,6 +239,17 @@ def cases():
 
     for assumption, result in product(CONNECTIVES, ("x", "y")):
         yield Connective(assumption, result)
+
+
+    for position in ("if", "needs"):
+        yield OrderCase(">=", position, True)
+        yield OrderCase(">=", position, False)
+        yield OrderCase("<=", position, False)
+    yield OrderCase("<=", "else", False)
+
+
+    for shape in ("both_edges", "one_edge", "written", "break_fact"):
+        yield ExitFact(shape)
 
 
 def programs():

@@ -715,7 +715,7 @@ class JoinOps (T L : Type) where
   refl : T → T
   arbitrary : L → L
   unknown : L → L
-  exitEvidence : List (String × L) → List (String × L) → List (T × L)
+  exitEvidence : List (String × L) → List (String × L) → List (T × String) → List (T × L)
   renameTerm : (String → String) → T → T
   renameSort : (String → String) → L → L
 
@@ -1521,6 +1521,29 @@ private def carryKept (K : Logic T L) (rules : SourceRules T L) (w : World)
         else if top.isSome then return ← .reject (src p "logic.kept.loop")
   return (out,bindings)
 
+-- spec: logic.facts.exits
+-- Each edge supplies its own evidence. Compare the propositions after
+-- naming the current, whole contents by their join parameters.
+private def carryExits [JoinOps T L] (p : String) (edges : At (Flow T L))
+    (j : JoinSummary T L) : JoinSummary T L := Id.run do
+  let arrivals := edges.map fun (tag,edge) =>
+    let names := j.listed.filterMap fun v => do
+      guard v.fields.isEmpty
+      let .whole t := (← edge.lookup v.place).content | none
+      return (t,v.var)
+    (tag,JoinOps.exitEvidence j.entry.logic edge.logic names)
+  let (_,first) :: _ := arrivals | return j
+  let mut out := j
+  for (_,goal) in first do
+    if out.entry.logic.any (fun e => decide (e.2 = goal)) then continue
+    let some args := arrivals.mapM (fun (tag,choices) => do
+      let (proof,_) ← choices.find? fun e => decide (e.2 = goal)
+      return (tag,(out.edgeArgs.lookup tag).getD [] ++ [LArg.term proof])) | continue
+    let name := "$exitFact." ++ p ++ "." ++ toString out.params.length
+    out := {out with params := out.params ++ [(name,goal)], edgeArgs := args,
+                     entry := out.entry.addLogic [(name,goal)]}
+  return out
+
 def joinEdges [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header) (p : String) (s a b : Context T L) :
     Build (JoinSummary T L × Context T L) := do
   let changes := fun (q : Context T L) =>
@@ -1531,6 +1554,7 @@ def joinEdges [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World
   let j ← reconcile K rules w h p .ordinary s edges writes
   let bindingEdges := [a,b].filterMap fun t => if t.live then some t.bindings else none
   let (j,bindings) ← carryKept K rules w p s edges bindingEdges j
+  let j := carryExits p edges j
   return (j,{s with flow := j.entry, joined := j.unavailable, writes := j.listed.map (fun v => (v.place,v.fields)) ++ s.writes,
                     bindings := bindings
                     transfers := a.transfers ++ b.transfers ++ s.transfers})
@@ -1640,6 +1664,7 @@ private def sourceEnum [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (
     return (.matchEnum pick.op tag plans none .done,{s with live := false, transfers})
   let join ← reconcile K rules w h p .ordinary s arrivals written
   let (join,bindings) ← carryKept K rules w p s arrivals histories join
+  let join := carryExits p arrivals join
   let updated := {s with
     flow := join.entry
     transfers := transfers
@@ -1713,15 +1738,7 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
     let exit ← reconcile K rules w h (p ++ ".exit") .exit s breaks writes
     let histories := (ts.filter fun t => t.way == .leave).map Transfer.bindings
     let (exit,bindings) ← carryKept K rules w (p ++ ".exit") s breaks histories exit
-    -- A single break can export its path evidence as ordinary checked
-    -- join arguments. A break inside the body bypasses the false guard.
-    let mut exit := exit
-    if let [(tag,edge)] := breaks then
-      for (proof,goal) in JoinOps.exitEvidence (T := T) exit.entry.logic edge.logic do
-        let name := "$exitFact." ++ p ++ "." ++ toString exit.params.length
-        let args := (exit.edgeArgs.lookup tag).getD [] ++ [LArg.term proof]
-        exit := {exit with params := exit.params ++ [(name,goal)], edgeArgs := [(tag,args)],
-                           entry := exit.entry.addLogic [(name,goal)]}
+    let exit := carryExits (p ++ ".exit") breaks exit
     let next := {s with
       flow := exit.entry
       joined := exit.unavailable
