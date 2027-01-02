@@ -676,10 +676,15 @@ pub fn field_name(f: &str) -> String {
     format!("field {f}")
 }
 
-/// A name kept for what [`final_name`] and [`field_name`] name, or for a
-/// binder of a trait value type.
-pub(super) fn is_reserved(x: &str) -> bool {
+/// Names kept for the checker in every binding position, including fields.
+pub(super) fn is_kept(x: &str) -> bool {
     is_final(x) || x.starts_with("field ") || x.starts_with("%any")
+}
+
+/// Outside field declarations, the two sides of a `Merged` are reserved too.
+/// Otherwise two parameters could be mistaken for the sides of one place.
+pub(super) fn is_reserved(x: &str) -> bool {
+    is_kept(x) || super::other_side(x).is_some()
 }
 
 /// `belongsToType`: a name spelled as what belongs to a type parameter, such

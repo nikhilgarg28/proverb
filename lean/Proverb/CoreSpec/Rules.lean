@@ -562,10 +562,12 @@ def openedState (S1 : State Tm LT) (T : CTy Tm LT)
 
 /-! ## Right-hand sides -/
 
-/-- The parameters of a function pointer type, named by position. -/
+/-- The parameters of a function pointer type, named by position. The types
+are the caller's, so the names are ones that no program binds (`fieldName`):
+an argument is never put in for a name of the caller. -/
 def pointerParams (modes : List Mode) (types : List (CTy Tm LT)) :
     List (String × Mode × CTy Tm LT) :=
-  (modes.zip types).mapIdx fun i e => (toString i, e.1, e.2)
+  (modes.zip types).mapIdx fun i e => (fieldName (toString i), e.1, e.2)
 
 /-- The steps of a transport (`logic.transport`): each index that changes,
 in order, with its proof of `@(a === b)`. With `cast`, the snapshot's type
@@ -761,7 +763,7 @@ def Free (S : State Tm LT) (x : String) (h : Hold Tm LT) : Prop :=
   (∀ e ∈ S.held, e.1.root ≠ .loc x) ∧ (h.entered = true → h.exited = true)
 
 def State.dropHold (S : State Tm LT) (x : String) : State Tm LT :=
-  { S with locals := S.locals.filter (·.1 ≠ x), holds := S.holds.filter (·.name ≠ x) }
+  { S.removeLocal x with holds := S.holds.filter (·.name ≠ x) }
 
 /-- A single place must be reassembled. Only a tuple of places
 yielded separately is allowed to close by components. -/

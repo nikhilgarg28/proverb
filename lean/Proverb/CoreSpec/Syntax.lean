@@ -854,10 +854,14 @@ component of a tuple an earlier one, outside the struct
 struct is never taken for a field. -/
 def fieldName (f : String) : String := "field " ++ f
 
-/-- A name kept for what `finalName` and `fieldName` name, or for a binder of a
-trait value type. -/
-def reservedName (x : String) : Bool :=
+/-- Names kept for the checker in every binding position, including fields. -/
+def keptName (x : String) : Bool :=
   x.startsWith (finalName "") || x.startsWith (fieldName "") || x.startsWith "%any"
+
+/-- Outside field declarations, the two sides of a `Merged` are reserved too.
+Otherwise two parameters could be mistaken for the sides of one place
+(`waysMerged`). -/
+def reservedName (x : String) : Bool := keptName x || (otherSide x).isSome
 
 /-- A name spelled as what belongs to a type parameter, such as `T::model`. No
 declaration binds one, and neither does a body as the name of a type that it

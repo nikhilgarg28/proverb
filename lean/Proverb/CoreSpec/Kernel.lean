@@ -8685,15 +8685,15 @@ def sigNames (sig : FnSig KTm KTy) : List String :=
   sig.typeParams.map (·.name) ++ sig.generic.map (·.1) ++ sig.params.map (·.1)
     ++ sig.needs.map (·.name) ++ [sig.result] ++ sig.gives.map (·.1)
 
-/-- Every name a declaration of the program binds, with the declaration's. Those
-that a body gives to values are apart, last. -/
-def Program.names (P : Program) : List (String × List String × List String) :=
-  let ofBody (b : Stmt KTm KTy) := (stmtNames b (types := true), stmtNames b)
-  P.sigs.map (fun f => (f.1, sigNames f.2, [])) ++ P.bodies.map (fun b => (b.1, ofBody b.2))
-    ++ P.erasedFns.map (fun e => (e.1, (e.2.2.map ofBody).getD ([], [])))
-    ++ List.map (fun (d, xs) => (d, xs, [])) ( P.structs.map (fun d =>
-      (d.name, d.typeParams.map (·.name) ++ d.indices.map (·.1) ++ d.fields.map (·.1)))
-    ++ P.enums.map (fun d => (d.name, d.typeParams.map (·.name)))
+/-- The names each declaration binds, keeping body values and struct fields
+apart because each has its own reserved names. -/
+def Program.names (P : Program) : List (String × List String × List String × List String) :=
+  let ofBody (b : Stmt KTm KTy) := (stmtNames b (types := true), stmtNames b, ([] : List String))
+  P.sigs.map (fun f => (f.1, sigNames f.2, [], [])) ++ P.bodies.map (fun b => (b.1, ofBody b.2))
+    ++ P.erasedFns.map (fun e => (e.1, (e.2.2.map ofBody).getD ([], [], [])))
+    ++ P.structs.map (fun d =>
+      (d.name, d.typeParams.map (·.name) ++ d.indices.map (·.1), [], d.fields.map (·.1)))
+    ++ List.map (fun (d, xs) => (d, xs, [], [])) (P.enums.map (fun d => (d.name, d.typeParams.map (·.name)))
     ++ P.traits.map (fun t => (t.name, t.params ++ t.indices.map (·.1) ++ t.members.flatMap (sigNames ·.2)
       ++ t.assocParams.flatMap (·.2.map (·.1))))
     ++ P.impls.map (fun i => (i.trait, i.typeParams.map (·.name) ++ i.indices.map (·.1) ++ i.assocBinders.flatMap (·.2))))
@@ -9223,9 +9223,10 @@ def Program.check (P : Program) : Chk Unit := do
     if staticNames.contains d.name then
       throw { decl := d.name, rule := "core.syntax.decls", detail := "duplicate static declaration" }
     staticNames := staticNames.insert d.name
-  -- `final x` and a field as its siblings call it are no program's names
-  for (decl, xs, values) in P.names do
-    if let some x := (xs.find? fun x => reservedName x || belongsToType x) <|> values.find? reservedName then
+  -- `core.check.merged` below checks which fields may use the side names.
+  for (decl, xs, values, fields) in P.names do
+    if let some x := (xs.find? fun x => reservedName x || belongsToType x) <|>
+        values.find? reservedName <|> (fields.find? fun x => keptName x || belongsToType x) then
       throw { decl, rule := "core.syntax.functions", detail := s!"the name {x} is reserved" }
   -- A signature's types and entries name what it binds, and a call or an
   -- implementation puts arguments in by name, so each name is bound once:

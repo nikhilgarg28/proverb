@@ -6,7 +6,7 @@
 use super::check::Chk;
 use super::error::{CoreError, Rule};
 use super::functions::Functions;
-use super::kernel::{belongs_to_type, is_reserved};
+use super::kernel::{belongs_to_type, is_kept, is_reserved};
 use super::{
     EnumDecl, FnSig, Impl, Listed, LogicalTy, Program, RVal, Stmt, StructDecl, TraitDecl, TyParam,
 };
@@ -58,8 +58,13 @@ pub(super) fn structure(d: &StructDecl) -> Chk<()> {
     check(&d.name, |f| {
         type_params(&d.type_params, f);
         typed(&d.indices, f);
-        d.fields.iter().for_each(|(x, _)| f(x));
-    })
+    })?;
+    // `merged_ok` checks that only the fields of a Merged use its side names.
+    let field = d
+        .fields
+        .iter()
+        .find(|(x, _)| is_kept(x) || belongs_to_type(x));
+    none(&d.name, field.map(|(x, _)| x.clone()))
 }
 
 pub(super) fn enumeration(d: &EnumDecl) -> Chk<()> {
