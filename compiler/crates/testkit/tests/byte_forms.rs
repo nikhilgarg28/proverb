@@ -39,6 +39,7 @@ fn program() -> Program {
         foreign: false,
         align: None,
         shared_writes: false,
+        fixed: false,
         numbers: vec![],
         fields: vec![
             Field {
@@ -223,6 +224,7 @@ fn a_static_table_of_function_addresses() {
         foreign: false,
         align: None,
         shared_writes: false,
+        fixed: false,
         numbers: vec![],
         fields: vec![
             Field {
@@ -448,6 +450,7 @@ fn readable_c_keeps_nested_loop_targets() {
             ],
             tag: None,
             untagged: false,
+            fixed: false,
         }],
         functions: vec![Function {
             name: "main".into(),
@@ -629,6 +632,7 @@ fn nested_matches_that_all_return_compile_without_a_warning() {
             variants: vec![variant("Left"), variant("Right")],
             tag: None,
             untagged: false,
+            fixed: false,
         }],
         functions: vec![Function {
             name: "main".into(),

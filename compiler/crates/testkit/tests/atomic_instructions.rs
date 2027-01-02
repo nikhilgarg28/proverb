@@ -147,6 +147,7 @@ fn program(steps: &[Step]) -> Program {
             has_erased_fields: false,
             align: None,
             shared_writes: true,
+            fixed: false,
             numbers: vec![],
             fields: vec![Field {
                 name: "value".into(),

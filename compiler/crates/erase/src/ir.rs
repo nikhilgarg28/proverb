@@ -132,6 +132,10 @@ pub struct Struct {
     /// (`static.mut.handle`), which is written through its address, and the
     /// content of a cell (`cell.holds`).
     pub shared_writes: bool,
+    /// Its fields lie in the order in which they are declared
+    /// (`layout.repr`), and not as `layout.order` has it.
+    #[serde(default)]
+    pub fixed: bool,
     /// The fields whose numbers a proof field of the struct bounds
     /// (`layout.spare.read`), by position, with the first and the last
     /// number that a value has there, where 0 follows the largest. None where no
@@ -157,6 +161,10 @@ pub struct Enum {
     /// A union (`types.union`): no tag is stored, every payload starts at
     /// offset 0.
     pub untagged: bool,
+    /// The fields of each payload lie in the order in which they are declared
+    /// (`layout.repr`). Those of an enum with a declared tag always do.
+    #[serde(default)]
+    pub fixed: bool,
     /// The integer type of a declared tag (`layout.repr.tag`): a value is a
     /// struct of C of the tag and a union of the payloads. How any other enum
     /// says which variant it is follows from its variants

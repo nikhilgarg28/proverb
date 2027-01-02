@@ -912,6 +912,7 @@ fn publication_is_validated_by_the_backend_not_the_core_checker() {
         linkage: Linkage::C,
         variants: vec![],
         untagged: false,
+        fixed: false,
         tag: None,
         tag_values: vec![],
     });

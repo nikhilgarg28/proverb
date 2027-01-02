@@ -295,6 +295,7 @@ fn a_static_variant_contains_an_array() {
         name: "E".into(),
         linkage: Default::default(),
         untagged: false,
+        fixed: false,
         tag: None,
         tag_values: vec![],
         variants: vec![Variant {
@@ -599,6 +600,7 @@ fn copying_payload_free_variants_and_repeating_empty_arrays_costs_every_node() {
         name: "E".into(),
         linkage: Default::default(),
         untagged: false,
+        fixed: false,
         tag: None,
         tag_values: vec![],
         variants: vec![Variant {
@@ -791,6 +793,7 @@ fn admission_follows_addresses_to_writable_statics() {
         foreign: false,
         align: None,
         shared_writes: true,
+        fixed: false,
         numbers: vec![],
         fields: vec![],
     });
@@ -942,6 +945,7 @@ fn nested_repeats_of_empty_structs_are_bounded_before_expansion() {
         foreign: false,
         align: None,
         shared_writes: false,
+        fixed: false,
         numbers: vec![],
         fields: vec![],
     });
@@ -1074,6 +1078,7 @@ fn offset_uses_the_target_layout_even_in_a_static() {
         foreign: false,
         align: None,
         shared_writes: false,
+        fixed: false,
         numbers: vec![],
         fields: vec![
             Field {

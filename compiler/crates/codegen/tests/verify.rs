@@ -21,6 +21,7 @@ fn program() -> Program {
             foreign: false,
             align: None,
             shared_writes: false,
+            fixed: false,
             numbers: vec![],
             fields: vec![Field {
                 name: "n".into(),
@@ -36,6 +37,7 @@ fn program() -> Program {
                 never: false,
             }],
             untagged: false,
+            fixed: false,
             tag: None,
             tag_values: vec![],
         }],

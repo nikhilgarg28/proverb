@@ -334,6 +334,7 @@ fn random_aggregate_layouts() {
                             has_erased_fields: shape == WithEmpty,
                             align,
                             shared_writes: false,
+                            fixed: false,
                             numbers: vec![],
                             foreign: false,
                             fields: erased,
@@ -418,6 +419,7 @@ fn random_aggregate_layouts() {
                             name: n,
                             linkage: Linkage::Internal,
                             untagged: union,
+                            fixed: false,
                             tag,
                             tag_values,
                             variants: parts

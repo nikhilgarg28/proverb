@@ -1,5 +1,6 @@
 import Proverb.CoreSpec.Kernel
 import Proverb.CoreSpec.Integers
+import Proverb.CoreSpec.FieldOrder
 import Proverb.CoreSpec.ListLemmas
 
 /-!
@@ -76,6 +77,6 @@ def textState : ProofKernel.Definition :=
 /-- A program with the prelude's list. -/
 def withLists (P : Program) : Program :=
   { P with inductives := listInductive :: P.inductives,
-           definitions := Exported.merge (P.definitions ++ [textBelow, textStep, textState]) ListLemmas.definitions }
+           definitions := Exported.merge (P.definitions ++ [textBelow, textStep, textState] ++ FieldOrder.definitions) ListLemmas.definitions }
 
 end Proverb.CoreSpec.Kernel.Lists

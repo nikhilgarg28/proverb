@@ -7114,11 +7114,16 @@ def sizeCase (name : String) (A B : Ty) (expect : String) (typeParams : List TyP
     .var x usize (.assign (loc x) (.call { callee := .fn "size_of", types := [T] } [] [] [] []) rest)
   let padded : StructDecl :=
     { name := "Padded", fields := [("a", .int 8 false false), ("b", .int 32 false false), ("c", .int 8 false false)] }
+  -- the same with `#[repr(C)]`
+  let declared : StructDecl := { padded with name := "Declared", fixedLayout := true }
+  let behind : EnumDecl :=
+    { name := "Behind", plain := true
+      variants := [("A", [.int 32 false false, .int 8 false false]), ("B", [.int 16 false false])] }
   -- `struct Link { v: u64, next: Ptr<Link> }`
   let link : StructDecl :=
     { name := "Link", fields := [("v", .int 64 false false), ("next", .ptr (.named "Link" [] [] []))] }
-  { name, expect, structs := [wrapDecl, padded, link] ++ more
-    enums := [slotDecl true, { slotDecl true with name := "Tagged", union := false }]
+  { name, expect, structs := [wrapDecl, padded, declared, link] ++ more
+    enums := [slotDecl true, { slotDecl true with name := "Tagged", union := false }, behind]
     fns := [("pair_get", pairGetSig), ("size_of", sizeOf), ("equal", equal)]
     bodies := [("pair_get", pairGetBody), ("equal", retBool true)]
     sig := { typeParams, params := [], ret := .owned .bool }
@@ -7136,6 +7141,7 @@ def sizeCases : List TraitCase :=
   let snap (T : Ty) : Ty := .logical (.ty (match T with | .int w s _ => intTy w s | _ => boolTy)) .plain
   let tagged (T : Ty) : Ty := .named "Tagged" [T] [] []
   let padded : Ty := .named "Padded" [] [] []
+  let declared : Ty := .named "Declared" [] [] []
   let T : Ty := .param "T"
   let params : List TyParam := [{ name := "T" }, { name := "U" }]
   let rejected := "core.check.call"
@@ -7151,8 +7157,18 @@ def sizeCases : List TraitCase :=
    sizeCase "a handle to a slice has its length too" (.static (.slice T)) (bytes 16) "ok" params,
    -- `T` may be text or a slice, whose handle has a length
    sizeCase "a handle to a type parameter has no known size" (.static T) (int 64 false true) rejected params,
-   sizeCase "a struct is laid out with padding" padded (bytes 12) "ok",
+   sizeCase "a struct is laid out with padding" padded (bytes 8) "ok",
    sizeCase "a struct is not the sum of its fields" padded (bytes 6) rejected,
+   -- a byte, a `u32` and a byte (`layout.order`)
+   sizeCase "a struct whose fields lie as declared has more padding" declared (bytes 12) "ok",
+   sizeCase "a tuple is laid out in any order" (.tuple [u8, u32, u8]) (bytes 8) "ok",
+   sizeCase "the fields of a variant lie in any order" (tagged (.tuple [u8, u32, u8])) (bytes 12) "ok",
+   sizeCase "fields behind a tag follow the small ones first" (.named "Behind" [] [] []) (bytes 8) "ok",
+   -- two bools, one of which has to be at an edge of the struct
+   sizeCase "the spare values of a field at the edge of a struct" (tagged (.tuple [.bool, u32, .bool])) (bytes 8) "ok",
+   sizeCase "a struct at a type parameter has one size in any order" (.tuple [u8, T, u8]) (.tuple [u8, T, u8]) "ok" params,
+   sizeCase "the order of fields with a type parameter is not known" (.tuple [u8, T, u8]) (.tuple [T, .array u8 (.lit 2)])
+     rejected params,
    sizeCase "a struct holding itself through a pointer has a size" (.named "Link" [] [] []) (bytes 16) "ok",
    sizeCase "a generic struct at a known type has a size" (wrapOf u32) u32 "ok",
    sizeCase "a tuple is laid out as a struct" (.tuple [u8, u32]) (bytes 8) "ok",

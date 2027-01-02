@@ -599,6 +599,9 @@ structure IProgram where
   /-- The structs declared with an alignment (`layout.repr.align`), by name:
   a power of two, in bytes. -/
   aligned : List (String × Nat) := []
+  /-- The structs and enums whose fields lie in the order in which they are declared
+  (`layout.repr`), by name. Those of an enum with a declared tag do too. -/
+  fixed : List String := []
   /-- The structs whose bytes change behind a `&`, by name: the `StaticMut`s
   (`static.mut.handle`). -/
   shared : List String := []
@@ -1742,6 +1745,8 @@ structure Reg where
   never : List (String × List Nat) := []
   /-- The declared alignments among `structs`. -/
   aligned : List (String × Nat) := []
+  /-- Those among `structs` and `enums` whose fields lie as they are declared. -/
+  fixed : List String := []
   /-- Those among `structs` whose bytes change behind a `&`: each `StaticMut`
   and each content of a cell (`cell.holds`). -/
   shared : List String := []
@@ -1840,6 +1845,8 @@ partial def itype : RTy → RM (Option IType)
           return some (.struct name)
         if let some n := P.declaredAlign ty then
           modify fun r => { r with aligned := r.aligned ++ [(name, n)] }
+        if P.structs.any fun s => s.name == n && s.fixedLayout then
+          modify fun r => { r with fixed := r.fixed ++ [name] }
         if (staticMutOf P ty).isSome || (cellOf P ty).isSome then
           modify fun r => { r with shared := r.shared ++ [name] }
         let fs ← liftM (structFields P ty)
@@ -1859,6 +1866,8 @@ partial def itype : RTy → RM (Option IType)
         modify fun r => { r with enums := r.enums ++ [(name, [])] }
         if P.enums.any (fun d => d.name == n && d.union) then
           modify fun r => { r with untagged := r.untagged ++ [name] }
+        if P.enums.any (fun d => d.name == n && d.fixedLayout) then
+          modify fun r => { r with fixed := r.fixed ++ [name] }
         if let some d := P.enums.find? (·.name == n) then
           if let some t := d.tag then
             let tag ← needed (← itype (← liftM (rty P t)))
@@ -1880,7 +1889,7 @@ partial def itype : RTy → RM (Option IType)
   | t@(.cResult of) => do
     let name := t.show
     if !((← get).structs.any (·.1 == name)) then
-      modify fun r => { r with structs := r.structs ++ [(name, [])] }
+      modify fun r => { r with structs := r.structs ++ [(name, [])], fixed := r.fixed ++ [name] }
       let payload ← if (← liftM (cPayloads P of)).isEmpty then pure [] else
         pure [("payload", ← needed (← itype (.cPayload of)))]
       setStruct name (("tag", .int 8 false) :: payload)
@@ -6737,6 +6746,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
   let byName {α : Type} (xs : List (String × α)) := xs.toArray.qsort (·.1 < ·.1) |>.toList
   pure { word, scalarAlign := P.scalarAlign, bigEndian := P.bigEndian, statics, structs := byName reg.structs, enums := byName reg.enums
          untagged := reg.untagged.toArray.qsort (· < ·) |>.toList, aligned := byName reg.aligned
+         fixed := reg.fixed.toArray.qsort (· < ·) |>.toList
          tags := byName reg.tags, tagValues := byName reg.tagValues, never := byName reg.never
          shared := reg.shared.toArray.qsort (· < ·) |>.toList, numbers := byName reg.numbers
          functions := functions.toArray.qsort (·.name < ·.name) |>.toList }
@@ -6883,6 +6893,7 @@ def IProgram.json (p : IProgram) : Json :=
     ("tags", arr (p.tags.map fun (n, t) => arr [toJson n, t.json])),
     ("never", toJson p.never),
     ("aligned", arr (p.aligned.map fun (n, a) => arr [toJson n, toJson a])),
+    ("fixed", arr (p.fixed.map toJson)),
     ("shared", arr (p.shared.map toJson)),
     ("numbers", arr (p.numbers.map fun (n, fs) => arr [toJson n, arr (fs.map fun (i, range) =>
       arr (toJson i :: match range with

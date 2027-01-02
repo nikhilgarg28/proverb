@@ -2071,7 +2071,6 @@ partial def layout (c : ConstCx) (want : Want) : Eval Layout := do
   let fits (l : Layout) : Eval Layout := do
     if l.size < 2 ^ (bits - 1) then return l
     throw .unsupported
-  let product (parts : List Want) := do fits (SpareValues.product (← parts.mapM c.layout))
   match shape c.w want with
   | .empty => return {}
   | .never => return SpareValues.never
@@ -2089,7 +2088,7 @@ partial def layout (c : ConstCx) (want : Want) : Eval Layout := do
     let elem ← c.layout elem
     let len ← c.lengthOf len
     fits (SpareValues.array elem len)
-  | .tuple parts => product parts
+  | .tuple parts => fits (SpareValues.product (← parts.mapM c.layout))
   | .slice _ | .named _ | .other => throw .unsupported
   | .data key args =>
     let some at_ := c.w.locate key | throw .unsupported
@@ -2105,23 +2104,28 @@ partial def layout (c : ConstCx) (want : Want) : Eval Layout := do
         if c.active.length - 1 - i ≥ c.inline then throw .unsupported
         let circle := c.active.take (i + 1)
         throw (if circle.all (·.2) then .sizes (circle.map (·.1)) else .declared)
-    let product (parts : List Want) := do fits (SpareValues.product (← parts.mapM c.layout))
+    let (si, spec) := c.w.structSpecs.getD at_ at_
+    -- whether the fields lie as they are declared (`layout.repr`)
+    let fixed := (c.w.files[si]!.src.fixedRepr spec).isSome || c.w.files[fi]!.src.has decl "Extern"
+    let product (parts : List Want) (least : Nat := 1) := do
+      let parts ← parts.mapM c.layout
+      fits (if fixed then SpareValues.fixed parts least else SpareValues.product parts least)
     match c.w.kinds.getD key "" with
     | "StructItem" =>
-      let l ← product (fields c.w key args)
+      let least ← match c.w.files[si]!.src.declaredAlign spec with
+        | none => pure 1
+        | some n => do
+          let n ← c.lengthOf (.written si n (standing c.w si spec args) none)
+          pure (if n > 2 ^ 28 || n != 2 ^ n.log2 then 1 else n)
+      let l ← product (fields c.w key args) least
       -- what lies in a cell gives no spare values (`cell.bytes`)
-      let l := if c.w.files[fi]!.src.langAttr decl == some "cell.content" then l.bare else l
-      let (si, spec) := c.w.structSpecs.getD at_ at_
-      let some n := c.w.files[si]!.src.declaredAlign spec | return l
-      let n ← c.lengthOf (.written si n (standing c.w si spec args) none)
-      if l.size == 0 || n ≤ l.align || n > 2 ^ 28 || n != 2 ^ n.log2 then return l
-      fits (l.aligned n)
+      return if c.w.files[fi]!.src.langAttr decl == some "cell.content" then l.bare else l
     | kind =>
       if kind == "EnumItem" && phantom c.w want 64 then return {}
       let variants := variants c.w key args
-      if kind == "UnionItem" then return ← fits (SpareValues.over (← variants.mapM product))
+      if kind == "UnionItem" then return ← fits (SpareValues.over (← variants.mapM (product ·)))
       -- a variant over the largest size is refused by `product`
-      let _ ← variants.mapM product
+      let _ ← variants.mapM (product ·)
       fits (SpareValues.enum (· / 8) (← variants.mapM (·.mapM c.layout))).layout
 
 /-- The length of a text or an array, or of one that a handle leads to. -/

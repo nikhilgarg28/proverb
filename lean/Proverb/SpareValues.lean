@@ -201,24 +201,85 @@ def array (l : Layout) (n : Nat) : Layout :=
   let never := l.never && n > 0
   if l.size * n == 0 then { never } else { l with size := l.size * n, never }
 
-/-- Parts one after another from the offset `start` on, without padding at the end, and the
-offset of each. -/
-def place (start : Nat) (fields : List Layout) : Layout × List Nat :=
-  fields.foldl (init := ({ size := start }, [])) fun (all, offsets) l =>
+/-- How many times 2 divides `n`. -/
+def zeros : (fuel n : Nat) → Nat
+  | 0, _ => 0
+  | fuel + 1, n => if n % 2 == 1 then 0 else zeros fuel (n / 2) + 1
+
+/-- The largest power of two that divides the size of a field, or its alignment if it has no
+bytes, as an exponent. -/
+def Layout.grain (l : Layout) : Nat := zeros 128 (if l.size == 0 then l.align else l.size)
+
+/-- By what a field is sorted, by the smallest first (`layout.order`), after a stored tag or without one, in
+the first or the last of the two orders. `log` is the exponent of the largest alignment and `most` the
+largest count of spare values. -/
+def key (tag last : Bool) (log most : Nat) (l : Layout) : Int × Int × Int :=
+  let count := spares l.spare
+  let grain := if most == 0 then l.grain else if !last then min log l.grain
+    else if count == most then zeros 128 l.align else l.grain
+  if tag then (grain, count, 0)
+  else if !last then (-grain, -count, (l.spare.map (·.start)).getD 0)
+  else (-grain, count, match l.spare with
+    | some s => -(l.size - s.start - s.bytes : Int)
+    | none => -(2 ^ 128))
+
+def before (a b : Int × Int × Int) : Bool :=
+  a.1 < b.1 || (a.1 == b.1 && (a.2.1 < b.2.1 || (a.2.1 == b.2.1 && a.2.2 < b.2.2)))
+
+/-- The fields with their positions in that order. Those that compare equal keep their order. -/
+def sorted (tag last : Bool) (fields : List Layout) : List (Nat × Layout) :=
+  let log := (fields.map fun l => zeros 128 l.align).foldl max 0
+  let most := (fields.map fun l => spares l.spare).foldl max 0
+  let key l := key tag last log most l
+  let rec insert (x : Nat × Layout) : List (Nat × Layout) → List (Nat × Layout)
+    | [] => [x]
+    | y :: ys => if before (key y.2) (key x.2) then y :: insert x ys else x :: y :: ys
+  (fields.zipIdx.map fun (l, i) => (i, l)).foldr insert []
+
+/-- Parts one after another in this order from the offset `start` on, without padding at the end, and the
+offset of each by its position. Of several with the most spare values the whole has those of
+the first, or of the last one. -/
+def placeIn (fields : List (Nat × Layout)) (start : Nat) (last : Bool := false) : Layout × List Nat :=
+  let (all, offsets) := fields.foldl (init := (({ size := start } : Layout), [])) fun (all, offsets) (i, l) =>
     let here := upTo all.size l.align
     let spare := l.spare.map fun s => { s with start := here + s.start }
+    let more := spares spare > spares all.spare || (last && spare.isSome && spares spare == spares all.spare)
     ({ size := here + l.size, align := max all.align l.align
-       spare := if spares spare > spares all.spare then spare else all.spare
-       never := all.never || l.never }, offsets ++ [here])
+       spare := if more then spare else all.spare
+       never := all.never || l.never }, offsets ++ [(i, here)])
+  (all, (List.range fields.length).map fun i => (offsets.lookup i).getD 0)
 
-/-- A struct of these fields, or a tuple. -/
-def product (fields : List Layout) : Layout :=
-  let (l, _) := place 0 fields
-  { l with size := upTo l.size l.align }
+/-- The first of two orders, or the last one if it leaves more bytes on one side of the spare values. -/
+def better (fields : List Layout) (tag least : Nat) (order : Bool → List (Nat × Layout)) : Layout × List Nat :=
+  let one := placeIn (order false) tag
+  match one.1.spare with
+  | none => one
+  | some s =>
+    let tail := upTo one.1.size (max (max one.1.align least) tag) - s.start - s.bytes
+    let two := placeIn (order true) tag (last := true)
+    let head := (two.1.spare.map (·.start)).getD 0
+    if fields.length ≥ 2 && s.start > 0 && tail > 0 && head > s.start && head > tail then two else one
 
-/-- A struct declared with the alignment `n` (`layout.repr.align`). -/
-def Layout.aligned (l : Layout) (n : Nat) : Layout :=
-  if l.size == 0 || n ≤ l.align then l else { l with size := upTo l.size n, align := n }
+/-- The fields of a struct, a tuple or a variant (`layout.order`), after a tag of `tag` bytes or none. `least` is
+the alignment that the struct declares. -/
+def place (fields : List Layout) (tag : Nat := 0) (least : Nat := 1) : Layout × List Nat :=
+  better fields tag least fun last => sorted (tag > 0) last fields
+
+/-- The same with the fields where they are declared, as `repr(C)` has it. -/
+def asDeclared (fields : List Layout) (least : Nat := 1) : Layout × List Nat :=
+  better fields 0 least fun _ => fields.zipIdx.map fun (l, i) => (i, l)
+
+/-- A struct of these fields, declared with the alignment `least` (`layout.repr.align`), or a tuple. -/
+def product (fields : List Layout) (least : Nat := 1) : Layout :=
+  let (l, _) := place fields (least := least)
+  let align := if l.size == 0 then l.align else max l.align least
+  { l with size := upTo l.size align, align }
+
+/-- The same with the fields where they are declared, as `repr(C)` has it. -/
+def fixed (fields : List Layout) (least : Nat := 1) : Layout :=
+  let (l, _) := asDeclared fields least
+  let align := if l.size == 0 then l.align else max l.align least
+  { l with size := upTo l.size align, align }
 
 /-- A union of these variants, which stores no tag. -/
 def over (variants : List Layout) : Layout :=
@@ -247,8 +308,8 @@ structure Enum where
 of an integer of so many bits. -/
 def enum (intAlign : Nat → Nat) (variants : List (List Layout)) : Enum := Id.run do
   let absent (v : List Layout) := v.any (·.never) && v.all fun l => l.size == 0 && l.align == 1
-  let whole := variants.map product
-  let inOrder := variants.map fun v => (place 0 v).2
+  let whole := variants.map (product ·)
+  let inOrder := variants.map fun v => (place v).2
   let present := variants.zipIdx.filterMap fun (v, i) => if absent v then none else some i
   if let [] := present then return { layout := never, tag := .none, fields := inOrder }
   if let [i] := present then return { layout := whole[i]!, tag := .none, fields := inOrder }
@@ -256,10 +317,14 @@ def enum (intAlign : Nat → Nat) (variants : List (List Layout)) : Enum := Id.r
   let (low, high) := (made.head?.getD 0, made.getLast?.getD 0)
   -- with a tag
   let bytes := if high < 256 then 1 else if high < 65536 then 2 else 4
-  let placed := variants.map (place bytes)
+  let placed := variants.map (place · bytes)
   let align := (placed.map (·.1.align)).foldl max bytes
   let size := upTo ((placed.map (·.1.size)).foldl max 0) align
-  let leads := variants.filterMap fun v => (v.find? fun l => l.size > 0 || l.align > 1).map (·.align)
+  -- the alignment of the first field in memory, of each variant
+  let leads := (variants.zip placed).filterMap fun (v, _, offsets) =>
+    let here := (v.zip offsets).filter fun (l, _) => l.size > 0 || l.align > 1
+    let first := here.foldl (init := here.head?) fun best f => best.map fun b => if f.2 < b.2 then f else b
+    first.map (·.1.align)
   let wide := match leads with
     | [] => bytes
     | l :: ls =>

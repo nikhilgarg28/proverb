@@ -2,12 +2,11 @@
 //! (`layout.enum`, `layout.enum.spare`): size, alignment, where each field is,
 //! and the number that says which variant a value is.
 //!
-//! The order of fields is not built yet (`layout.order`), so a struct is
-//! `repr(C)`, without two fields that have equally many spare values, and a
-//! variant has at most one field.
+//! Fields lie in the order that rustc gives them (`layout.order`). Tuples are
+//! left out: rustc keeps the last part of one last.
 
 use proverb_target::ScalarAlign;
-use proverb_target::layout::{Layout, Rule, Tag};
+use proverb_target::layout::{Layout, Rule, Tag, as_declared, place};
 use std::fmt::Write;
 use std::process::Command;
 
@@ -80,55 +79,83 @@ impl Types {
     }
 
     fn record(&mut self, depth: u32) -> Made {
-        let mut fields: Vec<_> = (0..1 + self.random.below(4))
+        let fields: Vec<_> = (0..1 + self.random.below(4))
             .map(|_| self.make(depth - 1))
             .collect();
-        // rustc may take the last of several fields with the most spare values
-        let spares = |f: &Made| f.layout.spare.map_or(0, |s| s.count());
-        let most = fields.iter().map(spares).max().unwrap();
-        if fields.iter().filter(|f| spares(f) == most).count() > 1 && most > 0 {
-            fields.truncate(1);
-        }
         let align = [1, 1, 1, 1, 1, 2, 8, 64][self.random.below(8) as usize];
+        let fixed = self.random.below(4) == 0;
+        let layouts: Vec<_> = fields.iter().map(|f| f.layout).collect();
+        let layout = match fixed {
+            true => self.rule.fixed(&layouts, Some(align)),
+            false => self.rule.product(&layouts, Some(align)),
+        };
+        // an alignment leaves a struct without bytes alone, which Rust does not
+        if layout.count == 0 {
+            return self.scalar();
+        }
         self.count += 1;
         let name = format!("T{}", self.count);
         let types: Vec<_> = fields.iter().map(|f| f.name.as_str()).collect();
-        let repr = match align {
-            1 => "C".into(),
-            n => format!("C, align({n})"),
+        let repr = match (fixed, align) {
+            (true, n) => format!("#[repr(C, align({n}))]"),
+            (false, 1) => String::new(),
+            (false, n) => format!("#[repr(align({n}))]"),
         };
         let types = types.join(", ");
         writeln!(
             self.source,
-            "#[derive(Clone, Copy)] #[repr({repr})] struct {name}({types});"
+            "#[derive(Clone, Copy)] {repr} struct {name}({types});"
         )
         .unwrap();
-        let values: Option<Vec<_>> = fields.iter().map(|f| f.value.clone()).collect();
-        let layout = self.rule.product(fields.iter().map(|f| f.layout));
-        // `aligned` leaves a struct without bytes alone, which Rust does not
-        let layout = match layout.count {
-            0 => return self.scalar(),
-            _ => self.rule.aligned(layout, align),
+        let (_, at) = match fixed {
+            true => as_declared(&layouts, align.ilog2()),
+            false => place(&layouts, 0, align.ilog2()),
         };
+        let values: Option<Vec<_>> = fields.iter().map(|f| f.value.clone()).collect();
+        let value = values.map(|v| format!("{name}({})", v.join(", ")));
+        if let Some(value) = &value {
+            self.places(&name, value, &name, &layouts, &at);
+        }
         Made {
-            value: values.map(|v| format!("{name}({})", v.join(", "))),
+            value,
             name,
             layout,
         }
     }
 
+    /// Checks where each field with bytes lies in this value.
+    fn places(&mut self, name: &str, value: &str, pattern: &str, fields: &[Layout], at: &[u128]) {
+        let names: Vec<_> = (0..fields.len()).map(|i| format!("f{i}")).collect();
+        write!(
+            self.checks,
+            "    {{ let v = {value}; if let {pattern}({}) = &v {{",
+            names.join(", ")
+        )
+        .unwrap();
+        for (i, _) in fields.iter().enumerate().filter(|(_, l)| l.count > 0) {
+            write!(self.checks, " place(\"{name}.{i}\", &v, f{i}, {});", at[i]).unwrap();
+        }
+        writeln!(self.checks, " }} }}").unwrap();
+    }
+
     fn choice(&mut self, depth: u32) -> Made {
-        let mut variants: Vec<_> = (0..1 + self.random.below(5))
-            .map(|_| (self.random.below(3) > 0).then(|| self.make(depth - 1)))
+        let mut variants: Vec<Vec<Made>> = (0..1 + self.random.below(5))
+            .map(|_| {
+                let fields = [0, 0, 1, 1, 2, 3][self.random.below(6) as usize];
+                (0..fields).map(|_| self.make(depth - 1)).collect()
+            })
             .collect();
         if self.random.below(40) == 0 {
-            variants.extend(vec![None; 300]);
+            variants.extend(vec![vec![]; 300]);
         }
         self.count += 1;
         let name = format!("T{}", self.count);
-        let declared = variants.iter().enumerate().map(|(i, v)| match v {
-            Some(v) => format!("V{i}({})", v.name),
-            None => format!("V{i}"),
+        let declared = variants.iter().enumerate().map(|(i, v)| {
+            let types: Vec<_> = v.iter().map(|f| f.name.as_str()).collect();
+            match types[..] {
+                [] => format!("V{i}"),
+                _ => format!("V{i}({})", types.join(", ")),
+            }
         });
         let declared = declared.collect::<Vec<_>>().join(", ");
         writeln!(
@@ -143,10 +170,11 @@ impl Types {
 
         let mut first = None;
         for (i, v) in variants.iter().enumerate() {
-            let value = match v {
-                Some(Made { value: None, .. }) => continue,
-                Some(Made { value: Some(v), .. }) => format!("{name}::V{i}({v})"),
-                None => format!("{name}::V{i}"),
+            let values: Option<Vec<_>> = v.iter().map(|f| f.value.clone()).collect();
+            let value = match values {
+                None => continue,
+                Some(v) if v.is_empty() => format!("{name}::V{i}"),
+                Some(v) => format!("{name}::V{i}({})", v.join(", ")),
             };
             let number = match made.tag {
                 Tag::Stored { bytes } => Some((0, bytes, i as u128)),
@@ -170,14 +198,9 @@ impl Types {
                 )
                 .unwrap();
             }
-            if let [at] = made.fields[i][..]
-                && layouts[i][0].count > 0
-            {
-                writeln!(
-                    self.checks,
-                    "    {{ let v = {value}; if let {name}::V{i}(f) = &v {{ place(\"{name}::V{i}\", &v, f, {at}); }} }}"
-                )
-                .unwrap();
+            if !v.is_empty() {
+                let variant = format!("{name}::V{i}");
+                self.places(&variant, &value, &variant, &layouts[i], &made.fields[i]);
             }
             first.get_or_insert(value);
         }
