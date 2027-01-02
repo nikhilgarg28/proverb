@@ -1072,23 +1072,30 @@ partial def occurs (i : Nat) : Ty → Bool
   | .any bs b | .fnPtr bs b _ => bs.any (occurs i) || occurs i b
   | _ => false
 
-/-- Align written arguments with declaration order for both default
-selection and checking. A missing label never supplies evidence. -/
+/-- Put named entries in declaration order, or return the first offending
+label. An omitted entry leaves its slot empty (`fn.contract.explicit.named`). -/
+def namedSlots (f : SFile) (list : Nat) (labels : Array (Option String)) :
+    Except Nat (Array (Option Nat)) := do
+  let mut slots : Array (Option Nat) := labels.map fun _ => none
+  for e in (f.nodes list).filter (f.kind · == "PermEntry") do
+    let some lb := f.child e "Ident" | throw e
+    let some i := labels.findIdx? (· == some (f.text lb)) | throw lb
+    if slots[i]!.isSome then throw lb
+    slots := slots.set! i (some e)
+  return slots
+
+/-- Align written arguments for both default selection and checking.
+Only checking reports a bad count or label. -/
 def contractSlots (f df : SFile) (n : Nat) (entries : Array Nat) :
-    Option (Array (Option Nat)) := do
+    Except Nat (Array (Option Nat)) := do
   if let some list := f.child n "Args" then
     let given := f.nodes list
-    guard (given.size == entries.size)
+    if given.size != entries.size then throw list
     return given.map some
-  let list ← f.child n "NamedPerms"
+  let some list := f.child n "NamedPerms" | throw n
   let labels := entries.map fun e => (df.child e "Ident").map df.text
-  let mut slots : Array (Option Nat) := entries.map fun _ => none
-  for e in (f.nodes list).filter (f.kind · == "PermEntry") do
-    let l ← f.child e "Ident"
-    let i ← labels.findIdx? (· == some (f.text l))
-    guard slots[i]!.isNone
-    slots := slots.set! i ((f.nodes e)[0]?)
-  return slots
+  let slots ← namedSlots f list labels
+  return slots.map fun slot => slot.bind fun e => (f.nodes e)[0]?
 
 /-- The entries of a clause of a contract. -/
 def contractItems (f : SFile) (decl : Nat) (clause : String) : Array Nat :=
@@ -1117,7 +1124,7 @@ def contractInput (n : Nat) (s : FnSig) (sc : TyScope) (i : Nat) : B Bool := do
   let df := cx.w.files[s.file]!.src
   let some needs := df.child s.node "Needs" | return false
   let entries := (df.nodes needs).filter (df.kind · == "ContractItem")
-  let some slots := contractSlots f df wrapper entries | return false
+  let .ok slots := contractSlots f df wrapper entries | return false
   for (entry, slot) in entries.toList.zip slots.toList do
     let some g := slot | continue
     if f.kind g == "Hole" || (proofAnnotation df entry).isSome then continue
@@ -2982,10 +2989,14 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
         inside := inside ++ [.unknown]
     if placed then
       unsupported "using with a place head requires the scope protocol"
-    let bound : Ty := match inside with
+    -- A bad head still binds both patterns in the body (ops.using.key).
+    -- Each non-place gives an error type for both the key and the inside.
+    let recovery : Ty := match inside with
       | [t] => t
       | ts => .tuple ts
-    if let some p := pat then pattern p bound .val
+    if let some key := f.child n "UsingKey" then
+      for p in patternsIn f key do pattern p recovery .val
+    if let some p := pat then pattern p recovery .val
     let some body := values[1]? | return .error
     exprR body exp res
   | "ForExpr" => forExpr n exp
@@ -4322,14 +4333,9 @@ partial def entryLabels (code : String) (list : Nat) (s : FnSig) : B (Array (Opt
 /-- `entryLabels` for entries with these labels. -/
 partial def labelSlots (code : String) (list : Nat) (labels : Array (Option String)) :
     B (Array (Option Nat)) := do
-  let f ← file
-  let mut slots : Array (Option Nat) := labels.map fun _ => none
-  for e in (f.nodes list).filter (f.kind · == "PermEntry") do
-    let some lb := f.child e "Ident" | report code e; return #[]
-    let some i := labels.findIdx? (· == some (f.text lb)) | report code lb; return #[]
-    if slots[i]!.isSome then report code lb; return #[]
-    slots := slots.set! i (some e)
-  return slots
+  match namedSlots (← file) list labels with
+  | .ok slots => return slots
+  | .error bad => report code bad; return #[]
 
 /-- `e` without the entries passed to it or parentheses around it, which make
 no difference to what a `let` names (`fn.contract.explicit`). -/
@@ -5665,12 +5671,12 @@ is the kernel's (`fn.contract`). -/
 partial def contractArgs (n call : Nat) (s : FnSig) : B Unit := do
   let f ← file
   let df := (← read).w.files[s.file]!.src
-  let some needs := df.child s.node "Needs" | return
-  let entries := (df.nodes needs).filter (df.kind · == "ContractItem")
-  if entries.isEmpty then return
-  if let some list := f.child n "Args" then
-    if (f.nodes list).size != entries.size then report "P0201" list; return
-  let some slots := contractSlots f df n entries | return
+  let entries := contractItems df s.node "Needs"
+  let slots ← match contractSlots f df n entries with
+    | .ok slots => pure slots
+    | .error bad =>
+      report (if f.kind bad == "Args" then "P0201" else "P0224") bad
+      return
   for (entry, slot) in entries.toList.zip slots.toList do
     let some g := slot | continue
     -- a unit entry takes `()`, or borrows a place, in its mode
