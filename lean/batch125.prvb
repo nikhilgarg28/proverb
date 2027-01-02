@@ -1,0 +1,689 @@
+mod m0 {
+use std::mem::swap;
+
+fn run(c: bool, d: bool, xs: &mut [u32; N], i: usize, j: usize)
+    needs(@(i < N), @(j < N), @(i !== j))
+{
+    if c {
+        swap(&mut xs[i], &mut xs[j]);
+    } else {
+        swap(&mut xs[j], &mut xs[i]);
+    }
+}
+
+const N: usize = 2 + 2;
+
+pub fn exercise() {
+{ let mut input2 = [65u32, 66u32, 67u32, 68u32]; let answer0 = run(false, false, &mut input2, 0usize, 1usize);  }
+{ let mut input2 = [65u32, 66u32, 67u32, 68u32]; let answer1 = run(true, false, &mut input2, 0usize, 1usize);  }
+{ let mut input2 = [65u32, 66u32, 67u32, 68u32]; let answer2 = run(false, true, &mut input2, 0usize, 1usize);  }
+{ let mut input2 = [65u32, 66u32, 67u32, 68u32]; let answer3 = run(true, true, &mut input2, 0usize, 1usize);  }
+}
+}
+mod m1 {
+struct R {
+    n: u32,
+}
+
+impl Drop for R {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn consume(r: R) {}
+
+fn run(c: bool, d: bool, r: R) {
+    loop {
+        if c {
+            if d {
+                break;
+            } else {
+                break;
+            }
+        }
+    }
+    consume(r);
+}
+
+pub fn exercise() {
+{ let answer0 = run(true, false, R { n: 65u32 });  }
+{ let answer1 = run(true, true, R { n: 65u32 });  }
+}
+}
+mod m2 {
+fn run(a: u32) -> u32 {
+    let b = a;
+    a
+}
+
+pub fn exercise() {
+{ let answer0 = run(65u32);  }
+}
+}
+mod m3 {
+struct R {
+    n: u32,
+}
+
+impl Drop for R {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn consume(r: R) {}
+
+fn run(c: bool, d: bool, r: R) {
+    loop {
+        loop {
+            break;
+        }
+        if c {
+            break;
+        }
+    }
+    consume(r);
+}
+
+pub fn exercise() {
+{ let answer0 = run(true, false, R { n: 65u32 });  }
+{ let answer1 = run(true, true, R { n: 65u32 });  }
+}
+}
+mod m4 {
+struct R {
+    n: u32,
+}
+
+impl Drop for R {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn consume(r: R) {}
+
+fn run(c: bool, d: bool, r: R) {
+    if c {
+        consume(r);
+        return;
+    }
+    let n = r.n;
+}
+
+pub fn exercise() {
+{ let answer0 = run(false, false, R { n: 65u32 });  }
+{ let answer1 = run(true, false, R { n: 65u32 });  }
+{ let answer2 = run(false, true, R { n: 65u32 });  }
+{ let answer3 = run(true, true, R { n: 65u32 });  }
+}
+}
+mod m5 {
+fn run(c: bool, a: u32, b: u32) -> u32 {
+    if c {
+        return a;
+    } else {
+        return b;
+    }
+}
+
+pub fn exercise() {
+{ let answer0 = run(false, 65u32, 66u32);  }
+{ let answer1 = run(true, 65u32, 66u32);  }
+}
+}
+mod m6 {
+struct R {
+    n: u32,
+}
+
+impl Drop for R {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn consume(r: R) {}
+
+fn run(c: bool, d: bool, r: R) {
+    if c {
+        return;
+    } else {
+        consume(r);
+        return;
+    }
+}
+
+pub fn exercise() {
+{ let answer0 = run(false, false, R { n: 65u32 });  }
+{ let answer1 = run(true, false, R { n: 65u32 });  }
+{ let answer2 = run(false, true, R { n: 65u32 });  }
+{ let answer3 = run(true, true, R { n: 65u32 });  }
+}
+}
+mod m7 {
+struct R {
+    n: u32,
+}
+
+impl Drop for R {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn consume(r: R) {}
+
+fn run(c: bool, d: bool, r: R) {
+    if c {
+        return;
+    }
+    consume(r);
+}
+
+pub fn exercise() {
+{ let answer0 = run(false, false, R { n: 65u32 });  }
+{ let answer1 = run(true, false, R { n: 65u32 });  }
+{ let answer2 = run(false, true, R { n: 65u32 });  }
+{ let answer3 = run(true, true, R { n: 65u32 });  }
+}
+}
+mod m8 {
+struct R {
+    n: u32,
+}
+
+impl Drop for R {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn consume(r: R) {}
+
+fn run(c: bool, d: bool, r: R) {
+    loop {
+        if c {
+            return;
+        }
+        if d {
+            break;
+        }
+    }
+    consume(r);
+}
+
+pub fn exercise() {
+{ let answer0 = run(true, false, R { n: 65u32 });  }
+{ let answer1 = run(false, true, R { n: 65u32 });  }
+{ let answer2 = run(true, true, R { n: 65u32 });  }
+}
+}
+mod m9 {
+struct R {
+    n: u32,
+}
+
+impl Drop for R {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn consume(r: R) {}
+
+fn run(c: bool, d: bool, r: R) {
+    if c {
+        let q = r;
+        return;
+    }
+    consume(r);
+}
+
+pub fn exercise() {
+{ let answer0 = run(false, false, R { n: 65u32 });  }
+{ let answer1 = run(true, false, R { n: 65u32 });  }
+{ let answer2 = run(false, true, R { n: 65u32 });  }
+{ let answer3 = run(true, true, R { n: 65u32 });  }
+}
+}
+mod m10 {
+struct R {
+    n: u32,
+}
+
+impl Drop for R {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn consume(r: R) {}
+
+fn run(c: bool, d: bool, r: R) {
+    loop {
+        if c {
+            consume(r);
+            return;
+        }
+        if d {
+            break;
+        }
+    }
+}
+
+pub fn exercise() {
+{ let answer0 = run(true, false, R { n: 65u32 });  }
+{ let answer1 = run(false, true, R { n: 65u32 });  }
+{ let answer2 = run(true, true, R { n: 65u32 });  }
+}
+}
+mod m11 {
+use std::mem::swap;
+
+fn run(c: bool, d: bool, xs: &mut [u32; N], i: usize, j: usize)
+    needs(@(i < N), @(j < N), @(i !== j))
+{
+    loop {
+        swap(&mut xs[i], &mut xs[j]);
+        if c {
+            return;
+        }
+        if d {
+            break;
+        }
+    }
+    swap(&mut xs[i], &mut xs[j]);
+}
+
+const N: usize = 2 + 2;
+
+pub fn exercise() {
+{ let mut input2 = [65u32, 66u32, 67u32, 68u32]; let answer0 = run(true, false, &mut input2, 0usize, 1usize);  }
+{ let mut input2 = [65u32, 66u32, 67u32, 68u32]; let answer1 = run(false, true, &mut input2, 0usize, 1usize);  }
+{ let mut input2 = [65u32, 66u32, 67u32, 68u32]; let answer2 = run(true, true, &mut input2, 0usize, 1usize);  }
+}
+}
+mod m12 {
+fn run(c: bool, a: u32) -> u32 {
+    loop {
+        if c {
+            return a;
+        }
+    }
+}
+
+pub fn exercise() {
+{ let answer0 = run(true, 65u32);  }
+}
+}
+mod m13 {
+struct R {
+    n: u32,
+}
+
+impl Drop for R {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn consume(r: R) {}
+
+fn run(c: bool, d: bool, r: R) {
+    loop {
+        if c {
+            return;
+        }
+    }
+}
+
+pub fn exercise() {
+{ let answer0 = run(true, false, R { n: 65u32 });  }
+{ let answer1 = run(true, true, R { n: 65u32 });  }
+}
+}
+mod m14 {
+use std::mem::swap;
+
+fn run(c: bool, d: bool, xs: &mut [u32; N], i: usize, j: usize)
+    needs(@(i < N), @(j < N), @(i !== j))
+{
+    if c {
+        swap(&mut xs[i], &mut xs[j]);
+        return;
+    }
+    swap(&mut xs[i], &mut xs[j]);
+}
+
+const N: usize = 2 + 2;
+
+pub fn exercise() {
+{ let mut input2 = [65u32, 66u32, 67u32, 68u32]; let answer0 = run(false, false, &mut input2, 0usize, 1usize);  }
+{ let mut input2 = [65u32, 66u32, 67u32, 68u32]; let answer1 = run(true, false, &mut input2, 0usize, 1usize);  }
+{ let mut input2 = [65u32, 66u32, 67u32, 68u32]; let answer2 = run(false, true, &mut input2, 0usize, 1usize);  }
+{ let mut input2 = [65u32, 66u32, 67u32, 68u32]; let answer3 = run(true, true, &mut input2, 0usize, 1usize);  }
+}
+}
+mod m15 {
+fn run(c: bool, a: u32, b: u32) -> u32 {
+    if c {
+        return a;
+    }
+    b
+}
+
+pub fn exercise() {
+{ let answer0 = run(false, 65u32, 66u32);  }
+{ let answer1 = run(true, 65u32, 66u32);  }
+}
+}
+mod m16 {
+struct R {
+    n: u32,
+}
+
+impl Drop for R {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn consume(r: R) {}
+
+fn run(c: bool, r: R) {
+    if c {
+        let q = r;
+    } else {
+        let q = r.n;
+    }
+}
+
+pub fn exercise() {
+{ let answer0 = run(false, R { n: 65u32 });  }
+{ let answer1 = run(true, R { n: 65u32 });  }
+}
+}
+mod m17 {
+use std::mem::swap;
+
+fn run(c: bool, xs: &mut [u32; N], ys: &mut [u32; N], i: usize, j: usize)
+    needs(@(i < N), @(j < N), @(i !== j))
+{
+    if c {
+        swap(&mut xs[i], &mut xs[j]);
+    } else {
+        swap(&mut ys[j], &mut ys[i]);
+    }
+}
+
+const N: usize = 2 + 2;
+
+pub fn exercise() {
+{ let mut input1 = [65u32, 66u32, 67u32, 68u32]; let mut input2 = [71u32, 72u32, 73u32, 74u32]; let answer0 = run(false, &mut input1, &mut input2, 0usize, 1usize);  }
+{ let mut input1 = [65u32, 66u32, 67u32, 68u32]; let mut input2 = [71u32, 72u32, 73u32, 74u32]; let answer1 = run(true, &mut input1, &mut input2, 0usize, 1usize);  }
+}
+}
+mod m18 {
+struct R {
+    n: u32,
+}
+
+impl Drop for R {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn consume(r: R) {}
+
+fn run(c: bool, r: R) {
+    loop {
+        let n = r.n;
+        if c {
+            continue;
+        }
+        let q = r;
+        break;
+    }
+}
+
+pub fn exercise() {
+{ let answer0 = run(false, R { n: 65u32 });  }
+}
+}
+mod m19 {
+use std::mem::swap;
+
+fn run(c: bool, xs: &mut [u32; N], i: usize, j: usize) needs(@(i < N), @(j < N), @(i !== j)) {
+    loop {
+        if c {
+            break;
+        }
+        let k = i;
+        swap(&mut xs[k], &mut xs[j]);
+        continue;
+    }
+}
+
+const N: usize = 2 + 2;
+
+pub fn exercise() {
+{ let mut input1 = [65u32, 66u32, 67u32, 68u32]; let answer0 = run(true, &mut input1, 0usize, 1usize);  }
+}
+}
+mod m20 {
+use std::mem::swap;
+
+fn run(c: bool, d: bool, xs: &mut [u32; N], i: usize, j: usize)
+    needs(@(i < N), @(j < N), @(i !== j))
+{
+    if c {
+        if d {
+            swap(&mut xs[i], &mut xs[j]);
+        }
+    }
+}
+
+const N: usize = 2 + 2;
+
+pub fn exercise() {
+{ let mut input2 = [65u32, 66u32, 67u32, 68u32]; let answer0 = run(false, false, &mut input2, 0usize, 1usize);  }
+{ let mut input2 = [65u32, 66u32, 67u32, 68u32]; let answer1 = run(true, false, &mut input2, 0usize, 1usize);  }
+{ let mut input2 = [65u32, 66u32, 67u32, 68u32]; let answer2 = run(false, true, &mut input2, 0usize, 1usize);  }
+{ let mut input2 = [65u32, 66u32, 67u32, 68u32]; let answer3 = run(true, true, &mut input2, 0usize, 1usize);  }
+}
+}
+mod m21 {
+use std::mem::swap;
+
+struct Reader {
+    n: u32,
+}
+
+impl Drop for Reader {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn consume(r: Reader) {}
+
+fn finish(c: bool, r: Reader, xs: &mut [u32; N], i: usize, j: usize)
+    needs(@(i < N), @(j < N), @(i !== j))
+{
+    if c {
+        consume(r);
+    }
+    swap(&mut xs[i], &mut xs[j]);
+}
+
+const N: usize = 2 + 2;
+
+pub fn exercise() {
+{ let mut input2 = [67u32, 68u32, 69u32, 70u32]; let answer0 = finish(false, Reader { n: 65u32 }, &mut input2, 0usize, 1usize);  }
+{ let mut input2 = [67u32, 68u32, 69u32, 70u32]; let answer1 = finish(true, Reader { n: 65u32 }, &mut input2, 0usize, 1usize);  }
+}
+}
+mod m22 {
+struct R {
+    n: i8,
+}
+
+impl Drop for R {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn echo(a: i8) -> i8 {
+    a
+}
+
+fn consume(r: R) {}
+
+use std::mem::swap;
+
+fn run(c: bool, d: bool, a: i8, r: R, s: R, xs: &mut [u32; 4], i: usize, j: usize) -> i8
+    needs(@(i < 4), @(j < 4), @(i !== j))
+{
+    let v0 = a;
+    if c {
+        let v1 = r;
+        let v2 = a;
+        let v3 = v0;
+        let v4 = echo(v3);
+    }
+    let v5 = v0;
+    loop {
+        swap(&mut xs[i], &mut xs[j]);
+        break;
+    }
+    let v6 = s;
+    if c {}
+    if d {
+        v6.n
+    } else {
+        a
+    }
+}
+
+pub fn exercise() {
+{ let mut input5 = [70u32, 71u32, 72u32, 73u32]; let answer0 = run(false, false, 65i8, R { n: 66i8 }, R { n: 68i8 }, &mut input5, 0usize, 1usize);  }
+{ let mut input5 = [70u32, 71u32, 72u32, 73u32]; let answer1 = run(true, false, 65i8, R { n: 66i8 }, R { n: 68i8 }, &mut input5, 0usize, 1usize);  }
+{ let mut input5 = [70u32, 71u32, 72u32, 73u32]; let answer2 = run(false, true, 65i8, R { n: 66i8 }, R { n: 68i8 }, &mut input5, 0usize, 1usize);  }
+{ let mut input5 = [70u32, 71u32, 72u32, 73u32]; let answer3 = run(true, true, 65i8, R { n: 66i8 }, R { n: 68i8 }, &mut input5, 0usize, 1usize);  }
+}
+}
+mod m23 {
+fn choose(c: bool) -> u32 {
+    let n;
+    if c {
+        n = 1;
+    } else {
+        n = 2;
+    }
+    n
+}
+
+fn once() -> u32 {
+    let n: u32;
+    loop {
+        n = 1;
+        break;
+    }
+    n
+}
+
+fn replace() -> u32 {
+    let mut n: u32 = 1;
+    n = 2;
+    n
+}
+
+pub fn exercise() {
+{ let answer0 = replace();  }
+}
+}
+mod m24 {
+#[derive(Copy)]
+enum C {
+    A(u32),
+    B,
+}
+
+fn consume(_n: u32) {}
+
+fn control(c: C) {
+    match c {
+        C::A(n) => {
+            consume(n);
+        },
+        C::B => {},
+    }
+    match c {
+        C::A(n) => {
+            consume(n);
+        },
+        C::B => {},
+    }
+}
+
+pub fn exercise() {
+{ let answer0 = control(C::A(65u32));  }
+{ let answer1 = control(C::B);  }
+}
+}

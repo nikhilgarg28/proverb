@@ -1,0 +1,565 @@
+mod m0 {
+fn f(c: bool, k: usize) {
+    let mut i = 0usize;
+    if c {
+        i = k;
+    } else {
+        i = k;
+    }
+    prove!(i === k);
+}
+
+pub fn exercise() {
+{ let answer0 = f(false, 65usize);  }
+{ let answer1 = f(true, 65usize);  }
+}
+}
+mod m1 {
+enum E {
+    A,
+    B,
+}
+
+fn f(e: E, c: bool, v: u32) {
+    let mut x = 1u32;
+    match e {
+        E::A => {
+            if c {
+                x = v;
+            } else {
+                x = v;
+            }
+        }
+        E::B => {
+            x = v;
+        },
+    }
+    prove!(x === v);
+}
+
+pub fn exercise() {
+{ let answer0 = f(E::A, false, 66u32);  }
+{ let answer1 = f(E::B, false, 66u32);  }
+{ let answer2 = f(E::A, true, 66u32);  }
+{ let answer3 = f(E::B, true, 66u32);  }
+}
+}
+mod m2 {
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn f(n: N, c: bool) {
+    let mut n = n;
+    if c {
+        n = N { x: 3, y: 1 };
+    } else {
+        n = N { x: 3, y: 1 };
+    }
+    prove!(n.x === 3);
+}
+
+pub fn exercise() {
+{ let answer0 = f(N { x: 65u32, y: 66u32 }, false);  }
+{ let answer1 = f(N { x: 65u32, y: 66u32 }, true);  }
+}
+}
+mod m3 {
+fn f(k: usize) {
+    let i = k;
+    prove!(i === k);
+}
+
+pub fn exercise() {
+{ let answer0 = f(65usize);  }
+}
+}
+mod m4 {
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn f(n: N, c: bool, v: u32) {
+    let mut n = n;
+    if c {
+        n = N { x: v, y: 1 };
+    } else {
+        n = N { x: v, y: 2 };
+    }
+    prove!(n.x === v);
+}
+
+pub fn exercise() {
+{ let answer0 = f(N { x: 65u32, y: 66u32 }, false, 68u32);  }
+{ let answer1 = f(N { x: 65u32, y: 66u32 }, true, 68u32);  }
+}
+}
+mod m5 {
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn f(n: N, c: bool, v: u32) {
+    let mut n = n;
+    if c {
+        n = N { x: v, y: 1 };
+    } else {
+        n = N { x: v, y: 1 };
+    }
+    prove!(n.x === v);
+}
+
+pub fn exercise() {
+{ let answer0 = f(N { x: 65u32, y: 66u32 }, false, 68u32);  }
+{ let answer1 = f(N { x: 65u32, y: 66u32 }, true, 68u32);  }
+}
+}
+mod m6 {
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn f(n: N, c: bool, v: u32) {
+    let mut n = n;
+    if c {
+        n = N { x: v, y: 1 };
+    } else {
+        n.x = v;
+    }
+    prove!(n.x === v);
+}
+
+pub fn exercise() {
+{ let answer0 = f(N { x: 65u32, y: 66u32 }, false, 68u32);  }
+{ let answer1 = f(N { x: 65u32, y: 66u32 }, true, 68u32);  }
+}
+}
+mod m7 {
+fn set(x: &mut u32, a: u32, y: &mut u32) -> u32 {
+    x = a;
+    y = a;
+    3
+}
+
+fn f(c: bool, v: u32) {
+    let mut z = 1u32;
+    let mut y = 1u32;
+    let mut x = 2u32;
+    let a = set(&mut y, v, &mut z);
+    if c {
+        x = z;
+    } else {
+        x = z;
+    }
+    prove!(x === z);
+}
+
+pub fn exercise() {
+{ let answer0 = f(false, 65u32);  }
+{ let answer1 = f(true, 65u32);  }
+}
+}
+mod m8 {
+fn get(x: &u32) -> u32 {
+    4
+}
+
+fn f(c: bool, v: u32) {
+    let mut x = 1u32;
+    let y = get(&v);
+    if c {
+        x = y;
+    } else {
+        x = y;
+    }
+    prove!(x === y);
+}
+
+pub fn exercise() {
+{ let answer0 = f(false, 65u32);  }
+{ let answer1 = f(true, 65u32);  }
+}
+}
+mod m9 {
+fn h(x: u32) -> u32 {
+    x
+}
+
+fn f(c: bool, v: u32) {
+    let mut x = 1u32;
+    let y = h(v);
+    if c {
+        x = y;
+    } else {
+        x = y;
+    }
+    prove!(x === y);
+}
+
+pub fn exercise() {
+{ let answer0 = f(false, 65u32);  }
+{ let answer1 = f(true, 65u32);  }
+}
+}
+mod m10 {
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+fn f(c: bool, d: bool) {
+    let mut x = 1u32;
+    let mut y = 1u32;
+    loop {
+        if d {
+            break;
+        }
+    }
+    set(&mut y, 3);
+    loop {
+        x = y;
+        if c {
+            break;
+        }
+    }
+    prove!(x === y);
+}
+
+pub fn exercise() {
+{ let answer0 = f(true, true);  }
+}
+}
+mod m11 {
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+fn f(c: bool) {
+    let mut x = 1u32;
+    let mut y = 1u32;
+    let mut z = 1u32;
+    set(&mut z, 3);
+    set(&mut y, 3);
+    set(&mut y, 4);
+    if c {
+        x = y;
+    } else {
+        x = y;
+    }
+    prove!(x === y);
+}
+
+pub fn exercise() {
+{ let answer0 = f(false);  }
+{ let answer1 = f(true);  }
+}
+}
+mod m12 {
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn f(n: N, c: bool) {
+    let mut n = n;
+    let mut y = 1u32;
+    set(&mut y, 3);
+    if c {
+        n = N { x: y, y: 1 };
+    } else {
+        n = N { x: y, y: 2 };
+    }
+    prove!(n.x === y);
+}
+
+pub fn exercise() {
+{ let answer0 = f(N { x: 65u32, y: 66u32 }, false);  }
+{ let answer1 = f(N { x: 65u32, y: 66u32 }, true);  }
+}
+}
+mod m13 {
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+fn f(c: bool) {
+    let mut x = 1u32;
+    let mut y = 1u32;
+    set(&mut y, 3);
+    if c {
+        x = y;
+    } else {
+        x = y;
+    }
+    prove!(x === y);
+}
+
+pub fn exercise() {
+{ let answer0 = f(false);  }
+{ let answer1 = f(true);  }
+}
+}
+mod m14 {
+struct G {
+    n: u32,
+}
+
+impl Drop for G {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: G,
+    b: G,
+}
+
+fn eat(g: G) {}
+
+fn mk(n: u32) -> G {
+    G { n: n }
+}
+
+fn f(g: &mut G) {
+    g = mk(1);
+}
+
+pub fn exercise() {
+{ let mut input0 = G { n: 65u32 }; let answer0 = f(&mut input0);  }
+}
+}
+mod m15 {
+struct G {
+    n: u32,
+}
+
+impl Drop for G {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: G,
+    b: G,
+}
+
+fn eat(g: G) {}
+
+fn mk(n: u32) -> G {
+    G { n: n }
+}
+
+fn f(p: &mut P) {
+    eat(p.a);
+    p.a = mk(1);
+}
+
+pub fn exercise() {
+{ let mut input0 = P { a: G { n: 65u32 }, b: G { n: 67u32 } }; let answer0 = f(&mut input0);  }
+}
+}
+mod m16 {
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn three(x: &u32) needs(@(x === 3)) {}
+
+fn put(x: &mut u32, v: u32) gives(@(final!(x) === v)) {
+    x = v;
+}
+
+fn keep(x: &mut u32) gives(@(final!(x) === x)) {}
+
+fn f(n: N) {
+    let mut n = n;
+    put(&mut n.x, 3);
+    keep(&mut n.x);
+    three(&n.x);
+}
+
+pub fn exercise() {
+{ let answer0 = f(N { x: 65u32, y: 66u32 });  }
+}
+}
+mod m17 {
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn three(x: &u32) needs(@(x === 3)) {}
+
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+fn f(n: N, c: bool) {
+    let mut n = n;
+    n.x = 3;
+    if c {
+        set(&mut n.x, 9);
+        return;
+    }
+    three(&n.x);
+}
+
+pub fn exercise() {
+{ let answer0 = f(N { x: 65u32, y: 66u32 }, false);  }
+{ let answer1 = f(N { x: 65u32, y: 66u32 }, true);  }
+}
+}
+mod m18 {
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn rd(x: &u32, y: &u32) {}
+
+fn f(n: N) {
+    let n = n;
+    rd(&n.x, &n.x);
+}
+
+pub fn exercise() {
+{ let answer0 = f(N { x: 65u32, y: 66u32 });  }
+}
+}
+mod m19 {
+struct G {
+    n: u32,
+}
+
+impl Drop for G {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: G,
+    b: G,
+}
+
+fn gs(x: &G, g: G) {}
+
+fn f(p: P) {
+    gs(&p.b, p.a);
+}
+
+pub fn exercise() {
+{ let answer0 = f(P { a: G { n: 65u32 }, b: G { n: 67u32 } });  }
+}
+}
+mod m20 {
+struct G {
+    n: u32,
+}
+
+impl Drop for G {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: G,
+    b: G,
+}
+
+fn eat(g: G) {}
+
+fn mg(x: &mut G) {}
+
+fn f(p: P) {
+    let mut p = p;
+    eat(p.a);
+    mg(&mut p.b);
+}
+
+pub fn exercise() {
+{ let answer0 = f(P { a: G { n: 65u32 }, b: G { n: 67u32 } });  }
+}
+}
+mod m21 {
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+fn f(xs: [u32; 3], i: usize, j: usize, k: usize) {
+    let mut xs = xs;
+    let mut i = i;
+    i = 2;
+    set(&mut xs[i], 7);
+}
+
+pub fn exercise() {
+{ let answer0 = f([65u32, 66u32, 67u32], 69usize, 70usize, 71usize);  }
+}
+}
+mod m22 {
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+fn f(xs: [u32; 3], i: usize, j: usize, k: usize) {
+    let mut xs = xs;
+    let mut i = i;
+    i = 2;
+    let k = i;
+    set(&mut xs[k], 7);
+}
+
+pub fn exercise() {
+{ let answer0 = f([65u32, 66u32, 67u32], 69usize, 70usize, 71usize);  }
+}
+}
+mod m23 {
+fn f(i: usize) needs(@(i === 1)) {}
+
+pub fn exercise() {
+{ let answer0 = f(1usize);  }
+}
+}
+mod m24 {
+struct Flags {
+    first: bool,
+    second: bool,
+}
+
+fn flags(x: bool) -> Flags {
+    Flags { second: false, first: x }
+}
+
+pub fn exercise() {
+{ let answer0 = flags(false);  }
+{ let answer1 = flags(true);  }
+}
+}

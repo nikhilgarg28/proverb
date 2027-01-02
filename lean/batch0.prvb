@@ -1,0 +1,420 @@
+mod m0 {
+// Source: litmus/core-semantics/complete-whole.accept.prvb
+//~ question: Does complete field initialization produce a whole value?
+//~ spec: core.ctx.initialized, core.check.construct, core.check.pack
+struct Pair { x: u32, y: u32 }
+fn f() -> Pair { Pair { x: 1u32, y: 2u32 } }
+//~ run: f().y => 2
+
+pub fn exercise() {
+{ let answer0 = f();  }
+}
+}
+mod m1 {
+// Source: litmus/core-semantics/plain-join-unused.accept.prvb
+//~ question: May an unborrowed plain local be moved on only one path and then unused?
+//~ spec: values.open.join, core.check.join
+struct Plain { value: u32 }
+fn consume(p: Plain) {}
+fn f(b: bool, p: Plain) { if b { consume(p); } }
+//~ run: f(true, Plain { value: 1 }) => ()
+//~ run: f(false, Plain { value: 1 }) => ()
+
+pub fn exercise() {
+{ let answer0 = f(false, Plain { value: 65u32 });  }
+{ let answer1 = f(true, Plain { value: 65u32 });  }
+}
+}
+mod m2 {
+// Source: litmus/core-semantics/typed-integer-boundaries.accept.prvb
+//~ question: Do typed constants include large unsigned values and signed minima?
+//~ spec: types.literal.range, core.check.literal
+fn wide() -> u64 { 5_000_000_000u64 }
+fn minimum() -> i8 { -128i8 }
+fn maximum() -> u8 { 255u8 }
+//~ run: wide() => 5000000000
+//~ run: minimum() => -128
+//~ run: maximum() => 255
+
+pub fn exercise() {
+{ let answer0 = maximum();  }
+}
+}
+mod m3 {
+// Source: litmus/logic-facts/helper-identity-statement-proofs.accept.prvb
+//~ question: Do helper identity and parentheses keep statement proofs?
+//~ spec: logic.prove, logic.facts.flow
+
+fn sym(x:u32)->u32 { x } fn f(x:u32)->u32 { sym(x) }
+
+pub fn exercise() {
+{ let answer0 = f(65u32);  }
+}
+}
+mod m4 {
+// Source: litmus/name-binding/nearest-value.accept.prvb
+//~ question: Can a local shadow an outer function as a value?
+//~ spec: mod.names.lookup
+
+fn count() -> u32 { 9 }
+fn f() -> u32 { let count = 3u32; count }
+//~ run: f() => 3
+
+pub fn exercise() {
+{ let answer0 = f();  }
+}
+}
+mod m5 {
+// Source: litmus/types-primitive/number-fixed-by-use.accept.prvb
+//~ question: Does a later use fix the type of a number?
+//~ spec: types.primitive
+
+fn big() -> u64 {
+    let n = 3000000000;         // the result fixes n as a u64
+    n
+}
+//~ run: big() => 3000000000
+
+pub fn exercise() {
+{ let answer0 = big();  }
+}
+}
+mod m6 {
+// Source: litmus/values-local/assigned-later.accept.prvb
+//~ question: May a local declared with no value be given one on each path?
+//~ spec: values.local
+
+fn pick(flag: bool) -> u32 {
+    let x;
+    if flag { x = 1u32; } else { x = 2u32; }
+    x
+}
+//~ run: pick(true) => 1
+//~ run: pick(false) => 2
+
+pub fn exercise() {
+{ let answer0 = pick(false);  }
+{ let answer1 = pick(true);  }
+}
+}
+mod m7 {
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+fn a(xs: [u32; 3], c: bool) {
+    let mut xs = xs;
+    let mut i = 7usize;
+    if c {
+        i = 1;
+    } else {
+        i = 1;
+    }
+    set(&mut xs[i], 1);
+}
+
+pub fn exercise() {
+{ let answer0 = a([65u32, 66u32, 67u32], false);  }
+{ let answer1 = a([65u32, 66u32, 67u32], true);  }
+}
+}
+mod m8 {
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+fn b(xs: [u32; 3], c: bool) {
+    let mut xs = xs;
+    let mut i = 7usize;
+    loop {
+        i = 1;
+        if c {
+            break;
+        }
+    }
+    set(&mut xs[i], 1);
+}
+
+pub fn exercise() {
+{ let answer0 = b([65u32, 66u32, 67u32], true);  }
+}
+}
+mod m9 {
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+fn d(xs: [u32; 3], c: bool, k: usize) needs(@(k < 3)) {
+    let mut xs = xs;
+    let mut i = 7usize;
+    if c {
+        i = k;
+    } else {
+        i = k;
+    }
+    set(&mut xs[i], 1);
+}
+
+pub fn exercise() {
+{ let answer0 = d([65u32, 66u32, 67u32], false, 0usize);  }
+{ let answer1 = d([65u32, 66u32, 67u32], true, 0usize);  }
+}
+}
+mod m10 {
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn write(x: &mut u32, v: u32) gives(@(final!(x) === v)) {
+    x = v;
+}
+
+fn f(n: N) {
+    let mut n = n;
+    write(&mut n.x, 4);
+    prove!(n.x === 4);
+}
+
+pub fn exercise() {
+{ let answer0 = f(N { x: 65u32, y: 66u32 });  }
+}
+}
+mod m11 {
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn three(x: &u32) needs(@(x === 3)) {}
+
+fn f(n: N) {
+    let mut n = n;
+    n.x = 3;
+    three(&n.x);
+}
+
+pub fn exercise() {
+{ let answer0 = f(N { x: 65u32, y: 66u32 });  }
+}
+}
+mod m12 {
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn keep(x: &mut u32) gives(@(final!(x) === x)) {}
+
+fn f(n: N) {
+    let mut n = n;
+    n.x = 3;
+    keep(&mut n.x);
+    prove!(n.x === 3);
+}
+
+pub fn exercise() {
+{ let answer0 = f(N { x: 65u32, y: 66u32 });  }
+}
+}
+mod m13 {
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn val(x: &mut u32, v: u32) {}
+
+fn f(n: N) {
+    let mut n = n;
+    val(&mut n.x, n.x);
+}
+
+pub fn exercise() {
+{ let answer0 = f(N { x: 65u32, y: 66u32 });  }
+}
+}
+mod m14 {
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn lav(v: u32, x: &mut u32) {}
+
+fn f(n: N) {
+    let mut n = n;
+    lav(n.x, &mut n.x);
+}
+
+pub fn exercise() {
+{ let answer0 = f(N { x: 65u32, y: 66u32 });  }
+}
+}
+mod m15 {
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn sh(x: &u32) {}
+
+fn f(n: N) {
+    let mut n = n;
+    n.x = 3;
+    sh(&n.x);
+    prove!(n.x === 3);
+}
+
+pub fn exercise() {
+{ let answer0 = f(N { x: 65u32, y: 66u32 });  }
+}
+}
+mod m16 {
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+fn f(n: N) {
+    let mut n = n;
+    n.y = 3;
+    set(&mut n.x, 4);
+    prove!(n.y === 3);
+}
+
+pub fn exercise() {
+{ let answer0 = f(N { x: 65u32, y: 66u32 });  }
+}
+}
+mod m17 {
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn three(x: &u32) needs(@(x === 3)) {}
+
+fn f(n: N, c: bool) {
+    let mut n = n;
+    if c {
+        n.x = 3;
+    } else {
+        n.x = 3;
+    }
+    three(&n.x);
+}
+
+pub fn exercise() {
+{ let answer0 = f(N { x: 65u32, y: 66u32 }, false);  }
+{ let answer1 = f(N { x: 65u32, y: 66u32 }, true);  }
+}
+}
+mod m18 {
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+fn f(xs: &mut [u32; 3], i: usize) needs(@(i < 3)) {
+    let mut i = i;
+    set(
+        &mut xs[i],
+        {
+            i = 2;
+            7
+        },
+    );
+}
+
+pub fn exercise() {
+{ let mut input0 = [65u32, 66u32, 67u32]; let answer0 = f(&mut input0, 0usize);  }
+}
+}
+mod m19 {
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+fn f(xs: &mut [u32; 3], i: usize) needs(@(i < 3)) {
+    let mut i = i;
+    set(
+        &mut xs[i],
+        {
+            i = 3;
+            7
+        },
+    );
+}
+
+pub fn exercise() {
+{ let mut input0 = [65u32, 66u32, 67u32]; let answer0 = f(&mut input0, 0usize);  }
+}
+}
+mod m20 {
+fn use_it(a: &mut u32, value: u32) {}
+
+fn f(xs: &mut [u32; 3]) {
+    use_it(&mut xs[1], 7);
+}
+
+pub fn exercise() {
+{ let mut input0 = [65u32, 66u32, 67u32]; let answer0 = f(&mut input0);  }
+}
+}
+mod m21 {
+fn t3(a: &u32, b: &mut u32, c: &u32) {}
+
+fn f(xs: &mut [u32; 3], i: usize, j: usize, k: usize)
+    needs(@(i < 3), @(j < 3), @(k < 3), @(i !== j), @(j !== k))
+{
+    t3(&xs[i], &mut xs[j], &xs[k]);
+}
+
+pub fn exercise() {
+{ let mut input0 = [65u32, 66u32, 67u32]; let answer0 = f(&mut input0, 0usize, 1usize, 0usize);  }
+}
+}
+mod m22 {
+fn use_it(a: &mut u32) {}
+
+fn f(xs: &mut [u32; 3], i: usize) needs(@(i < 3)) {
+    use_it(&mut xs[i]);
+}
+
+pub fn exercise() {
+{ let mut input0 = [65u32, 66u32, 67u32]; let answer0 = f(&mut input0, 0usize);  }
+}
+}
+mod m23 {
+fn inc(x: &mut u32) -> u32 {
+    x = 9;
+    1
+}
+
+fn f(xs: [u32; 3], i: usize, c: bool) needs(@(i < 3)) {
+    let mut xs = xs;
+    if c {
+        let a = inc(&mut xs[i]);
+    }
+}
+
+pub fn exercise() {
+{ let answer0 = f([65u32, 66u32, 67u32], 0usize, false);  }
+{ let answer1 = f([65u32, 66u32, 67u32], 0usize, true);  }
+}
+}
+mod m24 {
+fn use_it(a: &mut u32, b: &u32) {}
+
+fn f(xs: &mut [u32; 3], i: usize, j: usize) needs(@(i < 3), @(j < 3), @(i !== j)) {
+    use_it(&mut xs[i], &xs[j]);
+}
+
+pub fn exercise() {
+{ let mut input0 = [65u32, 66u32, 67u32]; let answer0 = f(&mut input0, 0usize, 1usize);  }
+}
+}

@@ -1,0 +1,4 @@
+struct R { n: u32 }
+fn take(_r: R) {}
+fn f(x: R) { take(x); }
+pub fn exercise() { f(R { n: 1 }); }

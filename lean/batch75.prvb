@@ -1,0 +1,1339 @@
+mod m0 {
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct Holder {
+    n: u32,
+    value: Guard,
+}
+
+fn f(g: Guard) -> Holder {
+    Holder { n: g.n, value: g }
+}
+
+pub fn exercise() {
+{ let answer0 = f(Guard { n: 65u32 });  }
+}
+}
+mod m1 {
+enum E {
+    C(u32),
+    Empty,
+}
+
+fn f(e: E) -> u32 {
+    match e {
+        E::C(h) => h,
+        E::Empty => 0,
+    }
+}
+
+pub fn exercise() {
+{ let answer0 = f(E::C(65u32));  }
+{ let answer1 = f(E::Empty);  }
+}
+}
+mod m2 {
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct Holder {
+    value: Guard,
+    n: u32,
+}
+
+enum E {
+    A(Holder),
+}
+
+fn f() -> E {
+    E::A(Holder { n: 1, value: Guard { n: 2 } })
+}
+
+pub fn exercise() {
+{ let answer0 = f();  }
+}
+}
+mod m3 {
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct Holder {
+    value: Guard,
+    n: u32,
+}
+
+fn f(g: Guard) -> Holder {
+    Holder { n: g.n, value: g }
+}
+
+pub fn exercise() {
+{ let answer0 = f(Guard { n: 65u32 });  }
+}
+}
+mod m4 {
+enum E {
+    A(u32, u32),
+}
+
+struct W {
+    e: E,
+    k: u32,
+}
+
+fn f() -> W {
+    W { e: E::A(1, 2), k: 3 }
+}
+
+pub fn exercise() {
+{ let answer0 = f();  }
+}
+}
+mod m5 {
+struct P {
+    n: u32,
+}
+
+enum E {
+    B(P),
+}
+
+struct W {
+    e: E,
+    k: u32,
+}
+
+fn f(p: P) -> W {
+    W { k: 3, e: E::B(p) }
+}
+
+pub fn exercise() {
+{ let answer0 = f(P { n: 65u32 });  }
+}
+}
+mod m6 {
+enum Event {
+    Idle,
+    Update(bool, u32),
+}
+
+fn event() -> Event {
+    Event::Idle
+}
+
+pub fn exercise() {
+{ let answer0 = event();  }
+}
+}
+mod m7 {
+enum Event {
+    Idle,
+    Update(bool, u32),
+}
+
+fn event(active: bool, count: u32) -> Event {
+    Event::Update(active, count)
+}
+
+pub fn exercise() {
+{ let answer0 = event(false, 65u32);  }
+{ let answer1 = event(true, 65u32);  }
+}
+}
+mod m8 {
+struct R {
+    n: u32,
+}
+
+impl Drop for R {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: R,
+    b: R,
+}
+
+struct Q {
+    p: P,
+    c: R,
+}
+
+fn eat(_g: R) {}
+
+fn f(x: Q) {
+    eat(x.p.a);
+    eat(x.p.b);
+}
+
+pub fn exercise() {
+{ let answer0 = f(Q { p: P { a: R { n: 65u32 }, b: R { n: 67u32 } }, c: R { n: 70u32 } });  }
+}
+}
+mod m9 {
+struct R {
+    n: u32,
+}
+
+impl Drop for R {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    b: R,
+    a: R,
+}
+
+struct Q {
+    p: P,
+    c: R,
+}
+
+enum E {
+    A(R, R),
+    B(P),
+    C,
+}
+
+fn eat(_g: R) {}
+
+fn pair(_p: P) {}
+
+fn whole(_q: Q) {}
+
+fn pass(g: R) -> R {
+    g
+}
+
+fn num(x: u32) -> u32 {
+    x
+}
+
+fn f(g: R, h: R, q: Q) {
+    let mut q = q;
+    eat(q.p.b);
+    q.p.b = pass(R { n: 4 });
+    eat(q.p.a);
+}
+
+pub fn exercise() {
+{ let answer0 = f(R { n: 65u32 }, R { n: 67u32 }, Q { p: P { b: R { n: 69u32 }, a: R { n: 71u32 } }, c: R { n: 74u32 } });  }
+}
+}
+mod m10 {
+struct R {
+    n: u32,
+}
+
+impl Drop for R {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: R,
+    b: R,
+}
+
+struct Q {
+    p: P,
+    c: R,
+}
+
+enum E {
+    C,
+    B(P),
+    A(R, R),
+}
+
+fn eat(_g: R) {}
+
+fn pair(_p: P) {}
+
+fn whole(_q: Q) {}
+
+fn pass(g: R) -> R {
+    g
+}
+
+fn num(x: u32) -> u32 {
+    x
+}
+
+fn f(g: R, h: R, q: Q) {
+    let mut q = q;
+    eat(q.p.b);
+    q.p.b = g;
+    eat(q.p.a);
+}
+
+pub fn exercise() {
+{ let answer0 = f(R { n: 65u32 }, R { n: 67u32 }, Q { p: P { a: R { n: 69u32 }, b: R { n: 71u32 } }, c: R { n: 74u32 } });  }
+}
+}
+mod m11 {
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: Guard,
+    b: Guard,
+}
+
+struct Q {
+    p: P,
+    c: Guard,
+}
+
+struct S {
+    x: u32,
+    y: u32,
+}
+
+#[derive(Copy)]
+enum T {
+    L,
+    M(u32),
+    N,
+}
+
+enum E {
+    A(Guard, Guard),
+    B(Guard),
+    C,
+}
+
+enum W {
+    V(S),
+    Z,
+}
+
+fn eat(_g: Guard) {}
+
+fn eat_p(_p: P) {}
+
+fn eat_e(_e: E) {}
+
+fn num(_x: u32) {}
+
+fn f(g: Guard, h: Guard) {
+    let mut x = g;
+    x = h;
+    eat(x);
+}
+
+pub fn exercise() {
+{ let answer0 = f(Guard { n: 65u32 }, Guard { n: 67u32 });  }
+}
+}
+mod m12 {
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: Guard,
+    b: Guard,
+}
+
+struct Q {
+    p: P,
+    c: Guard,
+}
+
+struct S {
+    x: u32,
+    y: u32,
+}
+
+#[derive(Copy)]
+enum T {
+    L,
+    M(u32),
+    N,
+}
+
+enum E {
+    A(Guard, Guard),
+    B(Guard),
+    C,
+}
+
+enum W {
+    V(S),
+    Z,
+}
+
+fn eat(_g: Guard) {}
+
+fn eat_p(_p: P) {}
+
+fn eat_e(_e: E) {}
+
+fn num(_x: u32) {}
+
+fn f(e: E) {
+    let x: u32;
+    match e {
+        E::A(_, _) => {
+            x = 1;
+        },
+        E::B(_) => {
+            x = 2;
+        },
+        E::C => {
+            x = 3;
+        },
+    }
+    num(x);
+}
+
+pub fn exercise() {
+{ let answer0 = f(E::A(Guard { n: 65u32 }, Guard { n: 67u32 }));  }
+{ let answer1 = f(E::B(Guard { n: 65u32 }));  }
+{ let answer2 = f(E::C);  }
+}
+}
+mod m13 {
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: Guard,
+    b: Guard,
+}
+
+struct Q {
+    p: P,
+    c: Guard,
+}
+
+struct S {
+    x: u32,
+    y: u32,
+}
+
+#[derive(Copy)]
+enum T {
+    L,
+    M(u32),
+    N,
+}
+
+enum E {
+    A(Guard, Guard),
+    B(Guard),
+    C,
+}
+
+enum W {
+    V(S),
+    Z,
+}
+
+fn eat(_g: Guard) {}
+
+fn eat_p(_p: P) {}
+
+fn eat_e(_e: E) {}
+
+fn num(_x: u32) {}
+
+fn f(g: Guard, h: Guard) {
+    let e = E::A(g, h);
+    eat_e(e);
+}
+
+pub fn exercise() {
+{ let answer0 = f(Guard { n: 65u32 }, Guard { n: 67u32 });  }
+}
+}
+mod m14 {
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: Guard,
+    b: Guard,
+}
+
+struct Q {
+    p: P,
+    c: Guard,
+}
+
+struct S {
+    x: u32,
+    y: u32,
+}
+
+#[derive(Copy)]
+enum T {
+    L,
+    M(u32),
+    N,
+}
+
+enum E {
+    A(Guard, Guard),
+    B(Guard),
+    C,
+}
+
+enum W {
+    V(S),
+    Z,
+}
+
+fn eat(_g: Guard) {}
+
+fn eat_p(_p: P) {}
+
+fn eat_e(_e: E) {}
+
+fn num(_x: u32) {}
+
+fn f(t: T) {
+    match t {
+        T::L => {},
+        T::M(n) => {
+            num(n);
+        },
+        T::N => {},
+    }
+    match t {
+        T::L => {},
+        T::M(n) => {
+            num(n);
+        },
+        T::N => {},
+    }
+}
+
+pub fn exercise() {
+{ let answer0 = f(T::L);  }
+{ let answer1 = f(T::M(65u32));  }
+{ let answer2 = f(T::N);  }
+}
+}
+mod m15 {
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: Guard,
+    b: Guard,
+}
+
+struct Q {
+    p: P,
+    c: Guard,
+}
+
+struct S {
+    x: u32,
+    y: u32,
+}
+
+#[derive(Copy)]
+enum T {
+    L,
+    M(u32),
+    N,
+}
+
+enum E {
+    A(Guard, Guard),
+    B(Guard),
+    C,
+}
+
+enum W {
+    V(S),
+    Z,
+}
+
+fn eat(_g: Guard) {}
+
+fn eat_p(_p: P) {}
+
+fn eat_e(_e: E) {}
+
+fn num(_x: u32) {}
+
+fn f(e: E, h: Guard) {
+    loop {
+        match e {
+            E::A(_, _) => {
+                eat(h);
+                break;
+            },
+            E::B(_) => {
+                break;
+            },
+            E::C => {
+                break;
+            },
+        }
+    }
+}
+
+pub fn exercise() {
+{ let answer0 = f(E::A(Guard { n: 65u32 }, Guard { n: 67u32 }), Guard { n: 70u32 });  }
+{ let answer1 = f(E::B(Guard { n: 65u32 }), Guard { n: 68u32 });  }
+{ let answer2 = f(E::C, Guard { n: 66u32 });  }
+}
+}
+mod m16 {
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: Guard,
+    b: Guard,
+}
+
+struct Q {
+    p: P,
+    c: Guard,
+}
+
+struct S {
+    x: u32,
+    y: u32,
+}
+
+#[derive(Copy)]
+enum T {
+    L,
+    M(u32),
+    N,
+}
+
+enum E {
+    A(Guard, Guard),
+    B(Guard),
+    C,
+}
+
+enum W {
+    V(S),
+    Z,
+}
+
+fn eat(_g: Guard) {}
+
+fn eat_p(_p: P) {}
+
+fn eat_e(_e: E) {}
+
+fn num(_x: u32) {}
+
+fn f(e: E, h: Guard) {
+    match e {
+        E::A(_, _) => {
+            eat(h);
+        },
+        E::B(_) => {
+            eat(h);
+        },
+        E::C => {
+            eat(h);
+        },
+    }
+}
+
+pub fn exercise() {
+{ let answer0 = f(E::A(Guard { n: 65u32 }, Guard { n: 67u32 }), Guard { n: 70u32 });  }
+{ let answer1 = f(E::B(Guard { n: 65u32 }), Guard { n: 68u32 });  }
+{ let answer2 = f(E::C, Guard { n: 66u32 });  }
+}
+}
+mod m17 {
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: Guard,
+    b: Guard,
+}
+
+struct Q {
+    p: P,
+    c: Guard,
+}
+
+struct S {
+    x: u32,
+    y: u32,
+}
+
+#[derive(Copy)]
+enum T {
+    L,
+    M(u32),
+    N,
+}
+
+enum E {
+    A(Guard, Guard),
+    B(Guard),
+    C,
+}
+
+enum W {
+    V(S),
+    Z,
+}
+
+fn eat(_g: Guard) {}
+
+fn eat_p(_p: P) {}
+
+fn eat_e(_e: E) {}
+
+fn num(_x: u32) {}
+
+fn f(e: E, h: Guard) {
+    match e {
+        E::A(_, _) => {
+            eat(h);
+        },
+        E::B(_) => {},
+        E::C => {},
+    }
+}
+
+pub fn exercise() {
+{ let answer0 = f(E::A(Guard { n: 65u32 }, Guard { n: 67u32 }), Guard { n: 70u32 });  }
+{ let answer1 = f(E::B(Guard { n: 65u32 }), Guard { n: 68u32 });  }
+{ let answer2 = f(E::C, Guard { n: 66u32 });  }
+}
+}
+mod m18 {
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: Guard,
+    b: Guard,
+}
+
+struct Q {
+    p: P,
+    c: Guard,
+}
+
+struct S {
+    x: u32,
+    y: u32,
+}
+
+#[derive(Copy)]
+enum T {
+    L,
+    M(u32),
+    N,
+}
+
+enum E {
+    A(Guard, Guard),
+    B(Guard),
+    C,
+}
+
+enum W {
+    V(S),
+    Z,
+}
+
+fn eat(_g: Guard) {}
+
+fn eat_p(_p: P) {}
+
+fn eat_e(_e: E) {}
+
+fn num(_x: u32) {}
+
+fn f(w: W) {
+    match w {
+        W::V(s) => {
+            num(s.x);
+            num(s.y);
+        },
+        W::Z => {},
+    }
+}
+
+pub fn exercise() {
+{ let answer0 = f(W::V(S { x: 65u32, y: 66u32 }));  }
+{ let answer1 = f(W::Z);  }
+}
+}
+mod m19 {
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: Guard,
+    b: Guard,
+}
+
+struct Q {
+    p: P,
+    c: Guard,
+}
+
+struct S {
+    x: u32,
+    y: u32,
+}
+
+#[derive(Copy)]
+enum T {
+    L,
+    M(u32),
+    N,
+}
+
+enum E {
+    A(Guard, Guard),
+    B(Guard),
+    C,
+}
+
+enum W {
+    V(S),
+    Z,
+}
+
+fn eat(_g: Guard) {}
+
+fn eat_p(_p: P) {}
+
+fn eat_e(_e: E) {}
+
+fn num(_x: u32) {}
+
+fn f(e: E) {
+    match e {
+        E::A(a, b) => {
+            eat(b);
+            eat(a);
+        },
+        E::B(_) => {},
+        E::C => {},
+    }
+}
+
+pub fn exercise() {
+{ let answer0 = f(E::A(Guard { n: 65u32 }, Guard { n: 67u32 }));  }
+{ let answer1 = f(E::B(Guard { n: 65u32 }));  }
+{ let answer2 = f(E::C);  }
+}
+}
+mod m20 {
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: Guard,
+    b: Guard,
+}
+
+struct Q {
+    p: P,
+    c: Guard,
+}
+
+struct S {
+    x: u32,
+    y: u32,
+}
+
+#[derive(Copy)]
+enum T {
+    L,
+    M(u32),
+    N,
+}
+
+enum E {
+    A(Guard, Guard),
+    B(Guard),
+    C,
+}
+
+enum W {
+    V(S),
+    Z,
+}
+
+fn eat(_g: Guard) {}
+
+fn eat_p(_p: P) {}
+
+fn eat_e(_e: E) {}
+
+fn num(_x: u32) {}
+
+fn f(e: E) {
+    match e {
+        E::A(_, _) => {},
+        E::B(_) => {},
+        E::C => {},
+    }
+    eat_e(e);
+}
+
+pub fn exercise() {
+{ let answer0 = f(E::A(Guard { n: 65u32 }, Guard { n: 67u32 }));  }
+{ let answer1 = f(E::B(Guard { n: 65u32 }));  }
+{ let answer2 = f(E::C);  }
+}
+}
+mod m21 {
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: Guard,
+    b: Guard,
+}
+
+struct Q {
+    p: P,
+    c: Guard,
+}
+
+struct S {
+    x: u32,
+    y: u32,
+}
+
+#[derive(Copy)]
+enum T {
+    L,
+    M(u32),
+    N,
+}
+
+enum E {
+    A(Guard, Guard),
+    B(Guard),
+    C,
+}
+
+enum W {
+    V(S),
+    Z,
+}
+
+fn eat(_g: Guard) {}
+
+fn eat_p(_p: P) {}
+
+fn eat_e(_e: E) {}
+
+fn num(_x: u32) {}
+
+fn f(e: E) {
+    match e {
+        E::A(a, b) => {
+            eat(a);
+            eat(b);
+        },
+        E::B(g) => {
+            eat(g);
+        },
+        E::C => {},
+    }
+}
+
+pub fn exercise() {
+{ let answer0 = f(E::A(Guard { n: 65u32 }, Guard { n: 67u32 }));  }
+{ let answer1 = f(E::B(Guard { n: 65u32 }));  }
+{ let answer2 = f(E::C);  }
+}
+}
+mod m22 {
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: Guard,
+    b: Guard,
+}
+
+struct Q {
+    p: P,
+    c: Guard,
+}
+
+struct S {
+    x: u32,
+    y: u32,
+}
+
+#[derive(Copy)]
+enum T {
+    L,
+    M(u32),
+    N,
+}
+
+enum E {
+    A(Guard, Guard),
+    B(Guard),
+    C,
+}
+
+enum W {
+    V(S),
+    Z,
+}
+
+fn eat(_g: Guard) {}
+
+fn eat_p(_p: P) {}
+
+fn eat_e(_e: E) {}
+
+fn num(_x: u32) {}
+
+fn f(p: P) {
+    let P { a, b } = p;
+    eat(b);
+    eat(a);
+}
+
+pub fn exercise() {
+{ let answer0 = f(P { a: Guard { n: 65u32 }, b: Guard { n: 67u32 } });  }
+}
+}
+mod m23 {
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: Guard,
+    b: Guard,
+}
+
+struct Q {
+    p: P,
+    c: Guard,
+}
+
+struct S {
+    x: u32,
+    y: u32,
+}
+
+#[derive(Copy)]
+enum T {
+    L,
+    M(u32),
+    N,
+}
+
+enum E {
+    A(Guard, Guard),
+    B(Guard),
+    C,
+}
+
+enum W {
+    V(S),
+    Z,
+}
+
+fn eat(_g: Guard) {}
+
+fn eat_p(_p: P) {}
+
+fn eat_e(_e: E) {}
+
+fn num(_x: u32) {}
+
+fn f(p: P) {
+    let P { a, b: _ } = p;
+    eat(a);
+    eat(p.b);
+}
+
+pub fn exercise() {
+{ let answer0 = f(P { a: Guard { n: 65u32 }, b: Guard { n: 67u32 } });  }
+}
+}
+mod m24 {
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: Guard,
+    b: Guard,
+}
+
+struct Q {
+    p: P,
+    c: Guard,
+}
+
+struct S {
+    x: u32,
+    y: u32,
+}
+
+#[derive(Copy)]
+enum T {
+    L,
+    M(u32),
+    N,
+}
+
+enum E {
+    A(Guard, Guard),
+    B(Guard),
+    C,
+}
+
+enum W {
+    V(S),
+    Z,
+}
+
+fn eat(_g: Guard) {}
+
+fn eat_p(_p: P) {}
+
+fn eat_e(_e: E) {}
+
+fn num(_x: u32) {}
+
+fn f(c: bool, e: E) {
+    if c {
+        match e {
+            E::A(a, _) => {
+                eat(a);
+            },
+            E::B(_) => {},
+            E::C => {},
+        }
+    } else {
+        eat_e(e);
+    }
+}
+
+pub fn exercise() {
+{ let answer0 = f(false, E::A(Guard { n: 65u32 }, Guard { n: 67u32 }));  }
+{ let answer1 = f(true, E::A(Guard { n: 65u32 }, Guard { n: 67u32 }));  }
+{ let answer2 = f(false, E::B(Guard { n: 65u32 }));  }
+{ let answer3 = f(true, E::B(Guard { n: 65u32 }));  }
+{ let answer4 = f(false, E::C);  }
+{ let answer5 = f(true, E::C);  }
+}
+}
