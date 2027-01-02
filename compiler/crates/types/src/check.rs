@@ -1813,7 +1813,7 @@ pub(crate) fn named_fields<'t>(decl: Node<'t>) -> Vec<(Node<'t>, Node<'t>)> {
 
 /// Type-check expressions outside a function under the same rules as a
 /// parameterless body. The scope itself never enters the signature table.
-fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
+pub(crate) fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
     FnSig {
         opaques: Vec::new(),
         some_params: 0,
@@ -1862,6 +1862,7 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
         self_ty: self_of_local(cx, item, decl),
         ..item_scope(item, ty)
     };
+    let shared = crate::statics::is_shared(&cx.reader, cx.sigs, &scope, id);
     let mut fcx = Fcx::new(cx, &scope);
     // a constant that is a function was checked as its body
     if (item.kind == ItemKind::Static || cx.sigs.fn_of_item.get(&id).is_none())
@@ -1869,6 +1870,9 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
     {
         let why = declared_type(item.file, decl);
         fcx.check(init, Some(&Exp { ty, why }));
+        if shared {
+            fcx.advise_new(ty, init);
+        }
     }
     if item.kind == ItemKind::Static && crate::not_discard(cx.sigs, ty) == Some(true) {
         fcx.report(Diagnostic::new(
@@ -1877,6 +1881,8 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
             item.name_span,
             "the value would never be consumed",
         ));
+    } else if shared {
+        fcx.shared_class(ty, item.name_span);
     } else if decl.child(K::Mut).is_none() {
         // the value of a `static mut` may change (`static.mut`)
         fcx.literal_type(ty, item.kind.noun(), item.name_span);
@@ -8614,6 +8620,99 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// The name `n` of the static `id`, of type `ty`, if it is a shared
+    /// static (`static.shared`): a call that lends it and needs `&Globals`.
+    /// A proposition has no value of it to name.
+    fn shared_static(&mut self, n: Node<'r>, id: ItemId, ty: Ty) {
+        let (cx, scope) = (self.cx, &self.f);
+        if !crate::statics::is_shared(&cx.reader, cx.sigs, scope, id) {
+            return;
+        }
+        if self.logic {
+            let name = cx.reader.item(id).name.clone();
+            self.report(
+                Diagnostic::new(
+                    codes::RUNTIME_CALL_IN_LOGIC,
+                    format!("a proposition cannot name the shared static `{name}`"),
+                    n.span(),
+                    "what lies in its cells may change between two uses of the name",
+                )
+                .help(format!(
+                    "lend it once with `let shared = &{name};`, and name `shared`"
+                )),
+            );
+        } else if let Some(lends) = crate::statics::lends(&cx.reader, cx.sigs) {
+            self.calls.push((n.index(), lends, vec![ty]));
+        }
+    }
+
+    /// Where a shared static starts with a literal of another type,
+    /// `static N: Atomic<u64> = 0;`, says how to make the value
+    /// (`static.shared`).
+    fn advise_new(&mut self, ty: Ty, init: Node<'r>) {
+        let Kind::Adt(id, _) = self.tys.kind(ty) else {
+            return;
+        };
+        let wrong = |d: &Diagnostic| d.code == codes::MISMATCH && d.primary.span == init.span();
+        if init.kind() != K::Lit || !self.diags.iter().any(|(_, d)| wrong(d)) {
+            return;
+        }
+        let sigs = self.cx.sigs;
+        let new = sigs.impls_of.get(&id).into_iter().flatten().any(|i| {
+            let imp = &sigs.impls[i.0 as usize];
+            imp.interface.is_none()
+                && imp.methods.iter().any(|m| {
+                    let f = &sigs.fns[m.0 as usize];
+                    f.name == "new" && f.receiver.is_none() && f.params.len() == 1
+                })
+        });
+        if new {
+            let help = format!(
+                "write `{}::new({})`",
+                sigs.adts[&id].name,
+                init.text(self.text)
+            );
+            for (_, d) in self.diags.iter_mut().filter(|(_, d)| wrong(d)) {
+                *d = d.clone().help(help.clone());
+            }
+        }
+    }
+
+    /// `static.shared.class`: what a shared static of type `ty` holds may go
+    /// to every thread, and nobody gets a root permission out of it.
+    fn shared_class(&mut self, ty: Ty, name: Span) {
+        let shown = self.show(ty);
+        let generics = self.f.generics.clone();
+        if crate::send::may_lack(self.cx.sigs, &mut self.tys, &generics, ty) {
+            let d = Diagnostic::new(
+                codes::GENERIC_REQUIREMENT,
+                format!("the type of a shared static must have `Send`, and `{shown}` lacks it"),
+                name,
+                "every thread can use this static",
+            );
+            let d = match self.why_local(ty) {
+                Some(why) => d.note(why),
+                None => d,
+            };
+            self.report(d);
+            return;
+        }
+        let root = crate::statics::reached_root(&self.cx.reader, self.cx.sigs, &self.f, ty);
+        if let Some(root) = root {
+            let root = &self.cx.sigs.adts[&root].name;
+            let d = Diagnostic::new(
+                codes::GENERIC_REQUIREMENT,
+                format!("a shared static may not lead to the permission `{root}`"),
+                name,
+                format!("a value of type `{shown}` can hold one"),
+            )
+            .note(format!(
+                "a function that lists only `&Globals` could take `{root}` from it"
+            ));
+            self.report(d);
+        }
+    }
+
     /// `static.read`: a `static` is never written, so no place in one is
     /// assigned or borrowed by `&mut`. Neither is the handle that a
     /// `static mut` names (`static.mut.handle`).
@@ -8641,6 +8740,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 format!(
                     "take the cell with `{name}.acquire()`, and change the value through `get_mut`"
                 ),
+            )
+        } else if crate::statics::is_shared(&self.cx.reader, self.cx.sigs, &self.f, id) {
+            (
+                "a shared static",
+                "every thread may be using it",
+                "borrow it by `&`; only what lies in its cells can change, through their own methods"
+                    .to_string(),
             )
         } else {
             (
@@ -10453,7 +10559,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             self.calls.push((n.index(), fid, Vec::new()));
                         }
                         let ty = self.cx.sigs.values.get(&id).copied();
-                        ty.unwrap_or_else(|| self.unknown())
+                        let ty = ty.unwrap_or_else(|| self.unknown());
+                        self.shared_static(n, id, ty);
+                        ty
                     }
                     // a function's address (`gen.any.fn-address`): its
                     // type arguments mention no type a destructure introduced

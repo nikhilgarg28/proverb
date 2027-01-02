@@ -366,6 +366,18 @@ impl Rule<'_> {
         Layout::Open(self.call("Layout.aligned", [n, self.term(l)]))
     }
 
+    /// The content of a cell, which gives no spare values (`cell.bytes`): an
+    /// enum around one has a tag, also where the content is a pointer.
+    fn in_cell(self, l: Layout) -> Layout {
+        match l {
+            Layout::Known(l) => Layout::Known(numbers::Layout {
+                pointer: false,
+                ..l
+            }),
+            Layout::Open(l) => Layout::Open(self.call("Layout.marked", [c("Bool.false", &[]), l])),
+        }
+    }
+
     fn array(self, l: Layout, n: &Len) -> Layout {
         if self.written {
             let n = match n {
@@ -598,6 +610,10 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
                     }
                 } else {
                     rule.record(ls)
+                };
+                let l = match s.cell {
+                    Some(_) => rule.in_cell(l),
+                    None => l,
                 };
                 return Some(match &s.align {
                     Some(n) => rule.aligned(n.subst(&types), l),
