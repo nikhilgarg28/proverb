@@ -2,7 +2,7 @@
 use crate::util::logging::logging_get_decimal;
 
 /// `kind` is a `FileType`, or 255 for a name that is none of LevelDB's.
-#[derive(Copy, Discard)]
+#[derive(Copy)]
 pub extern struct FileName {
     pub kind: u8,
     pub number: u64,

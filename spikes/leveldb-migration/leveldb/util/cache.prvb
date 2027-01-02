@@ -193,7 +193,7 @@ fn bucket(c: &LruCache, hash: u32) -> (b: usize) gives(@(b < length(model!(c.buc
 }
 
 /// What comes before an entry in its chain: an entry, or the bucket itself.
-#[derive(Copy, Discard)]
+#[derive(Copy)]
 struct Place {
     before: usize,
     found: usize,
