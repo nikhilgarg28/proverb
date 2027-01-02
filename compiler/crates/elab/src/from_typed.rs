@@ -13915,6 +13915,24 @@ impl<'a> Body<'a> {
         true
     }
 
+    fn inconsistent_move(&self) -> Unsupported {
+        Unsupported {
+            node: self.at,
+            construct: "inconsistent partial moves".into(),
+            diagnostic: Some(SourceError {
+                file: self.tys.d.file,
+                code: crate::codes::MOVED_ON_ONE_PATH.0,
+                message: SourceMessage::Plain(
+                    "the paths reaching this point disagree about which values have been moved",
+                ),
+                help: "Move the same values on every path, or replace them before the paths meet."
+                    .into(),
+            }),
+            internal: false,
+            file: None,
+        }
+    }
+
     /// Agreement can forget a place that is only initialized on some
     /// paths. Forgetting an outstanding linear obligation would drop it.
     fn agree_linear(&self, scope: &[String], arrivals: &[Flow]) -> R<Flow> {
@@ -13939,18 +13957,7 @@ impl<'a> Body<'a> {
                     .iter()
                     .any(|a| a.open.get(x).is_some_and(|o| !all_there(o)))
             {
-                return Err(Unsupported {
-                    node: self.at,
-                    construct: "inconsistent partial moves".into(),
-                    diagnostic: Some(SourceError {
-                        file: self.tys.d.file,
-                        code: crate::codes::MOVED_ON_ONE_PATH.0,
-                        message: SourceMessage::Plain("the paths reaching this point disagree about which values have been moved"),
-                        help: "Move the same values on every path, or replace them before the paths meet.".into(),
-                    }),
-                    internal: false,
-                    file: None,
-                });
+                return Err(self.inconsistent_move());
             }
         }
         Ok(flow)
@@ -14672,6 +14679,9 @@ impl<'a> Body<'a> {
                 self.write_at(e.node, p, c::RVal::Use { o });
             }
             None => {
+                // write_at records the displaced value's temporary. The
+                // replacement also changes the field at the next join.
+                self.wrote(&p);
                 let t = self.temp(ty);
                 self.write_at(
                     e.node,
@@ -18397,6 +18407,15 @@ impl<'a> Body<'a> {
         let steps = |x: &str| carried.as_ref().filter(|cr| x == cr.local);
         let listed = self.listed(changed.iter(), &back, |x| Some(steps(x)?.head.clone()));
         let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks)?;
+        // Unlike a regular join, a loop exit cannot introduce a
+        // partial shape (core.check.join), even with just one break.
+        if flow
+            .open
+            .iter()
+            .any(|(x, fields)| !all_there(fields) && base.open.get(x) != Some(fields))
+        {
+            return Err(self.inconsistent_move());
+        }
         // No `break` leaves the loop, so its exit takes a proof of `False`
         // that nothing can give, and the code after it is that dead end.
         let never = cx.breaks.is_empty().then(|| self.fresh("never"));
@@ -21039,6 +21058,35 @@ impl<'a> Body<'a> {
         self.args_with(es, &mut |_, _| Ok(()))
     }
 
+    /// A plain local move emits no statement, but Core would keep a
+    /// preceding field read alive into the call, or read it after the
+    /// move in declaration order. End that read now (values.exclusive.extent).
+    /// Projected moves already trigger the ordinary may_emit check.
+    fn copied_before_move<'e>(e: &t::Expr, mut later: impl Iterator<Item = &'e t::Expr>) -> bool {
+        use t::ExprKind as K;
+        let K::Use {
+            mode: t::UseMode::Copy,
+            place,
+        } = &e.kind
+        else {
+            return false;
+        };
+        let K::Field { base, .. } = &place.kind else {
+            return false;
+        };
+        let mut owner = base.as_ref();
+        while let K::Field { base, .. } = &owner.kind {
+            owner = base;
+        }
+        let K::Local(x) = owner.kind else {
+            return false;
+        };
+        later.any(|arg| {
+            matches!(&arg.kind, K::Use { mode: t::UseMode::Move, place }
+            if matches!(place.kind, K::Local(y) if y == x))
+        })
+    }
+
     fn moved_field_root(e: &t::Expr) -> Option<t::LocalId> {
         if let t::ExprKind::Use {
             mode: t::UseMode::Move,
@@ -21104,7 +21152,11 @@ impl<'a> Body<'a> {
                     group.arg(*mode)
                 }
                 _ => c::Arg::Val {
-                    o: self.operand_before(e, i < last && !direct)?,
+                    o: self.operand_before(
+                        e,
+                        (i < last && !direct)
+                            || Self::copied_before_move(e, es[i + 1..].iter().map(|e| e.borrow())),
+                    )?,
                 },
             });
         }
@@ -21462,7 +21514,9 @@ impl<'a> Body<'a> {
                     if *is_logical {
                         logical.push((index, (f.clone(), self.logic_part(v)?)));
                     } else {
-                        runtime.push((index, (f.clone(), self.operand_before(v, i < last)?)));
+                        let early = i < last
+                            || Self::copied_before_move(v, fields[i + 1..].iter().map(|(_, v)| v));
+                        runtime.push((index, (f.clone(), self.operand_before(v, early)?)));
                     }
                 }
                 runtime.sort_unstable_by_key(|(index, _)| *index);

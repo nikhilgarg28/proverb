@@ -1039,26 +1039,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
         })
     }
 
-    /// A pattern that consumes its scrutinee leaves no part of a linear
-    /// type under `_` or `..`, which would drop it (`ops.pat.linear`). It
-    /// consumes a value that is not a place, and a place when the pattern
-    /// (or an arm of its `match`) moves a part out of it
-    /// (`values.match.move`). One error, at the first such part.
+    /// A by-value pattern must bind linear parts even when it leaves
+    /// them in the original place (ops.pat.linear).
     pub(super) fn require_kept(&mut self, p: Node<'r>, ty: Ty, consumed: bool) {
-        // logical values are models, copied and dropped freely
-        if !consumed || self.logic {
+        if self.logic {
             return;
         }
         if let Some((what, at)) = self.dropped_part(p, ty) {
-            self.report(
-                Diagnostic::new(
-                    codes::LINEAR_UNBOUND,
+            let (message, note) = if consumed {
+                (
                     format!("{what} is linear, and the pattern would drop it"),
-                    at,
-                    "left unbound here",
+                    "a value of a `!Discard` type must be used exactly once, and a part a pattern taken by value does not bind is dropped",
                 )
-                .note("a value of a `!Discard` type must be used exactly once, and a part a pattern taken by value does not bind is dropped")
-                .help("bind it and use it, or match by `&` to leave it in place"),
+            } else {
+                (
+                    format!("{what} is linear, and this by-value pattern ignores it"),
+                    "a by-value pattern must bind linear parts even when they stay in the original value",
+                )
+            };
+            self.report(
+                Diagnostic::new(codes::LINEAR_UNBOUND, message, at, "left unbound here")
+                    .note(note)
+                    .help("bind it and use it, or match by `&` to leave it in place"),
             );
         }
     }
