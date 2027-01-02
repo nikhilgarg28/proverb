@@ -1854,7 +1854,7 @@ pub fn load_in(
     }
     let rust_source = rust_output.map(|(library, source)| {
         timings.measure("rust-typed", || {
-            Box::new(library.capture(&resolved, &checked, source, &report_wrappers))
+            Box::new(library.capture(&resolved, &checked, source, &tests))
         })
     });
     let report_positions = replay.as_ref().map(|_| checked.sigs.fns.position_work());

@@ -365,6 +365,12 @@ fn module(
                         node.text(comments.text).lines().next().unwrap_or("")
                     )
                 })?;
+                if test == names.contains(decl.path_of(decl.path)) {
+                    return Err(format!(
+                        "test selection differs for `{}`",
+                        decl.path_of(decl.path)
+                    ));
+                }
                 let mut item = Item {
                     decl,
                     file,
@@ -394,6 +400,7 @@ pub fn emit(
     resolved: &Resolved,
     source: &Rows,
     trees: &[TypedDecl],
+    tests: &BTreeSet<String>,
     package: &Path,
     root: &Path,
 ) -> Result<Output> {
@@ -406,13 +413,9 @@ pub fn emit(
             .or_insert((file, Declarations::new()));
     }
     let mut names = BTreeSet::new();
-    let mut tests = false;
     for d in trees {
         let f = world.file(FileId(d.file));
         let node = f.parsed.tree.node(d.node.0);
-        let test = node
-            .children()
-            .any(|n| n.kind() == Kind::Attr && n.text(&f.text) == "#[test]");
         let end = written(f, node.span()).end;
         let (_, decls) = files
             .get_mut(&f.path)
@@ -423,11 +426,9 @@ pub fn emit(
                 f.path
             ));
         }
-        if test {
-            // Calling a test as a helper could let a marked assertion
-            // unwind through another function. Only the harness may call it.
-            tests = true;
-        } else {
+        // Calling a test as a helper could let a marked assertion
+        // unwind through another function. Only the harness may call it.
+        if !tests.contains(d.path_of(d.path)) {
             names.insert(d.path_of(d.path));
         }
     }
@@ -468,7 +469,7 @@ pub fn emit(
         )
         .map_err(|e| format!("{}: {e}", relative.display()))?;
         comments.before(u32::MAX, &mut out);
-        if relative == root && tests {
+        if relative == root && !tests.is_empty() {
             out.push_str(include_str!("testing.rs.in"));
         }
         if !decls.is_empty() {
