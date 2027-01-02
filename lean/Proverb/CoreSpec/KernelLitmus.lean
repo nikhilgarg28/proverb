@@ -6958,7 +6958,15 @@ def descriptorCases : List TraitCase :=
       body := .var "r" usz (.holdCall "y" { callee := .fn "back" } [lend] [] [] []
         (.assign (loc "r") (.len (p (loc "y"))) (.release "y" [] (.ret (.copy (loc "r")) []))))
       expect := "ok" }
-  [ case "an accessor yields a slice" (.slice u32) false id,
+  let view (name : String) (ex : Bool) (src dst : Ty) (expect : String) : TraitCase :=
+    let mode : Mode := if ex then .mut else .shr
+    { name, sig := { params := [("x", mode, src)], ret := .places [(ex, dst)] }
+      body := .retPlaces [loc "x"] [], expect }
+  [ view "the shared bytes of text" false .str (.slice u8) "ok",
+    view "text cannot yield mutable bytes" true .str (.slice u8) "core.check.accessor.pass",
+    view "text cannot yield words" false .str (.slice u32) "core.check.accessor.pass",
+    view "bytes alone do not establish UTF-8" false (.slice u8) .str "core.check.accessor.pass",
+    case "an accessor yields a slice" (.slice u32) false id,
     case "an accessor yields a slice exclusively" (.slice u32) true id,
     case "an accessor yields text" .str false id,
     case "an accessor yields a struct around a slice" (wrapOf (.slice u32)) false (.field · "v"),

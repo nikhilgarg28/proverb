@@ -3149,8 +3149,19 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     if res && (← read).sig.retMode != .val then
       let place := parts[0]!
       if f.has n "Mut" then changesPlace place
-      let t ← exprR place exp false
       let mode := if f.has n "Mut" then Mode.mut else .shr
+      -- Library accessors may yield a shared byte view of text. The
+      -- borrowed place retains type str, only the result changes type.
+      let ctx ← read
+      let bytes := mode == .shr && ctx.sig.retMode == .shr &&
+        ctx.w.files[ctx.fi]!.standard && exp == some (.slice (.int "u8"))
+      let t ← if bytes then do
+          let found ← exprR place none false
+          if (← shallow found) == .str then pure (.slice (.int "u8"))
+          else
+            expect place found exp
+            pure found
+        else exprR place exp false
       checkYieldedPlace place (mode == .mut && mode == (← read).sig.retMode)
       if mode != (← read).sig.retMode then report "P0202" n
       return t
