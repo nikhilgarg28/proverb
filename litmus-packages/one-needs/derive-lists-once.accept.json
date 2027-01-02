@@ -1,0 +1,16 @@
+{
+  "question": "Does a derived `drop` list a permission once that one field reads and another changes?",
+  "spec": [
+    "values.drop.needs"
+  ],
+  "rfc": "0245",
+  "issue": "issues/one-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Borrows, Fungible, Merged};\n\n#[derive(Phantom, Fungible)]\npub struct Journal { _seal: () }\n\n#[derive(Phantom, Fungible)]\npub struct Cache { _seal: () }\n\npub struct Reads { n: u32 }\nimpl Drop for Reads {\n    type Needs<'a> = &'a Journal;\n    type Gives = ();\n    fn drop(&mut self) needs(Self::Needs<'_>) gives(Self::Gives) {}\n}\n\npub struct Writes { n: u32 }\nimpl Drop for Writes {\n    type Needs<'a> = &'a mut Journal;\n    type Gives = ();\n    fn drop(&mut self) needs(Self::Needs<'_>) gives(Self::Gives) {}\n}\n\n#[derive(Drop)]\npub struct Both { r: Reads, w: Writes }\n\npub fn end(b: Both) needs(&mut Journal) {}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}

@@ -1,0 +1,105 @@
+//~ exit 42
+// Tuples and arrays of a struct with a record of typed memory, whose snapshot
+// and model types are one universe above ordinary ones: in a struct, given
+// back, built, read, written, nested, in an enum, and lent as a slice.
+use foundation::typed::{Rec, rec_of};
+
+struct Note {
+    count: u32,
+    seen: Rec,
+}
+
+struct Tagged {
+    first: (Rec, u32),
+    other: (Note, u32),
+}
+
+struct Three {
+    all: [Note; 3],
+}
+
+fn same_pair(p: (Note, u32)) -> (r: (Note, u32)) gives(@(r === p)) {
+    p
+}
+
+fn same_notes(a: [Note; 2]) -> (r: [Note; 2]) gives(@(r === a)) {
+    a
+}
+
+fn same_tagged(t: Tagged) -> (r: Tagged) gives(@(r === t)) {
+    t
+}
+
+fn same_three(t: Three) -> (r: Three) gives(@(r === t)) {
+    t
+}
+
+fn count_of(p: &(Note, u32)) -> (r: u32) gives(@(r == p.0.count)) {
+    p.0.count
+}
+
+fn swap(p: (Note, u32)) -> (r: (u32, Note)) gives(@(r.1 === p.0), @(r.0 == p.1)) {
+    (p.1, p.0)
+}
+
+fn two(n: Note, m: Note) -> (r: [Note; 2]) gives(@(r[0] === n), @(r[1] === m)) {
+    [n, m]
+}
+
+fn set(p: &mut (Note, u32), n: Note) gives(@(final!(p).0 === n), @(final!(p).1 == p.1)) {
+    p.0 = n;
+}
+
+fn length(s: &[Note]) -> (r: usize) gives(@(r == s.len())) {
+    s.len()
+}
+
+struct Held<T> {
+    items: [T; 2],
+    notes: [(T, Note); 2],
+}
+
+enum Entry {
+    Pair((u32, Note)),
+    Notes([Note; 2]),
+    Empty,
+}
+
+fn held<T>(h: Held<T>) -> (r: Held<T>) gives(@(r === h)) {
+    h
+}
+
+fn grid(g: [[Note; 2]; 3]) -> (r: [[Note; 2]; 3]) gives(@(r === g)) {
+    g
+}
+
+fn again(e: Entry) -> (r: Entry) gives(@(r === e)) {
+    match e {
+        Entry::Pair(p) => Entry::Pair(p),
+        Entry::Notes(n) => Entry::Notes(n),
+        Entry::Empty => Entry::Empty,
+    }
+}
+
+fn note(count: u32) -> (r: Note) gives(@(r.count == count)) {
+    Note { count, seen: rec_of(snap!(5u32), true) }
+}
+
+fn main() -> u32 {
+    let mut p = same_pair((note(7), 1));
+    let before = count_of(&p);
+    set(&mut p, note(30));
+    let q = swap(p);
+    let notes = same_notes(two(note(1), note(2)));
+    let all = length(&notes[..]);
+    let h = held(Held { items: [3u8, 4], notes: [(5, note(0)), (6, note(0))] });
+    let last = match again(Entry::Pair((9, note(4)))) {
+        Entry::Pair((n, _)) => n,
+        _ => 0,
+    };
+    if before == 7 && q.0 == 1 && q.1.count == 30 && all == 2 && h.items[1] == 4 && last == 9 {
+        42
+    } else {
+        1
+    }
+}

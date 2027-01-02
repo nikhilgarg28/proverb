@@ -1,0 +1,32 @@
+name: Report the PR merge verdict
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  report:
+    if: >-
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.conclusion != 'skipped' &&
+      github.event.workflow_run.conclusion != 'cancelled' &&
+      (github.event.workflow_run.event == 'pull_request' ||
+      (github.event.workflow_run.event == 'workflow_dispatch' &&
+      startsWith(github.event.workflow_run.display_title, 'Restacked PR ')))
+    runs-on: ubuntu-24.04
+    steps:
+      # workflow_run checks out the default branch. The reporter reads API
+      # results only. It does not check out PR code or open CI artifacts.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Report the verdict as a required commit status
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/pr_status.py
