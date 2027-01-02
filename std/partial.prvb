@@ -4,6 +4,7 @@
 pub use std::heap::Slot;
 pub use foundation::mem::reinterprets;
 use foundation::mem::{layout_size, layout_align, reinterpret, view_as, view_mut_from};
+use foundation::proof::Goal;
 use foundation::logical::{subst, sym, trans};
 
 #[attr(Erase)]
@@ -177,8 +178,8 @@ pub fn finish<T: Partible + ?Discard>(p: Partial<T>) -> (v: T)
     needs(h: @(T::full(snap!(p))))
     gives(@(T::opened(snap!(v)) === snap!(p)))
 {
-    let images = T::converts();
-    let closed = T::closes(snap!(p), h);
+    let _images = T::converts();
+    let _closed = T::closes(snap!(p), h);
     let image: @(reinterprets<Partial<T>, T>(snap!(p), T::value(snap!(p), h))) =
         full_image<T>(snap!(p), h, _);
     reinterpret<Partial<T>, T>(p, T::value(snap!(p), h)) # (image)
@@ -187,10 +188,10 @@ pub fn finish<T: Partible + ?Discard>(p: Partial<T>) -> (v: T)
 pub fn open<T: Partible + ?Discard>(v: T) -> (p: Partial<T>)
     gives(@(snap!(p) === T::opened(snap!(v))), @(T::full(snap!(p))))
 {
-    let images = T::converts();
+    let _images = T::converts();
     let to: @(forall |v: Snap<T>| reinterprets<T, Partial<T>>(v, T::opened(v))) = _;
     let x = snap!(v);
-    let full = T::opens(x);
+    let _full = T::opens(x);
     let image: @(reinterprets<T, Partial<T>>(x, T::opened(x))) = to(x);
     reinterpret<T, Partial<T>>(v, T::opened(x)) # (image)
 }
@@ -199,8 +200,8 @@ pub fn finish_ref<T: Partible + ?Discard>(p: &Partial<T>) -> (v: &T)
     needs(h: @(T::full(snap!(p))))
     gives(@(T::opened(snap!(v)) === snap!(p)))
 {
-    let images = T::converts();
-    let closed = T::closes(snap!(p), h);
+    let _images = T::converts();
+    let _closed = T::closes(snap!(p), h);
     let image: @(reinterprets<Partial<T>, T>(snap!(p), T::value(snap!(p), h))) =
         full_image<T>(snap!(p), h, _);
     view_as<Partial<T>, T>(&p, T::value(snap!(p), h)) # (image, _)
@@ -209,10 +210,10 @@ pub fn finish_ref<T: Partible + ?Discard>(p: &Partial<T>) -> (v: &T)
 pub fn open_ref<T: Partible + ?Discard>(v: &T) -> (p: &Partial<T>)
     gives(@(snap!(p) === T::opened(snap!(v))), @(T::full(snap!(p))))
 {
-    let images = T::converts();
+    let _images = T::converts();
     let to: @(forall |v: Snap<T>| reinterprets<T, Partial<T>>(v, T::opened(v))) = _;
     let x = snap!(v);
-    let full = T::opens(x);
+    let _full = T::opens(x);
     let image: @(reinterprets<T, Partial<T>>(x, T::opened(x))) = to(x);
     view_as<T, Partial<T>>(&v, T::opened(x)) # (image, _)
 }
@@ -225,15 +226,14 @@ pub fn finish_mut<T: Partible + ?Discard>(p: &mut Partial<T>) -> (v: &mut T)
         @(T::full(snap!(final!(p)))),
     )
 {
-    let images = T::converts();
+    let _images = T::converts();
     let q = snap!(p);
     let one: @(forall |y: Snap<T>| forall |z: Snap<T>| T::opened(y) === T::opened(z) ==> y === z) =
         |y, z, same| unique<T>(y, z, same);
-    let write: Snap<T> -> Snap<Partial<T>> = |x: Snap<T>| T::opened(x);
-    let all: @(forall |x: Snap<T>| T::full(write(x))) = |x| T::opens(x);
-    let full: @(forall |x: Snap<T>| forall |r: Snap<Partial<T>>| r === write(x) ==> T::full(r)) =
-        |x, r, e| subst(sym(e), |u: Snap<Partial<T>>| T::full(u), T::opens(x));
-    view_mut_from<Partial<T>, T>(&mut p, T::value(q, h), write) # (_, T::closes(q, h), one, _, _)
+    let _all: @(forall |w: Snap<T>| T::full(T::opened(w))) = |w| T::opens(w);
+    let out = &mut view_mut_from<Partial<T>, T>(&mut p, T::value(q, h), |w: Snap<T>| T::opened(w))
+        # (_, T::closes(q, h), one, _, _);
+    out # (_, _, prove!(_) by |g: Goal| g.substitute().search(names!()))
 }
 
 #[attr(Erase)]
