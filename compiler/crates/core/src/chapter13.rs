@@ -1929,8 +1929,7 @@ pub enum MemOp {
     Coerce,
     CoerceRef,
     CoerceMut,
-    /// Erased changes of full cell permissions (RFC 0111).
-    CoerceCells,
+    /// Erased change of full cell permissions (RFC 0111).
     Recast,
     /// Erased change of the type of a run of cells, for the claim of any
     /// Corp (RFC 0247).

@@ -10294,7 +10294,11 @@ fn intrinsic_body(
         let g = format!("${item}");
         let mut prim = sig.clone();
         prim.intrinsic = Some(i);
-        prim.gives = vec![];
+        // A clause that does not name the result is taken from the
+        // declaration: no value proves it. It is that the type fits the
+        // target, for which the build refuses the call otherwise.
+        prim.gives
+            .retain(|(_, a)| !a.any_var(st, &|x| x == sig.result));
         prim.results = 0;
         let types = sig.type_params.iter().map(c::TyParam::arg).collect();
         // at the declaration's own logical parameters, moving each argument
@@ -10393,7 +10397,11 @@ fn prim_call_body(
                 t: c::tree::id(st, &c::TmTree::Var { x: q.name.clone() }),
             })
             .collect(),
-        binds: vec![],
+        binds: prim
+            .gives
+            .iter()
+            .map(|(x, _)| format!("$prim.{x}"))
+            .collect(),
         apart: vec![],
     };
     let gives = (0..sig.gives.len() as u32)
@@ -10435,7 +10443,6 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.tag_bits" => c::MemOp::TagBits,
         "mem.ptr_address" | "mem.slice_address" => c::MemOp::PtrAddress,
         "mem.grants_aligned" => c::MemOp::GrantsAligned,
-        "mem.coerce_cells" => c::MemOp::CoerceCells,
         "mem.recast" => c::MemOp::Recast,
         "mem.convert" => c::MemOp::Convert,
         "mem.ptr_cast" => c::MemOp::PtrCast,

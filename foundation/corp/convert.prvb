@@ -136,8 +136,7 @@ pub logic fn relabels<K: ?Send + Corp, T: ?Discard + ?Send, U: ?Discard + ?Send>
     )
         && (
             forall |i: Nat|
-                forall |w: Snap<U>|
-                    holds<U>(new, i, w) ==> keeps<K>(y, a.elem<T>(i), copyable<U>())
+                forall |w: Snap<U>| holds<U>(new, i, w) ==> keeps<K>(y, a.elem<T>(i), copyable<U>())
         )
         && (
             forall |m: Mem|
@@ -175,9 +174,18 @@ pub logic fn holds_first<T: ?Discard + ?Send>(
     let in_: @(unfold!(holds<T>(List::Cons(x, xs), 0, v))) = h;
     let inside: @(0 < len(List::Cons(x, xs))) = _;
     let all: @(
-        forall |b: @(0 < len(List::Cons(x, xs)))| get(List::Cons(x, xs), 0) # (b) === Option::Some(v)
+        forall |b: @(0 < len(List::Cons(x, xs)))|
+            get(List::Cons(x, xs), 0) # (b) === Option::Some(v)
     ) = _;
-    let at = logical::get_from_suffix(List::Cons(x, xs), 0, x, xs, inside, logical::skip_start(List::Cons(x, xs)));
+    let at =
+        logical::get_from_suffix(
+            List::Cons(x, xs),
+            0,
+            x,
+            xs,
+            inside,
+            logical::skip_start(List::Cons(x, xs)),
+        );
     logical::trans(logical::sym(at), all(inside))
 }
 
@@ -197,8 +205,10 @@ pub logic fn holds_next<T: ?Discard + ?Send>(
     let size = logical::len_cons(x, xs);
     let less: @(i < len(xs)) = _;
     let each: @(forall |c: @(i < len(xs))| get(xs, i) # (c) === Option::Some(v)) =
-        |c: @(i < len(xs))|
-            logical::trans(logical::sym(logical::get_next(x, xs, i, inside, c)), all(inside));
+        |c: @(i < len(xs))| logical::trans(
+            logical::sym(logical::get_next(x, xs, i, inside, c)),
+            all(inside),
+        );
     prove!(_) by |g: Goal| g.open(names!(holds)).check()
 }
 
@@ -352,8 +362,7 @@ pub logic fn relabels_of<K: ?Send + Corp, T: ?Discard + ?Send, U: ?Discard + ?Se
     ),
     keeps_all: @(
         forall |i: Nat|
-            forall |w: Snap<U>|
-                holds<U>(new, i, w) ==> keeps<K>(y, a.elem<T>(i), copyable<U>())
+            forall |w: Snap<U>| holds<U>(new, i, w) ==> keeps<K>(y, a.elem<T>(i), copyable<U>())
     ),
     books: @(
         forall |m: Mem|
@@ -402,7 +411,8 @@ pub fn convert_at<
         @(
             forall |i: Nat|
                 forall |v: Snap<T>|
-                    holds<T>(old, i, v) ==> request<U>(|w: Snap<U>| reinterprets<T, U>(v, w), post(v))
+                    holds<T>(old, i, v)
+                        ==> request<U>(|w: Snap<U>| reinterprets<T, U>(v, w), post(v))
         ),
         @(
             forall |new: List<Option<Snap<U>>>|

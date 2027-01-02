@@ -1101,7 +1101,6 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::TagClear => "tag_clear",
             MemOp::TagBits => "tag_bits",
             MemOp::GrantsAligned => "grants_aligned",
-            MemOp::CoerceCells => "coerce_cells",
             MemOp::Convert => "convert",
             MemOp::Recast => "recast",
             MemOp::PtrCast => "ptr_cast",

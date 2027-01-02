@@ -1,3 +1,5 @@
+use foundation::corp::convert;
+use foundation::corp::convert::{changed, changed_cell, related, related_cell, step_cell, steps};
 use std::proof::Goal;
 
 logic fn cell_sym<x: CellSides, y: CellSides>(e: @(x === y)) -> @(y === x) {
@@ -14336,9 +14338,27 @@ fn coerce_cells<T: ?Discard + ?Send, U: ?Discard + ?Send, a: Loc, n: Nat>(
 {
     let q: Ptr<U> = p.cast();
     let layout: @(coerces<T, U>()) = _;
-    let counts = foundation::mem::structural_partition<T, U>(n, layout);
-    let selected = select_slots<T, U>(Grants::slots(snap!(g)), layout, _);
-    let g2 = change_cells<T, U, a, n>(g) # (layout, counts, selected);
+    let xs: List<Snap<Slot<T>>> = Grants::slots(snap!(g));
+    let selected = select_slots<T, U>(xs, layout, _);
+    // a build that makes these calls refuses a type too large for the target
+    let _ = foundation::mem::size_of<T>();
+    let _ = foundation::mem::size_of<U>();
+    let from: @(foundation::mem::layout_fits<T>()) = _;
+    let to: @(foundation::mem::layout_fits<U>()) = _;
+    let g2 = change_cells<T, U, a, n>(g) # (layout, from, to, selected);
+    let ys: List<Snap<Slot<U>>> = Grants::slots(snap!(g2));
+    let said: @(unfold!(slots_same<T, U>(xs, ys))) = _;
+    let all: @(forall |i: Nat| i < len(ys) ==> slot_same<T, U>(get(xs, i), get(ys, i))) =
+        |i: Nat| |h: @(i < len(ys))| {
+            let g: @(i < len(xs)) = _;
+            let each: @(
+                forall |i: Nat|
+                    forall |g: @(i < len(xs))|
+                        forall |h: @(i < len(ys))|
+                            slot_same<T, U>(get(xs, i) # (g), get(ys, i) # (h))
+            ) = _;
+            each(i)(g)(h)
+        };
     (q, g2)
 }
 
@@ -14349,27 +14369,6 @@ fn coerce_cells<T: ?Discard + ?Send, U: ?Discard + ?Send, a: Loc, n: Nat>(
 fn grant_alignment<T: ?Discard + ?Send, a: Loc, n: Nat, f: Frac>(g: &Grants<T, a, n, f>)
     needs(@(0 < n))
     gives(@(forall |p: Ptr<T>| p.loc() === a ==> p.addr() % layout_align<T>() === 0));
-
-// Machine.OwnedCast.coerce_full changes the exact type in each full
-// record while preserving its parts, including the erased holdings.
-#[attr(Erase)]
-#[attr(Lang { item: "mem.coerce_cells" })]
-fn change_cells<T: ?Discard + ?Send, U: ?Discard + ?Send, a: Loc, n: Nat>(
-    g: Grants<T, a, n, FULL>,
-) -> (g2: Grants<U, a, n, FULL>)
-    needs(
-        @(coerces<T, U>()),
-        @(forall |k: Nat| k <= n ==> foundation::mem::partition_fits<T, U>(k, n, k, n)),
-        @(selected_slots<T, U>(snap!(g).slots())),
-    )
-    gives(
-        @(len(snap!(g2).slots()) === len(snap!(g).slots())),
-        @(
-            forall |i: Nat|
-                i < len(snap!(g2).slots())
-                    ==> slot_same<T, U>(get(snap!(g).slots(), i), get(snap!(g2).slots(), i))
-        ),
-    );
 
 // Introduction and elimination for a full cell. A container can use
 // these without opening the definition of a slot conversion.
@@ -16570,4 +16569,1623 @@ logic fn shared_may<T: Typed>(a: Loc) -> @(
             typed::record_steps<T>(),
         ),
     )
+}
+
+// ---------------------------------------------------------------------
+// A run of cells under another type (RFC 0247 `corp.convert`)
+// ---------------------------------------------------------------------
+
+logic fn slot_in<T: ?Discard + ?Send>(o: Option<Snap<T>>) -> Snap<Slot<T>> {
+    match o {
+        Option::None => Slot::Uninit,
+        Option::Some(v) => Slot::Init(v),
+    }
+}
+
+// The stake of a run from what its cells hold.
+logic fn opts_run<T: ?Discard + ?Send>(a: Loc, xs: List<Option<Snap<T>>>) -> HeapStake {
+    match xs {
+        List::Nil => hempty(),
+        List::Cons(x, rest) => hjoin(cell_of<T>(a, slot_in<T>(x)), opts_run<T>(a.elem<T>(1), rest)),
+    }
+}
+
+logic fn swap_front(x: HeapStake, y: HeapStake, z: HeapStake) -> @(
+    hjoin(x, hjoin(y, z)) === hjoin(y, hjoin(x, z))
+) {
+    let e1 = hassoc(x, y, z);
+    let e2 = hassoc(y, x, z);
+    let e3 = hcomm(x, y);
+    let e4 = logical::congr(e3, |q: HeapStake| hjoin(q, z));
+    prove!(_) by search
+}
+
+logic fn empty_cells<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    a: Loc,
+    size: @(layout_size<T>() === layout_size<U>()),
+    align: @(layout_align<T>() === layout_align<U>()),
+) -> @(cell_of<T>(a, Slot::Uninit) === cell_of<U>(a, Slot::Uninit)) {
+    prove!(_) by |g: Goal| g.open(names!(cell_of, rec_in)).substitute().check()
+}
+
+logic fn whole_rec<T: ?Discard + ?Send>(
+    a: Loc,
+    sz: Nat,
+    al: Nat,
+    v: Snap<T>,
+    size: @(sz === layout_size<T>()),
+    align: @(al === layout_align<T>()),
+) -> @(
+    cell_of<T>(a, Slot::Init(v))
+        === one_cell(a, CellSides::whole(sz, al, Option::Some(rec_of(v, copyable<T>()))))
+) {
+    prove!(_) by |g: Goal| g.open(names!(cell_of, rec_in)).substitute().check()
+}
+
+logic fn full_step<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    v: Snap<T>,
+    w: Snap<U>,
+    rest: HeapStake,
+    size: @(layout_size<T>() === layout_size<U>()),
+    align: @(layout_align<T>() === layout_align<U>()),
+    h: @(<Heap as Corp>::books(view(m, typeid<Heap>()), hjoin(cell_of<T>(a, Slot::Init(v)), rest))),
+) -> @(
+    step_cell<Heap, T, U>(m, a, Option::Some(v), Option::Some(w))
+        && <Heap as Corp>::books(
+            view(stored(with_rec(m, a, Option::None), a, w, copyable<U>()), typeid<Heap>()),
+            hjoin(cell_of<U>(a, Slot::Init(w)), rest),
+        )
+) {
+    let old = whole_rec<T>(a, layout_size<T>(), layout_align<T>(), v, _, _);
+    let new = whole_rec<U>(a, layout_size<T>(), layout_align<T>(), w, size, align);
+    let h2 =
+        logical::subst(
+            old,
+            |q: HeapStake| <Heap as Corp>::books(view(m, typeid<Heap>()), hjoin(q, rest)),
+            h,
+        );
+    let took =
+        Heap::cell_take_step<T>(
+            a,
+            layout_size<T>(),
+            layout_align<T>(),
+            _,
+            _,
+            v,
+            copyable<T>(),
+            m,
+            rest,
+            h2,
+        );
+    let empty: @(
+        <Heap as Corp>::books(
+            view(with_rec(m, a, Option::None), typeid<Heap>()),
+            <HeapStake as Charter>::join(
+                one_cell(a, CellSides::whole(layout_size<T>(), layout_align<T>(), Option::None)),
+                rest,
+            ),
+        )
+    ) = _;
+    let put =
+        Heap::cell_store_step<U>(
+            a,
+            layout_size<T>(),
+            layout_align<T>(),
+            size,
+            align,
+            w,
+            copyable<U>(),
+            with_rec(m, a, Option::None),
+            rest,
+            empty,
+        );
+    let done: @(
+        <Heap as Corp>::books(
+            view(stored(with_rec(m, a, Option::None), a, w, copyable<U>()), typeid<Heap>()),
+            <HeapStake as Charter>::join(
+                one_cell(
+                    a,
+                    CellSides::whole(
+                        layout_size<T>(),
+                        layout_align<T>(),
+                        Option::Some(rec_of(w, copyable<U>())),
+                    ),
+                ),
+                rest,
+            ),
+        )
+    ) = _;
+    let books =
+        logical::subst(
+            logical::sym(new),
+            |q: HeapStake| <Heap as Corp>::books(
+                view(stored(with_rec(m, a, Option::None), a, w, copyable<U>()), typeid<Heap>()),
+                hjoin(q, rest),
+            ),
+            done,
+        );
+    let tag: @((m.tags)(a.addr().blk) === typeid<Heap>()) = _;
+    let t: @(typed::take(m, a, v, copyable<T>(), with_rec(m, a, Option::None))) = _;
+    let s: @(
+        store(
+            with_rec(m, a, Option::None),
+            a,
+            w,
+            copyable<U>(),
+            stored(with_rec(m, a, Option::None), a, w, copyable<U>()),
+        )
+    ) = _;
+    let step = convert::step_some<Heap, T, U>(m, a, v, w, tag, t, s);
+    _
+}
+
+logic fn empty_step<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    rest: HeapStake,
+    size: @(layout_size<T>() === layout_size<U>()),
+    align: @(layout_align<T>() === layout_align<U>()),
+    h: @(<Heap as Corp>::books(view(m, typeid<Heap>()), hjoin(cell_of<T>(a, Slot::Uninit), rest))),
+) -> @(<Heap as Corp>::books(view(m, typeid<Heap>()), hjoin(cell_of<U>(a, Slot::Uninit), rest))) {
+    logical::subst(
+        empty_cells<T, U>(a, size, align),
+        |q: HeapStake| <Heap as Corp>::books(view(m, typeid<Heap>()), hjoin(q, rest)),
+        h,
+    )
+}
+
+// What changing one cell gives: the step does not fault, and the books hold after it.
+logic fn opt_ok<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    x: Option<Snap<T>>,
+    y: Option<Snap<U>>,
+    rest: HeapStake,
+) -> Prop {
+    step_cell<Heap, T, U>(m, a, x, y)
+        && <Heap as Corp>::books(
+            view(changed_cell<U>(m, a, y), typeid<Heap>()),
+            hjoin(cell_of<U>(a, slot_in<U>(y)), rest),
+        )
+}
+
+logic fn opt_held<T: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    x: Option<Snap<T>>,
+    rest: HeapStake,
+) -> Prop {
+    <Heap as Corp>::books(view(m, typeid<Heap>()), hjoin(cell_of<T>(a, slot_in<T>(x)), rest))
+}
+
+logic fn opt_done<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    x: Option<Snap<T>>,
+    y: Option<Snap<U>>,
+    m2: Mem,
+    s: Snap<Slot<U>>,
+    rest: HeapStake,
+    step: @(step_cell<Heap, T, U>(m, a, x, y)),
+    em: @(changed_cell<U>(m, a, y) === m2),
+    es: @(slot_in<U>(y) === s),
+    h: @(<Heap as Corp>::books(view(m2, typeid<Heap>()), hjoin(cell_of<U>(a, s), rest))),
+) -> @(opt_ok<T, U>(m, a, x, y, rest)) {
+    prove!(_) by |g: Goal| g.open(names!(opt_ok)).substitute().check()
+}
+
+logic fn change_none<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    rest: HeapStake,
+    size: @(layout_size<T>() === layout_size<U>()),
+    align: @(layout_align<T>() === layout_align<U>()),
+    h: @(opt_held<T>(m, a, Option::None, rest)),
+) -> @(opt_ok<T, U>(m, a, Option::None, Option::None, rest)) {
+    let h0: @(unfold!(opt_held<T>(m, a, Option::None, rest))) = h;
+    let e0: @(slot_in<T>(Option::None) === Slot::Uninit) = _;
+    let h1 =
+        logical::subst(
+            e0,
+            |q: Snap<Slot<T>>| <Heap as Corp>::books(
+                view(m, typeid<Heap>()),
+                hjoin(cell_of<T>(a, q), rest),
+            ),
+            h0,
+        );
+    let b = empty_step<T, U>(m, a, rest, size, align, h1);
+    let st = convert::step_none<Heap, T, U>(m, a);
+    let e1 = convert::changed_none<U>(m, a);
+    let e2: @(slot_in<U>(Option::None) === Slot::Uninit) = _;
+    opt_done<T, U>(m, a, Option::None, Option::None, m, Slot::Uninit, rest, st, e1, e2, b)
+}
+
+logic fn change_some<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    v: Snap<T>,
+    w: Snap<U>,
+    rest: HeapStake,
+    size: @(layout_size<T>() === layout_size<U>()),
+    align: @(layout_align<T>() === layout_align<U>()),
+    h: @(opt_held<T>(m, a, Option::Some(v), rest)),
+) -> @(opt_ok<T, U>(m, a, Option::Some(v), Option::Some(w), rest)) {
+    let h0: @(unfold!(opt_held<T>(m, a, Option::Some(v), rest))) = h;
+    let e0: @(slot_in<T>(Option::Some(v)) === Slot::Init(v)) = _;
+    let h1 =
+        logical::subst(
+            e0,
+            |q: Snap<Slot<T>>| <Heap as Corp>::books(
+                view(m, typeid<Heap>()),
+                hjoin(cell_of<T>(a, q), rest),
+            ),
+            h0,
+        );
+    let b = full_step<T, U>(m, a, v, w, rest, size, align, h1);
+    let e1 = convert::changed_some<U>(m, a, w);
+    let e2: @(slot_in<U>(Option::Some(w)) === Slot::Init(w)) = _;
+    opt_done<T, U>(
+        m,
+        a,
+        Option::Some(v),
+        Option::Some(w),
+        stored(with_rec(m, a, Option::None), a, w, copyable<U>()),
+        Slot::Init(w),
+        rest,
+        _,
+        e1,
+        e2,
+        _,
+    )
+}
+
+logic fn one_none<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    post: Snap<T> -> Snap<U> -> Prop,
+    rest: HeapStake,
+    size: @(layout_size<T>() === layout_size<U>()),
+    align: @(layout_align<T>() === layout_align<U>()),
+) -> @(
+    related_cell<T, U>(Option::None, Option::None, post)
+        ==> opt_held<T>(m, a, Option::None, rest)
+            ==> opt_ok<T, U>(m, a, Option::None, Option::None, rest)
+) {
+    |same: @(related_cell<T, U>(Option::None, Option::None, post))| |
+        h: @(opt_held<T>(m, a, Option::None, rest)),
+    | change_none<T, U>(m, a, rest, size, align, h)
+}
+
+logic fn one_some<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    v: Snap<T>,
+    w: Snap<U>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    rest: HeapStake,
+    size: @(layout_size<T>() === layout_size<U>()),
+    align: @(layout_align<T>() === layout_align<U>()),
+) -> @(
+    related_cell<T, U>(Option::Some(v), Option::Some(w), post)
+        ==> opt_held<T>(m, a, Option::Some(v), rest)
+            ==> opt_ok<T, U>(m, a, Option::Some(v), Option::Some(w), rest)
+) {
+    |same: @(related_cell<T, U>(Option::Some(v), Option::Some(w), post))| |
+        h: @(opt_held<T>(m, a, Option::Some(v), rest)),
+    | change_some<T, U>(m, a, v, w, rest, size, align, h)
+}
+
+logic fn one_gain_no<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    w: Snap<U>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    rest: HeapStake,
+    same: @(related_cell<T, U>(Option::None, Option::Some(w), post)),
+    _h: @(opt_held<T>(m, a, Option::None, rest)),
+) -> @(opt_ok<T, U>(m, a, Option::None, Option::Some(w), rest)) {
+    let no: @(false) = convert::related_none_some<T, U>(w, post, same);
+    unreachable(_)
+}
+
+logic fn one_gain<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    w: Snap<U>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    rest: HeapStake,
+) -> @(
+    related_cell<T, U>(Option::None, Option::Some(w), post)
+        ==> opt_held<T>(m, a, Option::None, rest)
+            ==> opt_ok<T, U>(m, a, Option::None, Option::Some(w), rest)
+) {
+    |same: @(related_cell<T, U>(Option::None, Option::Some(w), post))| |
+        h: @(opt_held<T>(m, a, Option::None, rest)),
+    | one_gain_no<T, U>(m, a, w, post, rest, same, h)
+}
+
+logic fn one_loss_no<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    v: Snap<T>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    rest: HeapStake,
+    same: @(related_cell<T, U>(Option::Some(v), Option::None, post)),
+    _h: @(opt_held<T>(m, a, Option::Some(v), rest)),
+) -> @(opt_ok<T, U>(m, a, Option::Some(v), Option::None, rest)) {
+    let no: @(false) = convert::related_some_none<T, U>(v, post, same);
+    unreachable(_)
+}
+
+logic fn one_loss<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    v: Snap<T>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    rest: HeapStake,
+) -> @(
+    related_cell<T, U>(Option::Some(v), Option::None, post)
+        ==> opt_held<T>(m, a, Option::Some(v), rest)
+            ==> opt_ok<T, U>(m, a, Option::Some(v), Option::None, rest)
+) {
+    |same: @(related_cell<T, U>(Option::Some(v), Option::None, post))| |
+        h: @(opt_held<T>(m, a, Option::Some(v), rest)),
+    | one_loss_no<T, U>(m, a, v, post, rest, same, h)
+}
+
+logic fn change_one<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    x: Option<Snap<T>>,
+    y: Option<Snap<U>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    rest: HeapStake,
+    size: @(layout_size<T>() === layout_size<U>()),
+    align: @(layout_align<T>() === layout_align<U>()),
+) -> @(
+    related_cell<T, U>(x, y, post) ==> opt_held<T>(m, a, x, rest) ==> opt_ok<T, U>(m, a, x, y, rest)
+) {
+    match x {
+        Option::None => match y {
+            Option::None => one_none<T, U>(m, a, post, rest, size, align),
+            Option::Some(w) => one_gain<T, U>(m, a, w, post, rest),
+        },
+        Option::Some(v) => match y {
+            Option::None => one_loss<T, U>(m, a, v, post, rest),
+            Option::Some(w) => one_some<T, U>(m, a, v, w, post, rest, size, align),
+        },
+    }
+}
+
+logic fn opts_held<T: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    xs: List<Option<Snap<T>>>,
+    rest: HeapStake,
+) -> Prop {
+    <Heap as Corp>::books(view(m, typeid<Heap>()), hjoin(opts_run<T>(a, xs), rest))
+}
+
+logic fn opts_ok<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    old: List<Option<Snap<T>>>,
+    new: List<Option<Snap<U>>>,
+    rest: HeapStake,
+) -> Prop {
+    steps<Heap, T, U>(m, a, old, new) && opts_held<U>(changed<T, U>(m, a, new), a, new, rest)
+}
+
+logic fn opts_cons<T: ?Discard + ?Send>(a: Loc, x: Option<Snap<T>>, xs: List<Option<Snap<T>>>) -> @(
+    opts_run<T>(a, List::Cons(x, xs))
+        === hjoin(cell_of<T>(a, slot_in<T>(x)), opts_run<T>(a.elem<T>(1), xs))
+) {
+    _
+}
+
+// The first cell to the rest of the stake, and back.
+logic fn front_out<T: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    x: Option<Snap<T>>,
+    xs: List<Option<Snap<T>>>,
+    rest: HeapStake,
+    h: @(opts_held<T>(m, a, List::Cons(x, xs), rest)),
+) -> @(opt_held<T>(m, a, x, hjoin(opts_run<T>(a.elem<T>(1), xs), rest))) {
+    let h0: @(unfold!(opts_held<T>(m, a, List::Cons(x, xs), rest))) = h;
+    let split =
+        logical::trans(
+            logical::congr(opts_cons<T>(a, x, xs), |q: HeapStake| hjoin(q, rest)),
+            hassoc(cell_of<T>(a, slot_in<T>(x)), opts_run<T>(a.elem<T>(1), xs), rest),
+        );
+    let h1 =
+        logical::subst(split, |q: HeapStake| <Heap as Corp>::books(view(m, typeid<Heap>()), q), h0);
+    prove!(_) by |g: Goal| g.open(names!(opt_held)).check()
+}
+
+logic fn next_held<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    y: Option<Snap<U>>,
+    xs: List<Option<Snap<T>>>,
+    rest: HeapStake,
+    h: @(
+        <Heap as Corp>::books(
+            view(m, typeid<Heap>()),
+            hjoin(cell_of<U>(a, slot_in<U>(y)), hjoin(opts_run<T>(a.elem<T>(1), xs), rest)),
+        )
+    ),
+) -> @(opts_held<T>(m, a.elem<T>(1), xs, hjoin(cell_of<U>(a, slot_in<U>(y)), rest))) {
+    let now =
+        logical::subst(
+            swap_front(cell_of<U>(a, slot_in<U>(y)), opts_run<T>(a.elem<T>(1), xs), rest),
+            |q: HeapStake| <Heap as Corp>::books(view(m, typeid<Heap>()), q),
+            h,
+        );
+    prove!(_) by |g: Goal| g.open(names!(opts_held)).check()
+}
+
+logic fn front_in<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    y: Option<Snap<U>>,
+    ys: List<Option<Snap<U>>>,
+    rest: HeapStake,
+    place: @(a.elem<T>(1) === a.elem<U>(1)),
+    h: @(opts_held<U>(m, a.elem<T>(1), ys, hjoin(cell_of<U>(a, slot_in<U>(y)), rest))),
+) -> @(opts_held<U>(m, a, List::Cons(y, ys), rest)) {
+    let c = cell_of<U>(a, slot_in<U>(y));
+    let h0: @(
+        unfold!(opts_held<U>(m, a.elem<T>(1), ys, hjoin(cell_of<U>(a, slot_in<U>(y)), rest)))
+    ) = h;
+    let back =
+        logical::trans(
+            swap_front(opts_run<U>(a.elem<T>(1), ys), cell_of<U>(a, slot_in<U>(y)), rest),
+            logical::trans(
+                logical::sym(
+                    hassoc(cell_of<U>(a, slot_in<U>(y)), opts_run<U>(a.elem<T>(1), ys), rest),
+                ),
+                logical::congr(
+                    logical::trans(
+                        logical::congr(
+                            place,
+                            |q: Loc| hjoin(cell_of<U>(a, slot_in<U>(y)), opts_run<U>(q, ys)),
+                        ),
+                        logical::sym(opts_cons<U>(a, y, ys)),
+                    ),
+                    |q: HeapStake| hjoin(q, rest),
+                ),
+            ),
+        );
+    let h1 =
+        logical::subst(back, |q: HeapStake| <Heap as Corp>::books(view(m, typeid<Heap>()), q), h0);
+    prove!(_) by |g: Goal| g.open(names!(opts_held)).check()
+}
+
+logic fn change_cons<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    x: Option<Snap<T>>,
+    xs: List<Option<Snap<T>>>,
+    y: Option<Snap<U>>,
+    ys: List<Option<Snap<U>>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    rest: HeapStake,
+    size: @(layout_size<T>() === layout_size<U>()),
+    align: @(layout_align<T>() === layout_align<U>()),
+    place: @(a.elem<T>(1) === a.elem<U>(1)),
+    same: @(related<T, U>(List::Cons(x, xs), List::Cons(y, ys), post)),
+    h: @(opts_held<T>(m, a, List::Cons(x, xs), rest)),
+    ih: @(
+        related<T, U>(xs, ys, post)
+            ==> opts_held<T>(
+                changed_cell<U>(m, a, y),
+                a.elem<T>(1),
+                xs,
+                hjoin(cell_of<U>(a, slot_in<U>(y)), rest),
+            )
+                ==> opts_ok<T, U>(
+                    changed_cell<U>(m, a, y),
+                    a.elem<T>(1),
+                    xs,
+                    ys,
+                    hjoin(cell_of<U>(a, slot_in<U>(y)), rest),
+                )
+    ),
+) -> @(opts_ok<T, U>(m, a, List::Cons(x, xs), List::Cons(y, ys), rest)) {
+    let both = convert::related_cons<T, U>(x, xs, y, ys, post);
+    let first: @(related_cell<T, U>(x, y, post)) = _;
+    let others: @(related<T, U>(xs, ys, post)) = _;
+    let out = front_out<T>(m, a, x, xs, rest, h);
+    let one =
+        change_one<T, U>(m, a, x, y, post, hjoin(opts_run<T>(a.elem<T>(1), xs), rest), size, align)(
+            first,
+        )(out);
+    let o: @(unfold!(opt_ok<T, U>(m, a, x, y, hjoin(opts_run<T>(a.elem<T>(1), xs), rest)))) = one;
+    let next = next_held<T, U>(changed_cell<U>(m, a, y), a, y, xs, rest, _);
+    let done = ih(others)(next);
+    let d: @(
+        unfold!(
+            opts_ok<T, U>(
+                changed_cell<U>(m, a, y),
+                a.elem<T>(1),
+                xs,
+                ys,
+                hjoin(cell_of<U>(a, slot_in<U>(y)), rest),
+            )
+        )
+    ) = done;
+    let all = convert::steps_cons<Heap, T, U>(m, a, x, xs, y, ys, _, _);
+    let held =
+        front_in<T, U>(
+            changed<T, U>(changed_cell<U>(m, a, y), a.elem<T>(1), ys),
+            a,
+            y,
+            ys,
+            rest,
+            place,
+            _,
+        );
+    let same_mem = convert::changed_cons<T, U>(m, a, y, ys);
+    let held2 =
+        logical::subst(
+            logical::sym(same_mem),
+            |q: Mem| opts_held<U>(q, a, List::Cons(y, ys), rest),
+            held,
+        );
+    prove!(_) by |g: Goal| g.open(names!(opts_ok)).check()
+}
+
+logic fn change_nil<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    rest: HeapStake,
+    h: @(opts_held<T>(m, a, List::Nil, rest)),
+) -> @(opts_ok<T, U>(m, a, List::Nil, List::Nil, rest)) {
+    let st = convert::steps_nil<Heap, T, U>(m, a);
+    let e1 = convert::changed_nil<T, U>(m, a);
+    let h0: @(unfold!(opts_held<T>(m, a, List::Nil, rest))) = h;
+    let same: @(opts_run<T>(a, List::Nil) === opts_run<U>(a, List::Nil)) = _;
+    let h1 =
+        logical::subst(
+            same,
+            |q: HeapStake| <Heap as Corp>::books(view(m, typeid<Heap>()), hjoin(q, rest)),
+            h0,
+        );
+    let h2: @(opts_held<U>(m, a, List::Nil, rest)) = prove!(_)
+        by |g: Goal| g.open(names!(opts_held)).check();
+    let h3 = logical::subst(logical::sym(e1), |q: Mem| opts_held<U>(q, a, List::Nil, rest), h2);
+    prove!(_) by |g: Goal| g.open(names!(opts_ok)).check()
+}
+
+logic fn run_gain<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    y: Option<Snap<U>>,
+    ys: List<Option<Snap<U>>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    rest: HeapStake,
+    same: @(related<T, U>(List::Nil, List::Cons(y, ys), post)),
+    _h: @(opts_held<T>(m, a, List::Nil, rest)),
+) -> @(opts_ok<T, U>(m, a, List::Nil, List::Cons(y, ys), rest)) {
+    let no: @(false) = convert::related_nil_cons<T, U>(y, ys, post, same);
+    unreachable(_)
+}
+
+logic fn run_loss<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    x: Option<Snap<T>>,
+    xs: List<Option<Snap<T>>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    rest: HeapStake,
+    same: @(related<T, U>(List::Cons(x, xs), List::Nil, post)),
+    _h: @(opts_held<T>(m, a, List::Cons(x, xs), rest)),
+) -> @(opts_ok<T, U>(m, a, List::Cons(x, xs), List::Nil, rest)) {
+    let no: @(false) = convert::related_cons_nil<T, U>(x, xs, post, same);
+    unreachable(_)
+}
+
+logic fn change_run<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    old: List<Option<Snap<T>>>,
+    new: List<Option<Snap<U>>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    rest: HeapStake,
+    size: @(layout_size<T>() === layout_size<U>()),
+    align: @(layout_align<T>() === layout_align<U>()),
+    step: @(forall |q: Loc| q.elem<T>(1) === q.elem<U>(1)),
+) -> @(
+    related<T, U>(old, new, post)
+        ==> opts_held<T>(m, a, old, rest) ==> opts_ok<T, U>(m, a, old, new, rest)
+) {
+    match old {
+        List::Nil => match new {
+            List::Nil => {
+                |_same: @(related<T, U>(List::Nil, List::Nil, post))| |
+                    h: @(opts_held<T>(m, a, List::Nil, rest)),
+                | change_nil<T, U>(m, a, rest, h)
+            }
+            List::Cons(y, ys) => {
+                |same: @(related<T, U>(List::Nil, List::Cons(y, ys), post))| |
+                    h: @(opts_held<T>(m, a, List::Nil, rest)),
+                | run_gain<T, U>(m, a, y, ys, post, rest, same, h)
+            },
+        },
+        List::Cons(x, xs) => match new {
+            List::Nil => {
+                |same: @(related<T, U>(List::Cons(x, xs), List::Nil, post))| |
+                    h: @(opts_held<T>(m, a, List::Cons(x, xs), rest)),
+                | run_loss<T, U>(m, a, x, xs, post, rest, same, h)
+            }
+            List::Cons(y, ys) => {
+                |same: @(related<T, U>(List::Cons(x, xs), List::Cons(y, ys), post))| |
+                    h: @(opts_held<T>(m, a, List::Cons(x, xs), rest)),
+                | change_cons<T, U>(
+                    m,
+                    a,
+                    x,
+                    xs,
+                    y,
+                    ys,
+                    post,
+                    rest,
+                    size,
+                    align,
+                    step(a),
+                    same,
+                    h,
+                    change_run<T, U>(
+                        changed_cell<U>(m, a, y),
+                        a.elem<T>(1),
+                        xs,
+                        ys,
+                        post,
+                        hjoin(cell_of<U>(a, slot_in<U>(y)), rest),
+                        size,
+                        align,
+                        step,
+                    ),
+                )
+            },
+        },
+    }
+}
+
+// What the claim of a run allows, cell by cell.
+logic fn opt_may<T: ?Discard + ?Send>(a: Loc, x: Option<Snap<T>>) -> @(
+    corp::may<Heap>(cell_of<T>(a, slot_in<T>(x)), a, layout_size<T>(), Access::Write)
+) {
+    let whole: @(
+        cell_of<T>(a, slot_in<T>(x))
+            === one_cell(
+                a,
+                CellSides::whole(layout_size<T>(), layout_align<T>(), rec_in<T>(slot_in<T>(x))),
+            )
+    ) = prove!(_) by |g: Goal| g.open(names!(cell_of)).check();
+    let may = cell_may<T>(a, layout_size<T>(), layout_align<T>(), rec_in<T>(slot_in<T>(x)), _);
+    logical::subst(
+        logical::sym(whole),
+        |q: HeapStake| corp::may<Heap>(q, a, layout_size<T>(), Access::Write),
+        may,
+    )
+}
+
+logic fn opt_keeps<T: ?Discard + ?Send>(a: Loc, x: Option<Snap<T>>, cp: bool) -> @(
+    keeps<Heap>(cell_of<T>(a, slot_in<T>(x)), a, cp)
+) {
+    let whole: @(
+        cell_of<T>(a, slot_in<T>(x))
+            === one_cell(
+                a,
+                CellSides::whole(layout_size<T>(), layout_align<T>(), rec_in<T>(slot_in<T>(x))),
+            )
+    ) = prove!(_) by |g: Goal| g.open(names!(cell_of)).check();
+    let kept =
+        Heap::cell_keeps(a, layout_size<T>(), layout_align<T>(), rec_in<T>(slot_in<T>(x)), cp);
+    logical::subst(logical::sym(whole), |q: HeapStake| keeps<Heap>(q, a, cp), kept)
+}
+
+logic fn each_cell_nil<T: ?Discard + ?Send>(
+    p: HeapStake -> Loc -> Prop,
+    a: Loc,
+    i: Nat,
+    v: Snap<T>,
+    h: @(convert::holds<T>(List::Nil, i, v)),
+) -> @(p(opts_run<T>(a, List::Nil))(a.elem<T>(i))) {
+    let no = convert::holds_nil<T>(i, v, h);
+    unreachable(_)
+}
+
+logic fn each_cell_cons<T: ?Discard + ?Send>(
+    p: HeapStake -> Loc -> Prop,
+    a: Loc,
+    x: Option<Snap<T>>,
+    rest: List<Option<Snap<T>>>,
+    i: Nat,
+    v: Snap<T>,
+    one: @(forall |l: Loc| forall |x: Option<Snap<T>>| p(cell_of<T>(l, slot_in<T>(x)))(l)),
+    more: @(
+        forall |x: HeapStake| forall |y: HeapStake| forall |l: Loc| p(x)(l) ==> p(hjoin(x, y))(l)
+    ),
+    ih: @(
+        convert::holds<T>(rest, logical::pred(i), v)
+            ==> p(opts_run<T>(a.elem<T>(1), rest))(a.elem<T>(1).elem<T>(logical::pred(i)))
+    ),
+    h: @(convert::holds<T>(List::Cons(x, rest), i, v)),
+) -> @(p(opts_run<T>(a, List::Cons(x, rest)))(a.elem<T>(i))) {
+    let split = opts_cons<T>(a, x, rest);
+    if z: decide!(i === 0) {
+        let at: @(a === a.elem<T>(i)) =
+            logical::trans(logical::sym(Loc::elem_zero<T>(a)), elem_eq<T>(a, 0, i, _));
+        let here = one(a)(x);
+        let wide = more(cell_of<T>(a, slot_in<T>(x)))(opts_run<T>(a.elem<T>(1), rest))(a)(here);
+        let moved = logical::subst(logical::sym(split), |q: HeapStake| p(q)(a), wide);
+        logical::subst(at, |l: Loc| p(opts_run<T>(a, List::Cons(x, rest)))(l), moved)
+    } else {
+        let prev: @(logical::pred(i) + 1 === i) = logical::pred_pos(i, _);
+        let j = logical::sym(prev);
+        let h1 = logical::subst(j, |n: Nat| convert::holds<T>(List::Cons(x, rest), n, v), h);
+        let h2 = convert::holds_next<T>(x, rest, logical::pred(i), v, h1);
+        let there = ih(h2);
+        let sum: @(1 + logical::pred(i) === i) = _;
+        let at =
+            logical::trans(
+                Loc::elem_add<T>(a, 1, logical::pred(i)),
+                elem_eq<T>(a, 1 + logical::pred(i), i, sum),
+            );
+        let here = logical::subst(at, |l: Loc| p(opts_run<T>(a.elem<T>(1), rest))(l), there);
+        let wide =
+            more(opts_run<T>(a.elem<T>(1), rest))(cell_of<T>(a, slot_in<T>(x)))(a.elem<T>(i))(here);
+        let turned =
+            logical::subst(
+                hcomm(opts_run<T>(a.elem<T>(1), rest), cell_of<T>(a, slot_in<T>(x))),
+                |q: HeapStake| p(q)(a.elem<T>(i)),
+                wide,
+            );
+        logical::subst(logical::sym(split), |q: HeapStake| p(q)(a.elem<T>(i)), turned)
+    }
+}
+
+// A property of claims that a larger claim keeps, for every cell of a run.
+logic fn each_cell<T: ?Discard + ?Send>(
+    p: HeapStake -> Loc -> Prop,
+    a: Loc,
+    xs: List<Option<Snap<T>>>,
+    i: Nat,
+    v: Snap<T>,
+    one: @(forall |l: Loc| forall |x: Option<Snap<T>>| p(cell_of<T>(l, slot_in<T>(x)))(l)),
+    more: @(
+        forall |x: HeapStake| forall |y: HeapStake| forall |l: Loc| p(x)(l) ==> p(hjoin(x, y))(l)
+    ),
+) -> @(convert::holds<T>(xs, i, v) ==> p(opts_run<T>(a, xs))(a.elem<T>(i))) {
+    match xs {
+        List::Nil => |h: @(convert::holds<T>(List::Nil, i, v))| each_cell_nil<T>(p, a, i, v, h),
+        List::Cons(x, rest) => |h: @(convert::holds<T>(List::Cons(x, rest), i, v))| each_cell_cons<
+            T,
+        >(
+            p,
+            a,
+            x,
+            rest,
+            i,
+            v,
+            one,
+            more,
+            each_cell<T>(p, a.elem<T>(1), rest, logical::pred(i), v, one, more),
+            h,
+        ),
+    }
+}
+
+logic fn opts_may<T: ?Discard + ?Send>(a: Loc, xs: List<Option<Snap<T>>>) -> @(
+    forall |i: Nat|
+        forall |v: Snap<T>|
+            convert::holds<T>(xs, i, v)
+                ==> corp::may<Heap>(
+                    opts_run<T>(a, xs),
+                    a.elem<T>(i),
+                    layout_size<T>(),
+                    Access::Write,
+                )
+) {
+    |i: Nat| |v: Snap<T>| each_cell<T>(
+        |x: HeapStake| |l: Loc| corp::may<Heap>(x, l, layout_size<T>(), Access::Write),
+        a,
+        xs,
+        i,
+        v,
+        |l: Loc| |x: Option<Snap<T>>| opt_may<T>(l, x),
+        |x: HeapStake| |y: HeapStake| |l: Loc| |
+            ok: @(corp::may<Heap>(x, l, layout_size<T>(), Access::Write)),
+        | may_beside(x, y, l, layout_size<T>(), Access::Write, ok),
+    )
+}
+
+logic fn opts_keeps<U: ?Discard + ?Send>(a: Loc, ys: List<Option<Snap<U>>>, cp: bool) -> @(
+    forall |i: Nat|
+        forall |w: Snap<U>|
+            convert::holds<U>(ys, i, w) ==> keeps<Heap>(opts_run<U>(a, ys), a.elem<U>(i), cp)
+) {
+    |i: Nat| |w: Snap<U>| each_cell<U>(
+        |x: HeapStake| |l: Loc| keeps<Heap>(x, l, cp),
+        a,
+        ys,
+        i,
+        w,
+        |l: Loc| |x: Option<Snap<U>>| opt_keeps<U>(l, x, cp),
+        |x: HeapStake| |y: HeapStake| |l: Loc| |ok: @(keeps<Heap>(x, l, cp))| corp::keeps_frame<
+            Heap,
+        >(x, l, cp, y, ok),
+    )
+}
+
+logic fn elem_same<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    a: Loc,
+    i: Nat,
+    size: @(layout_size<T>() === layout_size<U>()),
+) -> @(a.elem<T>(i) === a.elem<U>(i)) {
+    logical::trans(
+        Loc::elem_step<T>(a, i),
+        logical::trans(
+            logical::congr(size, |n: Nat| a.step(n, i)),
+            logical::sym(Loc::elem_step<U>(a, i)),
+        ),
+    )
+}
+
+logic fn change_books<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    old: List<Option<Snap<T>>>,
+    new: List<Option<Snap<U>>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    rest: HeapStake,
+    size: @(layout_size<T>() === layout_size<U>()),
+    align: @(layout_align<T>() === layout_align<U>()),
+    same: @(related<T, U>(old, new, post)),
+    h: @(<Heap as Corp>::books(view(m, typeid<Heap>()), hjoin(opts_run<T>(a, old), rest))),
+) -> @(
+    steps<Heap, T, U>(m, a, old, new)
+        && <Heap as Corp>::books(
+            view(changed<T, U>(m, a, new), typeid<Heap>()),
+            hjoin(opts_run<U>(a, new), rest),
+        )
+) {
+    let held: @(opts_held<T>(m, a, old, rest)) = prove!(_)
+        by |g: Goal| g.open(names!(opts_held)).check();
+    let all =
+        change_run<T, U>(
+            m,
+            a,
+            old,
+            new,
+            post,
+            rest,
+            size,
+            align,
+            |q: Loc| elem_same<T, U>(q, 1, size),
+        );
+    let ok: @(unfold!(opts_ok<T, U>(m, a, old, new, rest))) = all(same)(held);
+    let books: @(unfold!(opts_held<U>(changed<T, U>(m, a, new), a, new, rest))) = _;
+    _
+}
+
+// The Heap lets a whole run change its type.
+logic fn heap_relabels<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    a: Loc,
+    old: List<Option<Snap<T>>>,
+    new: List<Option<Snap<U>>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    size: @(layout_size<T>() === layout_size<U>()),
+    align: @(layout_align<T>() === layout_align<U>()),
+    same: @(related<T, U>(old, new, post)),
+) -> @(convert::relabels<Heap, T, U>(opts_run<T>(a, old), a, old, new, opts_run<U>(a, new))) {
+    convert::relabels_of<Heap, T, U>(
+        opts_run<T>(a, old),
+        a,
+        old,
+        new,
+        opts_run<U>(a, new),
+        opts_may<T>(a, old),
+        |i: Nat| |w: Snap<U>| |h: @(convert::holds<U>(new, i, w))| logical::subst(
+            logical::sym(elem_same<T, U>(a, i, size)),
+            |l: Loc| keeps<Heap>(opts_run<U>(a, new), l, copyable<U>()),
+            (opts_keeps<U>(a, new, copyable<U>()))(i)(w)(h),
+        ),
+        |m: Mem| |rest: HeapStake| |
+            h: @(
+                <Heap as Corp>::books(
+                    view(m, typeid<Heap>()),
+                    <HeapStake as Charter>::join(opts_run<T>(a, old), rest),
+                )
+            ),
+        | change_books<T, U>(m, a, old, new, post, rest, size, align, same, h),
+    )
+}
+
+// A cell that holds no value, as the slots of a run name it.
+logic fn opts_of<T: ?Discard + ?Send>(xs: List<Snap<Slot<T>>>) -> List<Option<Snap<T>>> {
+    match xs {
+        List::Nil => List::Nil,
+        List::Cons(s, rest) => List::Cons(opt_in<T>(s), opts_of<T>(rest)),
+    }
+}
+
+logic fn opt_in<T: ?Discard + ?Send>(s: Snap<Slot<T>>) -> Option<Snap<T>> {
+    match s {
+        Slot::Uninit => Option::None,
+        Slot::Init(v) => Option::Some(v),
+    }
+}
+
+logic fn slots_in<T: ?Discard + ?Send>(ys: List<Option<Snap<T>>>) -> List<Snap<Slot<T>>> {
+    match ys {
+        List::Nil => List::Nil,
+        List::Cons(y, rest) => List::Cons(slot_in<T>(y), slots_in<T>(rest)),
+    }
+}
+
+logic fn slot_back<T: ?Discard + ?Send>(s: Snap<Slot<T>>) -> @(slot_in<T>(opt_in<T>(s)) === s) {
+    match s {
+        Slot::Uninit => _,
+        Slot::Init(_) => _,
+    }
+}
+
+logic fn slots_back<T: ?Discard + ?Send>(xs: List<Snap<Slot<T>>>) -> @(
+    slots_in<T>(opts_of<T>(xs)) === xs
+) {
+    match xs {
+        List::Nil => _,
+        List::Cons(s, rest) => {
+            let one = slot_back<T>(s);
+            let more = slots_back<T>(rest);
+            let step: @(
+                slots_in<T>(opts_of<T>(List::Cons(s, rest)))
+                    === List::Cons(slot_in<T>(opt_in<T>(s)), slots_in<T>(opts_of<T>(rest)))
+            ) = _;
+            logical::trans(
+                step,
+                logical::trans(
+                    logical::congr(
+                        one,
+                        |q: Snap<Slot<T>>| List::Cons(q, slots_in<T>(opts_of<T>(rest))),
+                    ),
+                    logical::congr(more, |q: List<Snap<Slot<T>>>| List::Cons(s, q)),
+                ),
+            )
+        },
+    }
+}
+
+logic fn opts_are_run<T: ?Discard + ?Send>(a: Loc, ys: List<Option<Snap<T>>>) -> @(
+    opts_run<T>(a, ys) === run_of<T>(a, slots_in<T>(ys))
+) {
+    match ys {
+        List::Nil => _,
+        List::Cons(y, rest) => {
+            let more = opts_are_run<T>(a.elem<T>(1), rest);
+            let left = opts_cons<T>(a, y, rest);
+            let right: @(
+                run_of<T>(a, slots_in<T>(List::Cons(y, rest)))
+                    === hjoin(
+                        cell_of<T>(a, slot_in<T>(y)),
+                        run_of<T>(a.elem<T>(1), slots_in<T>(rest)),
+                    )
+            ) = _;
+            logical::trans(
+                left,
+                logical::trans(
+                    logical::congr(more, |q: HeapStake| hjoin(cell_of<T>(a, slot_in<T>(y)), q)),
+                    logical::sym(right),
+                ),
+            )
+        },
+    }
+}
+
+// What a converted run says of each slot.
+logic fn slots_same<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    xs: List<Snap<Slot<T>>>,
+    ys: List<Snap<Slot<U>>>,
+) -> Prop {
+    len(ys) === len(xs)
+        && (
+            forall |i: Nat|
+                forall |g: @(i < len(xs))|
+                    forall |h: @(i < len(ys))| slot_same<T, U>(get(xs, i) # (g), get(ys, i) # (h))
+        )
+}
+
+logic fn relabel_heap<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    a: Loc,
+    xs: List<Snap<Slot<T>>>,
+    new: List<Option<Snap<U>>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    size: @(layout_size<T>() === layout_size<U>()),
+    align: @(layout_align<T>() === layout_align<U>()),
+    same: @(related<T, U>(opts_of<T>(xs), new, post)),
+) -> @(
+    convert::relabels<Heap, T, U>(
+        run_of<T>(a, xs),
+        a,
+        opts_of<T>(xs),
+        new,
+        run_of<U>(a, slots_in<U>(new)),
+    )
+) {
+    let all = heap_relabels<T, U>(a, opts_of<T>(xs), new, post, size, align, same);
+    let before =
+        logical::trans(
+            opts_are_run<T>(a, opts_of<T>(xs)),
+            logical::congr(slots_back<T>(xs), |q: List<Snap<Slot<T>>>| run_of<T>(a, q)),
+        );
+    let first =
+        logical::subst(
+            before,
+            |q: HeapStake| convert::relabels<Heap, T, U>(
+                q,
+                a,
+                opts_of<T>(xs),
+                new,
+                opts_run<U>(a, new),
+            ),
+            all,
+        );
+    logical::subst(
+        opts_are_run<U>(a, new),
+        |q: HeapStake| convert::relabels<Heap, T, U>(run_of<T>(a, xs), a, opts_of<T>(xs), new, q),
+        first,
+    )
+}
+
+logic fn slot_is<T: ?Discard + ?Send>(xs: List<Snap<Slot<T>>>, i: Nat, v: Snap<T>) -> Prop {
+    i < len(xs) && (forall |inside: @(i < len(xs))| get(xs, i) # (inside) === Slot::Init(v))
+}
+
+logic fn opt_is<T: ?Discard + ?Send>(
+    s: Snap<Slot<T>>,
+    v: Snap<T>,
+    h: @(opt_in<T>(s) === Option::Some(v)),
+) -> @(s === Slot::Init(v)) {
+    let back = slot_back<T>(s);
+    let here: @(slot_in<T>(Option::Some(v)) === Slot::Init(v)) = _;
+    let moved = logical::congr(h, |q: Option<Snap<T>>| slot_in<T>(q));
+    logical::trans(logical::sym(back), logical::trans(moved, here))
+}
+
+logic fn holds_slot<T: ?Discard + ?Send>(xs: List<Snap<Slot<T>>>, i: Nat, v: Snap<T>) -> @(
+    convert::holds<T>(opts_of<T>(xs), i, v) ==> slot_is<T>(xs, i, v)
+) {
+    match xs {
+        List::Nil => |h: @(convert::holds<T>(opts_of<T>(List::Nil), i, v))| holds_slot_nil<T>(
+            i,
+            v,
+            h,
+        ),
+        List::Cons(s, rest) => |
+            h: @(convert::holds<T>(opts_of<T>(List::Cons(s, rest)), i, v)),
+        | holds_slot_cons<T>(s, rest, i, v, holds_slot<T>(rest, logical::pred(i), v), h),
+    }
+}
+
+logic fn holds_slot_nil<T: ?Discard + ?Send>(
+    i: Nat,
+    v: Snap<T>,
+    h: @(convert::holds<T>(opts_of<T>(List::Nil), i, v)),
+) -> @(slot_is<T>(List::Nil, i, v)) {
+    let none: @(opts_of<T>(List::Nil) === List::Nil) = _;
+    let h1 = logical::subst(none, |q: List<Option<Snap<T>>>| convert::holds<T>(q, i, v), h);
+    let no = convert::holds_nil<T>(i, v, h1);
+    unreachable(_)
+}
+
+logic fn holds_slot_cons<T: ?Discard + ?Send>(
+    s: Snap<Slot<T>>,
+    rest: List<Snap<Slot<T>>>,
+    i: Nat,
+    v: Snap<T>,
+    ih: @(
+        convert::holds<T>(opts_of<T>(rest), logical::pred(i), v)
+            ==> slot_is<T>(rest, logical::pred(i), v)
+    ),
+    h: @(convert::holds<T>(opts_of<T>(List::Cons(s, rest)), i, v)),
+) -> @(slot_is<T>(List::Cons(s, rest), i, v)) {
+    let parts: @(
+        opts_of<T>(List::Cons(s, rest)) === List::Cons(opt_in<T>(s), opts_of<T>(rest))
+    ) = _;
+    let h0 = logical::subst(parts, |q: List<Option<Snap<T>>>| convert::holds<T>(q, i, v), h);
+    let size = logical::len_cons(s, rest);
+    if z: decide!(i === 0) {
+        let h1 =
+            logical::subst(
+                z,
+                |n: Nat| convert::holds<T>(List::Cons(opt_in<T>(s), opts_of<T>(rest)), n, v),
+                h0,
+            );
+        let is = opt_is<T>(s, v, convert::holds_first<T>(opt_in<T>(s), opts_of<T>(rest), v, h1));
+        let less: @(0 < len(List::Cons(s, rest))) = _;
+        let each: @(
+            forall |b: @(0 < len(List::Cons(s, rest)))|
+                get(List::Cons(s, rest), 0) # (b) === Slot::Init(v)
+        ) =
+            |b: @(0 < len(List::Cons(s, rest)))| logical::trans(
+                logical::get_from_suffix(
+                    List::Cons(s, rest),
+                    0,
+                    s,
+                    rest,
+                    b,
+                    logical::skip_start(List::Cons(s, rest)),
+                ),
+                is,
+            );
+        let at0: @(slot_is<T>(List::Cons(s, rest), 0, v)) = prove!(_)
+            by |g: Goal| g.open(names!(slot_is)).check();
+        logical::subst(logical::sym(z), |n: Nat| slot_is<T>(List::Cons(s, rest), n, v), at0)
+    } else {
+        let prev: @(logical::pred(i) + 1 === i) = logical::pred_pos(i, _);
+        let h1 =
+            logical::subst(
+                logical::sym(prev),
+                |n: Nat| convert::holds<T>(List::Cons(opt_in<T>(s), opts_of<T>(rest)), n, v),
+                h0,
+            );
+        let there: @(unfold!(slot_is<T>(rest, logical::pred(i), v))) =
+            ih(convert::holds_next<T>(opt_in<T>(s), opts_of<T>(rest), logical::pred(i), v, h1));
+        let c: @(logical::pred(i) < len(rest)) = _;
+        let found: @(
+            forall |b: @(logical::pred(i) < len(rest))|
+                get(rest, logical::pred(i)) # (b) === Slot::Init(v)
+        ) = _;
+        let less: @(logical::pred(i) + 1 < len(List::Cons(s, rest))) = _;
+        let each: @(
+            forall |b: @(logical::pred(i) + 1 < len(List::Cons(s, rest)))|
+                get(List::Cons(s, rest), logical::pred(i) + 1) # (b) === Slot::Init(v)
+        ) =
+            |b: @(logical::pred(i) + 1 < len(List::Cons(s, rest)))| logical::trans(
+                logical::get_next(s, rest, logical::pred(i), b, c),
+                found(c),
+            );
+        let at: @(slot_is<T>(List::Cons(s, rest), logical::pred(i) + 1, v)) = prove!(_)
+            by |g: Goal| g.open(names!(slot_is)).check();
+        logical::subst(prev, |n: Nat| slot_is<T>(List::Cons(s, rest), n, v), at)
+    }
+}
+
+logic fn turned_empty<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    post: Snap<T> -> Snap<U> -> Prop,
+    law: @(forall |x: Snap<T>| forall |w: Snap<U>| post(x)(w) ==> same_parts<T, U>(x, w)),
+) -> @(
+    related_cell<T, U>(Option::None, Option::None, post)
+        ==> slot_same<T, U>(slot_in<T>(Option::None), slot_in<U>(Option::None))
+) {
+    |_h: @(related_cell<T, U>(Option::None, Option::None, post))| {
+        let e: @(slot_in<T>(Option::None) === Slot::Uninit) = _;
+        let f: @(slot_in<U>(Option::None) === Slot::Uninit) = _;
+        let is: @(slot_same<T, U>(Slot::Uninit, Slot::Uninit)) = prove!(_)
+            by |g: Goal| g.open(names!(slot_same)).check();
+        logical::subst(
+            logical::sym(e),
+            |q: Snap<Slot<T>>| slot_same<T, U>(q, slot_in<U>(Option::None)),
+            logical::subst(
+                logical::sym(f),
+                |q: Snap<Slot<U>>| slot_same<T, U>(Slot::Uninit, q),
+                is,
+            ),
+        )
+    }
+}
+
+logic fn turned_gain<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    w: Snap<U>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    law: @(forall |x: Snap<T>| forall |w: Snap<U>| post(x)(w) ==> same_parts<T, U>(x, w)),
+) -> @(
+    related_cell<T, U>(Option::None, Option::Some(w), post)
+        ==> slot_same<T, U>(slot_in<T>(Option::None), slot_in<U>(Option::Some(w)))
+) {
+    |h: @(related_cell<T, U>(Option::None, Option::Some(w), post))| {
+        let no = convert::related_none_some<T, U>(w, post, h);
+        unreachable(_)
+    }
+}
+
+logic fn turned_loss<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    v: Snap<T>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    law: @(forall |x: Snap<T>| forall |w: Snap<U>| post(x)(w) ==> same_parts<T, U>(x, w)),
+) -> @(
+    related_cell<T, U>(Option::Some(v), Option::None, post)
+        ==> slot_same<T, U>(slot_in<T>(Option::Some(v)), slot_in<U>(Option::None))
+) {
+    |h: @(related_cell<T, U>(Option::Some(v), Option::None, post))| {
+        let no = convert::related_some_none<T, U>(v, post, h);
+        unreachable(_)
+    }
+}
+
+logic fn turned_full<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    v: Snap<T>,
+    w: Snap<U>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    law: @(forall |x: Snap<T>| forall |w: Snap<U>| post(x)(w) ==> same_parts<T, U>(x, w)),
+) -> @(
+    related_cell<T, U>(Option::Some(v), Option::Some(w), post)
+        ==> slot_same<T, U>(slot_in<T>(Option::Some(v)), slot_in<U>(Option::Some(w)))
+) {
+    |h: @(related_cell<T, U>(Option::Some(v), Option::Some(w), post))| {
+        let says = convert::related_some<T, U>(v, w, post);
+        let given: @(post(v)(w)) = _;
+        let same: @(same_parts<T, U>(v, w)) = law(v)(w)(given);
+        let only: @(
+            forall |y: Snap<U>| Slot::Init(w) === Slot::Init(y) ==> same_parts<T, U>(v, y)
+        ) =
+            |y: Snap<U>| |q: @(Slot::Init(w) === Slot::Init(y))| {
+                let one: @(w === y) = _;
+                logical::subst(one, |z: Snap<U>| same_parts<T, U>(v, z), same)
+            };
+        let e: @(slot_in<T>(Option::Some(v)) === Slot::Init(v)) = _;
+        let f: @(slot_in<U>(Option::Some(w)) === Slot::Init(w)) = _;
+        let is: @(slot_same<T, U>(Slot::Init(v), Slot::Init(w))) = prove!(_)
+            by |g: Goal| g.open(names!(slot_same)).check();
+        logical::subst(
+            logical::sym(e),
+            |q: Snap<Slot<T>>| slot_same<T, U>(q, slot_in<U>(Option::Some(w))),
+            logical::subst(
+                logical::sym(f),
+                |q: Snap<Slot<U>>| slot_same<T, U>(Slot::Init(v), q),
+                is,
+            ),
+        )
+    }
+}
+
+logic fn opt_turned<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    x: Option<Snap<T>>,
+    y: Option<Snap<U>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    law: @(forall |x: Snap<T>| forall |w: Snap<U>| post(x)(w) ==> same_parts<T, U>(x, w)),
+) -> @(related_cell<T, U>(x, y, post) ==> slot_same<T, U>(slot_in<T>(x), slot_in<U>(y))) {
+    match x {
+        Option::None => match y {
+            Option::None => turned_empty<T, U>(post, law),
+            Option::Some(w) => turned_gain<T, U>(w, post, law),
+        },
+        Option::Some(v) => match y {
+            Option::None => turned_loss<T, U>(v, post, law),
+            Option::Some(w) => turned_full<T, U>(v, w, post, law),
+        },
+    }
+}
+
+logic fn slot_turned<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    s: Snap<Slot<T>>,
+    y: Option<Snap<U>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    law: @(forall |x: Snap<T>| forall |w: Snap<U>| post(x)(w) ==> same_parts<T, U>(x, w)),
+) -> @(related_cell<T, U>(opt_in<T>(s), y, post) ==> slot_same<T, U>(s, slot_in<U>(y))) {
+    logical::subst(
+        slot_back<T>(s),
+        |q: Snap<Slot<T>>| related_cell<T, U>(opt_in<T>(s), y, post)
+            ==> slot_same<T, U>(q, slot_in<U>(y)),
+        opt_turned<T, U>(opt_in<T>(s), y, post, law),
+    )
+}
+
+logic fn slots_at<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    s: Snap<Slot<T>>,
+    xs: List<Snap<Slot<T>>>,
+    r: Snap<Slot<U>>,
+    ys: List<Snap<Slot<U>>>,
+    i: Nat,
+    one: @(slot_same<T, U>(s, r)),
+    each: @(
+        forall |i: Nat|
+            forall |g: @(i < len(xs))|
+                forall |h: @(i < len(ys))| slot_same<T, U>(get(xs, i) # (g), get(ys, i) # (h))
+    ),
+    size: @(len(ys) === len(xs)),
+    g: @(i < len(List::Cons(s, xs))),
+    h: @(i < len(List::Cons(r, ys))),
+) -> @(slot_same<T, U>(get(List::Cons(s, xs), i) # (g), get(List::Cons(r, ys), i) # (h))) {
+    let a = logical::len_cons(s, xs);
+    let b = logical::len_cons(r, ys);
+    if z: decide!(i === 0) {
+        let s0: @(skip(List::Cons(s, xs), i) === List::Cons(s, xs)) =
+            logical::skip_cons_zero(s, xs, i, z);
+        let r0: @(skip(List::Cons(r, ys), i) === List::Cons(r, ys)) =
+            logical::skip_cons_zero(r, ys, i, z);
+        let left = logical::get_from_suffix(List::Cons(s, xs), i, s, xs, g, s0);
+        let right = logical::get_from_suffix(List::Cons(r, ys), i, r, ys, h, r0);
+        let first =
+            logical::subst(logical::sym(left), |q: Snap<Slot<T>>| slot_same<T, U>(q, r), one);
+        logical::subst(
+            logical::sym(right),
+            |q: Snap<Slot<U>>| slot_same<T, U>(get(List::Cons(s, xs), i) # (g), q),
+            first,
+        )
+    } else {
+        let prev: @(logical::pred(i) + 1 === i) = logical::pred_pos(i, _);
+        let cx: @(logical::pred(i) < len(xs)) = _;
+        let cy: @(logical::pred(i) < len(ys)) = _;
+        let gx: @(logical::pred(i) + 1 < len(List::Cons(s, xs))) = _;
+        let gy: @(logical::pred(i) + 1 < len(List::Cons(r, ys))) = _;
+        let nx = logical::get_next(s, xs, logical::pred(i), gx, cx);
+        let ny = logical::get_next(r, ys, logical::pred(i), gy, cy);
+        let inner: @(
+            slot_same<T, U>(get(xs, logical::pred(i)) # (cx), get(ys, logical::pred(i)) # (cy))
+        ) =
+            each(logical::pred(i))(cx)(cy);
+        let first =
+            logical::subst(
+                logical::sym(nx),
+                |q: Snap<Slot<T>>| slot_same<T, U>(q, get(ys, logical::pred(i)) # (cy)),
+                inner,
+            );
+        let both =
+            logical::subst(
+                logical::sym(ny),
+                |q: Snap<Slot<U>>| slot_same<T, U>(
+                    get(List::Cons(s, xs), logical::pred(i) + 1) # (gx),
+                    q,
+                ),
+                first,
+            );
+        prove!(_) by |g: Goal| g.substitute().check()
+    }
+}
+
+logic fn slots_join<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    s: Snap<Slot<T>>,
+    xs: List<Snap<Slot<T>>>,
+    r: Snap<Slot<U>>,
+    ys: List<Snap<Slot<U>>>,
+    one: @(slot_same<T, U>(s, r)),
+    more: @(slots_same<T, U>(xs, ys)),
+) -> @(slots_same<T, U>(List::Cons(s, xs), List::Cons(r, ys))) {
+    let m: @(unfold!(slots_same<T, U>(xs, ys))) = more;
+    let size: @(len(ys) === len(xs)) = _;
+    let each: @(
+        forall |i: Nat|
+            forall |g: @(i < len(xs))|
+                forall |h: @(i < len(ys))| slot_same<T, U>(get(xs, i) # (g), get(ys, i) # (h))
+    ) = _;
+    let a = logical::len_cons(s, xs);
+    let b = logical::len_cons(r, ys);
+    let sizes: @(len(List::Cons(r, ys)) === len(List::Cons(s, xs))) = _;
+    let all: @(
+        forall |i: Nat|
+            forall |g: @(i < len(List::Cons(s, xs)))|
+                forall |h: @(i < len(List::Cons(r, ys)))|
+                    slot_same<T, U>(
+                        get(List::Cons(s, xs), i) # (g),
+                        get(List::Cons(r, ys), i) # (h),
+                    )
+    ) =
+        |i: Nat| |g: @(i < len(List::Cons(s, xs)))| |h: @(i < len(List::Cons(r, ys)))| slots_at<
+            T,
+            U,
+        >(s, xs, r, ys, i, one, each, size, g, h);
+    prove!(_) by |g: Goal| g.open(names!(slots_same)).check()
+}
+
+logic fn run_turned_nil<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    post: Snap<T> -> Snap<U> -> Prop,
+    law: @(forall |x: Snap<T>| forall |w: Snap<U>| post(x)(w) ==> same_parts<T, U>(x, w)),
+) -> @(
+    related<T, U>(opts_of<T>(List::Nil), List::Nil, post)
+        ==> slots_same<T, U>(List::Nil, slots_in<U>(List::Nil))
+) {
+    |_h: @(related<T, U>(opts_of<T>(List::Nil), List::Nil, post))| {
+        let e: @(slots_in<U>(List::Nil) === List::Nil) = _;
+        let none = logical::len_nil<Snap<Slot<T>>>();
+        let also = logical::len_nil<Snap<Slot<U>>>();
+        let is: @(slots_same<T, U>(List::Nil, List::Nil)) = prove!(_)
+            by |g: Goal| g.open(names!(slots_same)).check();
+        logical::subst(logical::sym(e), |q: List<Snap<Slot<U>>>| slots_same<T, U>(List::Nil, q), is)
+    }
+}
+
+logic fn run_turned_gain<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    y: Option<Snap<U>>,
+    rest: List<Option<Snap<U>>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    law: @(forall |x: Snap<T>| forall |w: Snap<U>| post(x)(w) ==> same_parts<T, U>(x, w)),
+) -> @(
+    related<T, U>(opts_of<T>(List::Nil), List::Cons(y, rest), post)
+        ==> slots_same<T, U>(List::Nil, slots_in<U>(List::Cons(y, rest)))
+) {
+    |h: @(related<T, U>(opts_of<T>(List::Nil), List::Cons(y, rest), post))| {
+        let e: @(opts_of<T>(List::Nil) === List::Nil) = _;
+        let h1 =
+            logical::subst(
+                e,
+                |q: List<Option<Snap<T>>>| related<T, U>(q, List::Cons(y, rest), post),
+                h,
+            );
+        let no = convert::related_nil_cons<T, U>(y, rest, post, h1);
+        unreachable(_)
+    }
+}
+
+logic fn run_turned_loss<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    s: Snap<Slot<T>>,
+    more: List<Snap<Slot<T>>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    law: @(forall |x: Snap<T>| forall |w: Snap<U>| post(x)(w) ==> same_parts<T, U>(x, w)),
+) -> @(
+    related<T, U>(opts_of<T>(List::Cons(s, more)), List::Nil, post)
+        ==> slots_same<T, U>(List::Cons(s, more), slots_in<U>(List::Nil))
+) {
+    |h: @(related<T, U>(opts_of<T>(List::Cons(s, more)), List::Nil, post))| {
+        let e: @(
+            opts_of<T>(List::Cons(s, more)) === List::Cons(opt_in<T>(s), opts_of<T>(more))
+        ) = _;
+        let h1 = logical::subst(e, |q: List<Option<Snap<T>>>| related<T, U>(q, List::Nil, post), h);
+        let no = convert::related_cons_nil<T, U>(opt_in<T>(s), opts_of<T>(more), post, h1);
+        unreachable(_)
+    }
+}
+
+logic fn run_turned_cons<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    s: Snap<Slot<T>>,
+    more: List<Snap<Slot<T>>>,
+    y: Option<Snap<U>>,
+    rest: List<Option<Snap<U>>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    law: @(forall |x: Snap<T>| forall |w: Snap<U>| post(x)(w) ==> same_parts<T, U>(x, w)),
+    ih: @(
+        related<T, U>(opts_of<T>(more), rest, post) ==> slots_same<T, U>(more, slots_in<U>(rest))
+    ),
+) -> @(
+    related<T, U>(opts_of<T>(List::Cons(s, more)), List::Cons(y, rest), post)
+        ==> slots_same<T, U>(List::Cons(s, more), slots_in<U>(List::Cons(y, rest)))
+) {
+    |h: @(related<T, U>(opts_of<T>(List::Cons(s, more)), List::Cons(y, rest), post))| {
+        let e: @(
+            opts_of<T>(List::Cons(s, more)) === List::Cons(opt_in<T>(s), opts_of<T>(more))
+        ) = _;
+        let h1 =
+            logical::subst(
+                e,
+                |q: List<Option<Snap<T>>>| related<T, U>(q, List::Cons(y, rest), post),
+                h,
+            );
+        let says = convert::related_cons<T, U>(opt_in<T>(s), opts_of<T>(more), y, rest, post);
+        let first: @(related_cell<T, U>(opt_in<T>(s), y, post)) = _;
+        let others: @(related<T, U>(opts_of<T>(more), rest, post)) = _;
+        let one = (slot_turned<T, U>(s, y, post, law))(first);
+        let all = slots_join<T, U>(s, more, slot_in<U>(y), slots_in<U>(rest), one, ih(others));
+        let f: @(
+            slots_in<U>(List::Cons(y, rest)) === List::Cons(slot_in<U>(y), slots_in<U>(rest))
+        ) = _;
+        logical::subst(
+            logical::sym(f),
+            |q: List<Snap<Slot<U>>>| slots_same<T, U>(List::Cons(s, more), q),
+            all,
+        )
+    }
+}
+
+// The slots after a run was converted, one by one.
+logic fn run_turned<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    xs: List<Snap<Slot<T>>>,
+    ys: List<Option<Snap<U>>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    law: @(forall |x: Snap<T>| forall |w: Snap<U>| post(x)(w) ==> same_parts<T, U>(x, w)),
+) -> @(related<T, U>(opts_of<T>(xs), ys, post) ==> slots_same<T, U>(xs, slots_in<U>(ys))) {
+    match xs {
+        List::Nil => match ys {
+            List::Nil => run_turned_nil<T, U>(post, law),
+            List::Cons(y, rest) => run_turned_gain<T, U>(y, rest, post, law),
+        },
+        List::Cons(s, more) => match ys {
+            List::Nil => run_turned_loss<T, U>(s, more, post, law),
+            List::Cons(y, rest) => run_turned_cons<T, U>(
+                s,
+                more,
+                y,
+                rest,
+                post,
+                law,
+                run_turned<T, U>(more, rest, post, law),
+            ),
+        },
+    }
+}
+
+// Each full cell of the run can be read as a `U`.
+logic fn opts_ready<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    xs: List<Snap<Slot<T>>>,
+    ready: @(selected_slots<T, U>(xs)),
+    from: @(foundation::mem::layout_fits<T>()),
+    to: @(foundation::mem::layout_fits<U>()),
+) -> @(
+    forall |i: Nat|
+        forall |v: Snap<T>|
+            convert::holds<T>(opts_of<T>(xs), i, v)
+                ==> foundation::mem::request<U>(
+                    |w: Snap<U>| foundation::mem::reinterprets<T, U>(v, w),
+                    |w: Snap<U>| same_parts<T, U>(v, w),
+                )
+) {
+    |i: Nat| |v: Snap<T>| |h: @(convert::holds<T>(opts_of<T>(xs), i, v))| {
+        let is: @(unfold!(slot_is<T>(xs, i, v))) = (holds_slot<T>(xs, i, v))(h);
+        let inside: @(i < len(xs)) = _;
+        let found: @(forall |b: @(i < len(xs))| get(xs, i) # (b) === Slot::Init(v)) = _;
+        let all: @(unfold!(selected_slots<T, U>(xs))) = ready;
+        let one = all(i)(inside)(v)(found(inside));
+        foundation::mem::reading_request<T, U>(v, one, from, to)
+    }
+}
+
+// A run changes its type as `convert_at` allows, each value with the
+// parts that it had.
+fn change_cells<T: ?Discard + ?Send, U: ?Discard + ?Send, a: Loc, n: Nat>(
+    g: Grants<T, a, n, FULL>,
+) -> (g2: Grants<U, a, n, FULL>)
+    needs(
+        layout: @(coerces<T, U>()),
+        from: @(foundation::mem::layout_fits<T>()),
+        to: @(foundation::mem::layout_fits<U>()),
+        ready: @(selected_slots<T, U>(snap!(g).slots())),
+    )
+    gives(@(slots_same<T, U>(snap!(g).slots(), snap!(g2).slots())))
+{
+    let xs: List<Snap<Slot<T>>> = Grants::slots(snap!(g));
+    let count: @(len(snap!(g).slots()) === n) = g.counted();
+    let equal = foundation::mem::coerces_layout<T, U>(layout);
+    let size: @(layout_size<T>() === layout_size<U>()) = _;
+    let align: @(layout_align<T>() === layout_align<U>()) = _;
+    let post: Snap<T> -> Snap<U> -> Prop = |x: Snap<T>| |w: Snap<U>| same_parts<T, U>(x, w);
+    let law: @(forall |x: Snap<T>| forall |w: Snap<U>| post(x)(w) ==> same_parts<T, U>(x, w)) =
+        |x: Snap<T>| |w: Snap<U>| |h: @(post(x)(w))| h;
+    let each = opts_ready<T, U>(xs, ready, from, to);
+    let allows: @(
+        forall |new: List<Option<Snap<U>>>|
+            related<T, U>(opts_of<T>(xs), new, post)
+                ==> convert::relabels<Heap, T, U>(
+                    run_of<T>(a, xs),
+                    a,
+                    opts_of<T>(xs),
+                    new,
+                    run_of<U>(a, slots_in<U>(new)),
+                )
+    ) =
+        |new: List<Option<Snap<U>>>| |
+            same: @(related<T, U>(opts_of<T>(xs), new, post)),
+        | relabel_heap<T, U>(a, xs, new, post, size, align, same);
+    let held = g.into_holding(xs);
+    let (new, y, ok, after) =
+        convert::convert_at<
+            T,
+            U,
+            HeapStake,
+            Heap,
+            {
+                run_of<T>(a, xs)
+            },
+        >(
+            held,
+            a,
+            opts_of<T>(xs),
+            post,
+            |new: List<Option<Snap<U>>>| run_of<U>(a, slots_in<U>(new)),
+        );
+    let same = (run_turned<T, U>(xs, new, post, law))(_);
+    let said: @(unfold!(slots_same<T, U>(xs, slots_in<U>(new)))) = same;
+    let full: @(len(slots_in<U>(new)) === n) = _;
+    let now: @(y === run_of<U>(a, slots_in<U>(new))) = _;
+    let named =
+        Holding::exchange(
+            after,
+            run_of<U>(a, slots_in<U>(new)),
+            exchanges_equal<Heap>(y, run_of<U>(a, slots_in<U>(new)), now),
+        );
+    Grants::from_holding(slots_in<U>(new), named)
 }

@@ -7201,15 +7201,13 @@ fn mem_op_ok(
     }
     // Owned casts change the records only. The recast also transfers the
     // permission recording the carve. Neither may touch a runtime value.
-    if matches!(op, M::CoerceCells | M::Recast) {
+    if op == M::Recast {
         return sig.erased
             && !sig.c_abi
             && tps.len() == 2
             && by_val
-            && match (op, ps.as_slice(), &sig.ret) {
-                (M::CoerceCells, [(_, g)], FnResult::Owned { ty: h }) => phantom(g) && phantom(h),
+            && match (ps.as_slice(), &sig.ret) {
                 (
-                    M::Recast,
                     [(_, g), (_, s)],
                     FnResult::Owned {
                         ty: Ty::Tuple { elems, proofs },
