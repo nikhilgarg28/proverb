@@ -1,0 +1,20 @@
+//~ exit 43
+use std::macros::{Fn, Name, Mode};
+
+macro fn count_borrowed(name: Name, f: Fn) -> Fn {
+    let n = f.params.filter(|p| p.mode == Mode::Ref).len();
+    `fn $name() -> usize { $n }`
+}
+
+fn both(_a: &u32, b: u32, _c: &mut u32, _d: &bool) -> u32 { b }
+fn neither(_a: u32, _b: &mut u32) {}
+count_borrowed!("shared", both);
+count_borrowed!("none", neither);
+
+fn main() -> u32 {
+    if shared() == 2usize {
+        if none() == 0usize { 43u32 } else { 2u32 }
+    } else {
+        1u32
+    }
+}

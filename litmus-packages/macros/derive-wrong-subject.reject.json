@@ -1,0 +1,16 @@
+{
+  "question": "Is deriving on a kind of item the derive macro does not take rejected?",
+  "spec": [
+    "macro.derive",
+    "macro.use.attribute"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl};\ntrait Describe { fn describe(&self) -> &str; }\n\nmacro fn describe<S>(s: Struct<S>) -> Impl<S: Describe> {\n    `impl Describe for S { fn describe(&self) -> &str { $(s.name) } }`\n}\n\nderive Describe using describe;\n\n#[derive(Describe)]\nenum E { A, B }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Describe is derived for a struct"
+  }
+}

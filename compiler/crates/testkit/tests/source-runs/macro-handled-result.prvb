@@ -1,0 +1,15 @@
+//~ exit 96
+use std::macros::{Expr, Name};
+
+fn width(name: Name) -> Result<u32, Name> {
+    if name == "wide" { Ok(64u32) } else { Err("unknown width") }
+}
+
+macro fn choose(label: Name) -> Expr<u32> {
+    let w = match width(label) { Ok(n) => n, Err(_) => 32u32 };
+    `$w`
+}
+
+fn main() -> u32 {
+    choose!("wide") | choose!("other")
+}

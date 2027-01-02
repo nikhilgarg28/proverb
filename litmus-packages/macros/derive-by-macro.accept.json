@@ -1,0 +1,13 @@
+{
+  "question": "Does #[derive(X)] use the derive macro of X?",
+  "spec": [
+    "macro.derive",
+    "gen.derive",
+    "macro.value.impl"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl};\ntrait Describe { fn describe(&self) -> &str; }\n\nmacro fn describe<S>(s: Struct<S>) -> Impl<S: Describe> {\n    `impl Describe for S { fn describe(&self) -> &str { $(s.name) } }`\n}\n\nderive Describe using describe;\n\n#[derive(Describe)]\nstruct P { x: u32 }\n\nfn f(p: &P) -> &str { p.describe() }\n"
+  }
+}

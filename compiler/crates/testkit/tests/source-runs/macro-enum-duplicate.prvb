@@ -1,0 +1,110 @@
+//~ exit 43
+use std::macros::{Enum, Impl, Expr, Var, Arms, Elems, Generics, Stmts};
+
+struct Part { n: u32 }
+impl Clone for Part {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) { Part { n: self.n } }
+}
+
+trait Duplicate: Model { fn duplicate(&self) -> (r: Self) gives(@(r === self)); }
+
+use std::logical::{ModelOf, congr, sym, trans};
+
+open logic fn model_at<T: Model>(v: Snap<T>) -> ModelOf<T> {
+    <T as Model>::model(v)
+}
+
+logic fn matched_model<T: Model>(a: Snap<T>, b: Snap<T>, h: @(a === b)) -> @(
+    <T as Model>::model(a) === <T as Model>::model(b)
+) {
+    congr(h, |x: Snap<T>| <T as Model>::model(x))
+}
+
+logic fn replace_payload<T: Model, U: Model>(
+    m: Snap<U>,
+    x: Snap<T>,
+    y: Snap<T>,
+    h: @(model_at(x) === model_at(y)),
+    f: ModelOf<T> -> ModelOf<U>,
+    prev: @(f(model_at(y)) === model_at(m)),
+) -> @(f(model_at(x)) === model_at(m)) {
+    trans(congr(h, f), prev)
+}
+
+macro fn rebuild<S: DerivedModel + Model>(e: Enum<S>) -> Impl<S: Duplicate> {
+    let me: Var<S> = Var::receiver();
+    let mut gens: Generics = ``;
+    for p in e.generics { gens += `$(p.name): Clone,`; }
+    let mut arms: Arms = ``;
+    for v in e.variants {
+        let b = v.bind();
+        let mut args: Elems = ``;
+        let mut initial: Elems = ``;
+        for x in b.fields {
+            let p: Some<|T: Clone + Model| -> Expr<T>> = x.require();
+            initial += `snap!($p),`;
+        }
+        let original: Expr<Snap<S>> = `$v($initial)`;
+        let law: Var<Any> = Var::new("law");
+        let mut steps: Stmts = `let $law =
+            sym(matched_model<S>(snap!($me), $original, _));`;
+        // Replace one model at a time. Earlier payloads are copies,
+        // later ones still come from the pattern. A clone preserves
+        // the model even when its runtime representation changes.
+        let mut before: Elems = ``;
+        let mut i = 0usize;
+        for x in b.fields {
+            let p: Some<|T: Clone + Model| -> Expr<T>> = x.require();
+            let copy: Var<Any> = Var::new("copy");
+            let view: Var<Any> = Var::new("view");
+            let arg: Var<Any> = Var::new("arg");
+            let mut models: Elems = before;
+            models += `$arg,`;
+            let mut j = 0usize;
+            for next in b.fields {
+                if j > i {
+                    let q: Some<|T: Clone + Model| -> Expr<T>> = next.require();
+                    models += `model_at(snap!($q)),`;
+                }
+                j = j.wrapping_add(1usize);
+            }
+            let updated: Expr<ModelOf<S>> = `$v($models)`;
+            steps += `let cloned # h = $p.clone(); let $view =
+                model_at(snap!(cloned)); let $law =
+                replace_payload(
+                    snap!($me),
+                    snap!(cloned),
+                    snap!($p),
+                    h,
+                    |model| {
+                        let $arg = model;
+                        $updated
+                    },
+                    $law,
+                ); let $copy = cloned;`;
+            args += `$copy,`;
+            before += `$view,`;
+            i = i.wrapping_add(1usize);
+        }
+        let out: Expr<S> = `$v($args)`;
+        arms += `$(b.pat) => {
+            $steps;
+            let result = $out;
+            result # ($law)
+        },`;
+    }
+    `impl<$gens> Duplicate for S { fn duplicate(&$me) -> (r: Self) gives(@(r === $me)) { match &$me { $arms } } }`
+}
+#[derive(Model, rebuild)]
+enum Tag<T> { Empty, One(T), Pair(T, T) }
+fn main() -> u32 {
+    let a = Tag::Pair(Part { n: 43u32 }, Part { n: 4u32 });
+    let empty: Tag<Part> = Tag::Empty;
+    let one = Tag::One(Part { n: 7u32 });
+    let no_value = match empty.duplicate() { Tag::Empty => true, _ => false };
+    let first = match one.duplicate() { Tag::One(p) => p.n, _ => 0u32 };
+    match a.duplicate() {
+        Tag::Pair(left, right) => if no_value && first == 7u32 && right.n == 4u32 { left.n } else { 0u32 },
+        _ => 0u32,
+    }
+}

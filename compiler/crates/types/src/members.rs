@@ -28,7 +28,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         };
         let trait_name = &reader.item(*interface).name;
         if let Some(d) = required(reader, sigs, imp, tr, trait_name) {
-            out.push((imp.file, d));
+            out.push(sigs.impl_diagnostic(reader, i, (imp.file, d)));
         }
         let Some(arguments) = &imp.interface_args else {
             continue;
@@ -52,7 +52,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
                 reader,
                 sigs,
                 store: Types::new(&sigs.interner),
-                imp: ImplId(i as u32),
+                imp: Some(ImplId(i as u32)),
                 own,
                 declared,
                 trait_name,
@@ -60,11 +60,43 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             };
             cx.compare(arguments, imp.generics.len(), 1 + tr.generics.len());
             if let Some(d) = cx.found {
-                out.push((own.file, d));
+                out.push(sigs.impl_diagnostic(reader, i, (own.file, d)));
             }
         }
     }
     out
+}
+
+pub(crate) fn required_method(reader: &Reader<'_>, method: &FnSig) -> bool {
+    method.restated_by.is_none()
+        && reader
+            .node(method.file, method.node)
+            .child(K::Block)
+            .is_none()
+}
+
+/// Before a subject exists a declaring template has no concrete impl row.
+/// Both methods bind Self at index zero. Compare under that binder, leaving
+/// the usual instantiated checks and Core conversion in place at each use.
+pub(crate) fn template_matches(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    trait_name: &str,
+    own: &FnSig,
+    declared: &FnSig,
+) -> bool {
+    let mut cx = Member {
+        reader,
+        sigs,
+        store: Types::new(&sigs.interner),
+        imp: None,
+        own,
+        declared,
+        trait_name,
+        found: None,
+    };
+    cx.compare(&[], 1, 1);
+    cx.found.is_none()
 }
 
 /// The bounds of `own`, a method of the implementation `imp`, with those on
@@ -100,8 +132,9 @@ pub(crate) fn bounds_in_order<'a>(
         return Cow::Borrowed(&own.bounds);
     };
     let args = member_args(&mut store, header, arguments, own);
-    let mut normal =
-        |b: &TraitApplication, args: Option<&[Ty]>| normal_bound(sigs, &mut store, imp, b, args);
+    let mut normal = |b: &TraitApplication, args: Option<&[Ty]>| {
+        normal_bound(sigs, &mut store, Some(imp), b, args)
+    };
     let known: Vec<_> = own.bounds.iter().map(|b| normal(b, None)).collect();
     let asked: Vec<_> = (declared.bounds.iter())
         .map(|b| normal(b, Some(&args)))
@@ -132,15 +165,21 @@ fn member_args(store: &mut Types, imp: &ImplSig, arguments: &[Ty], own: &FnSig) 
 
 /// A type of a method of `imp`, or one of its declaration at `args`, with the
 /// projections that the implementation fixes replaced.
-fn normal_in(sigs: &Sigs, store: &mut Types, imp: ImplId, t: Ty, args: Option<&[Ty]>) -> Ty {
+fn normal_in(
+    sigs: &Sigs,
+    store: &mut Types,
+    imp: Option<ImplId>,
+    t: Ty,
+    args: Option<&[Ty]>,
+) -> Ty {
     let t = args.map_or(t, |args| store.subst(t, args));
-    crate::projection::direct(sigs, store, Some(imp), t)
+    crate::projection::direct(sigs, store, imp, t)
 }
 
 fn normal_bound(
     sigs: &Sigs,
     store: &mut Types,
-    imp: ImplId,
+    imp: Option<ImplId>,
     b: &TraitApplication,
     args: Option<&[Ty]>,
 ) -> TraitApplication {
@@ -181,12 +220,11 @@ fn required(
     }
     for &id in &tr.methods {
         let m = &sigs.fns[id.0 as usize];
-        if m.restated_by.is_none()
+        if required_method(reader, m)
             && !imp
                 .methods
                 .iter()
                 .any(|id| sigs.fns[id.0 as usize].name == m.name)
-            && reader.node(m.file, m.node).child(K::Block).is_none()
         {
             missing.push(("function", &m.name, m.file, m.name_span));
         }
@@ -283,7 +321,7 @@ struct Member<'a, 'r> {
     reader: &'a Reader<'r>,
     sigs: &'a Sigs,
     store: Types<'a>,
-    imp: ImplId,
+    imp: Option<ImplId>,
     own: &'a FnSig,
     declared: &'a FnSig,
     trait_name: &'a str,
@@ -356,8 +394,18 @@ impl Member<'_, '_> {
             };
             return self.report(codes::WRONG_COUNT, message, own.name_span, "declared here");
         }
-        let header = &self.sigs.impls[self.imp.0 as usize];
-        let args = member_args(&mut self.store, header, arguments, own);
+        let args = match self.imp {
+            Some(id) => member_args(
+                &mut self.store,
+                &self.sigs.impls[id.0 as usize],
+                arguments,
+                own,
+            ),
+            // Template methods bind Self and their own parameters in trait order.
+            None => (0..own.generics.len().max(1))
+                .map(|i| self.store.mk(Kind::Param(i as u32)))
+                .collect(),
+        };
         if let Some((message, at)) = self
             .class_difference(own_generics, declared_generics)
             .or_else(|| self.outer_class(&own.generics[..impl_count.min(own.generics.len())]))
@@ -408,8 +456,7 @@ impl Member<'_, '_> {
         let mut expected = declared.written_receiver;
         if own.logic && actual.is_some() != expected.is_some() {
             if actual.is_none() {
-                actual =
-                    crate::projection::model_projection(self.sigs, &mut self.store, header.self_ty);
+                actual = crate::projection::model_projection(self.sigs, &mut self.store, args[0]);
             } else {
                 let this = self.store.mk(Kind::Param(0));
                 expected = crate::projection::model_projection(self.sigs, &mut self.store, this);
@@ -524,7 +571,7 @@ impl Member<'_, '_> {
     /// A class that the method's `where` clause asks of a parameter of the
     /// implementation.
     fn outer_class(&self, outer: &[Generic]) -> Option<(String, Span)> {
-        let imp = &self.sigs.impls[self.imp.0 as usize];
+        let imp = &self.sigs.impls[self.imp?.0 as usize];
         outer.iter().zip(&imp.generics).find_map(|(a, b)| {
             let class = match () {
                 () if a.copy && !b.copy => "Copy",
@@ -542,11 +589,11 @@ impl Member<'_, '_> {
     /// here. A condition on other types (`where Self::Item: Ord`) may be
     /// left out: the implementation fixes those types.
     fn bound_difference(&mut self, impl_count: usize, args: &[Ty]) -> Option<(String, Span)> {
-        let (own, declared, imp) = (
-            self.own,
-            self.declared,
-            &self.sigs.impls[self.imp.0 as usize],
-        );
+        // Fixed templates admit neither method generics nor where clauses.
+        // Their bounds belong to the producer and the trait, not the method.
+        // Each placed implementation has its own row and is checked here.
+        let imp = &self.sigs.impls[self.imp?.0 as usize];
+        let (own, declared) = (self.own, self.declared);
         // a method also has the bounds of its implementation
         let mut normal = |bounds: &[TraitApplication]| -> Vec<_> {
             bounds.iter().map(|b| self.normal_bound(b, None)).collect()
@@ -779,18 +826,18 @@ impl Member<'_, '_> {
     /// the projections of exactly known implementations taken.
     fn normal(&mut self, t: Ty, args: &[Ty]) -> Ty {
         let t = self.store.subst(t, args);
-        crate::projection::direct(self.sigs, &mut self.store, Some(self.imp), t)
+        crate::projection::direct(self.sigs, &mut self.store, self.imp, t)
     }
 
     fn same(&mut self, own: Ty, declared: Ty, args: &[Ty]) -> bool {
-        let a = crate::projection::direct(self.sigs, &mut self.store, Some(self.imp), own);
+        let a = crate::projection::direct(self.sigs, &mut self.store, self.imp, own);
         let b = self.normal(declared, args);
         // what was not understood is reported where it is written
         a == b || unclear(&self.store, a) || unclear(&self.store, b)
     }
 
     fn show_own(&mut self, t: Ty) -> String {
-        let t = crate::projection::direct(self.sigs, &mut self.store, Some(self.imp), t);
+        let t = crate::projection::direct(self.sigs, &mut self.store, self.imp, t);
         crate::show_in(self.reader, &self.store, &self.own.generics, t)
     }
 

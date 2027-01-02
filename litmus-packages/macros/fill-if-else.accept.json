@@ -1,0 +1,11 @@
+{
+  "question": "May `$if` with `else` stand where one expression stands, with both branches typed?",
+  "spec": [
+    "macro.template.fill"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn start(high: bool) -> Expr<u64> { `$if high { 100u64 } else { 0u64 }` }\n\nfn f() -> u64 { start!(true) }\n"
+  }
+}

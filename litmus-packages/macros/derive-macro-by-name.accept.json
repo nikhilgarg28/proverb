@@ -1,0 +1,12 @@
+{
+  "question": "May a macro that implements a trait be used by its own name, without derive?",
+  "spec": [
+    "macro.derive",
+    "macro.use.attribute"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl, concat};\ntrait Describe { fn describe(&self) -> &str; }\n\nmacro fn loud<S>(s: Struct<S>) -> Impl<S: Describe> {\n    `impl Describe for S { fn describe(&self) -> &str { $(concat(s.name, \"!\")) } }`\n}\n\n#[derive(loud)]\nstruct P { x: u32 }\n\nfn f(p: &P) -> &str { p.describe() }\n"
+  }
+}

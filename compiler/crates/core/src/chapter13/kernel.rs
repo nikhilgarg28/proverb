@@ -9893,6 +9893,22 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// Keep the list and its length bound, forgetting UTF-8 validity.
+    pub fn text_bytes(&self, st: &mut Store, t: Tm) -> Tm {
+        let e = Elems::ordinary(int_ty(st, 8, false));
+        let r = text_range(st, self.usize());
+        let xs = seq_list(st, e, r, t);
+        let h = seq_proof(st, e, r, t);
+        let fit = c(st, &fits_name(self.usize(), false), &[]);
+        let n = list_len(st, e, xs);
+        let bound = app(st, fit, n);
+        let valid = text_valid(st, xs);
+        let left = c(st, "And.left", &[]);
+        let length = apps(st, left, [bound, valid, h]);
+        let range = slice_range(st, self.usize(), e);
+        seq_mk(st, e, range, xs, length)
+    }
+
     /// `len(&p)` of a slice of content `t`: its length, a `usize`.
     pub fn len(&self, st: &mut Store, ty: &Ty, t: &Tm) -> Tm {
         match (ty, self.seq_parts(st, ty)) {

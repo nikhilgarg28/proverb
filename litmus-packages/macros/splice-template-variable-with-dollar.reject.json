@@ -1,0 +1,15 @@
+{
+  "question": "Is a variable a template declares rejected when named after `$`?",
+  "spec": [
+    "macro.template.splice"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "write `v`"
+  },
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn worse(e: Expr<u32>) -> Expr<u32> { `{ let v = $e; $v }` }\n"
+  }
+}

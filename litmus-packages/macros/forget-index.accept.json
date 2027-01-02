@@ -1,0 +1,11 @@
+{
+  "question": "Does Expr<i64> convert to Expr where the index is not named?",
+  "spec": [
+    "macro.value.any"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nfn text_of(e: Expr) -> bool { e.source == \"1 + 2\" }\n\nmacro fn show(e: Expr<i64>) -> Expr<bool> { `$(text_of(e))` }\n\nfn f() -> bool { show!(1 + 2) }\n"
+  }
+}

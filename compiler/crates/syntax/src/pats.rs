@@ -9,7 +9,7 @@ impl P<'_> {
     pub(crate) fn at_pat_start(&self) -> bool {
         self.at_any(&[
             Ident, Underscore, Int, Float, Str, Char, True, False, Minus, Mut, Amp, LParen,
-            LBracket, SelfUpper, DotDotEq,
+            LBracket, SelfUpper, DotDotEq, Dollar,
         ]) || (self.at(DotDot) && self.at_range_end_start(1))
             || self.anchored_pattern()
     }
@@ -219,6 +219,14 @@ impl P<'_> {
             self.nth(0)
         };
         let kind = match pattern_kind {
+            Dollar => {
+                self.splice();
+                MacroPat
+            }
+            Ident if self.at(Ident) && self.at_macro_call() => {
+                self.macro_call();
+                MacroPat
+            }
             Underscore => {
                 self.bump();
                 WildPat

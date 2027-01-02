@@ -1,0 +1,21 @@
+//~ exit 43
+use std::macros::{Struct, Impl};
+use std::proof::search;
+trait Law {
+    fn identical(a: &u32, b: &u32, h: @(a == b)) -> @(snap!(a) === snap!(b));
+}
+macro fn attach<S>(_s: Struct<S>) -> Impl<S: Law> {
+    `impl Law for S {
+        fn identical(a: &u32, b: &u32, h: @(a == b)) -> @(snap!(a) === snap!(b)) {
+            prove!(_) by search
+        }
+    }`
+}
+#[derive(attach)]
+struct P { v: u32 }
+fn main() -> u32 {
+    let a = 43u32;
+    let b = 43u32;
+    let _same = P::identical(&a, &b, _);
+    a
+}

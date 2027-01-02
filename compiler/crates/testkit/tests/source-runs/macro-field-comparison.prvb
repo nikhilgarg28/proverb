@@ -1,0 +1,79 @@
+//~ exit 43
+
+use std::logical::{ModelOf, PartialEquiv};
+use std::macros::{Struct, Impl, Var, FieldOf, Stmts};
+
+logic fn first_differs(r: bool, p: Prop, q: Prop, h: @(r <==> p), no: @(!(r === true))) -> @(
+    false <==> p && q
+) {
+    _
+}
+
+logic fn last_agrees(
+    r: bool,
+    s: bool,
+    p: Prop,
+    q: Prop,
+    h: @(r <==> p),
+    yes: @(r),
+    k: @(s <==> q),
+) -> @(s <==> p && q) {
+    _
+}
+
+fn extend<A: ?Discard + PartialEq>(
+    p: Prop, first: bool, h: @(first <==> p), a: &A, b: &A,
+) -> (r: bool) gives(@(r <==> p && a == b)) {
+    if same: first {
+        let last # k = a.eq(&b);
+        let decided = last_agrees(first, last, p, <ModelOf<A> as PartialEquiv>::equiv(a, b), h, same, k);
+        return last # (decided);
+    } else {
+        let decided = first_differs(first, p, <ModelOf<A> as PartialEquiv>::equiv(a, b), h, same);
+        return false # (decided);
+    }
+}
+
+fn finish(p: Prop, x: bool, h: @(x <==> p)) -> bool { x }
+
+fn start(x: bool) -> (r: bool) gives(@(r <==> x)) { x }
+macro fn build<S>(s: Struct<S>) -> Impl<S> {
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    let v: Var<bool> = Var::new("value");
+    let p: Var<Any> = Var::new("proof");
+    let prefix: Var<Prop> = Var::new("prefix");
+    let mut steps: Stmts = `
+        let $v # k = start(true);
+        let $p = k;
+        let $prefix: Prop = true;
+    `;
+    for field in s.fields {
+        let x: Some<|T: PartialEq| -> FieldOf<S, T>> = field.require();
+        let step: Stmts = `
+            let $v # k = extend($prefix, $v, $p, &$me.$x, &$other.$x);
+            let $p = k;
+            let $prefix: Prop = $prefix && $me.$x == $other.$x;
+        `;
+        steps = `$steps $step`;
+    }
+    `impl S {
+        fn result(&$me, $other: &Self) -> bool {
+            $steps;
+            finish($prefix, $v, $p)
+        }
+    }`
+}
+#[derive(build)] struct Row { x: u32, y: bool }
+#[derive(build)] struct Other { flag: bool, value: u64 }
+#[derive(build)] struct Empty {}
+fn main() -> u32 {
+    let a = Row { x: 1u32, y: true };
+    let b = Row { x: 2u32, y: true };
+    let c = Row { x: 1u32, y: false };
+    let d = Other { flag: true, value: 1u64 };
+    let e = Other { flag: true, value: 2u64 };
+    let f = Empty {};
+    if a.result(&a) && !a.result(&b) && !a.result(&c)
+        && d.result(&d) && !d.result(&e) && f.result(&f) { 43u32 } else { 7u32 }
+}

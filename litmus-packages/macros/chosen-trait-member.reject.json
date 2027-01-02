@@ -1,0 +1,15 @@
+{
+  "question": "Is a member of a chosen trait unusable in the template, where the macro is declared?",
+  "spec": [
+    "macro.value.trait"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, ConstArray, Items, Trait, concat};\nmacro fn tagged<S>(s: Struct<S>, derive: ConstArray<Trait>) -> Items {\n    let b: Struct = `#[derive($derive)] struct $(concat(s.name, \"Tagged\")) {}`;\n    `$b impl $(b.ty) { fn first(&self) -> u32 { self.tag() } }`\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "nothing the macro names gives tag"
+  }
+}

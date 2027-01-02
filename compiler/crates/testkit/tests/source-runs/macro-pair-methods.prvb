@@ -1,0 +1,24 @@
+//~ exit 43
+use std::macros::{Items, Struct, concat};
+
+pub macro fn pair<S>(s: Struct<S>) -> Items {
+    let b: Struct = `pub struct $(concat(s.name, "Ops")) {}`;
+    let mut methods: Items = ``;
+    for f in s.fields {
+        methods += `pub fn $(concat("swap_", f.name))(a: $(f.ty), b: $(f.ty)) -> ($(f.ty), $(f.ty)) {
+            (b, a)
+        }`;
+    }
+    `$b impl $(b.ty) { $methods }`
+}
+
+#[derive(pair)] struct A { n: u32, ok: bool, nested: (u32, bool) }
+#[derive(pair)] struct B { n: bool }
+#[derive(pair)] struct Empty {}
+
+fn main() -> u32 {
+    let (left, right) = AOps::swap_n(1u32, 43u32);
+    let (yes, no) = BOps::swap_n(false, true);
+    let (value, other) = AOps::swap_nested((right, no), (left, yes));
+    if value.1 { value.0 } else { other.0 }
+}

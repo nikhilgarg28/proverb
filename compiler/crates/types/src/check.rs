@@ -20,6 +20,8 @@ mod decided;
 pub(crate) mod deref;
 mod handles;
 pub(crate) use decided::decider_site;
+mod macros;
+pub(crate) use macros::{derive_options, simple_computation};
 mod patterns;
 mod pointers;
 pub(crate) mod props;
@@ -169,6 +171,7 @@ enum Reason<'r> {
     /// the type of a constant or a static
     Declared,
     Param(&'r str),
+    GenericParam(&'r str),
     Field(&'r str),
     FirstBranch,
     FirstArm,
@@ -185,8 +188,10 @@ impl Reason<'_> {
             Reason::Annotated => format!("annotated as `{want}`"),
             Reason::Declared => format!("declared as `{want}`"),
             // a function pointer's parameters have no names
-            Reason::Param("") => format!("the parameter is `{want}`"),
-            Reason::Param(name) => format!("the parameter `{name}` is `{want}`"),
+            Reason::Param("") | Reason::GenericParam("") => format!("the parameter is `{want}`"),
+            Reason::Param(name) | Reason::GenericParam(name) => {
+                format!("the parameter `{name}` is `{want}`")
+            }
             Reason::Field(name) => format!("the field `{name}` is `{want}`"),
             Reason::FirstBranch => format!("the first branch is `{want}`"),
             Reason::FirstArm => format!("the first arm is `{want}`"),
@@ -337,36 +342,59 @@ pub(crate) fn exit_tail(block: Node<'_>) -> Option<Node<'_>> {
     block_tail(block).filter(|e| is_entries_after_value(*e))
 }
 
+/// A block directly supplying a generated arm retains its proof locals
+/// until the arm's final value and entries have both been checked.
+pub(crate) fn generated_arm_block(block: Node<'_>) -> bool {
+    block.parent().is_some_and(|arm| {
+        arm.kind() == K::MatchArm
+            && arm.parent().is_some_and(|p| p.kind() == K::TemplateExpr)
+            && exprs(arm)
+                .last()
+                .is_some_and(|n| n.index() == block.index())
+    })
+}
+
 /// Each expression that a function's body ends in, or a `return`'s value:
 /// the last ones of the blocks and branches inside `e`
 /// (`fn.contract.tail.branches`).
 pub(crate) fn each_last<'a>(e: Node<'a>, found: &mut impl FnMut(Node<'a>)) {
+    each_exit(e, false, found);
+}
+
+/// Include implicit unit exits when checking whether every path carries
+/// evidence. A diverging block has no such exit, as its checked type shows.
+pub(crate) fn each_exit<'a>(e: Node<'a>, implicit: bool, found: &mut impl FnMut(Node<'a>)) {
     match e.kind() {
         K::Block => {
             if let Some(tail) = block_tail(e) {
-                each_last(tail, found);
+                each_exit(tail, implicit, found);
+            } else if implicit {
+                found(e);
             }
         }
         K::ParenExpr => {
             for inner in exprs(e) {
-                each_last(inner, found);
+                each_exit(inner, implicit, found);
             }
         }
         K::UsingExpr => {
             if let Some(&body) = exprs(e).get(1) {
-                each_last(body, found);
+                each_exit(body, implicit, found);
             }
         }
         K::IfExpr => {
+            if implicit && e.child(K::Else).is_none() {
+                found(e);
+            }
             let parts = e.children().filter(|c| !c.is_token());
             for branch in parts.skip(1) {
-                each_last(branch, found);
+                each_exit(branch, implicit, found);
             }
         }
         K::MatchExpr => {
             for arm in e.children().filter(|c| c.kind() == K::MatchArm) {
                 if let Some(body) = arm.children().filter(|c| is_expr(c.kind())).last() {
-                    each_last(body, found);
+                    each_exit(body, implicit, found);
                 }
             }
         }
@@ -426,6 +454,8 @@ pub struct FnResult {
     pub logical: Option<Body>,
     /// the function each call of the body calls, by the call's node
     pub callees: Vec<(u32, FnId)>,
+    pub(crate) generated_read: Option<u32>,
+    pub(crate) dispatch: crate::declaring_calls::Dispatch,
     /// For a function with a `Some` result: the type each opaque type of
     /// it hides, at the function's own parameters (`gen.some.result`).
     pub hidden: Option<HiddenTypes>,
@@ -548,6 +578,9 @@ pub enum BuiltinOp {
     FloatFromBits,
     FloatToBits,
     SnapshotValue,
+    RequireField,
+    HasAttribute(ItemId),
+    GetAttribute(ItemId),
     /// A size declaration of a type, whose operand is the callee's path: the
     /// type is that path's, and as a value the call is the path itself.
     Size(SizeMember),
@@ -936,6 +969,12 @@ pub(crate) struct Cx<'r> {
     /// keep the types found: of each local, to be shown, and of each
     /// expression, for the stages after this one
     pub locals: bool,
+    /// Checking the original function of a resolved module template.
+    /// Only this pass sees declaration queries instead of placed values.
+    pub module_template: bool,
+    /// Reserve lexical captures before the derive headers exist. This
+    /// provisional pass never supplies an executable reader.
+    pub capture_only: bool,
     /// some implementation's bound fixes an associated type,
     /// `impl<I: Tr<N = U>> ..`, which each use of it must meet
     pub impl_conditions: bool,
@@ -961,6 +1000,12 @@ struct ContractResult {
     at: Span,
     function: String,
     param: String,
+}
+
+#[derive(Clone, Copy)]
+enum ProtectedField {
+    Reference(ItemId),
+    Metadata(&'static str),
 }
 
 /// A `let` with a `Some` type: where it was written, its stated type and
@@ -1003,6 +1048,11 @@ struct Fcx<'c, 'r> {
     f: std::borrow::Cow<'r, FnSig>,
     /// the function's signature as declared
     sig: &'r FnSig,
+    /// A computed entry or helper checks its body with the written code types.
+    computing_code: bool,
+    field_quote: Option<Span>,
+    /// A direct entry of a stored, heterogeneous element list.
+    stored_element: Option<u32>,
     /// in a struct's scope, the types of its fields, for a later field's
     /// type taking an earlier field as a logical argument
     field_tys: Vec<Ty>,
@@ -1082,9 +1132,8 @@ struct Fcx<'c, 'r> {
     /// Each step to the value that another leads to, by the expression that
     /// writes it or leaves it out (`ops.deref`).
     steps: deref::Steps,
-    /// Each selection of a field of a `Ref` or `RefMut`, with that struct:
-    /// the place it names cannot change ([`Self::written_reference`]).
-    reference_fields: Vec<(u32, ItemId)>,
+    /// A mutable binding cannot make these projections writable.
+    protected_fields: Vec<(u32, ProtectedField)>,
     /// the tails `v # (p)` of loops' `else` blocks about to be checked,
     /// with the loop's `gives` (`ops.loop.gives`)
     exit_tails: Vec<(u32, Option<Node<'r>>)>,
@@ -1199,6 +1248,7 @@ pub(crate) fn is_expr(k: K) -> bool {
                 | K::Args
                 | K::UsingKey
                 | K::MatchArm
+                | K::MacroOption
                 | K::FieldInit
                 | K::PathSeg
                 | K::GenericArgs
@@ -1217,6 +1267,7 @@ pub(crate) fn is_pattern(k: K) -> bool {
     matches!(
         k,
         K::WildPat
+            | K::MacroPat
             | K::IdentPat
             | K::LitPat
             | K::RefPat
@@ -1341,9 +1392,37 @@ pub(crate) fn elided(block: Node<'_>) -> bool {
         .is_some_and(|e| e.kind() == K::RangeExpr && exprs(e).is_empty())
 }
 
+/// Portable bodies contain types, not permission to compute code. Recheck
+/// the stage in the current module (including the helper set, options and
+/// quote boundaries) before using a cached body for a private program.
+pub(crate) fn private_stage(cx: &Cx<'_>, id: FnId) -> bool {
+    let f = &cx.sigs.fns[id.0 as usize];
+    let decl = cx.reader.node(f.file, f.node);
+    let file = cx.reader.unrecorded().world.file(f.file);
+    if !file.parsed.diags.is_empty() {
+        return false;
+    }
+    let Some(code) = cx.sigs.computation(f, decl) else {
+        return false;
+    };
+    macros::stages(cx, &code.signature(f), decl, true).is_ok()
+}
+
 pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
+    check_body_at(cx, &cx.sigs.fns[id.0 as usize], Some(id))
+}
+
+pub(crate) fn check_body<'r>(cx: &Cx<'r>, f: &'r FnSig) -> FnResult {
+    let id = cx
+        .sigs
+        .fns
+        .iter()
+        .position(|sig| std::ptr::eq(sig, f))
+        .map(|i| FnId(i as u32));
+    check_body_at(cx, f, id)
+}
+fn check_body_at<'r>(cx: &Cx<'r>, f: &'r FnSig, id: Option<FnId>) -> FnResult {
     let sigs = cx.sigs;
-    let f = &sigs.fns[id.0 as usize];
     let decl = cx.reader.node(f.file, f.node);
     let block = decl.child(K::Block);
     // where the syntax is wrong, the tree may be the parser's guess; a
@@ -1360,12 +1439,103 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     {
         return FnResult::default();
     }
+    let own = sigs.computation(f, decl).map(|code| code.signature(f));
+    let f = own.as_deref().unwrap_or(f);
+    if let Err(diagnostic) = macros::stages(cx, f, decl, own.is_some()) {
+        // A missing member inside an unavailable operation is a more
+        // precise error than rejecting the entire enclosing expression.
+        // This path runs only after rejection. Discard all typed output,
+        // including any other diagnostics, calls and generated reads.
+        // private_stage still applies exactly the original admission rule.
+        let mut diagnostic = *diagnostic;
+        let op = diagnostic.primary.span;
+        if own.is_some()
+            && diagnostic.code == codes::MACRO_UNSUPPORTED
+            && block.is_some_and(|b| b.span().start < op.start && op.end < b.span().end)
+            && let Some((_, member)) = check_typed_body(cx, f, decl, block, true, id)
+                .diags
+                .into_iter()
+                .find(|(file, d)| {
+                    let at = d.primary.span;
+                    *file == f.file
+                        && d.code == codes::NO_MEMBER
+                        && op.start <= at.start
+                        && at.end <= op.end
+                })
+        {
+            diagnostic = member;
+        }
+        // A helper excluded from the guest may still have a checked
+        // signature. Prefer an argument staging error at its own source.
+        // This is diagnostic recovery only, never a permission to run it.
+        if own.is_some()
+            && diagnostic.code == codes::MACRO_STAGE
+            && let Some(block) = block
+            && let Some(args) = block
+                .subtree()
+                .filter(|n| n.kind() == K::CallExpr)
+                .find_map(|call| {
+                    let token = last_segment(first_expr(call)?)?;
+                    if token.span() != op {
+                        return None;
+                    }
+                    let Def::Item(id) = cx.reader.def(f.file, token.index())? else {
+                        return None;
+                    };
+                    let callee = &sigs.fns[sigs.fn_of_item.get(&id)?.0 as usize];
+                    if callee.generics.is_empty() || cx.reader.item(id).kind != ItemKind::Fn {
+                        return None;
+                    }
+                    call.child(K::Args).map(|a| a.span())
+                })
+            && let Some((_, argument)) = check_typed_body(cx, f, decl, Some(block), true, id)
+                .diags
+                .into_iter()
+                .find(|(file, d)| {
+                    let at = d.primary.span;
+                    *file == f.file
+                        && d.code == codes::MACRO_STAGE
+                        && args.start <= at.start
+                        && at.end <= args.end
+                })
+        {
+            diagnostic = argument;
+        }
+        return FnResult {
+            diags: vec![(f.file, diagnostic)],
+            ..FnResult::default()
+        };
+    }
+    if own.is_none() && decl.kind() == K::MacroItem {
+        // The written result selects the template grammar. After a bad
+        // result type the parser may only have saved the template's tokens.
+        if matches!(sigs.interner.global_kind(f.ret), Kind::Error) {
+            return FnResult::default();
+        }
+        if let Err(diagnostic) = macros::fixed(cx, f, decl) {
+            return FnResult {
+                diags: vec![(f.file, *diagnostic)],
+                ..FnResult::default()
+            };
+        }
+    }
     if let Some(diagnostic) = crate::foreign::function(&cx.reader, cx.foreign, f) {
         return FnResult {
             diags: vec![(f.file, diagnostic)],
             ..FnResult::default()
         };
     }
+    check_typed_body(cx, f, decl, block, own.is_some(), id)
+}
+
+fn check_typed_body<'r>(
+    cx: &Cx<'r>,
+    f: &'r FnSig,
+    decl: Node<'r>,
+    block: Option<Node<'r>>,
+    computing: bool,
+    id: Option<FnId>,
+) -> FnResult {
     // a constant's body is its initializer (`const.logical`)
     let written = if decl.kind() == K::ConstItem {
         decl.children()
@@ -1378,6 +1548,7 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     let logic = f.logic;
     let names = |tok: u32| cx.reader.def(f.file, tok);
     let mut fcx = Fcx::new(cx, f);
+    fcx.computing_code = computing;
     if let Some(clause) = decl.child(K::WhereClause) {
         fcx.where_requirements(clause, &f.bounds);
     }
@@ -1392,7 +1563,9 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     }
     fcx.bind_value_params();
     fcx.ret = fcx.f.ret;
-    if written.is_some() {
+    if written.is_some()
+        && let Some(id) = id
+    {
         fcx.hide_in_result(id);
     }
     fcx.params(decl);
@@ -1416,6 +1589,23 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
             Reason::Returns
         },
     });
+    let sigs = cx.sigs;
+    // The method body is checked in each constructor's lexical scope.
+    // A reservation keeps only the dependencies needed to select it.
+    if let Some(dependency) = sigs.method_dependency(f, body) {
+        // Retain the dependency without inventing a runtime call. Its
+        // subject dictionaries are selected after the batch is merged,
+        // just like evidence for a field projection.
+        if let Some(subject) = sigs.generated_subject(f.owner) {
+            let _ = sigs.adts.get(&subject);
+        }
+        let mut checked = fcx.finish();
+        checked.callees.push(dependency);
+        if logic {
+            checked.logical = checked.body.take();
+        }
+        return checked;
+    }
     if logic {
         fcx.definition_calls = Some(fcx.calls.len());
         let ret = fcx.f.ret;
@@ -1428,7 +1618,9 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
         } else {
             fcx.logical(|s| s.body(body, ret, why));
         }
-        fcx.open_recursion(id, decl);
+        if let Some(id) = id {
+            fcx.open_recursion(id, decl);
+        }
         fcx.unused_locals(decl);
         let mut result = fcx.finish();
         result.logical = result.body.take();
@@ -1443,7 +1635,85 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     let ret = fcx.ret;
     fcx.body(body, ret, why);
     fcx.unused_locals(decl);
-    fcx.finish()
+    let mut checked = fcx.finish();
+    if computing
+        && checked.diags.iter().all(|(_, d)| d.is_warning())
+        && let Some(body) = &checked.body
+    {
+        for method in decl
+            .subtree()
+            .filter(|m| m.kind() == K::FnItem && needs_evidence(*m))
+        {
+            if let Some(block) = method.child(K::Block)
+                && sigs
+                    .method_body(f.file, block.index(), None)
+                    .is_some_and(|(m, _)| m.expression().is_some())
+                && let Some(d) = missing_proof(method, sigs, body)
+            {
+                checked.diags.push((f.file, d));
+            }
+        }
+    }
+    if cx.module_template
+        && needs_evidence(decl)
+        && checked.diags.iter().all(|(_, d)| d.is_warning())
+        && let Some(body) = &checked.body
+        && let Some(d) = missing_proof(decl, sigs, body)
+    {
+        checked.diags.push((f.file, d));
+    }
+    checked
+}
+
+fn needs_evidence(decl: Node<'_>) -> bool {
+    crate::items::contract_entries(decl, K::Gives).any(|e| e.proof_annotation().is_some())
+}
+
+fn missing_evidence(n: Node<'_>) -> Diagnostic {
+    Diagnostic::new(
+        codes::MACRO_STAGE,
+        "the template leaves this proof to be found",
+        n.span(),
+        "return a written proof of the guarantee with the value",
+    )
+}
+
+/// A declaring template may forward a proof or call a lemma. Leaving
+/// a guarantee to search would run that search again for every subject.
+/// Check the presence of evidence here, and its proposition in the kernel
+/// after placement, when the subject's model is known.
+fn missing_proof(decl: Node<'_>, sigs: &Sigs, body: &Body) -> Option<Diagnostic> {
+    let block = decl.child(K::Block)?;
+    let types = crate::ty::View {
+        global: &sigs.interner,
+        local: &body.local,
+    };
+    let kind = |n: Node<'_>| body.exprs.get(&n.index()).map(|&ty| types.kind(ty));
+    let check = |e| {
+        let mut missing = None;
+        each_exit(e, true, &mut |v| {
+            if missing.is_none()
+                && !is_entries_after_value(v)
+                && !matches!(kind(v), Some(Kind::Never))
+                && v.kind() != K::ReturnExpr
+            {
+                missing = Some(missing_evidence(v));
+            }
+        });
+        missing
+    };
+    for n in block.subtree() {
+        match n.kind() {
+            K::ReturnExpr if kind(n).is_some() => {
+                if let Some(d) = first_expr(n).map_or_else(|| Some(missing_evidence(n)), check) {
+                    return Some(d);
+                }
+            }
+            K::Hole if matches!(kind(n), Some(Kind::Proof)) => return Some(missing_evidence(n)),
+            _ => {}
+        }
+    }
+    check(block)
 }
 
 impl<'c, 'r> Fcx<'c, 'r> {
@@ -1483,6 +1753,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             text: cx.reader.text(f.file),
             f: std::borrow::Cow::Borrowed(f),
             sig: f,
+            computing_code: false,
+            field_quote: None,
+            stored_element: None,
             field_tys: Vec::new(),
             ret: f.ret,
             hiding: Vec::new(),
@@ -1520,7 +1793,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             model_operand: None,
             mutable_place: None,
             steps: FastMap::default(),
-            reference_fields: Vec::new(),
+            protected_fields: Vec::new(),
             exit_tails: Vec::new(),
             return_tails: Vec::new(),
             call_input_indices: FastMap::default(),
@@ -2042,7 +2315,124 @@ fn check_struct(cx: &Cx<'_>, item: ItemId) -> FnResult {
         logic: true,
         ..item_scope(cx.reader.item(item), ret)
     };
+    // Attribute expressions are ordinary data. Check them even if no
+    // producer reads them. Do not bind the struct's logical field locals
+    // or emit these values as part of its logical header.
+    let mut attributes = decl
+        .child(K::FieldList)
+        .into_iter()
+        .flat_map(|list| list.children())
+        .filter(|f| f.kind() == K::Field)
+        .filter(|f| f.child(K::Attr).is_some())
+        .peekable();
+    let mut attribute_errors = Vec::new();
+    if attributes.peek().is_some() {
+        let data = item_scope(cx.reader.item(item), ret);
+        let mut values = Fcx::new(cx, &data);
+        for field in attributes {
+            let mut seen = Vec::new();
+            for value in field
+                .children()
+                .filter(|n| n.kind() == K::Attr && n.child(K::FieldCheck).is_none())
+                .flat_map(|a| a.children())
+                .filter(|n| !n.is_token())
+            {
+                let before = values.diags.len();
+                let inner = unparen(value);
+                // A bare unit record denotes its unique value. Other paths
+                // still name ordinary constants.
+                let unit = if inner.kind() == K::PathExpr
+                    && let Some(Def::Item(id)) =
+                        last_segment(inner).and_then(|name| cx.reader.def(adt.file, name.index()))
+                    && let Some(unit) = cx.sigs.adts.get(&id)
+                    && unit.kind == AdtKind::Struct
+                    && !unit.tuple
+                    && unit.fields.is_empty()
+                    && unit.generics.is_empty()
+                    && unit.indices.is_empty()
+                {
+                    Some(id)
+                } else {
+                    None
+                };
+                let ty = if let Some(id) = unit {
+                    let empty = values.tys.mk_list(&[]);
+                    values.mk(Kind::Adt(id, empty))
+                } else {
+                    let ty = values.check(value, None);
+                    values.shallow(ty)
+                };
+                if values.diags.len() != before {
+                    continue;
+                }
+                let id =
+                    match values.kind(ty) {
+                        Kind::Adt(id, _)
+                            if cx.sigs.adts.get(&id).is_some_and(|a| {
+                                matches!(a.kind, AdtKind::Struct | AdtKind::Enum)
+                            }) =>
+                        {
+                            id
+                        }
+                        _ => {
+                            values.report(*macros::stage(
+                                value,
+                                "a field attribute needs a struct or enum value",
+                            ));
+                            continue;
+                        }
+                    };
+                // The resolver already catches repeated constructor names.
+                // Constant references only reveal their type here.
+                let site = inner.child(K::PathExpr).unwrap_or(inner).span();
+                if let Some(&(_, first)) = seen.iter().find(|(key, _)| *key == ty) {
+                    let name = field.child(K::Ident).map_or("", |n| n.text(values.text));
+                    let attr = &cx.reader.item(id).name;
+                    values.report(
+                        Diagnostic::new(
+                            proverb_resolve::codes::DECLARED_TWICE,
+                            format!("{name} already has a {attr}"),
+                            site,
+                            "second attribute of this type",
+                        )
+                        .also(first, "first attached here"),
+                    );
+                    continue;
+                }
+                seen.push((ty, site));
+                values.literal_type(ty, "field attribute", value.span());
+                if values.diags.len() == before && !values.structural_input(ty) {
+                    values.report(*macros::stage(
+                        value,
+                        &format!("{} is not Structural", cx.reader.item(id).name),
+                    ));
+                    continue;
+                }
+                if unit.is_none()
+                    && values.diags.len() == before
+                    && crate::constants::attribute_value(&cx.reader, cx.sigs, adt.file, value, id)
+                        .is_err()
+                {
+                    if let Some(reason) =
+                        crate::constants::argument_restriction(&cx.reader, cx.sigs, adt.file, value)
+                    {
+                        values.report(*macros::stage(
+                            value,
+                            &format!("a field attribute {reason}"),
+                        ));
+                    } else {
+                        values.report(*macros::stage(
+                            value,
+                            "a field attribute must be a constant",
+                        ));
+                    }
+                }
+            }
+        }
+        attribute_errors = values.finish().diags;
+    }
     let mut fcx = Fcx::new(cx, &scope);
+    fcx.diags.extend(attribute_errors);
     // each field's type is an application its declarations admit, a later
     // field taking an earlier one as a logical argument
     // (`types.param.index`)
@@ -3193,6 +3583,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.show_at(t, 0)
     }
 
+    fn show_quantified(&self, carrier: &str, l: List, b: Ty, level: u32) -> String {
+        let binders: Vec<String> = self
+            .tys
+            .list(l)
+            .iter()
+            .enumerate()
+            .map(|(i, &h)| {
+                let name = binder_name(level, i as u32);
+                match self.tys.kind(h) {
+                    Kind::HiddenValue(t) => {
+                        format!("{name}: {}", self.show_at(t, level + 1))
+                    }
+                    _ => format!("{name}: {}", self.show_at(h, level + 1)),
+                }
+            })
+            .collect();
+        format!(
+            "{carrier}<|{}| -> {}>",
+            binders.join(", "),
+            self.show_at(b, level + 1)
+        )
+    }
+
     /// A type as written, inside `level` trait value types.
     fn show_at(&self, t: Ty, level: u32) -> String {
         let list = |s: &Self, l: List| -> Vec<String> {
@@ -3218,6 +3631,41 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Slice(e) => format!("[{}]", self.show_at(e, level)),
             Kind::Adt(id, l) => {
                 let name = &self.cx.reader.item(id).name;
+                if name == "GeneratedEnum" && self.cx.reader.is_lang(id, "macros.generated_enum") {
+                    return "Enum".to_owned();
+                }
+                if name == "GeneratedStruct" && self.cx.reader.is_lang(id, "macros.record") {
+                    return "Struct".to_owned();
+                }
+                if name == "Impl"
+                    && self.cx.reader.is_lang(id, "macros.impl")
+                    && let [subject, interface] = self.tys.list(l)
+                    && matches!(self.tys.kind(*interface), Kind::Trait(..))
+                {
+                    return format!(
+                        "Impl<{}: {}>",
+                        self.show_at(*subject, level),
+                        self.show_at(*interface, level)
+                    );
+                }
+                if name == "Some"
+                    && self.cx.reader.is_lang(id, "macros.some")
+                    && let [scope] = self.tys.list(l)
+                    && let Kind::Any(binders, body) = self.tys.kind(*scope)
+                {
+                    // A field witness has one hidden binder. Its printed
+                    // name must stay distinct from the subject parameter.
+                    let mut depth = level;
+                    while self
+                        .f
+                        .generics
+                        .iter()
+                        .any(|g| g.name == binder_name(depth, 0))
+                    {
+                        depth += 1;
+                    }
+                    return self.show_quantified(name, binders, body, depth);
+                }
                 let args = list(self, l);
                 if args.is_empty() {
                     name.clone()
@@ -3690,6 +4138,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let ety = exp.map(|e| self.resolved_type(e.ty));
         let ety = ety.map(|t| self.value_in_logic(t));
         let found = self.resolved_type(found);
+        // A generated field is the singleton leaf of a field sequence.
+        // Only a join widens it implicitly. A parameter or return of
+        // type Field must still reject a sequence, even of length one.
+        if self.computing_code
+            && ety.is_some_and(|ty| self.fragment_list(ty, "macros.field"))
+            && matches!(self.kind(self.shallow(found)),Kind::Adt(id,_) if self.cx.reader.is_lang(id,"macros.field"))
+            && let Some(parent) = n.parent()
+            && matches!(parent.kind(), K::AssignExpr | K::BinExpr)
+            && (parent.child(K::PlusEq).is_some() || parent.child(K::Plus).is_some())
+            && exprs(parent)
+                .last()
+                .is_some_and(|rhs| rhs.index() == n.index())
+        {
+            return;
+        }
         let found = self.value_in_logic(found);
         // in logical code a runtime value is its model: where an unknown
         // type is expected, as a generic parameter's, it is the model's
@@ -3726,6 +4189,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if let (Some(exp), Some(ety)) = (exp, ety)
             && self.shallow(found) != self.common.never
+            && !(self.computing_code && self.forget_index(found, ety))
             && !by_model
             && !(self.logic && self.numbers_known(found, ety))
             && !self.unify(found, ety)
@@ -4278,6 +4742,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.unfolds.push((c.index(), c.span()));
         }
         let t = self.logical(|s| s.check(c, exp));
+        if !call
+            && self.computing_code
+            && c.kind() == K::BinExpr
+            && self.operator(c).0 == "=="
+            && crate::items::quoted_interface(&self.cx.reader, self.cx.sigs, self.file, c).is_some()
+            && let Some(lhs) = first_expr(c)
+            && let Some((_, ty)) = self.exprs.iter().rev().find(|(i, _)| *i == lhs.index())
+            && matches!(self.kind(self.shallow(*ty)), Kind::Param(0))
+        {
+            if !self.f.generics[0].requires_derived_model(&self.cx.reader, self.file) {
+                self.report(Diagnostic::new(
+                    codes::MACRO_STAGE,
+                    "opening the subject's model requires `DerivedModel`",
+                    n.span(),
+                    "add this bound to the subject",
+                ));
+            }
+            return t;
+        }
         if !call {
             self.report(
                 Diagnostic::new(
@@ -4797,7 +5280,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let args = known
                 .into_iter()
                 .map(|t| {
-                    if self.held_as_itself(t) {
+                    if self.held_as_itself(t) || self.computing_name(t) {
                         t
                     } else {
                         self.fresh(VarKind::Any)
@@ -5144,7 +5627,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn compared_model(&mut self, t: Ty) -> Ty {
         let has_model = match self.kind(t) {
             Kind::Adt(id, _) => self.cx.sigs.adts.get(&id).is_some_and(|a| !a.logical),
-            Kind::Array(..) | Kind::Slice(_) | Kind::Tuple(..) => !self.f.logic,
+            Kind::Array(..) | Kind::Slice(_) | Kind::Str | Kind::Tuple(..) => !self.f.logic,
             _ => false,
         };
         if has_model {
@@ -5476,6 +5959,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let mut failed_chains = std::collections::HashSet::new();
         for (node, group, span, ty) in std::mem::take(&mut self.comparisons) {
             let op = &self.text[span.start as usize..span.end as usize];
+            if self.opaque_type(ty) {
+                if failed_chains.insert(group) {
+                    self.report(Diagnostic::new(
+                        codes::NO_OPERATOR,
+                        "types cannot be compared",
+                        span,
+                        "a type is opaque while computing code",
+                    ));
+                }
+                continue;
+            }
             let ordered = !matches!(op, "==" | "!=");
             if self.f.const_fn {
                 let actual = self.final_type(ty);
@@ -5718,7 +6212,38 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .collect(),
                 })
                 .collect();
-            let keep_evidence = self.cx.locals || self.unfolds.iter().any(|(site, _)| site == node);
+            let keep_evidence = self.cx.locals
+                || self.cx.sigs.has_generated_traits()
+                || self.unfolds.iter().any(|(site, _)| site == node);
+            // A generated method can use the projected prerequisites
+            // of its own interface. Never assume its implementation.
+            let mut scope = std::borrow::Cow::Borrowed(self.f.as_ref());
+            if self.computing_code
+                && !required.is_empty()
+                && let Some(interface) = crate::items::quoted_interface(
+                    &self.cx.reader,
+                    self.cx.sigs,
+                    self.file,
+                    self.cx.reader.node(self.file, *node),
+                )
+                .or_else(|| {
+                    crate::items::fragment_interface(
+                        &self.cx.reader,
+                        self.file,
+                        self.cx.reader.node(self.file, *node),
+                        self.cx.reader.node(self.file, self.sig.node),
+                    )
+                })
+                && let Some(header) = self.cx.sigs.traits.get(&interface)
+            {
+                for required in &header.bounds {
+                    if matches!(self.kind(required.receiver), Kind::Associated(..))
+                        && required.arguments.is_empty()
+                    {
+                        scope.to_mut().bounds.push(required.clone());
+                    }
+                }
+            }
             if let [goal] = required.as_slice()
                 && callee.trait_owner == Some(goal.interface)
                 && self
@@ -5727,28 +6252,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     .std()
                     .is_lang(goal.interface, "logic.partial_equiv")
             {
-                if let Some(found) =
-                    crate::founded::relation_evidence(self.cx.sigs, &mut self.tys, &self.f, goal)
-                {
-                    if keep_evidence {
-                        let mut selected = Vec::new();
-                        found.collect_impls(&mut selected);
-                        retain_implementations(&mut implementations, selected);
-                        *call_impls.last_mut().unwrap() = Some(vec![found]);
+                match crate::founded::relation_evidence(self.cx.sigs, &mut self.tys, &scope, goal) {
+                    Err(crate::founded::RelationFailure::Unpublished) => continue,
+                    Ok(found) => {
+                        if keep_evidence {
+                            let mut selected = Vec::new();
+                            found.collect_impls(&mut selected);
+                            retain_implementations(&mut implementations, selected);
+                            *call_impls.last_mut().unwrap() = Some(vec![found]);
+                        }
                     }
-                } else {
-                    // Keep operator diagnostics at the comparison, including
-                    // a chain link keyed by its first token. An explicit
-                    // call still reports the unsatisfied method bound.
-                    let site = self.cx.reader.node(self.file, *node);
-                    if site.is_token() || site.kind() == K::BinExpr {
-                        let (op, at) = if site.is_token() {
-                            ("==".to_owned(), site.span())
-                        } else {
-                            self.operator(site)
-                        };
-                        let shown = self.show(goal.receiver);
-                        self.report(
+                    Err(crate::founded::RelationFailure::Missing) => {
+                        // Keep operator diagnostics at the comparison, including
+                        // a chain link keyed by its first token. An explicit
+                        // call still reports the unsatisfied method bound.
+                        let site = self.cx.reader.node(self.file, *node);
+                        if site.is_token() || site.kind() == K::BinExpr {
+                            let (op, at) = if site.is_token() {
+                                ("==".to_owned(), site.span())
+                            } else {
+                                self.operator(site)
+                            };
+                            let shown = self.show(goal.receiver);
+                            self.report(
                             Diagnostic::new(
                                 codes::NO_OPERATOR,
                                 format!("`{op}` is not defined for `{shown}`"),
@@ -5759,14 +6285,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                 "supply the logical comparison, or use `===` or `!==` for sameness",
                             ),
                         );
-                    } else {
-                        self.missing_requirement(
-                            span,
-                            callee,
-                            arguments,
-                            &required,
-                            crate::queries::RequirementFailure::Bound(0),
-                        );
+                        } else {
+                            self.missing_requirement(
+                                span,
+                                callee,
+                                arguments,
+                                &required,
+                                crate::queries::RequirementFailure::Bound(0),
+                            );
+                        }
                     }
                 }
                 continue;
@@ -5780,11 +6307,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 &self.cx.reader,
                 self.cx.sigs,
                 &self.tys,
-                &self.f,
+                &scope,
                 callee,
                 arguments,
                 &required,
             );
+            // The direct evidence fallback must see the same prerequisites
+            // as the query. Keep them local to this call in the quotation.
+            let outer = match scope {
+                std::borrow::Cow::Owned(method) => Some(std::mem::replace(
+                    &mut self.f,
+                    std::borrow::Cow::Owned(method),
+                )),
+                std::borrow::Cow::Borrowed(_) => None,
+            };
             match requirements {
                 Ok(crate::queries::CallEvidence::Missing(missing)) => {
                     self.missing_requirement(span, callee, arguments, &required, missing)
@@ -5868,6 +6404,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                 }
                 _ => {}
+            }
+            if let Some(outer) = outer {
+                self.f = outer;
             }
             // what the callee's bounds fix, `T: Tr<N = U>`, holds here
             for e in &callee.equalities {
@@ -5977,6 +6516,30 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 call_contracts.push(Vec::new());
             }
         }
+        let dispatch = if self.cx.module_template
+            || !self.cx.sigs.declaring_methods.is_empty()
+            || !self.cx.sigs.declaring_helpers().is_empty()
+        {
+            crate::declaring_calls::Dispatch::collect(
+                self.cx.sigs,
+                self.sig,
+                calls
+                    .iter()
+                    .zip(&call_impls)
+                    .map(|((n, f, _), proof)| (*n, *f, proof.as_deref())),
+            )
+        } else {
+            Default::default()
+        };
+        let generated_read = crate::declaring_calls::first_read(
+            &self.cx.reader.unrecorded().world,
+            self.cx.sigs,
+            &self.f,
+            &self.tys,
+            calls
+                .iter()
+                .map(|(node, f, args)| (*node, *f, args.first().copied())),
+        );
         if self.cx.foreign.objects() && !self.f.logic {
             let mut owned: Vec<_> = self
                 .locals
@@ -6171,10 +6734,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .into_iter()
             .map(|(n, types)| (n, types.iter().map(|t| self.final_type(*t)).collect()))
             .collect();
+        let generated_read = generated_read.or_else(|| {
+            crate::declaring_calls::evidence_read(
+                &self.cx.reader.unrecorded().world,
+                self.cx.sigs,
+                self.sig,
+                &implementations,
+                &dispatch,
+            )
+        });
         FnResult {
             diags: self.diags,
             locals,
             callees,
+            generated_read,
+            dispatch,
             exposure: self.exposure,
             body: body.map(|(exprs, pats, locals, calls, chains)| Body {
                 local: self.tys.into_local(),
@@ -7151,6 +7725,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         match tail.and_then(|s| s.children().find(|c| is_expr(c.kind()))) {
             Some(e) => {
+                let e = if is_entries_after_value(e) && generated_arm_block(n) {
+                    let Some(value) = self.arm_operand(e) else {
+                        return self.error_ty();
+                    };
+                    value
+                } else {
+                    e
+                };
                 self.result = result;
                 self.check(e, exp)
             }
@@ -7756,7 +8338,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // local has each binder's opaque type
         let mut hidden_as = None;
         let annotated = annot.map(|t| {
-            let ty = if self.logic {
+            let ty = if self.computing_code {
+                let at = self.f.node;
+                self.changeable_in_tuple(t);
+                self.type_lowerer().signature_ty(t, at)
+            } else if self.logic {
                 self.lower(t)
             } else {
                 self.lower_at(t, SomeAt::Value)
@@ -7826,6 +8412,30 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let exp = annotated.map(|(ty, span)| Exp {
                 ty,
                 why: self.why(span, Reason::Annotated),
+            });
+            // Unsuffixed text in an untyped computation local defaults
+            // to Name. A written type still supplies the context, and
+            // locals inside a quoted runtime body retain ordinary str.
+            let exp = exp.or_else(|| {
+                if !self.computing_code
+                    || init?.kind() != K::Lit
+                    || !init?
+                        .child(K::Str)
+                        .is_some_and(|s| text_literal(s.text(self.text)))
+                {
+                    return None;
+                }
+                let stage = std::iter::successors(s.parent(), |p| p.parent())
+                    .find(|p| matches!(p.kind(), K::TemplateExpr | K::Splice));
+                if stage.is_some_and(|n| n.kind() == K::TemplateExpr) {
+                    return None;
+                }
+                let id = self.cx.reader.std().lang_item("macros.name")?;
+                let empty = self.tys.mk_list(&[]);
+                Some(Exp {
+                    ty: self.mk(Kind::Adt(id, empty)),
+                    why: None,
+                })
             });
             if s.child(K::PermBinds).is_some() {
                 self.named_value = init.map(Node::span);
@@ -8624,6 +9234,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 text_literal(text)
             }),
             K::PathExpr => true,
+            K::Splice => self.text_splice(e) || self.variable_splice(e),
             // a part of a value is a value (`values.place.fresh`)
             K::FieldExpr | K::IndexExpr | K::DerefExpr => {
                 first_expr(e).is_some_and(|i| self.is_place(i))
@@ -8811,31 +9422,44 @@ impl<'c, 'r> Fcx<'c, 'r> {
         true
     }
 
-    /// A field of a `Ref` or `RefMut` on the way to a place that is
-    /// changed: a new address in it would be a reference no rule made.
-    fn written_reference(&mut self, place: Node<'r>, doing: &str) -> bool {
-        if self.reference_fields.is_empty() {
+    /// Check the entire path so an exclusive loan or a write through
+    /// a nested projection cannot change a protected field.
+    fn written_projection(&mut self, place: Node<'r>, doing: &str) -> bool {
+        if self.protected_fields.is_empty() {
             return false;
         }
         let mut e = place;
         loop {
-            let selected = self.reference_fields.iter().find(|(n, _)| *n == e.index());
-            if let Some((_, id)) = selected.copied() {
-                let adt = &self.cx.sigs.adts[&id];
-                if adt.foreign_object {
-                    let field = e.child(K::Ident).map_or("", |f| f.text(self.text));
-                    self.report(
-                        crate::objects::only_foreign(
-                            format!("only foreign code changes `{field}`"),
-                            place.span(),
-                            "a logical field",
-                            &adt.name,
-                        )
-                        .help("call a foreign function that changes the object"),
-                    );
-                    return true;
+            let selected = self.protected_fields.iter().find(|(n, _)| *n == e.index());
+            if let Some((_, field)) = selected.copied() {
+                match field {
+                    ProtectedField::Reference(id) => {
+                        let adt = &self.cx.sigs.adts[&id];
+                        if adt.foreign_object {
+                            let field = e.child(K::Ident).map_or("", |f| f.text(self.text));
+                            self.report(
+                                crate::objects::only_foreign(
+                                    format!("only foreign code changes `{field}`"),
+                                    place.span(),
+                                    "a logical field",
+                                    &adt.name,
+                                )
+                                .help("call a foreign function that changes the object"),
+                            );
+                            return true;
+                        }
+                        return self.require_projection(id, place.span(), Some(doing));
+                    }
+                    ProtectedField::Metadata(description) => {
+                        self.report(Diagnostic::new(
+                            codes::NOT_MUTABLE,
+                            format!("{description} cannot be {doing}"),
+                            e.span(),
+                            "this projection is read-only",
+                        ));
+                        return true;
+                    }
                 }
-                return self.require_projection(id, place.span(), Some(doing));
             }
             match first_expr(e) {
                 Some(inner) => e = inner,
@@ -8952,7 +9576,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             place = inner;
         }
-        if place.kind() == K::Lit && place.child(K::Str).is_some() && self.is_place(place) {
+        if (place.kind() == K::Lit && place.child(K::Str).is_some() && self.is_place(place))
+            || self.text_splice(place)
+        {
             self.report(Diagnostic::new(
                 codes::NOT_MUTABLE,
                 "cannot mutably borrow an immutable text literal",
@@ -8962,7 +9588,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return;
         }
         let base = self.place_base(place);
-        if self.written_static(base, doing) || self.written_reference(place, doing) {
+        if self.written_static(base, doing) || self.written_projection(place, doing) {
             return;
         }
         let steps: Vec<_> = own.into_iter().chain(self.steps_to(place)).collect();
@@ -9088,6 +9714,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     | K::FieldExpr
                     | K::IndexExpr
                     | K::WithPerms
+                    | K::Splice
                     | K::Lit
                     | K::StructExpr
                     | K::ArrayExpr
@@ -9137,6 +9764,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if matches!(n.kind(), K::CallExpr | K::StructExpr | K::PathExpr) {
             self.model_expected = match exp {
                 Some(e)
+                    if n.kind() == K::StructExpr
+                        && crate::items::subject_initializer(
+                            &self.cx.reader,
+                            self.file,
+                            n,
+                            self.sig,
+                        )
+                        .is_some() =>
+                {
+                    Some(e.ty)
+                }
+                // A literal in a variant payload needs its expected Name
+                // before ordinary string inference fixes it to str.
+                Some(e)
+                    if self.computing_code
+                        && n.kind() == K::CallExpr
+                        && matches!(self.kind(self.shallow(e.ty)), Kind::Adt(_, args)
+                        if self.tys.list(args).iter().any(|&t| self.computing_name(t))) =>
+                {
+                    Some(e.ty)
+                }
+                Some(e)
                     if self.logic
                         && (self.model_view(e.ty).is_some()
                             || matches!(self.kind(self.shallow(e.ty)), Kind::Adt(..))) =>
@@ -9182,6 +9831,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::ParenExpr if exprs(n).len() == 1 => {
                 self.result = result;
                 self.check_place(exprs(n)[0], exp, self.mutable_place == Some(n.index()))
+            }
+            K::TemplateExpr => self.template(n, exp),
+            K::Splice => self.splice(n, exp, false),
+            K::BangExpr => {
+                let t = self.macro_use(n);
+                self.expect(n, t, exp);
+                t
             }
             K::ByExpr => {
                 self.result = result;
@@ -9333,12 +9989,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     && let Some(Def::Item(id)) = self.cx.reader.def(self.file, last.index())
                     && let Some(&fid) = self.cx.sigs.fn_of_item.get(&id) =>
             {
+                // A macro has a call signature for checking `!`. It
+                // never supplies an address, a logical function or evidence.
+                if self.cx.reader.item(id).name == "concat"
+                    && self.cx.reader.std().lang_item("macros.concat") == Some(id)
+                {
+                    return self.runtime_concat(last);
+                }
+                if self.cx.sigs.is_template(fid.0 as usize) {
+                    return self.macro_value(last);
+                }
                 match expected {
                     Kind::FnPtr(..) => self.function_pointer(n, exp, fid),
                     _ => self.logical_function_item(n, exp, fid),
                 }
             }
             K::Lit => {
+                if let Some(exp) = exp
+                    && self.computing_name(exp.ty)
+                    && n.child(K::Str)
+                        .is_some_and(|s| text_literal(s.text(self.text)))
+                {
+                    return exp.ty;
+                }
                 let t = self.lit(n);
                 self.expect(n, t, exp);
                 t
@@ -9580,7 +10253,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 t
             }
             _ => {
-                let t = self.infer(n);
+                let t = self.infer(n, exp);
                 self.expect(n, t, exp);
                 t
             }
@@ -9637,7 +10310,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(place) = first_expr(n) else {
             return self.unknown();
         };
-        let t = self.check_place(place, exp, written == Mode::Mut);
+        // A shared accessor in the library may yield text as its bytes.
+        // Keep the source place typed as str so Core checks the conversion,
+        // the original borrow and its snapshot at the return.
+        let bytes = exp.filter(|e| {
+            mode == Mode::Shr
+                && written == Mode::Shr
+                && matches!(self.kind(self.shallow(e.ty)),
+                    Kind::Slice(elem) if self.kind(self.shallow(elem)) == Kind::Int(IntTy::U8))
+                && self
+                    .cx
+                    .reader
+                    .std()
+                    .in_std(self.cx.reader.module(self.file))
+        });
+        let t = if let Some(bytes) = bytes {
+            let found = self.check_place(place, None, false);
+            if self.kind(self.shallow(found)) == Kind::Str {
+                bytes.ty
+            } else {
+                self.expect(place, found, exp);
+                found
+            }
+        } else {
+            self.check_place(place, exp, written == Mode::Mut)
+        };
         self.check_yielded_place(place, written == Mode::Mut && written == mode);
         if written != mode {
             let start = n.span().start;
@@ -9666,7 +10363,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         t
     }
 
-    fn infer(&mut self, n: Node<'r>) -> Ty {
+    fn infer(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
         match n.kind() {
             K::Lit => self.lit(n),
             // a bare name written as an index term, `A::Bound<p>`
@@ -9767,8 +10464,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::ArrayExpr => self.array_literal(n, None),
             K::RepeatExpr => self.repeated(n, None),
-            K::CallExpr => self.call(n),
-            K::MethodCall => self.method_call(n),
+            K::CallExpr => self.call(n, exp),
+            K::MethodCall => self.method_call(n, exp),
             K::FieldExpr => self.field(n),
             K::IndexExpr => self.index(n),
             K::DerefExpr => self.deref(n),
@@ -10074,6 +10771,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some(&d) => (d, true),
             None => (self.sig.ret, false),
         };
+        // A failure propagated out of this method cannot carry its
+        // proof. A nested try block keeps the return inside the method.
+        if !inner
+            && self.cx.module_template
+            && needs_evidence(self.cx.reader.node(self.file, self.sig.node))
+        {
+            self.report(missing_evidence(n));
+        }
         if !self.unsaid(dest) {
             match self.try_parts(dest) {
                 Ok(None) => {
@@ -10195,6 +10900,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.require_kept(p, item, true);
             self.require_irrefutable(p, ty, "`for`");
         }
+        if self.computing_code && n.child(K::Dollar).is_some() {
+            // Check the statement template once, with the element in
+            // scope. Its body has no control target in the evaluator.
+            let Some(branch) = n.child(K::TemplateExpr) else {
+                return self.error_ty();
+            };
+            if crate::templates::array_fill(n)
+                || branch.child(K::FieldInit).is_some()
+                || self
+                    .cx
+                    .sigs
+                    .member_quote(self.file, branch.index())
+                    .is_some()
+            {
+                return self.check(branch, exp);
+            }
+            let ty = self.statement_code();
+            self.check(branch, Some(&Exp { ty, why: None }));
+            return ty;
+        }
         // `for x # (st) in ..`: the step's proof (`ops.for.place`)
         self.bind_proof_names(n.child(K::PermBinds));
         self.loop_body(n, LoopKind::For, exp)
@@ -10276,7 +11001,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// check; a permission entry takes the value passed.
     fn return_entries(&mut self, w: Node<'r>) {
         let f = self.sig;
-        let declaration = self.cx.reader.node(f.file, f.node);
+        // A method quotation returns its own proofs, independent of
+        // the producer's result type and contract.
+        let declaration = if self.computing_code {
+            std::iter::successors(w.parent(), |n| n.parent())
+                .find(|n| matches!(n.kind(), K::FnItem | K::MacroItem))
+        } else {
+            None
+        }
+        .unwrap_or_else(|| self.cx.reader.node(f.file, f.node));
         let declaration_text = self.cx.reader.text(f.file);
         let entries: Vec<Node<'r>> =
             crate::items::contract_entries(declaration, K::Gives).collect();
@@ -10556,7 +11289,65 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unknown();
         };
         let name = last.text(self.text);
-        match self.cx.reader.def(self.file, last.index()) {
+        let mut binding = self.cx.reader.def(self.file, last.index());
+        if self.computing_code {
+            binding = crate::templates::operand(n, binding, |at| self.cx.reader.def(self.file, at));
+        }
+        if let Some(Def::Local(l)) = binding
+            && l.kind == proverb_resolve::LocalKind::SelfValue
+            && l.decl == last.index()
+        {
+            // The same subject can occur in several witness arguments.
+            // A Var alone can be an arbitrary output and is not a subject.
+            let mut subject = None;
+            if self.computing_code && self.field_quote.is_some() {
+                for p in &self.sig.params {
+                    let ty = match self.kind(p.ty) {
+                        Kind::Adt(id, args)
+                            if self.cx.reader.is_lang(id, "macros.struct")
+                                || self.cx.reader.is_lang(id, "macros.enum")
+                                || self.cx.reader.is_lang(id, "macros.decl") =>
+                        {
+                            self.tys.view().list(args).first().copied()
+                        }
+                        _ => crate::items::members::field_scope(
+                            self.cx.reader.std(),
+                            &self.tys.view(),
+                            p.ty,
+                        )
+                        .map(|(s, ..)| s),
+                    };
+                    if let Some(ty) = ty {
+                        if subject.is_some_and(|other| other != ty) {
+                            subject = None;
+                            break;
+                        }
+                        subject = Some(ty);
+                    }
+                }
+            }
+            let Some(ty) = subject else {
+                self.report(*macros::stage(
+                    last,
+                    "a receiver fragment needs one subject",
+                ));
+                return self.error_ty();
+            };
+            self.locals.insert(
+                l.decl,
+                Local {
+                    name: "self".into(),
+                    ty,
+                    mutable: false,
+                    mode: Mode::Shr,
+                    span: last.span(),
+                    deferred: false,
+                    origin: Origin::Receiver,
+                },
+            );
+            return ty;
+        }
+        match binding {
             Some(Def::Local(l)) => match self.locals.get(&l.decl) {
                 Some(loc) => loc.ty,
                 None => {
@@ -10610,6 +11401,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         let ty = ty.unwrap_or_else(|| self.unknown());
                         self.shared_static(n, id, ty);
                         ty
+                    }
+                    ItemKind::Macro => self.macro_value(last),
+                    ItemKind::Fn
+                        if item.name == "concat"
+                            && self.cx.reader.std().lang_item("macros.concat") == Some(id) =>
+                    {
+                        self.runtime_concat(last)
                     }
                     // a function's address (`gen.any.fn-address`): its
                     // type arguments mention no type a destructure introduced
@@ -10705,6 +11503,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The type of a constant or of a static that is not `static mut` is
     /// `Literal` (`const.item`, `static.class`, P0262).
+    // Check the resolved standard trait with the ordinary implementation
+    // query. A local trait with the same spelling supplies no evidence.
+    fn structural_input(&mut self, receiver: Ty) -> bool {
+        let Some(interface) = self.cx.reader.std().std_item("cmp", "Structural") else {
+            return false;
+        };
+        let goal = TraitApplication {
+            interface,
+            receiver,
+            arguments: Vec::new(),
+        };
+        self.nested_impls((self.f.file, &[]), &[], &[goal], 0)
+            .is_some_and(|evidence| evidence.len() == 1)
+    }
+
     fn literal_type(&mut self, ty: Ty, what: &str, name: Span) {
         if crate::literal(&mut self.tys, self.cx.sigs, ty) != Some(false) {
             return;
@@ -11295,7 +12108,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    fn call(&mut self, n: Node<'r>) -> Ty {
+    fn call(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
         let expected = self.model_expected.take();
         let payload_expected = self.payload_expected.take();
         let any_expected = self.any_expected.take();
@@ -11307,7 +12120,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.qualified_call(n, callee, &args);
         }
         if callee.kind() != K::PathExpr {
-            return self.call_value(n, callee, callee, &args);
+            if callee.kind() == K::Splice && self.forwards_signature() {
+                // The matched argument pack was validated as a unit in
+                // the declaring pass. Check the actual call again, with
+                // all concrete parameters, in every emitted sibling.
+                return self.sig.ret;
+            }
+            return self.call_value(n, callee, callee, &args, exp);
         }
         let names = segments(callee);
         let Some(last) = names.last().copied() else {
@@ -11327,6 +12146,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let item = self.cx.reader.item(id);
                 match (item.kind, self.cx.sigs.fn_of_item.get(&id)) {
                     (ItemKind::Fn, Some(&fid)) => {
+                        if item.name == "concat"
+                            && !self.computing_code
+                            && self.cx.reader.std().lang_item("macros.concat") == Some(id)
+                        {
+                            return self.runtime_concat(last);
+                        }
                         if is_layout_fn(&self.cx.reader.unrecorded().world, id) {
                             self.layout_known(callee, id);
                             // In a proof, use the logical layout query named
@@ -11350,6 +12175,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.call_fn(n, fid, last, &args, None)
                     }
                     (ItemKind::Fn, None) => self.unchecked_args(&args),
+                    (ItemKind::Macro, _) => self.macro_called(last, &args),
                     // `P(e, ..)`: a declared proposition at its arguments
                     (ItemKind::Prop, _) if self.cx.sigs.props.contains_key(&id) => {
                         self.apply_prop(n, callee, id, &args);
@@ -11369,7 +12195,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.unchecked_args(&args);
                         self.error_ty()
                     }
-                    _ => self.call_value(n, callee, last, &args),
+                    _ => self.call_value(n, callee, last, &args, exp),
                 }
             }
             Some(Def::Variant(id, i)) => {
@@ -11442,6 +12268,53 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         d => Some(d),
                     })
                     .flatten();
+                // Resolve S::member from the producer's declared evidence.
+                // Repeating inherent lookup at the use could silently pick
+                // a different method of the concrete subject.
+                if names.len() == 2
+                    && let Some(Def::Local(local)) = base
+                    && self.f.owner.is_some()
+                    && let Some(receiver) = self.f.self_ty
+                    && let Some(bounds) = crate::items::subject_bounds(
+                        &self.cx.reader,
+                        self.cx.sigs,
+                        self.file,
+                        callee,
+                        local.decl,
+                    )
+                {
+                    let mut available = bounds.to_vec();
+                    if crate::queries::extend_method_bounds(
+                        &self.cx.reader,
+                        self.cx.sigs,
+                        &mut self.tys,
+                        &mut available,
+                    )
+                    .is_ok()
+                    {
+                        available.retain(|b| matches!(self.kind(b.receiver), Kind::Param(0)));
+                        if let [(fid, bound)] =
+                            self.methods_from_bounds(&available, &name).as_slice()
+                        {
+                            let mut args_at_use = vec![receiver];
+                            args_at_use.extend(
+                                bound
+                                    .arguments
+                                    .iter()
+                                    .map(|&arg| self.tys.subst(arg, &[receiver])),
+                            );
+                            return self.call_trait_member(n, last, *fid, &args, &args_at_use);
+                        }
+                    }
+                    self.report(Diagnostic::new(
+                        codes::MACRO_STAGE,
+                        "cannot resolve the subject's associated function",
+                        last.span(),
+                        "expected one declared trait bound",
+                    ));
+                    self.unchecked_args(&args);
+                    return self.error_ty();
+                }
                 let abstract_receiver = if names.len() == 2 {
                     match base {
                         Some(Def::Local(local)) => self
@@ -11703,12 +12576,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                     };
                 }
-                // which item a path names is part of the body's content
+                // A source sequence alias fixes its category even when
+                // new() has no arguments to infer the type from. Keep
+                // the normal static method lookup and argument checks.
                 if names.len() >= 2
                     && let Some(Def::Item(id)) = base
-                    && self.cx.sigs.adts.contains_key(&id)
+                    && let Some((id, owner_type)) = self.static_owner(callee, id)
                 {
-                    let owner_type = self.qualifier_type(callee, id);
                     match self.find_method(id, &name, last, true, owner_type) {
                         Method::Fn(fid, owner) => {
                             return self
@@ -11738,8 +12612,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 self.unchecked_args(&args)
             }
-            _ => self.call_value(n, callee, last, &args),
+            _ => self.call_value(n, callee, last, &args, exp),
         }
+    }
+
+    fn static_owner(&mut self, callee: Node<'r>, id: ItemId) -> Option<(ItemId, Option<Ty>)> {
+        if self.cx.sigs.adts.contains_key(&id) {
+            return Some((id, self.qualifier_type(callee, id)));
+        }
+        if !self.cx.reader.fragment_alias(id) {
+            return None;
+        }
+        if callee.children().any(|s| s.child(K::GenericArgs).is_some()) {
+            self.report(Diagnostic::new(
+                codes::MACRO_STAGE,
+                "invalid sequence constructor",
+                callee.span(),
+                "use the declared category without type arguments",
+            ));
+            return None;
+        }
+        let ty = self.type_lowerer().alias(id, callee);
+        let Kind::Adt(owner, _) = self.kind(ty) else {
+            return None;
+        };
+        Some((owner, Some(ty)))
     }
 
     /// The type a path's qualifier names, at arguments still to be found where
@@ -11870,7 +12767,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.report(d);
         }
         for (&a, &ty) in args.iter().zip(&params) {
-            self.check_parameter_argument(a, name, ("value", Mode::Val, ty, span, file));
+            self.check_parameter_argument(a, name, ("value", Mode::Val, ty, span, file), false);
         }
         self.unchecked_args(args.get(params.len()..).unwrap_or_default());
         if let Some(path) = first_expr(n) {
@@ -12132,13 +13029,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         );
         let (candidates, only) =
             crate::coherence::candidates(self.cx.sigs, &self.tys, interface, ordinary);
-        // Only overlapping heads need full selection. With no head,
-        // inherited bounds are the only possible evidence.
+        // Every type has a model. With no written implementation the
+        // structural reader supplies it, just as for T::model(s).
+        let structural = candidates == 0 && Some(interface) == self.cx.sigs.model_trait;
         let inherited = !explicit
+            && !structural
             && candidates != 1
-            && (candidates > 1
-                || !self.f.bounds.is_empty()
-                || Some(interface) == self.cx.sigs.model_trait)
+            && (candidates > 1 || !self.f.bounds.is_empty())
             && crate::queries::qualified_evidence(
                 &self.cx.reader,
                 self.cx.sigs,
@@ -12154,12 +13051,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .unwrap_or(false);
         // a member of a trait the receiver, known exactly, does not
         // implement: the missing implementation is the error
-        if member.is_some()
-            && !explicit
-            && !inherited
-            && candidates == 0
-            && self.known_exactly(receiver)
-        {
+        let available = explicit || structural || inherited || candidates == 1;
+        if member.is_some() && !available && candidates == 0 && self.known_exactly(receiver) {
             let shown = self.show(receiver);
             let trait_name = self.cx.reader.item(interface).name.clone();
             self.report(
@@ -12173,7 +13066,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
             return None;
         }
-        if member.is_none() || (!explicit && !inherited && candidates != 1) {
+        if member.is_none() || !available {
             self.report(
                 Diagnostic::new(
                     if candidates > 1 {
@@ -12346,8 +13239,74 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    fn call_value(&mut self, n: Node<'r>, callee: Node<'r>, at: Node<'r>, args: &[Node<'r>]) -> Ty {
+    fn call_value(
+        &mut self,
+        n: Node<'r>,
+        callee: Node<'r>,
+        at: Node<'r>,
+        args: &[Node<'r>],
+        exp: Option<&Exp<'r>>,
+    ) -> Ty {
         let t = self.check(callee, None);
+        if self.computing_code
+            && callee.kind() == K::Splice
+            && matches!(self.kind(t),Kind::Adt(id,_) if self.cx.reader.is_lang(id,"macros.variant"))
+        {
+            if self.logic || n.child(K::GenericArgs).is_some() {
+                self.report(*macros::stage(
+                    callee,
+                    "expected a runtime variant constructor",
+                ));
+                return self.error_ty();
+            }
+            for &arg in args {
+                if arg.kind() == K::Splice {
+                    let ty = self.splice(arg, None, true);
+                    if self.keeps(arg) {
+                        self.exprs.push((arg.index(), ty));
+                    }
+                } else {
+                    self.check(arg, None);
+                }
+            }
+            // The destination checks the actual enum identity and field
+            // types even when a helper supplies the descriptor.
+            if let Some(p) = self.sig.params.first()
+                && let Kind::Adt(id, params) = self.kind(p.ty)
+                && (self.cx.reader.is_lang(id, "macros.enum")
+                    || self.cx.reader.is_lang(id, "macros.decl"))
+                && let [subject] = self.tys.view().list(params)
+            {
+                let subject = *subject;
+                if exp.is_some_and(|e| {
+                    matches!(self.kind(self.shallow(e.ty)), Kind::Std(Std::Snap, _))
+                }) {
+                    return self.snap(subject);
+                }
+                if let Some(expected) = exp
+                    && let Kind::Associated(tr, _, _, _) = self.kind(self.shallow(expected.ty))
+                    && Some(tr) == self.cx.sigs.model_trait
+                {
+                    if !self
+                        .f
+                        .generics
+                        .first()
+                        .is_some_and(|g| g.requires_derived_model(&self.cx.reader, self.file))
+                    {
+                        self.report(Diagnostic::new(
+                            codes::MACRO_STAGE,
+                            "opening the subject's model requires `DerivedModel`",
+                            callee.span(),
+                            "add this bound to the subject",
+                        ));
+                        return self.error_ty();
+                    }
+                    return self.model_projection(subject).unwrap_or(subject);
+                }
+                return subject;
+            }
+            return self.fresh(VarKind::Any);
+        }
         // a parameter of a proof closure, written without its type, is a
         // hypothesis where it is applied: a function would need its type
         if self.logic
@@ -12647,6 +13606,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             self.const_call(at, fid, f);
         }
+        if !self.computing_code
+            && matches!(f.name.as_str(), "at" | "of" | "new")
+            && let Some(Kind::Adt(id, _)) = f.self_ty.map(|t| sigs.interner.global_kind(t))
+            && (self.cx.reader.std().lang_item("macros.name") == Some(id)
+                || self.cx.reader.std().lang_item("macros.error") == Some(id)
+                || self.cx.reader.std().lang_item("macros.var") == Some(id)
+                || self.cx.reader.std().lang_item("macros.fragments") == Some(id))
+        {
+            self.report(Diagnostic::new(
+                codes::MACRO_STAGE,
+                "this operation computes code",
+                at.span(),
+                "use it in a macro or its helper",
+            ));
+            return self.error_ty();
+        }
         // Once the callee is known, no argument or inferred type can
         // make a runtime call legal here. Avoid misleading mode errors.
         if self.logic
@@ -12782,6 +13757,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 None => (&p.name, p.mode, p.ty, p.span, f.file),
             });
         }
+        // All collected expressions share one substitution, including
+        // inference from the fixed prefix and result. Leave ordinary
+        // calls and the signature table untouched.
+        if n.kind() == K::BangExpr
+            && let Some(crate::templates::Code::Entry { rest, options, .. }) =
+                sigs.macro_code.get(&(f.file.0, f.node))
+        {
+            if options.is_some() {
+                params.pop();
+            }
+            if let Some(first) = rest
+                && *first + 1 == params.len()
+                && let Some(last) = params.pop()
+            {
+                params.resize(args.len().max(*first), last);
+            }
+        }
         if args.len() != params.len() {
             let added = self.added_arguments(n, args);
             let given = args.len() - added;
@@ -12815,6 +13807,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             arguments.sort_by_key(|(pos, _)| places.contains(pos));
         }
         for (pos, (&argument, &(name, mode, formal, span, file))) in arguments {
+            if n.kind() == K::BangExpr && self.erased_index(formal) {
+                // Each such argument has its own type, including every
+                // element in a collection. Keep the actual type on its node.
+                self.lent_place(argument, called, (name, mode, span, file), None);
+                continue;
+            }
             let mut ty = self.tys.subst(formal, &targs);
             if pos >= first {
                 ty = self.tys.subst_values(ty, &values);
@@ -12841,10 +13839,50 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }),
                 );
             } else {
-                self.check_parameter_argument(argument, called, (name, mode, ty, span, file));
+                if self.computing_code
+                    && mode == Mode::Val
+                    && let Kind::Adt(id, parts) = self.kind(formal)
+                    && self.cx.reader.is_lang(id, "macros.struct")
+                    && let [subject] = self.tys.list(parts)
+                    && let Kind::Param(slot) = self.kind(*subject)
+                    && let Some(param) = f.generics.get(slot as usize)
+                    && self.record_argument(argument, ty, !param.maybe_linear)
+                {
+                    continue;
+                }
+                let generic = self.computing_code && matches!(self.kind(formal), Kind::Param(_));
+                self.check_parameter_argument(
+                    argument,
+                    called,
+                    (name, mode, ty, span, file),
+                    generic,
+                );
             }
         }
         self.unchecked_args(args.get(params.len()..).unwrap_or_default());
+        // The diagnostic carries an origin, never an arbitrary guest value.
+        if self.computing_code
+            && f.name == "at"
+            && matches!(f.self_ty.map(|ty| sigs.interner.global_kind(ty)), Some(Kind::Adt(id, _)) if self.cx.reader.is_lang(id, "macros.error"))
+            && let (Some(arg), [ty]) = (args.first(), targs.as_slice())
+            && !matches!(self.kind(self.shallow(*ty)), Kind::Adt(id, _) if self.cx.reader.is_lang(id, "macros.expr") || self.cx.reader.is_lang(id, "macros.struct") || self.cx.reader.is_lang(id, "macros.fn") || self.cx.reader.is_lang(id, "macros.field"))
+        {
+            self.report(*macros::stage(
+                *arg,
+                "a macro error needs an expression or declaration input",
+            ));
+        }
+        if self.computing_code
+            && targs.iter().any(|&t| self.erased_index(t))
+            && self.cx.sigs.macro_code.contains_key(&(f.file.0, f.node))
+        {
+            self.report(Diagnostic::new(
+                codes::MACRO_STAGE,
+                "this call requires a named expression type",
+                n.span(),
+                "use an `Expr` parameter to accept code without naming its type",
+            ));
+        }
         self.logical_arguments_from_impls(f, &targs);
         // An ordinary argument can determine another type through an
         // associated binding, just like a method receiver. Do not use
@@ -12873,7 +13911,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.record_input_indices(n, f, &targs);
         // `*f(..)` is the place that an `f` which returns by a borrow returns
         let borrows = self.f.ret_mode != Mode::Val || f.ret_mode != Mode::Val;
-        if self.cx.locals || self.logic || !f.generics.is_empty() || borrows {
+        if self.cx.locals
+            || self.logic
+            || !f.generics.is_empty()
+            || borrows
+            || !self.cx.sigs.declaring_methods.is_empty()
+            || !self.cx.sigs.declaring_helpers().is_empty()
+        {
             self.calls.push((n.index(), fid, targs.clone()));
         } else if self
             .contract_call
@@ -13553,6 +14597,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 arg,
                 &f.name,
                 (label, Mode::Val, proof, entry.span, f.file),
+                false,
             );
         }
         for need in f
@@ -13567,7 +14612,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let label = entry.label.as_deref().unwrap_or("permission");
             let ty = self.tys.subst(need.ty, types);
             let ty = self.tys.subst_values(ty, values);
-            self.check_parameter_argument(arg, &f.name, (label, need.mode, ty, entry.span, f.file));
+            self.check_parameter_argument(
+                arg,
+                &f.name,
+                (label, need.mode, ty, entry.span, f.file),
+                false,
+            );
         }
     }
 
@@ -13576,13 +14626,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
         a: Node<'r>,
         fname: &str,
         (pname, mode, ty, span, file): (&'r str, Mode, Ty, Span, FileId),
+        generic: bool,
     ) -> Ty {
         let exp = Exp {
             ty,
             why: Some(Why {
                 file,
                 span,
-                reason: Reason::Param(pname),
+                reason: if generic {
+                    Reason::GenericParam(pname)
+                } else {
+                    Reason::Param(pname)
+                },
             }),
         };
         let parameter = (pname, mode, span, file);
@@ -13737,7 +14792,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let is_ref = a.kind() == K::RefExpr;
         let is_mut = is_ref && a.child(K::Mut).is_some();
         // a string literal is passed by `&` with no `&` (`text.lit.bare`)
-        let bare = a.kind() == K::Lit && a.child(K::Str).is_some();
+        let bare = a.kind() == K::Lit && a.child(K::Str).is_some()
+            || self.forwarded_name(a)
+            || (self.computing_code
+                && a.kind() == K::FieldExpr
+                && fname == "of"
+                && exp.is_some_and(|e| self.kind(self.shallow(e.ty)) == Kind::Str)
+                && self.cx.reader.std().in_std(self.cx.reader.module(file)));
         let written = match (is_ref, is_mut) {
             (false, _) if bare && mode == Mode::Shr => Mode::Shr,
             (false, _) => Mode::Val,
@@ -13772,7 +14833,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some(t) => t,
             None => self.check_place(e, exp, written == Mode::Mut),
         };
-        if is_ref && !self.is_place(e) {
+        if is_ref && !self.is_place(e) && !(written == Mode::Shr && self.witness_splice(e)) {
             self.report(
                 Diagnostic::new(
                     codes::NOT_A_PLACE,
@@ -14087,7 +15148,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             .is_some_and(|fns| fns.iter().any(|f| f == name)),
                         _ => true,
                     });
-                if supplied {
+                // A rejected declaration batch has no lookup table. Do
+                // not diagnose missing names on those subjects until the
+                // declaration error is repaired.
+                if supplied || sigs.incomplete_members(adt) {
                     return Method::Unknown;
                 }
                 let methods: Vec<String> = sigs
@@ -14321,7 +15385,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// with those children that lowers as one (a template's `$for`).
     pub(crate) fn for_head(&mut self, n: Node<'r>, head: Node<'r>) -> Option<Ty> {
         self.for_iterator = None;
-        let elem = self.for_item(head);
+        let elem = self.for_item(n, head);
         if let Some(iter) = self.for_iterator.take() {
             self.iterator_calls(n, iter);
         }
@@ -14331,7 +15395,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// The item a `for` loop's head yields; the iterator it steps, when
     /// the head is one, goes to `for_iterator` (`ops.for.iter`,
     /// `ops.for.place`).
-    fn for_item(&mut self, head: Node<'r>) -> Option<Ty> {
+    fn for_item(&mut self, n: Node<'r>, head: Node<'r>) -> Option<Ty> {
         // Only a named iterator place may be stepped in place. Neither
         // kind of head invokes a conversion or enters a lending scope.
         let receiver = if head.kind() == K::RefExpr {
@@ -14349,6 +15413,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else {
             self.check(head, None)
         };
+        // An immutable compile-time argument pack yields values, never
+        // a mutable iterator place. Keep the same Option<Item> annotation
+        // on `in` as a normal loop without inventing Iterator evidence.
+        if self.computing_code
+            && head.kind() != K::RefExpr
+            && let Kind::Adt(id, args) = self.tys.kind(self.shallow(receiver))
+            && self.cx.reader.std().lang_item("macros.const_array") == Some(id)
+            && let [item] = self.tys.list(args)
+        {
+            let item = *item;
+            if self.cx.locals
+                && let Some(at) = n.child(K::In)
+                && let Some(option) = self.cx.reader.std().lang_item("option")
+            {
+                let ty = self.mk(Kind::Adt(option, args));
+                self.exprs.push((at.index(), ty));
+            }
+            return Some(item);
+        }
         // a range whose ends nothing has fixed yet steps by its ends' type
         // (`ops.range`: each integer type implements `Iterator` for a
         // `Range` of it), which the body's uses of the item or the default
@@ -14889,8 +15972,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// A short generic path is selected from declared evidence, independently
     /// of any expected return type. Duplicate bounds name one application.
     fn bound_methods(&mut self, rty: Ty, name: &str) -> Vec<(FnId, TraitApplication)> {
+        let available = self.available_method_bounds(rty);
+        self.methods_from_bounds(&available, name)
+    }
+
+    fn methods_from_bounds(
+        &self,
+        available: &[TraitApplication],
+        name: &str,
+    ) -> Vec<(FnId, TraitApplication)> {
         let mut candidates = vec![];
-        for bound in &self.available_method_bounds(rty) {
+        for bound in available {
             if let Some(tr) = self.cx.sigs.traits.get(&bound.interface) {
                 for &fid in &tr.methods {
                     if self.cx.sigs.fns[fid.0 as usize].name == name
@@ -14915,7 +16007,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    fn method_call(&mut self, n: Node<'r>) -> Ty {
+    fn method_call(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
         let parts: Vec<Node<'r>> = n.children().collect();
         let Some(recv) = parts.iter().copied().find(|c| is_expr(c.kind())) else {
             return self.unknown();
@@ -14939,6 +16031,111 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return self.unchecked_args(&args);
         };
         let name = name_tok.text(self.text).to_string();
+        if matches!(name.as_str(), "has" | "get")
+            && self.computing_code
+            && matches!(self.kind(rty),Kind::Adt(id,_) if self.cx.reader.is_lang(id,"macros.attrs"))
+        {
+            self.payload_args(n, &args, &[], &format!("`{name}`"), None);
+            let key = n
+                .child(K::GenericArgs)
+                .and_then(|a| {
+                    let mut args = a.children().filter(|t| !t.is_token());
+                    let first = args.next()?;
+                    args.next().is_none().then_some(first)
+                })
+                .filter(|t| t.kind().is_type_node())
+                .map(|t| self.lower(t));
+            if let Some(Kind::Adt(id, parts)) = key.map(|t| self.kind(t))
+                && self.tys.list(parts).is_empty()
+                && self
+                    .cx
+                    .sigs
+                    .adts
+                    .get(&id)
+                    .is_some_and(|a| a.literal && a.kind == crate::AdtKind::Struct)
+            {
+                if name == "get" {
+                    let Some(option) = self.cx.reader.std().lang_item("option") else {
+                        self.report(*macros::stage(n, "attribute retrieval needs Option"));
+                        return self.error_ty();
+                    };
+                    self.builtins
+                        .insert(n.index(), (BuiltinOp::GetAttribute(id), recv.index()));
+                    let record = self.mk(Kind::Adt(id, parts));
+                    let params = self.tys.mk_list(&[record]);
+                    return self.mk(Kind::Adt(option, params));
+                }
+                self.builtins
+                    .insert(n.index(), (BuiltinOp::HasAttribute(id), recv.index()));
+                return self.mk(Kind::Bool);
+            }
+            self.report(*macros::stage(
+                n,
+                "attribute lookup needs one concrete Literal record type",
+            ));
+            return self.error_ty();
+        }
+        if matches!(name.as_str(), "require" | "require_with")
+            && self.computing_code
+            && (matches!(self.kind(rty),Kind::Adt(id,_) if self.cx.reader.is_lang(id,"macros.field") || self.cx.reader.is_lang(id,"macros.payload"))
+                || self.code_index(rty).is_some_and(|t| self.erased_index(t)))
+        {
+            self.builtin_call(n, recv, BuiltinOp::RequireField);
+            if name == "require_with" {
+                let Some(key) = self.cx.reader.std().lang_item("macros.name") else {
+                    self.report(*macros::stage(n, "missing the macro name type"));
+                    return self.error_ty();
+                };
+                let empty = self.tys.mk_list(&[]);
+                let message = self.mk(Kind::Adt(key, empty));
+                self.payload_args(n, &args, &[message], "`require_with`", None);
+            } else {
+                self.payload_args(n, &args, &[], "`require`", None);
+            }
+            // Only a written target introduces a static obligation.
+            // Substitution into a bare type parameter cannot provide it.
+            if let Some(why) = exp.and_then(|e| e.why.as_ref()) {
+                if matches!(why.reason, Reason::GenericParam(_)) {
+                    self.report(*macros::stage(n, "no type says what is required"));
+                    return self.error_ty();
+                }
+                // A failed annotation cannot also supply the target.
+                if matches!(why.reason, Reason::Annotated)
+                    && self.diags.iter().any(|(file, d)| {
+                        *file == why.file
+                            && d.code == codes::MACRO_STAGE
+                            && why.span.start <= d.primary.span.start
+                            && d.primary.span.end <= why.span.end
+                    })
+                {
+                    return self.error_ty();
+                }
+            }
+            let payload = matches!(self.kind(rty),Kind::Adt(id,_) if self.cx.reader.is_lang(id,"macros.payload"));
+            let expression = self.code_index(rty).is_some() || payload;
+            if let Some(expected) = exp {
+                let view = self.tys.view();
+                let world = self.cx.reader.std();
+                let valid = if expression {
+                    crate::items::members::expression_scope(world, &view, expected.ty)
+                        .is_some_and(|(_, _, snapshot)| !snapshot || payload)
+                } else {
+                    crate::items::members::field_scope(world, &view, expected.ty).is_some()
+                };
+                if valid {
+                    return expected.ty;
+                }
+            }
+            self.report(*macros::stage(
+                n,
+                if expression {
+                    "give `require` a static Expr target"
+                } else {
+                    "give `require` a static FieldOf target"
+                },
+            ));
+            return self.error_ty();
+        }
         let rty = match self.method_of_step(n, recv, rty, &name) {
             deref::Dot::Of(ty) => ty,
             deref::Dot::Written(written, held) => {
@@ -14985,19 +16182,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Kind::Nat
             });
         }
-        // a method of a derived trait, which every type has, where the
-        // type has none of its own by that name (`gen.impl.no-blanket`)
-        if let Some(fid) = self.cx.sigs.derived_method(&name)
-            && (name != "common"
-                || matches!(self.kind(rty), Kind::Adt(id,_) if {
-                    let d = &self.cx.sigs.adts[&id];
-                    d.kind == AdtKind::Union && d.fixed_repr.is_some()
-                }))
-            && !self.has_own_method(rty, &name)
-        {
-            return self.call_signature(n, fid, name_tok, &args, Some((rty, recv)), None);
-        }
-        match self.kind(rty) {
+        // The library can project the same list from an explicit snapshot
+        // as from a place. Preserve the receiver itself for elaboration.
+        let receiver_kind = match self.kind(rty) {
+            Kind::Std(Std::Snap, inner)
+                if self.logic
+                    && name == "element_snapshots"
+                    && matches!(
+                        self.kind(self.tys.at(inner, 0)),
+                        Kind::Array(..) | Kind::Str
+                    ) =>
+            {
+                self.kind(self.tys.at(inner, 0))
+            }
+            kind => kind,
+        };
+        match receiver_kind {
             // std needs a direct place projection to implement indexing
             // without calling the accessor it is defining. Like brackets,
             // this supplies no evidence: Core still checks the bound.
@@ -15015,9 +16215,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.payload_args(n, &args, &[index], "`project_element`", None);
                 elem
             }
-            Kind::Array(elem, _)
+            Kind::Array(..) | Kind::Str
                 if args.is_empty()
-                    && matches!(name.as_str(), "element_snapshots" | "snapshot_size")
+                    && (name == "element_snapshots"
+                        || (name == "snapshot_size" && receiver_kind != Kind::Str))
                     && self
                         .cx
                         .reader
@@ -15028,6 +16229,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.builtin_call(n, recv, BuiltinOp::ArraySize);
                     return self.mk(Kind::Proof);
                 }
+                let elem = match receiver_kind {
+                    Kind::Array(elem, _) => elem,
+                    _ => self.mk(Kind::Int(IntTy::U8)),
+                };
                 self.builtin_call(n, recv, BuiltinOp::ArraySnapshots);
                 let Some(list) = self.cx.reader.std().lang_item("list") else {
                     return self.unknown();
@@ -15234,6 +16439,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     )
                 } else {
                     let missing = candidates.is_empty();
+                    // A method quoted for an opaque receiver must check
+                    // before any caller supplies additional derives.
+                    let quoted_receiver = missing
+                        && self.f.receiver.is_some()
+                        && matches!(self.kind(rty), Kind::Param(0))
+                        && std::iter::successors(
+                            Some(self.cx.reader.node(self.f.file, self.f.node)),
+                            |n| n.parent(),
+                        )
+                        .any(|n| n.kind() == K::TemplateExpr);
                     let message = if missing {
                         format!(
                             "no declared bound of `{}` supplies the method `{name}`",
@@ -15251,14 +16466,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             },
                             message,
                             name_tok.span(),
-                            if missing {
-                                "method is unavailable"
+                            if quoted_receiver {
+                                format!("nothing the macro names gives {name}")
+                            } else if missing {
+                                "method is unavailable".to_owned()
                             } else {
-                                "ambiguous method"
+                                "ambiguous method".to_owned()
                             },
                         )
                         .note("generic bodies use only their declared trait evidence")
-                        .help(if missing {
+                        .help(if quoted_receiver {
+                            "require the trait in the macro itself. A derive chosen by the caller cannot supply methods to the template"
+                        } else if missing {
                             "add the trait bound that declares this method"
                         } else {
                             "write a fully qualified call naming the intended trait application"
@@ -15396,15 +16615,181 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(base) = n.children().find(|c| is_expr(c.kind())) else {
             return self.unknown();
         };
-        let name_tok = n
+        let selector = n
             .children()
             .skip_while(|c| c.kind() != K::Dot)
-            .find(|c| matches!(c.kind(), K::Ident | K::Int));
+            .find(|c| matches!(c.kind(), K::Ident | K::Int | K::Splice));
+        let name_tok = selector.filter(|t| t.kind() != K::Splice);
+        let hole = selector.filter(|t| t.kind() == K::Splice);
         let bty = self.check_place(base, None, self.mutable_place == Some(n.index()));
-        let Some(name_tok) = name_tok else {
+        let (name_tok, name, projection) = if let Some(token) = name_tok {
+            (token, token.text(self.text).to_string(), None)
+        } else if self.computing_code
+            && let Some(site) = hole
+        {
+            return self.field_selector(site, bty);
+        } else if hole.is_some()
+            && self.sig.owner.is_none()
+            && let Kind::Param(index) = self.kind(self.shallow(bty))
+            && (self.cx.module_template
+                || (index == 0
+                    && self.sig.receiver.is_some()
+                    && self
+                        .sig
+                        .generics
+                        .first()
+                        .is_some_and(|g| g.decl == u32::MAX)))
+        {
+            if let Some(ty) = crate::items::selector_type(&self.cx.reader, self.file, n) {
+                // A computed field can wrap its input type, for example
+                // in Option. Check the body against the written type.
+                return self.lower(ty);
+            }
+            if self.cx.module_template
+                && let Some(base) = hole.and_then(first_expr)
+                && let Some(binding) =
+                    crate::items::members::local(&self.cx.reader, self.file, base)
+                && let Some(slot) = self.sig.generics.iter().position(|g| g.decl == binding)
+            {
+                return self.mk(Kind::Param(slot as u32));
+            }
+            self.report(*macros::stage(
+                n,
+                "this field handle has no matching subject",
+            ));
+            return self.error_ty();
+        } else if let Some(splice) = hole
+            && let Some((subject, index)) = self
+                .cx
+                .sigs
+                .projected_field(self.sig)
+                .and_then(|p| p.at(n.index()))
+            && matches!(self.kind(self.shallow(bty)), Kind::Adt(id, _) if id == subject)
+        {
+            // A field handle can select just its own field on its own
+            // subject, including when the template lives in a dependency.
+            let field = &self.cx.sigs.adts[&subject].fields[index];
+            (splice, field.name.clone(), Some(index))
+        } else {
+            if hole.is_some() {
+                self.report(Diagnostic::new(
+                    codes::MACRO_STAGE,
+                    "expected a field of this receiver",
+                    n.span(),
+                    "this field handle has no matching subject",
+                ));
+                return self.error_ty();
+            }
             return self.unknown();
         };
-        let name = name_tok.text(self.text).to_string();
+        if self.computing_code
+            && let Kind::Adt(owner, _) = self.kind(self.shallow(bty))
+            && let Some(tag) = (match name.as_str() {
+                "params" if self.cx.reader.is_lang(owner, "macros.fn") => Some("macros.param"),
+                "generics"
+                    if self.cx.reader.is_lang(owner, "macros.struct")
+                        || self.cx.reader.is_lang(owner, "macros.enum")
+                        || self.cx.reader.is_lang(owner, "macros.decl") =>
+                {
+                    Some("macros.generic")
+                }
+                "fields"
+                    if self.cx.reader.is_lang(owner, "macros.struct")
+                        || self.cx.reader.is_lang(owner, "macros.record") =>
+                {
+                    Some("macros.field")
+                }
+                "fields" if self.cx.reader.is_lang(owner, "macros.binding") => {
+                    Some("macros.payload")
+                }
+                "variants" if self.cx.reader.is_lang(owner, "macros.enum") => {
+                    Some("macros.variant")
+                }
+                _ => None,
+            })
+            && let Some(array) = self.cx.reader.std().lang_item("macros.const_array")
+            && let Some(field) = self.cx.reader.std().lang_item(tag)
+        {
+            self.protected_fields.push((
+                n.index(),
+                ProtectedField::Metadata(if name == "generics" {
+                    "the generic parameters of a declaration"
+                } else if name == "variants" {
+                    "the variant list of a declaration"
+                } else {
+                    "the field list of a declaration"
+                }),
+            ));
+            let empty = self.tys.mk_list(&[]);
+            let field = self.mk(Kind::Adt(field, empty));
+            let args = self.tys.mk_list(&[field]);
+            return self.mk(Kind::Adt(array, args));
+        }
+        if self.computing_code
+            && name == "mode"
+            && matches!(self.kind(self.shallow(bty)),Kind::Adt(id,_) if self.cx.reader.is_lang(id,"macros.param"))
+            && let Some(mode) = self.cx.reader.std().lang_item("macros.mode")
+        {
+            self.protected_fields.push((
+                n.index(),
+                ProtectedField::Metadata("the mode of a parameter"),
+            ));
+            let empty = self.tys.mk_list(&[]);
+            return self.mk(Kind::Adt(mode, empty));
+        }
+        if self.computing_code
+            && name == "pat"
+            && matches!(self.kind(self.shallow(bty)), Kind::Adt(id, _) if self.cx.reader.is_lang(id,"macros.binding"))
+            && let Some(pattern) = self.cx.reader.std().lang_item("macros.pattern")
+        {
+            self.protected_fields
+                .push((n.index(), ProtectedField::Metadata("a variant pattern")));
+            let empty = self.tys.mk_list(&[]);
+            return self.mk(Kind::Adt(pattern, empty));
+        }
+        if self.computing_code
+            && name == "attrs"
+            && matches!(self.kind(self.shallow(bty)), Kind::Adt(id, _) if self.cx.reader.is_lang(id,"macros.field"))
+            && let Some(attrs) = self.cx.reader.std().lang_item("macros.attrs")
+        {
+            self.protected_fields.push((
+                n.index(),
+                ProtectedField::Metadata("the attributes of a declaration"),
+            ));
+            let empty = self.tys.mk_list(&[]);
+            return self.mk(Kind::Adt(attrs, empty));
+        }
+        if self.computing_code
+            && matches!(name.as_str(), "name" | "ty")
+            && matches!(self.kind(self.shallow(bty)), Kind::Adt(id, _) if
+                ["macros.struct", "macros.field"].iter().any(|key| self.cx.reader.std().lang_item(key) == Some(id)) || name == "name" && (self.cx.reader.is_lang(id,"macros.fn") || self.cx.reader.is_lang(id,"macros.record") || self.cx.reader.is_lang(id,"macros.enum") || self.cx.reader.is_lang(id,"macros.decl") || self.cx.reader.is_lang(id,"macros.variant") || self.cx.reader.is_lang(id,"macros.generic")))
+            && let Some(marker) = self.cx.reader.std().lang_item(if name == "ty" {
+                "macros.type"
+            } else {
+                "macros.name"
+            })
+        {
+            self.protected_fields.push((
+                n.index(),
+                ProtectedField::Metadata(if name == "ty" {
+                    "the type of a declaration"
+                } else {
+                    "the name of a declaration"
+                }),
+            ));
+            let empty = self.tys.mk_list(&[]);
+            return self.mk(Kind::Adt(marker, empty));
+        }
+        if self.computing_code
+            && name == "source"
+            && matches!(self.kind(self.shallow(bty)), Kind::Adt(id, _) if self.cx.reader.std().lang_item("macros.expr") == Some(id))
+        {
+            self.protected_fields.push((
+                n.index(),
+                ProtectedField::Metadata("the source of an expression"),
+            ));
+            return self.mk(Kind::Str);
+        }
         let Some(bty) = self.field_of_step(n, base, bty, &name) else {
             return self.error_ty();
         };
@@ -15422,6 +16807,30 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         match bkind {
             Kind::Adt(id, l) => {
+                if let Some(owner) = self
+                    .cx
+                    .reader
+                    .unrecorded()
+                    .world
+                    .selector_owner(self.file, name_tok.span())
+                {
+                    let expected = owner.or_else(|| match self.kind(self.sig.self_ty?) {
+                        Kind::Adt(owner, _) => Some(owner),
+                        _ => None,
+                    });
+                    if expected != Some(id) {
+                        let source = expected
+                            .map(|owner| self.cx.reader.item(owner).name.as_str())
+                            .unwrap_or("Self");
+                        self.report(Diagnostic::new(
+                            codes::MACRO_STAGE,
+                            format!("{name} is a field of {source}, not of {shown}"),
+                            name_tok.span(),
+                            "field handle belongs to a different declaration",
+                        ));
+                        return self.error_ty();
+                    }
+                }
                 let adt = &self.cx.sigs.adts[&id];
                 if adt.kind != AdtKind::Struct {
                     self.report(
@@ -15442,15 +16851,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     );
                     return self.error_ty();
                 }
-                match adt.fields.iter().position(|f| f.name == name) {
+                match projection.or_else(|| adt.fields.iter().position(|f| f.name == name)) {
                     Some(i) => {
-                        if !self.field_visible(adt, i) {
+                        if projection.is_none() && !self.field_visible(adt, i) {
                             self.field_not_visible(name_tok, adt, i);
                         }
                         // the fields are private to the file that declares
                         // them, so no other file has a selection to keep
                         if adt.foreign_object || adt.file == self.file && self.is_reference(id) {
-                            self.reference_fields.push((n.index(), id));
+                            self.protected_fields
+                                .push((n.index(), ProtectedField::Reference(id)));
                         }
                         // `mod.spec.closed`: a field the spec does not list
                         // is declared in the implementation
@@ -15850,6 +17260,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let mutable = self.mutable_place == Some(n.index());
         let bty = self.check_place(base, None, mutable);
+        // Guest arrays are immutable values. Indexing consumes neither
+        // the pack nor its elements and cannot produce a writable place.
+        if self.computing_code
+            && !mutable
+            && let Kind::Adt(id, args) = self.kind(bty)
+            && self.cx.reader.is_lang(id, "macros.const_array")
+            && let [element] = self.tys.list(args)
+        {
+            let element = *element;
+            let ty = self.mk(Kind::Int(IntTy::Usize));
+            self.check(idx, Some(&Exp { ty, why: None }));
+            return element;
+        }
         let Some(bty) = self.index_of_step(n, base, bty, idx.kind() == K::RangeExpr) else {
             return self.error_ty();
         };
@@ -16114,22 +17537,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let implementation = self.nominal_comparison(id, t, &interfaces, selected);
                 (implementation.is_some(), implementation)
             }
-            // a tuple compares through std's implementation for its arity
-            // (`gen.std.tuple-impl`), once its components compare
-            Kind::Tuple(_) => {
+            Kind::Std(Std::Static, _) => {
+                let implementation = self.dictionary_comparison(t, &interfaces, selected);
+                (implementation.is_some(), implementation)
+            }
+            // Aggregate operators use the library member once their
+            // components compare (gen.std.equality, gen.std.tuple-impl).
+            Kind::Tuple(_) | Kind::Array(..) | Kind::Slice(_) => {
                 if !self.comparable_as(t, &interfaces, selected) {
                     return (false, None);
                 }
-                (true, self.tuple_comparison(t, &interfaces, selected))
+                (true, self.aggregate_comparison(t, &interfaces, selected))
             }
             _ => (self.comparable_as(t, &interfaces, selected), None),
         }
     }
 
-    /// std's implementation of one of `interfaces` for the tuple `actual`
+    /// std's implementation of one of `interfaces` for the aggregate `actual`
     /// (`gen.std.tuple-impl`). `None` where std declares none, as a test
     /// world without std does not.
-    fn tuple_comparison(
+    fn aggregate_comparison(
         &mut self,
         actual: Ty,
         interfaces: &[&str],
@@ -16149,19 +17576,61 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let head = sigs.impls[id.0 as usize].self_ty;
                 // the arity exactly, so an erroneous component cannot pick
                 // another arity's implementation
-                let same_arity = match (self.kind(head), self.kind(actual)) {
+                let same_shape = match (self.kind(head), self.kind(actual)) {
+                    (Kind::Array(..), Kind::Array(..)) | (Kind::Slice(_), Kind::Slice(_)) => true,
                     (Kind::Tuple(h), Kind::Tuple(a)) => {
                         self.tys.list(h).len() == self.tys.list(a).len()
                     }
                     _ => false,
                 };
-                if same_arity && crate::coherence::receiver_may_match(sigs, &self.tys, head, actual)
+                if same_shape && crate::coherence::receiver_may_match(sigs, &self.tys, head, actual)
                 {
                     if self.cx.locals {
                         selected.push(id);
                     }
                     return Some(id);
                 }
+            }
+        }
+        None
+    }
+
+    // A builtin receiver can have a library implementation with its own
+    // requirements. Resolve the whole application just as a generic call
+    // does. The representation of a handle is never a comparison fallback.
+    fn dictionary_comparison(
+        &mut self,
+        ty: Ty,
+        interfaces: &[&str],
+        selected: &mut Vec<ImplId>,
+    ) -> Option<ImplId> {
+        use crate::queries::{CallEvidence, Picked};
+        let receiver = self.zonk(ty);
+        for name in interfaces {
+            let Some(interface) = self.cx.reader.std().lang_item(name) else {
+                continue;
+            };
+            let goal = TraitApplication {
+                interface,
+                receiver,
+                arguments: vec![],
+            };
+            if let Ok(CallEvidence::Satisfied(deps, evidence)) =
+                crate::queries::parameter_requirements(
+                    &self.cx.reader,
+                    self.cx.sigs,
+                    &self.tys,
+                    &self.f,
+                    (self.file, &[]),
+                    &[],
+                    &[goal],
+                )
+                && let [Picked::Impl(id, _)] = evidence.as_slice()
+            {
+                if self.cx.locals {
+                    retain_implementations(selected, deps);
+                }
+                return Some(*id);
             }
         }
         None
@@ -16178,6 +17647,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .any(|n| matches!(*n, CMP_PARTIAL_EQ | CMP_EQ)),
             Kind::Unknown | Kind::Error | Kind::Never | Kind::Var(_) => true,
             Kind::Std(Std::Ptr, _) => true,
+            Kind::Std(Std::Static, _) => self
+                .dictionary_comparison(t, interfaces, selected)
+                .is_some(),
             Kind::Std(_, _) => false,
             Kind::Param(_) | Kind::Associated(..) | Kind::Opaque(..) => {
                 let bounds = self.available_method_bounds(t);
@@ -16315,6 +17787,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> Option<Ty> {
         let (interface, name) = operator_member(op, prefix)?;
         let ty = self.resolved_type(operand.0);
+        // Fragment categories are concrete even in a generic helper. Select
+        // the ordinary std trait implementation, then use the same call
+        // checking as a method, including modes and associated outputs.
+        if self.computing_code
+            && matches!(op, "+" | "+=")
+            && let Kind::Adt(id, _) = self.kind(ty)
+            && self.cx.reader.std().lang_item("macros.fragments") == Some(id)
+        {
+            let (member, owner) =
+                self.cx
+                    .sigs
+                    .fragment_operator(&self.cx.reader, id, interface, name)?;
+            return Some(self.call_selected(n, member, Some(owner), n, args, Some(operand)));
+        }
         if !matches!(self.kind(ty), Kind::Param(_) | Kind::Associated(..)) {
             return None;
         }
@@ -16515,7 +18001,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     ),
                 };
                 self.check(r, Some(&exp));
-                self.comparisons.push((n.index(), n.index(), span, lt));
+                let mode = self.computing_code
+                    && matches!(self.kind(self.shallow(lt)),Kind::Adt(id,_) if self.cx.reader.is_lang(id,"macros.mode"));
+                if !matches!(op.as_str(), "==" | "!=") || !(self.computing_name(lt) || mode) {
+                    self.comparisons.push((n.index(), n.index(), span, lt));
+                }
                 self.bool()
             }
             "===" | "!==" | "==>" | "<==>" => {
@@ -16821,6 +18311,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         lt: Ty,
         r: Node<'r>,
     ) -> bool {
+        // Overloaded operators have already had their normal lookup.
+        // A code handle cannot supply the numeric type of its right operand.
+        if self.computing_code && self.code_index(lt).is_some() {
+            self.check(r, None);
+            let ty = self.show(lt);
+            self.report(
+                Diagnostic::new(
+                    codes::NO_OPERATOR,
+                    format!("`{op}` is not defined for `{ty}`"),
+                    span,
+                    "the left operand is code for a value",
+                )
+                .help("write the operator inside a template and splice the code into it"),
+            );
+            return false;
+        }
         let base = op.strip_suffix('=').unwrap_or(op);
         let shift = matches!(base, "<<" | ">>");
         if shift {
@@ -16869,6 +18375,47 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn struct_expr(&mut self, n: Node<'r>) -> Ty {
         let expected = self.model_expected.take();
+        // The header fixes the type. A computed literal depends on both
+        // its producer and the subject. Validate its entries at placement.
+        if let Some((_, producer)) = self
+            .cx
+            .sigs
+            .method_body(self.file, n.index(), self.sig.owner)
+        {
+            self.calls.push((n.index(), producer, Vec::new()));
+            if let Some(subject) = self.cx.sigs.generated_subject(self.sig.owner) {
+                self.cx.reader.item(subject);
+            }
+            return self.sig.ret;
+        }
+        if let Some(hole) =
+            crate::items::subject_initializer(&self.cx.reader, self.file, n, self.sig)
+        {
+            let Some(code) = first_expr(hole) else {
+                return self.error_ty();
+            };
+            let ty = self.check(code, None);
+            if !self.fragment_list(ty, "macros.init") {
+                self.report(*macros::stage(hole, "expected an initializer sequence"));
+                return self.error_ty();
+            }
+            let subject = self.mk(Kind::Param(0));
+            self.exprs.push((hole.index(), subject));
+            if let Some(t) = expected {
+                let t = self.resolved_type(t);
+                let args = match self.kind(self.shallow(t)) {
+                    Kind::Std(Std::Snap, args) => Some(args),
+                    Kind::Associated(tr, _, args, _) if Some(tr) == self.cx.sigs.model_trait => {
+                        Some(args)
+                    }
+                    _ => None,
+                };
+                if args.is_some_and(|args| self.tys.list(args) == [subject]) {
+                    return t;
+                }
+            }
+            return subject;
+        }
         let Some(path) = n.child(K::PathExpr) else {
             return self.unknown();
         };
@@ -16879,6 +18426,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let def = self.cx.reader.def(self.file, last.index());
         let adt_id = match def {
+            Some(Def::Item(id))
+                if self.cx.sigs.aliases.contains_key(&id) && self.cx.reader.fragment_alias(id) =>
+            {
+                self.report(Diagnostic::new(
+                    codes::MACRO_STAGE,
+                    "a sequence cannot be built as a struct",
+                    last.span(),
+                    "write a template in a macro or helper",
+                ));
+                return self.error_ty();
+            }
             Some(Def::Item(id)) => self.cx.sigs.adts.get(&id).map(|_| id),
             Some(Def::SelfType) => self.f.self_ty.and_then(|ty| match self.tys.kind(ty) {
                 Kind::Adt(id, _) => Some(id),
@@ -16896,6 +18454,87 @@ impl<'c, 'r> Fcx<'c, 'r> {
             };
         };
         let adt = &self.cx.sigs.adts[&id];
+        if adt.name == "Error" && self.cx.reader.std().lang_item("macros.error") == Some(id) {
+            self.report(Diagnostic::new(
+                codes::MACRO_STAGE,
+                "a macro error cannot be built as a struct",
+                last.span(),
+                "use `Error::at` while computing code",
+            ));
+            return self.error_ty();
+        }
+        if adt.name == "Name" && self.cx.reader.std().lang_item("macros.name") == Some(id) {
+            self.report(Diagnostic::new(
+                codes::MACRO_STAGE,
+                "a name cannot be built as a struct",
+                last.span(),
+                "supply a string literal or compute a name in a macro helper",
+            ));
+            return self.error_ty();
+        }
+        if adt.name == "ConstArray"
+            && self.cx.reader.std().lang_item("macros.const_array") == Some(id)
+        {
+            self.report(Diagnostic::new(
+                codes::MACRO_STAGE,
+                "a compile-time array cannot be built as a struct",
+                last.span(),
+                "only a macro receives collected arguments",
+            ));
+            return self.error_ty();
+        }
+        if adt.name == "Var" && self.cx.reader.std().lang_item("macros.var") == Some(id) {
+            self.report(Diagnostic::new(
+                codes::MACRO_STAGE,
+                "a variable cannot be built as a struct",
+                last.span(),
+                "create a fresh binding with `Var::new`",
+            ));
+            return self.error_ty();
+        }
+        if adt.name == "Fragments"
+            && self.cx.reader.std().lang_item("macros.fragments") == Some(id)
+            && self.file != adt.file
+        {
+            self.report(Diagnostic::new(
+                codes::MACRO_STAGE,
+                "a statement list cannot be built as a struct",
+                last.span(),
+                "write a statement template in a macro or helper",
+            ));
+            return self.error_ty();
+        }
+        if (adt.name == "Some" && self.cx.reader.is_lang(id, "macros.some"))
+            || (adt.name == "Type" && self.cx.reader.std().lang_item("macros.type") == Some(id))
+            || (adt.name == "Pat" && self.cx.reader.std().lang_item("macros.pat") == Some(id))
+            || (adt.name == "GeneratedEnum" && self.cx.reader.is_lang(id, "macros.generated_enum"))
+            || (adt.name == "GeneratedStruct" && self.cx.reader.is_lang(id, "macros.record"))
+            || (adt.name == "Impl" && self.cx.reader.std().lang_item("macros.impl") == Some(id))
+            || (adt.name == "Enum" && self.cx.reader.std().lang_item("macros.enum") == Some(id))
+            || (adt.name == "Decl" && self.cx.reader.std().lang_item("macros.decl") == Some(id))
+            || (adt.name == "Struct" && self.cx.reader.std().lang_item("macros.struct") == Some(id))
+            || self.cx.reader.fragment_entry(id, &adt.name)
+        {
+            self.report(Diagnostic::new(
+                codes::MACRO_STAGE,
+                "a template cannot be built as a struct",
+                last.span(),
+                "code has no runtime value",
+            ));
+            return self.error_ty();
+        }
+        if adt.name == "Expr" && self.cx.reader.std().lang_item("macros.expr") == Some(id) {
+            self.report(
+                Diagnostic::new(
+                    codes::MACRO_STAGE,
+                    "an expression cannot be built as a struct",
+                    last.span(),
+                    "code has no runtime value",
+                )
+                .help("write the expression itself, or use a template in a macro"),
+            );
+            return self.error_ty();
+        }
         if adt.kind != AdtKind::Struct {
             let name = adt.name.clone();
             self.report(Diagnostic::new(
@@ -17944,15 +19583,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.condition_links(n, cond, "the `else` of this `if let`");
         match els {
             None => {
-                // no `else`: the value is `()`
-                let unit = self.unit();
-                let uexp = Exp {
-                    ty: unit,
-                    why: None,
+                // A repeated position supplies an empty sequence on the
+                // false path. Member fills have the enclosing list type.
+                let ty = if self.computing_code && n.child(K::Dollar).is_some() {
+                    match exp {
+                        Some(e) if self.fragment_list(e.ty, "macros.fn") => e.ty,
+                        _ => self.statement_code(),
+                    }
+                } else {
+                    self.unit()
                 };
-                self.block(then, Some(&uexp), false);
-                self.expect(n, unit, exp);
-                unit
+                self.block(then, Some(&Exp { ty, why: None }), false);
+                self.expect(n, ty, exp);
+                ty
             }
             Some(e) => match exp {
                 Some(exp) => {
@@ -18067,6 +19710,32 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    // A standalone arm has no enclosing function signature. Its
+    // positional proofs can be checked as proofs now. Placement
+    // checks the destination and the kernel checks each proposition.
+    fn arm_operand(&mut self, body: Node<'r>) -> Option<Node<'r>> {
+        let Some(list) = body.child(K::Args) else {
+            self.report(*macros::stage(
+                body,
+                "expected positional proofs on a generated arm",
+            ));
+            return None;
+        };
+        let entries = exprs(list);
+        if entries.is_empty() {
+            self.report(missing_evidence(list));
+        }
+        for entry in entries {
+            if entry.kind() == K::Hole {
+                self.report(missing_evidence(entry));
+                continue;
+            }
+            let ty = self.mk(Kind::Proof);
+            self.logical(|cx| cx.check(entry, Some(&Exp { ty, why: None })));
+        }
+        first_expr(body)
+    }
+
     /// Whether the local declared at `decl`, of type `ty`, is the `self` of
     /// an enum's own `drop`, whose payload that `drop` may take
     /// (`values.drop.fields`).
@@ -18095,8 +19764,48 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn match_expr(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>, at_result: bool) -> Ty {
-        let scrut = n.children().find(|c| is_expr(c.kind()));
-        let (sty, mode) = self.scrutinee(scrut);
+        // An Arms quotation is a partial match. Its patterns constrain
+        // the input and its bodies constrain the output. Coverage belongs
+        // to the consuming match, which must also work for an empty run.
+        let partial = n.kind() == K::TemplateExpr;
+        let scrut = (!partial).then(|| first_expr(n)).flatten();
+        let (sty, mode) = if partial {
+            (self.fresh(VarKind::Any), Mode::Val)
+        } else {
+            self.scrutinee(scrut)
+        };
+        let mut has_list = false;
+        if partial || n.child(K::Splice).is_some() {
+            for hole in n
+                .children()
+                .filter(|c| c.kind() == K::Splice && Some(c.index()) != scrut.map(|s| s.index()))
+            {
+                let Some(value) = first_expr(hole) else {
+                    continue;
+                };
+                if !self.computing_code {
+                    self.report(*macros::stage(value, "expected a sequence of match arms"));
+                    continue;
+                }
+                let ty = self.check(value, None);
+                if !self.fragment_list(ty, "macros.arm") {
+                    self.report(*macros::stage(value, "expected a sequence of match arms"));
+                }
+                has_list = true;
+                if partial
+                    || mode == Mode::Mut
+                    || (mode == Mode::Shr && !matches!(self.kind(sty), Kind::Param(_)))
+                {
+                    self.report(*macros::stage(
+                        hole,
+                        "expected a by-value match or shared subject",
+                    ));
+                }
+                if self.cx.locals {
+                    self.exprs.push((hole.index(), sty));
+                }
+            }
+        }
         let arms: Vec<Node<'r>> = n.children().filter(|c| c.kind() == K::MatchArm).collect();
         let inner = scrut.map(|s| {
             if s.kind() == K::RefExpr {
@@ -18114,7 +19823,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
             if let Some(p) = pat {
                 let outer = self.arm_scope.replace(arm.span());
                 let of = std::mem::replace(&mut self.matched, scrut);
-                self.pattern(p, sty, mode);
+                if partial
+                    && p.kind() == K::MacroPat
+                    && let Some(site) = p.child(K::Splice)
+                    && let Some(value) = first_expr(site)
+                {
+                    let descriptor = self.check(value, None);
+                    if !matches!(self.kind(self.shallow(descriptor)),Kind::Adt(id,_) if self.cx.reader.is_lang(id,"macros.pattern"))
+                    {
+                        self.report(*macros::stage(value, "expected a variant pattern"));
+                    }
+                    // The input is existential here. Placement must resolve
+                    // the pattern against the actual consuming declaration.
+                    let slot = self.unit();
+                    if self.cx.locals {
+                        self.exprs.push((site.index(), slot));
+                        self.pats.push((p.index(), slot));
+                    }
+                } else {
+                    self.pattern(p, sty, mode);
+                }
                 self.matched = of;
                 self.arm_scope = outer;
             }
@@ -18149,6 +19877,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let Some(body) = es.first().copied() else {
                 continue;
             };
+            let body = if partial && is_entries_after_value(body) {
+                let Some(value) = self.arm_operand(body) else {
+                    continue;
+                };
+                value
+            } else {
+                body
+            };
             self.result = at_result;
             let t = match &result {
                 Some((ty, why)) => {
@@ -18172,7 +19908,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Some(o) => self.join(o, t),
             });
         }
-        self.check_arms(n, sty, &arms);
+        if has_list
+            && arms.is_empty()
+            && let Some(expected) = exp
+        {
+            out = Some(expected.ty);
+        }
+        // A snapshot of an abstract subject has no visible variants yet.
+        // Placement checks the filled list against the concrete declaration.
+        let deferred_snapshot = has_list
+            && matches!(self.kind(sty), Kind::Std(Std::Snap, args)
+                if matches!(self.tys.list(args), [t] if matches!(self.kind(*t), Kind::Param(_))));
+        if !partial
+            && !deferred_snapshot
+            && let Some(at) = self.check_arms(n, sty, &arms)
+        {
+            // Keep the wildcard's type at the dollar. The emitter
+            // need not repeat the pattern coverage analysis.
+            if self.cx.locals {
+                self.pats.push((at.index(), sty));
+            }
+            let empty = self.statement_code();
+            if let Some((ty, why)) = result {
+                self.expect(n, empty, Some(&Exp { ty, why }));
+            }
+            out = Some(empty);
+            result = Some((empty, None));
+        }
         // Ownership checks outstanding obligations in the other arms at exit.
         if self.held_mode(inner, mode) == Mode::Val {
             let temporary = inner.is_none_or(|e| self.consumes_temporary(e));
@@ -18214,6 +19976,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// A pattern against the type of what it takes apart. `mode`: how the
     /// bindings hold their parts.
     fn pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
+        if self.opaque_type(ty)
+            && (!matches!(p.kind(), K::IdentPat | K::WildPat | K::RestPat)
+                || p.parent().is_some_and(|parent| {
+                    matches!(parent.kind(), K::MatchArm | K::LetExpr | K::MatchesExpr)
+                }))
+        {
+            self.report(*macros::stage(p, "a Type cannot be matched on"));
+            return;
+        }
         // what the pattern takes apart, for the stages after this one
         if self.cx.locals {
             self.pats.push((p.index(), ty));
@@ -18228,7 +19999,41 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let shown = |s: &mut Self, t: Ty| s.show(t);
         match p.kind() {
             K::WildPat | K::RestPat => {}
+            K::MacroPat
+                if self.computing_code
+                    && p.parent().is_some_and(|n| n.kind() == K::ClosureParam)
+                    && p.child(K::Splice).is_some()
+                    && mode == Mode::Val =>
+            {
+                self.check(p.child(K::Splice).unwrap(), Some(&Exp { ty, why: None }));
+            }
+            K::MacroPat => {
+                if self.cx.reader.bool_pattern(self.file, p).is_some() {
+                    let expected = self.bool();
+                    self.expect(p, expected, Some(&Exp { ty, why: None }));
+                } else {
+                    self.report(Diagnostic::new(
+                        codes::MACRO_UNSUPPORTED,
+                        "expected a closed pattern macro",
+                        p.span(),
+                        "use a macro with no arguments returning `Pat<bool>`",
+                    ));
+                }
+            }
             K::IdentPat => {
+                if let Some(site) = p.child(K::Splice) {
+                    if !self.computing_code || mode != Mode::Val {
+                        self.report(Diagnostic::new(
+                            codes::MACRO_STAGE,
+                            "a binding splice needs a variable bound by value",
+                            site.span(),
+                            "bind a `Var<T>` in a computed template",
+                        ));
+                        return;
+                    }
+                    self.check(site, Some(&Exp { ty, why: None }));
+                    return;
+                }
                 let Some(name) = p.child(K::Ident) else {
                     return;
                 };
@@ -18539,6 +20344,34 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Kind::Any(binders, body) = self.kind(any) else {
             return;
         };
+        let scope = self.arm_scope.or(self.lexical_block).unwrap_or(p.span());
+        let opened = self.open_hidden(p, any, binders, scope);
+        // what the scope's queries found before holds still; only new
+        // questions meet the new types
+        let payload = crate::items::instantiate(&mut self.tys, body, &opened, 0);
+        match subs.as_slice() {
+            [s] => self.pattern(*s, payload, mode),
+            _ => {
+                self.report(Diagnostic::new(
+                    codes::WRONG_COUNT,
+                    format!(
+                        "a trait value holds one value, and the pattern has {}",
+                        subs.len()
+                    ),
+                    p.span(),
+                    format!("{} here", subs.len()),
+                ));
+                for s in subs {
+                    let u = self.unknown();
+                    self.pattern(s, u, mode);
+                }
+            }
+        }
+    }
+
+    /// A destructure and a checked field selector both introduce fresh
+    /// abstract parameters with the bounds carried by the existential.
+    fn open_hidden(&mut self, p: Node<'r>, any: Ty, binders: List, scope: Span) -> Vec<Ty> {
         let hidden: Vec<Ty> = self.tys.list(binders).to_vec();
         let names: Option<Vec<Node<'r>>> = p.child(K::AnyNames).map(|n| {
             n.children()
@@ -18561,7 +20394,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 "one name for each binder, `_` for one left unnamed",
             ));
         }
-        let scope = self.arm_scope.or(self.lexical_block).unwrap_or(p.span());
         let first = self.f.generics.len() as u32;
         let opened: Vec<Ty> = (0..hidden.len() as u32)
             .map(|i| self.mk(Kind::Param(first + i)))
@@ -18648,27 +20480,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
         }
-        // what the scope's queries found before holds still; only new
-        // questions meet the new types
-        let payload = crate::items::instantiate(&mut self.tys, body, &opened, 0);
-        match subs.as_slice() {
-            [s] => self.pattern(*s, payload, mode),
-            _ => {
-                self.report(Diagnostic::new(
-                    codes::WRONG_COUNT,
-                    format!(
-                        "a trait value holds one value, and the pattern has {}",
-                        subs.len()
-                    ),
-                    p.span(),
-                    format!("{} here", subs.len()),
-                ));
-                for s in subs {
-                    let u = self.unknown();
-                    self.pattern(s, u, mode);
-                }
-            }
-        }
+        opened
     }
 
     /// A function's address whose type arguments mention a type a
@@ -18711,6 +20523,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some((elem, _)) => elem,
             None => self.fresh(VarKind::Any),
         };
+        let mut repeated = false;
         let mut first: Option<Span> = None;
         for e in &elems {
             let why = match (first, expected) {
@@ -18723,8 +20536,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 (None, None) => None,
             };
             let exp = Exp { ty: elem, why };
+            let start = self.exprs.len();
             self.check(*e, Some(&exp));
+            if self.computing_code
+                && !repeated
+                && e.kind() == K::Splice
+                && let Some(code) = first_expr(*e)
+            {
+                repeated = crate::templates::array_fill(code)
+                    || self.exprs[start..]
+                        .iter()
+                        .rev()
+                        .any(|&(at, ty)| at == code.index() && self.element_list(ty));
+            }
             first.get_or_insert(e.span());
+        }
+        // A loop or stored fragment determines the final count at placement.
+        if repeated {
+            if let Some((_, whole)) = expected {
+                return whole.ty;
+            }
+            self.report(Diagnostic::new(
+                codes::MACRO_STAGE,
+                "a repeated array needs an expected length",
+                n.span(),
+                "supply an array type here",
+            ));
+            return self.error_ty();
         }
         let len = self.mk(Kind::Numeral(elems.len() as u64));
         self.mk(Kind::Array(elem, len))
@@ -18951,7 +20789,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let span = callee.span();
         for (&a, &p) in args.iter().zip(&params) {
             let (mode, ty) = self.lent(p);
-            self.check_parameter_argument(a, &name, ("", mode, ty, span, self.file));
+            self.check_parameter_argument(a, &name, ("", mode, ty, span, self.file), false);
         }
         self.unchecked_args(args.get(params.len()..).unwrap_or_default());
         ret
@@ -19321,6 +21159,75 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    fn whole_subject_snapshot(&self, p: Node<'r>, ty: Ty) -> bool {
+        if !(self.cx.module_template || self.computing_code)
+            || !self.logic
+            || p.child(K::RestPat).is_none()
+            || p.child(K::FieldPat).is_some()
+        {
+            return false;
+        }
+        let Kind::Std(Std::Snap, args) = self.kind(ty) else {
+            return false;
+        };
+        let [subject] = self.sig.generics.as_slice() else {
+            return false;
+        };
+        let mut names = p
+            .children()
+            .take_while(|n| n.kind() != K::LBrace)
+            .filter(|n| matches!(n.kind(), K::Ident | K::SelfUpper));
+        let Some(name) = names.next() else {
+            return false;
+        };
+        let method = if self.computing_code {
+            let Some(method) = std::iter::successors(p.parent(), |n| n.parent())
+                .take_while(|n| n.kind() != K::TemplateExpr)
+                .find(|n| n.kind() == K::FnItem)
+            else {
+                return false;
+            };
+            method
+        } else {
+            self.cx.reader.node(self.file, self.sig.node)
+        };
+        names.next().is_none()
+            && matches!(self.tys.list(args), [t] if matches!(self.kind(*t), Kind::Param(0)))
+            && matches!(self.cx.reader.def(self.file, name.index()), Some(Def::Local(l))
+                if l.kind == proverb_resolve::LocalKind::Generic && l.decl == subject.decl)
+            && crate::items::record_subject(&self.cx.reader, self.file, method)
+    }
+
+    fn whole_record_model(&self, p: Node<'r>, ty: Ty) -> bool {
+        if !self.computing_code || p.child(K::RestPat).is_none() || p.child(K::FieldPat).is_some() {
+            return false;
+        }
+        let Some(param) = self.sig.params.first() else {
+            return false;
+        };
+        let Kind::Adt(view, inputs) = self.kind(param.ty) else {
+            return false;
+        };
+        // A declaration can select a record branch at evaluation time.
+        // Placement checks the shape of the actual subject before the
+        // single-constructor pattern can reach a proof.
+        if !(self.cx.reader.is_lang(view, "macros.struct")
+            || self.cx.reader.is_lang(view, "macros.decl"))
+            || !matches!(self.tys.list(inputs), [t] if matches!(self.kind(*t), Kind::Param(0)))
+        {
+            return false;
+        }
+        // As in an ordinary logical match, the binder can name the
+        // runtime type directly. Only its model is opened in the proof.
+        match self.kind(ty) {
+            Kind::Param(0) => self.logic,
+            Kind::Associated(tr, _, args, _) => {
+                Some(tr) == self.cx.sigs.model_trait && self.tys.list(inputs) == self.tys.list(args)
+            }
+            _ => false,
+        }
+    }
+
     fn struct_pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
         let names: Vec<Node<'r>> = p
             .children()
@@ -19332,6 +21239,32 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let def = names
             .last()
             .and_then(|n| self.cx.reader.def(self.file, n.index()));
+        // A generic record view reveals a single constructor, but its
+        // model may only be destructured with the structural obligation.
+        if self.computing_code
+            && let Some(Def::Local(local)) = def
+            && local.kind == proverb_resolve::LocalKind::Generic
+            && let [subject] = self.sig.generics.as_slice()
+            && local.decl == subject.decl
+        {
+            if self.whole_subject_snapshot(p, ty) {
+                return;
+            }
+            if names.len() != 1 || !self.whole_record_model(p, ty) {
+                self.report(*macros::stage(
+                    p,
+                    "expected a whole structural model pattern",
+                ));
+            } else if !subject.requires_derived_model(&self.cx.reader, self.file) {
+                self.report(Diagnostic::new(
+                    codes::MACRO_STAGE,
+                    "opening the subject's model requires `DerivedModel`",
+                    p.span(),
+                    "add this bound to the subject",
+                ));
+            }
+            return;
+        }
         let adt = match def {
             Some(Def::Item(id)) => self
                 .cx
@@ -19596,7 +21529,7 @@ fn proposition_of(proof: Node<'_>) -> Option<Node<'_>> {
 }
 
 /// `e` without the parentheses around it.
-fn unparen(mut e: Node<'_>) -> Node<'_> {
+pub(crate) fn unparen(mut e: Node<'_>) -> Node<'_> {
     while e.kind() == K::ParenExpr
         && let Some(inner) = e.children().find(|c| !c.is_token())
     {

@@ -1,0 +1,11 @@
+{
+  "question": "Is an assignment in braces an expression argument?",
+  "spec": [
+    "macro.use.options"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn run(e: Expr<()>) -> Expr<()> { `$e` }\n\nfn f() { let mut x = 0u32; run!({ x = 1u32; }); }\n"
+  }
+}

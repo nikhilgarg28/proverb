@@ -60,6 +60,17 @@ inductive Val where
   | struct (fields : Array Val)
   | enum (variant : Nat) (fields : Array Val)
   | array (elements : Array Val)
+  /-- A value the compiler made for the run (`Mem.host`): code a macro
+  builds, by the number of what it is and its parts. The run can move and
+  copy it and cannot look inside. -/
+  | made (what : Nat) (parts : Array Val)
+  /-- A name is a scalar. Creating a binder from a name gives it a
+  distinct identity which is retained across copies. -/
+  | label (text : String)
+  | binder (id : Nat) (text : String)
+  /-- An opaque cursor over an immutable range of compiler inputs.
+  Copying it is charged for the entire logical range. -/
+  | pack (first len : Nat) (reversed : Bool)
   deriving Inhabited
 
 structure Ref where
@@ -98,7 +109,13 @@ structure Mem where
   /-- The functions the compiler supplies: what a call of a function with
   no body gives, by its name and the values of its arguments, if the
   compiler supplies it. -/
-  host : String → List Val → Option (Except String Val) := fun _ _ => none
+  host : Nat → String → List Val → Option (Except String Val) := fun _ _ _ => none
+  /-- Invocation-local supply of identities for host results. -/
+  serial : Nat := 0
+  /-- The caller can retain selected host results even if the program
+  discards them. The guest cannot read the log. -/
+  observe : String → Bool := fun _ => false
+  observed : Array Val := #[]
   /-- The least that was ever left of the bytes and of the depth. -/
   low : Budget := left
 
@@ -122,7 +139,8 @@ def lay (P : IProgram) (t : IType) : M Layout :=
 
 /-- Count the root even for an empty array, struct or variant. -/
 partial def nodes : Val → Nat
-  | .struct vs | .enum _ vs | .array vs => vs.foldl (fun n v => n + nodes v) 1
+  | .pack _ n _ => n
+  | .struct vs | .enum _ vs | .array vs | .made _ vs => vs.foldl (fun n v => n + nodes v) 1
   | _ => 1
 
 /-- A value of a type before anything is written to it. Nothing is made
@@ -342,7 +360,7 @@ def operand (P : IProgram) (fr : Frame) : IOperand → M (Val × IType)
     let (r, t) ← placeOf P fr p
     let v ← read r
     match v with
-    | .struct _ | .array _ | .enum .. => spend (nodes v)
+    | .struct _ | .array _ | .enum .. | .pack .. | .made .. | .binder .. => spend (nodes v)
     | _ => pure ()
     pure (v, t)
   | o => constant P o
@@ -392,8 +410,11 @@ partial def callFn (P : IProgram) (g : String) (actuals : Given) : M Val := do
         | .value o => return (← operand P caller o).1
         | _ => stuck s!"a call of {g}, which has no body, with an argument by reference"
     let h ← get
-    match h.host g vs with
-    | some (.ok v) => return v
+    match h.host h.serial g vs with
+    | some (.ok v) =>
+      set { h with serial := h.serial + 1
+                   observed := if h.observe g then h.observed.push v else h.observed }
+      return v
     | some (.error why) => stuck why
     | none => stuck s!"a call of {g}, which has no body"
   let types := f.locals.toArray.map (·.2)
@@ -745,22 +766,27 @@ structure Used where
 
 /-- Run an entry in a fresh store, charging exactly the calls made by
 the erased program, including entry. -/
-def runEntry (P : IProgram) (entry : String) (args : List Val) (budget : Budget := {})
-    (host : String → List Val → Option (Except String Val) := fun _ _ => none)
-    (prepared : Bool := false) : Outcome × Used :=
+def runObserved (observe : String → Bool) (P : IProgram) (entry : String) (args : List Val) (budget : Budget := {})
+    (host : Nat → String → List Val → Option (Except String Val) := fun _ _ _ => none)
+    (prepared : Bool := false) : (Outcome × Used) × Array Val :=
   let direct := reachable P false {} [.call entry]
   let reach := if !prepared && direct.indirect then reachable P true {} [.call entry] else direct
   let go : M Val := do
     allocStatics P reach
     callFn P entry (.values args)
-  match go.run { left := budget, host, allowed := if prepared then some direct.functions else none } with
-  | .ok (v, h) => (.returned v, {
+  match go.run { left := budget, host, observe, allowed := if prepared then some direct.functions else none } with
+  | .ok (v, h) => ((.returned v, {
       steps := budget.steps - h.left.steps
       bytes := budget.bytes - h.low.bytes
-      depth := budget.depth - h.low.depth })
-  | .error .abort => (.aborted, {})
-  | .error (.stuck why) => (.stuck why, {})
-  | .error (.over b) => (.over b, {})
+      depth := budget.depth - h.low.depth }), h.observed)
+  | .error .abort => ((.aborted, {}), #[])
+  | .error (.stuck why) => ((.stuck why, {}), #[])
+  | .error (.over b) => ((.over b, {}), #[])
+
+def runEntry (P : IProgram) (entry : String) (args : List Val) (budget : Budget := {})
+    (host : String → List Val → Option (Except String Val) := fun _ _ => none)
+    (prepared : Bool := false) : Outcome × Used :=
+  (runObserved (fun _ => false) P entry args budget (fun _ => host) prepared).1
 
 def runCounted (P : IProgram) (budget : Budget := {})
     (host : String → List Val → Option (Except String Val) := fun _ _ => none) : Outcome × Used :=
@@ -800,6 +826,10 @@ def pathText (path : List Step) : String := String.join (path.map fun
   | .payload v i => s!"@{v}.{i}")
 
 partial def whole : Val → String
+  | .label text => s!"label{text.length}:{text}"
+  | .binder id text => s!"binder{id}:{text.length}:{text}"
+  | .made index vs => s!"made{index}" ++ whole (.struct vs)
+  | .pack first len rev => s!"pack{first}:{len}:{rev}"
   | .empty => "_"
   | .unit => "unit"
   | .int n => toString (n % (2 ^ 128))

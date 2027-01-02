@@ -1,0 +1,11 @@
+{
+  "question": "May a variadic parameter take no arguments?",
+  "spec": [
+    "macro.use.variadic"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{ConstArray, Expr};\nmacro fn first<T>(..elems: ConstArray<Expr<T>>) -> Expr<Option<T>> {\n    match elems.get(0usize) {\n        Some(x) => `Some($x)`,\n        None => `None`,\n    }\n}\n\nfn f() -> Option<u8> { first!() }\n"
+  }
+}

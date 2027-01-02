@@ -1,0 +1,15 @@
+{
+  "question": "Is macro code that uses a macro which runs code rejected?",
+  "spec": [
+    "macro.fn.tier"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`count` runs code"
+  },
+  "files": {
+    "app/main.prvb": "use std::macros::{Expr, ConstArray};\nmacro fn count(..args: ConstArray<Expr<u32>>) -> Expr<u32> { let n = if args.is_empty() { 0u32 } else { 1u32 }; `$n` }\n\nmacro fn twice(e: Expr<u32>) -> Expr<u32> { let n = count!(1u32); `$e | $n` }\n"
+  }
+}

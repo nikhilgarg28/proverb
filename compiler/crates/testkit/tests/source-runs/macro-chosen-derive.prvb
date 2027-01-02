@@ -1,0 +1,31 @@
+//~ exit 43
+use std::macros::{Struct, Impl, ConstArray, Trait, concat};
+
+trait Tag { fn tag(&self) -> u32; }
+
+macro fn tag<S>(s: Struct<S>) -> Impl<S: Tag> {
+    `impl Tag for S { fn tag(&self) -> u32 { 43u32 } }`
+}
+derive Tag using tag;
+
+fn ordered(ts: ConstArray<Trait>) -> ConstArray<Trait> { ts.rev() }
+
+fn record<S>(s: Struct<S>, ts: ConstArray<Trait>) -> Struct {
+    `#[derive($(ordered(ts)))] struct $(concat(s.name, "View")) { active: bool }`
+}
+
+macro fn mirror<S>(s: Struct<S>, derive: ConstArray<Trait>) -> Struct {
+    record(s, derive)
+}
+
+#[derive(mirror(derive(Tag, Copy)))]
+struct Pair { x: u32, y: bool }
+#[derive(mirror)]
+struct Empty {}
+
+fn main() -> u32 {
+    let e = EmptyView { active: true };
+    let p = PairView { active: e.active };
+    let q = p;
+    if q.active { p.tag() } else { 1u32 }
+}

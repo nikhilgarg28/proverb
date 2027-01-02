@@ -1,0 +1,18 @@
+//~ exit 43
+use std::macros::{Struct, Impl};
+use std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]
+struct Flag { on: bool }
+const ACTIVE: Flag = Flag { on: true };
+const OTHER: Flag = Flag { on: false };
+struct Flags {}
+impl Flags { const YES: Flag = ACTIVE; }
+macro fn show<S>(s: Struct<S>) -> Impl<S> {
+    let mut result = 7u32;
+    for f in s.fields {
+        if f.attrs.get<Flag>().map(|v| v.on).unwrap_or(false) { result = 43u32; }
+    }
+    `impl S { fn result() -> u32 { $result } }`
+}
+#[derive(show)]
+struct User { #[attr(((Flags::YES)))] x: u32, #[attr(OTHER)] y: u32 }
+fn main() -> u32 { User::result() }

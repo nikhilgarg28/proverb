@@ -1,0 +1,15 @@
+{
+  "question": "May a macro read the type of an argument?",
+  "spec": [
+    "macro.value.code"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn name_of(e: Expr) -> Expr<()> { let t = e.ty; `()` }\n\nfn f() { name_of!(3u32); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "has no field `ty`"
+  }
+}

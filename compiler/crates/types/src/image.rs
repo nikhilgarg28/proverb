@@ -12,6 +12,11 @@ use std::sync::Arc;
 /// implementation, which are made again.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Rest {
+    registered_derives: Vec<(ItemId, items::Registered)>,
+    library_producers: Option<Vec<u8>>,
+    library_templates: Arc<[usize]>,
+    methods: items::generated::LibraryMethods,
+    member_quotes: Vec<((FileId, u32), Vec<items::members::Member>)>,
     hidden: Vec<(crate::FnId, Vec<Ty>)>,
     held_inline: finite::HeldInline,
     reached: send::Table,
@@ -34,7 +39,7 @@ struct Rest {
 }
 
 impl Rest {
-    fn of(sigs: &Sigs) -> Rest {
+    fn of(sigs: &Sigs) -> Result<Rest, postcard::Error> {
         // Every field is named, so that a new one has to say where it goes.
         let Sigs {
             held_inline,
@@ -65,6 +70,18 @@ impl Rest {
             traits: _,
             fn_of_item: _,
             local_fns: _,
+            // Rebuilt from the client function index. Shipped templates
+            // need their own typed bodies before they can enter a prefix.
+            macro_fns: _,
+            declaring_templates: _,
+            registered_derives,
+            library_producers,
+            library_templates,
+            declaring_methods: _,
+            closed_functions: _,
+            generated,
+            macro_code: _,
+            code_helpers: _,
             impls: _,
             values: _,
             props: _,
@@ -73,6 +90,7 @@ impl Rest {
             solver: _,
             done_files: _,
             done_fns: _,
+            done_impls: _,
             // of a session's program, never of a library
             pending: _,
             report_reads: _,
@@ -83,10 +101,28 @@ impl Rest {
             primitive_methods: _,
             hidden,
             hidden_reads: _,
-            derived_methods: _,
             blanket_by_name: _,
         } = sigs;
-        Rest {
+        let mut registrations: Vec<_> = registered_derives
+            .iter()
+            .map(|(&id, r)| (id, r.clone()))
+            .collect();
+        registrations.sort_unstable_by_key(|(id, _)| id.0);
+        let mut member_quotes: Vec<_> = generated
+            .iter()
+            .flat_map(|g| &g.member_quotes)
+            .map(|(&site, members)| (site, members.clone()))
+            .collect();
+        member_quotes.sort_unstable_by_key(|((file, node), _)| (file.0, *node));
+        Ok(Rest {
+            library_templates: library_templates.clone(),
+            library_producers: library_producers
+                .as_ref()
+                .map(crate::templates::Library::encode)
+                .transpose()?,
+            methods: items::generated::LibraryMethods::of(generated.as_deref()),
+            member_quotes,
+            registered_derives: registrations,
             hidden: {
                 let mut all: Vec<_> = hidden
                     .iter()
@@ -112,16 +148,39 @@ impl Rest {
             defaults: defaults.clone(),
             diags: diags.clone(),
             arena: interner.to_resume(),
-        }
+        })
     }
 }
 
 impl TypesPrefix {
+    /// The closed input for building the toolchain's private evaluator.
+    pub fn library_macro_runs(
+        &self,
+    ) -> Result<Option<Vec<proverb_typed::TypedDecl>>, postcard::Error> {
+        self.merged
+            .signatures()
+            .library_producers
+            .as_ref()
+            .map(|library| library.load().map(|p| p.runs))
+            .transpose()
+            .map_err(|_| postcard::Error::SerdeSerCustom)
+    }
+
+    /// Called only by the trusted toolchain reader with the section
+    /// authenticated alongside these exact signatures and producer.
+    pub fn with_toolchain_guest(mut self, image: bytes::Bytes) -> Self {
+        self.prepared.image = Some(image);
+        self
+    }
+
     /// Written once when building the toolchain image. The secondary
     /// method indices are cheap to derive from the stored impls.
     pub fn encode_library(&self) -> Result<Vec<u8>, postcard::Error> {
         let sigs = self.merged.signatures();
-        let rest = Rest::of(sigs);
+        if !sigs.macro_fns.is_empty() {
+            return Err(postcard::Error::SerdeSerCustom);
+        }
+        let rest = Rest::of(sigs)?;
         let mut header = sigs.clone();
         let functions = std::mem::take(&mut header.fns);
         let mut bytes = postcard::to_allocvec(&(header, &self.reports, rest))?;
@@ -150,6 +209,15 @@ impl LibrarySignatures {
         }
         sigs.fns = crate::function_table::Functions::open(bytes.slice_ref(tail))?;
         sigs.interner.resume(t.arena)?;
+        sigs.registered_derives = t.registered_derives.into_iter().collect();
+        sigs.library_templates = t.library_templates;
+        sigs.library_producers = t
+            .library_producers
+            .map(|data| crate::templates::Library::Stored(data.into()));
+        t.methods.restore(&mut sigs);
+        for ((file, node), members) in t.member_quotes {
+            sigs.record_members(file, node, members);
+        }
         sigs.hidden = t.hidden.into_iter().collect();
         sigs.held_inline = t.held_inline;
         sigs.reached = t.reached;
@@ -178,6 +246,7 @@ impl LibrarySignatures {
         }
         let resolved = std.resolved();
         Some(TypesPrefix {
+            prepared: Default::default(),
             end: DeclStart {
                 items: resolved.world.items.len(),
                 impls: sigs.impls.len(),
@@ -250,5 +319,110 @@ mod tests {
         let std = StdPrefix::organized(proverb_target::Target::host(), 0);
         let bytes = |threads| TypesPrefix::new(&std, threads).encode_library().unwrap();
         assert!(bytes(1) == bytes(0));
+    }
+}
+
+#[test]
+fn registered_producer_survives_a_checked_library_prefix() {
+    use proverb_resolve::{PackageSource, parse_all, resolve_beside};
+    // Exercise both real package boundaries without shipping a test trait.
+    // The client can see the re-export but cannot name the producer.
+    let mut foundation = proverb_resolve::foundation();
+    let (_, text) = foundation
+        .files
+        .iter_mut()
+        .find(|(path, _)| path.ends_with("cmp/mod.prvb"))
+        .unwrap();
+    let producer = r#"
+pub trait Gate {}
+pub trait Label: Gate {
+    fn label(&self) -> (r: u32) gives(@(r == 43u32));
+    fn again(&self) -> (r: u32) gives(@(r == 43u32)) { self.label() }
+}
+fn value() -> (r: u32) gives(@(r == 43u32)) { 43u32 }
+derive Label using attach_label;
+macro fn attach_label<S>(s: Struct<S>) -> Impl<S: Label> {
+    `impl Label for S { fn label(&self) -> (result: u32) gives(@(result == 43u32)) { let n # (h) = value(); return n # (h); } }`
+}
+"#;
+    *text = format!("{}{producer}", text.as_str()).into();
+    let mut standard = proverb_resolve::standard();
+    let (_, text) = standard
+        .files
+        .iter_mut()
+        .find(|(path, _)| path.ends_with("cmp.prvb"))
+        .unwrap();
+    *text = format!(
+        "{}\npub use foundation::cmp::{{Gate, Label}};\n",
+        text.as_str()
+    )
+    .into();
+    // Use the normal freeze path, including the shipped producers.
+    let std = StdPrefix::from_library_sources(foundation, standard);
+    let lib = std.resolved();
+    assert_eq!(lib.errors(), 0, "{}", lib.render());
+    let types = TypesPrefix::new(&std, 1);
+    assert!(types.reports.is_empty(), "{:?}", types.reports);
+    let bytes = types.encode_library().unwrap();
+    let prefix = LibrarySignatures::decode(bytes.into())
+        .unwrap()
+        .bind(&std)
+        .unwrap();
+    let resolve = |client: &str| {
+        let files = PackageSource::from_example(client);
+        let parsed = parse_all(&files, 1);
+        resolve_beside(&std, files, parsed, 1)
+    };
+    // The new impl has library syntax but was not present at freeze time.
+    // It must overlap a competing written impl exactly as two written ones do.
+    let client = r#"use std::cmp::{Gate, Label};
+#[derive(Label)]
+struct Example {}
+impl Gate for Example {}
+impl Label for Example { fn label(&self) -> (r: u32) gives(@(r == 43u32)) { 43u32 } }
+"#;
+    let r = resolve(client);
+    assert_eq!(r.errors(), 0, "{}", r.render());
+    let (c, _) = crate::check_for_export(&prefix, &r, 1, proverb_target::Target::host(), None);
+    let report = c.render(&r);
+    assert!(
+        report.contains("overlapping implementations of `Label`"),
+        "{report}"
+    );
+    assert!(report.contains("example/main.prvb:2:"), "{report}");
+    let r = resolve("use std::cmp::Label;\n#[derive(Label)]\nstruct Example {}");
+    assert_eq!(r.errors(), 0, "{}", r.render());
+    let (c, _) = crate::check_for_export(&prefix, &r, 1, proverb_target::Target::host(), None);
+    let report = c.render(&r);
+    assert_eq!(c.errors(), 1, "{report}");
+    assert!(
+        report.contains("Gate") && report.contains("example/main.prvb:2:"),
+        "{report}"
+    );
+    for expected in [1, 0, 1] {
+        let client = if expected == 1 {
+            "use std::cmp::{Gate, Label}; #[derive(Label)] struct Example {} impl Gate for Example {} fn main() -> u32 { let x = Example {}; x.again() }"
+        } else {
+            "struct Example {} fn main() -> u32 { 0u32 }"
+        };
+        let r = resolve(client);
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        let (c, _) = crate::check_for_export(&prefix, &r, 1, proverb_target::Target::host(), None);
+        assert_eq!(c.errors(), 0, "{}", c.render(&r));
+        let mut implementations = 0;
+        let mut methods = 0;
+        for (_, d) in crate::typed_out::into_trees(&r, c) {
+            let d = d.unwrap();
+            match &d.kind {
+                proverb_typed::DeclKind::Impl(_) => implementations += 1,
+                proverb_typed::DeclKind::Fn(f) if d.path_of(d.path).ends_with("::label") => {
+                    assert!(f.body.is_some());
+                    assert!(r.world.beside_std(proverb_resolve::FileId(d.file)));
+                    methods += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((implementations, methods), (expected * 2, expected));
     }
 }

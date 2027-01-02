@@ -1,0 +1,16 @@
+{
+  "question": "Is a `$for` body typed with each field's type opaque?",
+  "spec": [
+    "macro.template.fill",
+    "macro.template.opaque"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "no method named `len`"
+  },
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl};\nmacro fn lens<S>(s: Struct<S>) -> Impl<S> {\n    `impl S { fn total(&self) -> usize { let mut n = 0usize; $for f in s.fields { n = n.wrapping_add(self.$f.len()); } n } }`\n}\n"
+  }
+}

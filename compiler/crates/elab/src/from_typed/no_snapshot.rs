@@ -421,7 +421,7 @@ fn error(d: &t::TypedDecl, node: t::NodeId, message: String, help: String) -> Un
             help,
         }),
         internal: false,
-        file: None,
+        origin: None,
     }
 }
 

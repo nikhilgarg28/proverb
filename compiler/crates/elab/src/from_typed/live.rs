@@ -4,7 +4,7 @@
 use super::{Bindings, Elaborated, Env, MODEL, R, c, elaborate_with_reads, t};
 use proverb_core::intern::FxMap;
 use proverb_store::terms::{Layer, Store};
-use proverb_types::{identity::Identities, replay::BodyInputs, typed_out::SignatureEnd};
+use proverb_types::{items::ExportIdentities, replay::BodyInputs, typed_out::SignatureEnd};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -69,8 +69,8 @@ impl ElaborationCache {
                 "export job published twice"
             );
         };
-        let (checked, reuse) =
-            proverb_types::check_and_stream(prefix, resolved, threads, target, cache, &ready);
+        let (checked, reuse) = crate::macro_code::BACKEND
+            .check_and_stream(prefix, resolved, threads, target, cache, &ready);
         let staged = slots.into_inner().map(|slots| {
             let mut unchanged = true;
             let (slots, signatures) = slots
@@ -235,7 +235,7 @@ fn lower(
     let mut own = Store::over_sealed(base.clone());
     let reads = Reads::default();
     let item = elaborate_with_reads(&mut own, env, tree, tracking.then_some(&reads), bindings)
-        .map_err(|e| e.in_file(tree.file))?;
+        .map_err(|e| e.in_declaration(tree))?;
     Ok((own, item, reads.into_inner()))
 }
 
@@ -528,14 +528,14 @@ pub(super) fn deliver<S, T>(
     env: &Env,
     decls: &[impl Tree],
     threads: usize,
-    ids: Option<&Identities>,
+    ids: Option<&ExportIdentities>,
     replay: Option<Replay<'_>>,
     mut publish: impl FnMut(&mut S, usize, Elaborated) -> R<()>,
     body: impl FnOnce(&mut Store, &mut S, Rest<'_, S>) -> R<T>,
 ) -> R<T> {
     let resolve = |i: usize| {
         let d = decls[i].borrow();
-        ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0))
+        ids.and_then(|ids| ids.of(d))
             .unwrap_or_else(|| *blake3::hash(d.path_of(d.path).as_bytes()).as_bytes())
     };
     let (mut cache, staged, mut known, client) = match replay {
@@ -633,7 +633,7 @@ pub(super) fn deliver<S, T>(
                             cursor,
                             output.map_or_else(|| entry.output.clone(), |item| item.1),
                         )
-                        .map_err(|e| e.in_file(decls[cursor].borrow().file))?;
+                        .map_err(|e| e.in_declaration(decls[cursor].borrow()))?;
                         // A structurally equal fresh export can become the
                         // typer’s retained tree for the next revision.
                         if let Some(current) = decls[cursor].shared()
@@ -664,7 +664,7 @@ pub(super) fn deliver<S, T>(
                     }),
                 );
             }
-            publish(sink, cursor, item).map_err(|e| e.in_file(decls[cursor].borrow().file))
+            publish(sink, cursor, item).map_err(|e| e.in_declaration(decls[cursor].borrow()))
         };
     if retained {
         for i in 0..missing.first().copied().unwrap_or(decls.len()) {

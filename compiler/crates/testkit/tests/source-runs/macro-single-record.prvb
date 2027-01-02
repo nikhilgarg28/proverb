@@ -1,0 +1,20 @@
+//~ exit 43
+use std::macros::{Struct, concat};
+
+fn wrapper<U>(s: Struct<U>) -> Struct {
+    `struct $(concat(s.name, "Box")) { inner: U }`
+}
+macro fn boxed<S>(s: Struct<S>) -> Struct {
+    if s.fields.is_empty() { `struct Nothing {}` } else { wrapper(s) }
+}
+
+fn wrap(p: P) -> PBox { PBox { inner: p } }
+struct U {}
+#[derive(boxed)]
+struct P { x: u32 }
+#[derive(boxed)]
+struct Q {}
+fn main() -> u32 {
+    let _ = Nothing {};
+    wrap(P { x: 43u32 }).inner.x
+}

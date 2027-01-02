@@ -553,6 +553,37 @@ fn spelling_suggestions_count_characters_on_both_sides() {
 }
 
 #[test]
+fn library_comparison_always_uses_the_registered_producer() {
+    let client = r#"use std::logical::PartialEquiv;
+        use std::cmp::PartialEq as Same;
+        #[derive(Model(derive(PartialEquiv)), Same)]
+        enum Signal { A, B, C, D }"#;
+    for replaced_default in [false, true] {
+        let mut library = proverb_resolve::foundation();
+        if replaced_default {
+            let (_, text) = library
+                .files
+                .iter_mut()
+                .find(|(path, _)| path.ends_with("cmp/mod.prvb"))
+                .unwrap();
+            *text = text.replace("derive PartialEq using attach;", "derive PartialEq using replacement;\nmacro fn replacement<S>(s: Decl<S>) -> Impl<S: PartialEq> { attach(s) }").into();
+        }
+        let mut packages = vec![library, proverb_resolve::standard()];
+        packages.extend(PackageSource::from_example(client));
+        let r = resolve(packages);
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        let (_, signal) = r
+            .world
+            .items
+            .iter()
+            .find(|(_, item)| item.name == "Signal" && !r.world.beside_std(item.file))
+            .unwrap();
+        let f = r.world.file(signal.file);
+        assert_eq!(f.expanded_derives.len(), 1);
+    }
+}
+
+#[test]
 fn comparison_macro_follows_a_renamed_language_item() {
     use proverb_syntax::Kind;
     let source = "use foundation::cmp::Same as Equal;
@@ -592,7 +623,25 @@ fn comparison_macro_follows_a_renamed_language_item() {
             )],
         },
     );
-    for sources in [sources, shipped] {
+    // The shipped trait now has a registered producer. Resolution
+    // must preserve the alias and leave its implementation to typing.
+    let r = resolve(shipped);
+    assert_eq!(r.errors(), 0, "{}", r.render());
+    let partial = r.world.lang_item("cmp.partial_eq").unwrap();
+    let (_, pair) = r
+        .world
+        .items
+        .iter()
+        .find(|(_, i)| i.name == "Pair" && !r.world.beside_std(i.file))
+        .unwrap();
+    let file = r.world.file(pair.file);
+    assert!(r.files[pair.file.0 as usize].uses.iter().any(|u| {
+        matches!(u.def, proverb_resolve::Def::Item(id) if id == partial)
+            && file.parsed.tree.node(u.at).text(&file.text) == "Equal"
+    }));
+    assert!(file.parsed.tree.root().child(Kind::ImplItem).is_none());
+    // The unregistered fixture keeps the source expansion path.
+    {
         let resolved = resolve(sources);
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
         let file = resolved
@@ -718,6 +767,21 @@ fn organized_imports_beside_the_library_match_clean_resolution() {
             2,
             "use opt::Option; use std::option as opt; fn f(x: Option<bool>) {}",
         ),
+        (
+            "renamed expression",
+            1,
+            "use std::macros::Expr as Code; macro fn same(e: Code<u32>) -> Code<u32> { `$e` }",
+        ),
+        (
+            "renamed expression in a block",
+            0,
+            "fn f() { use std::macros::Expr as Code; }",
+        ),
+        (
+            "renamed statements in a block",
+            0,
+            "fn f() { use std::macros::{Stmts as Code}; }",
+        ),
         ("missing", 1, "use std::option::Absent; fn f(x: Absent) {}"),
         (
             "clash",
@@ -756,6 +820,15 @@ fn organized_imports_beside_the_library_match_clean_resolution() {
             "{name}: {}",
             whole.render()
         );
+        if name.starts_with("renamed ") {
+            for result in [&whole, &beside] {
+                assert!(
+                    result.render().contains("is not renamed"),
+                    "{}",
+                    result.render()
+                );
+            }
+        }
         assert_eq!(whole.import_work(), (0, library + leaves));
         assert_eq!(beside.import_work(), (library, leaves));
         for (i, (clean, reused)) in whole.files.iter().zip(&beside.files).enumerate() {

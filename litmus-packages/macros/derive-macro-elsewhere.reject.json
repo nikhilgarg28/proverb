@@ -1,0 +1,18 @@
+{
+  "question": "May a derive macro be declared outside the trait's package?",
+  "spec": [
+    "macro.derive"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version=1\n[package]\nname=\"app\"\n[dependencies]\ndep={path=\"../dep\"}\n",
+    "dep/Proverb.toml": "manifest-version = 1\n[package]\nname = \"dep\"\n",
+    "app/src/lib.prvb": "use dep::Describe;\nuse std::macros::{Struct, Impl};\nmacro fn describe<S>(s: Struct<S>) -> Impl<S: Describe> {\n    `impl Describe for S { fn describe(&self) -> u32 { 1u32 } }`\n}\nderive Describe using describe;\n",
+    "dep/src/lib.prvb": "pub trait Describe { fn describe(&self) -> u32; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "only the package of `Describe` may register its derive macro"
+  }
+}

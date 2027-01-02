@@ -1,0 +1,14 @@
+//~ exit 43
+use std::macros::{Fn, Name};
+
+macro fn forward(name: Name, f: Fn) -> Fn {
+    `fn $name $(f.signature) { $f($(f.arguments)) }`
+}
+
+fn identity(x: u32) -> (r: u32) gives(@(r === x)) { x }
+fn guarded(x: u32) -> (r: u32) needs(@(x === 43u32)) gives(@(r === x)) { x }
+forward!("same", identity);
+forward!("protected", guarded);
+
+fn check(n: u32) -> (answer: u32) gives(@(answer === n)) { same(n) }
+fn main() -> u32 { protected(check(43u32)) }

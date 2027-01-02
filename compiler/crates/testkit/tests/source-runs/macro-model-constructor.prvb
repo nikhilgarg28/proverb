@@ -1,0 +1,48 @@
+//~ exit 43
+use std::macros::{Enum, Impl, Generics, Arms, Elems, Expr, Var};
+use std::logical::{ModelOf, congr};
+trait Visit: Model {
+    fn visit(&self) -> (r: bool) gives(@(r));
+}
+open logic fn model_at<T: Model>(v: Snap<T>) -> ModelOf<T> { <T as Model>::model(v) }
+logic fn seen<T: Model>(a: Snap<T>, b: ModelOf<T>, h: @(<T as Model>::model(a) === b)) -> @(true) { _ }
+logic fn at_match<T: Model>(a: Snap<T>, b: Snap<T>, h: @(a === b)) -> @(
+    <T as Model>::model(a) === <T as Model>::model(b)
+) { congr(h, |x: Snap<T>| <T as Model>::model(x)) }
+macro fn inspect<S: DerivedModel + Model>(e: Enum<S>) -> Impl<S: Visit> {
+    let me: Var<S> = Var::receiver();
+    let mut arms: Arms = ``;
+    for v in e.variants {
+        let a = v.bind();
+        let mut args: Elems = ``;
+        let mut models: Elems = ``;
+        for x in a.fields {
+            let t: Some<|T: Model| -> Expr<T>> = x.require();
+            args += `snap!($t),`;
+            models += `model_at(snap!($t)),`;
+        }
+        let value: Expr<Snap<S>> = `$v($args)`;
+        let view: Expr<ModelOf<S>> = `$v($models)`;
+        arms += `$(a.pat) => {
+            let k = at_match<S>(snap!($me), $value, _);
+            let p = seen<S>(snap!($me), $view, k);
+            true # (p)
+        },`;
+    }
+    let mut gens: Generics = ``;
+    for p in e.generics { gens += `$(p.name),`; }
+    `impl<$gens> Visit for S {
+        fn visit(&$me) -> (r: bool) gives(@(r)) {
+            match &$me { $arms }
+        }
+    }`
+}
+struct Key { id: u32, flag: bool }
+impl Model for Key { type M = Nat; logic fn model(s: Snap<Self>) -> Nat { <u32 as Model>::model(s.id) } }
+#[derive(Model, inspect)]
+enum Example<T> { Empty, Single(T), Pair(u32, bool) }
+fn main() -> u32 {
+    let e: Example<Key> = Example::Empty;
+    let p: Example<Key> = Example::Pair(1, false);
+    if e.visit() && Example::Single(Key { id: 3, flag: false }).visit() && p.visit() { 43 } else { 0 }
+}

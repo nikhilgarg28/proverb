@@ -405,11 +405,11 @@ pub fn expand_expressions(
         parser.explicit_modules = true;
         parser.direct_captures = true;
         if node.kind() == Kind::FnItem {
-            parser.item();
+            parser.item(false);
             // A scoped variant may be paired with the original method
             // in the same trait or implementation.
             if parser.at(Kind::Fn) {
-                parser.item();
+                parser.item(false);
             }
         } else if node.kind() == Kind::Block {
             parser.block();
@@ -561,11 +561,139 @@ impl Assembly {
         self.text.push_str(text);
     }
 
+    /// Place a computed name as one identifier. No adjacent token may
+    /// join it, even if its spelling is supplied by another file.
+    pub fn identifier(&mut self, name: &str) -> bool {
+        if !crate::macros::identifier(name) {
+            return false;
+        }
+        self.token(Kind::Ident, name);
+        true
+    }
+
+    /// Place the nominal type of the current implementation.
+    pub fn self_type(&mut self) {
+        self.open_kind(Kind::PathType);
+        self.open_kind(Kind::PathSeg);
+        self.token(Kind::SelfUpper, "Self");
+        self.close();
+        self.close();
+    }
+
+    /// Place a reference to a type introduced by this expansion.
+    /// The caller supplies the validated declaration name. It consists
+    /// of one segment even when fragments come from different files.
+    pub fn local_type(&mut self, name: &str) -> bool {
+        if !crate::macros::identifier(name) {
+            return false;
+        }
+        self.open_kind(Kind::PathType);
+        self.open_kind(Kind::PathSeg);
+        self.token(Kind::Ident, name);
+        self.close();
+        self.close();
+        true
+    }
+
+    /// A single value path in a generated call. The resolver supplies
+    /// the binding for the callee and binds forwarded arguments locally.
+    pub fn value_path(&mut self, name: &str, types: &[&str]) -> bool {
+        if !crate::macros::identifier(name) || types.iter().any(|ty| !crate::macros::identifier(ty))
+        {
+            return false;
+        }
+        self.place_value(name, types);
+        true
+    }
+
+    fn place_value(&mut self, name: &str, types: &[&str]) {
+        self.open_kind(Kind::PathExpr);
+        self.open_kind(Kind::PathSeg);
+        self.token(Kind::Ident, name);
+        if !types.is_empty() {
+            self.open_kind(Kind::GenericArgs);
+            self.token(Kind::Lt, "<");
+            for (index, ty) in types.iter().enumerate() {
+                if index != 0 {
+                    self.comma();
+                    self.space(" ");
+                }
+                self.local_type(ty);
+            }
+            self.token(Kind::Gt, ">");
+            self.close();
+        }
+        self.close();
+        self.close();
+    }
+
+    /// A declared passing mode is part of the argument, even though
+    /// a borrow is written after the colon in the signature.
+    pub fn forward_argument(&mut self, source: &str, param: Node<'_>) -> bool {
+        let Some(id) = param.child(Kind::Ident) else {
+            return false;
+        };
+        let name = id.text(source);
+        let Some(ty) = param.child(Kind::RefType) else {
+            return self.value_path(name, &[]);
+        };
+        if !crate::macros::identifier(name) {
+            return false;
+        }
+        self.open_kind(Kind::RefExpr);
+        self.token(Kind::Amp, "&");
+        if ty.child(Kind::Mut).is_some() {
+            self.token(Kind::Mut, "mut");
+            self.space(" ");
+        }
+        self.place_value(name, &[]);
+        self.close();
+        true
+    }
+
+    /// Keep the type of a computed length even in an untyped position.
+    pub fn length_literal(&mut self, length: u64) {
+        self.open_kind(Kind::Lit);
+        self.token(Kind::Int, &format!("{length}usize"));
+        self.close();
+    }
+
+    /// An identifier's text cannot contain a quote or an escape.
+    pub fn name_literal(&mut self, name: &str) -> bool {
+        if !crate::macros::identifier(name) {
+            return false;
+        }
+        self.open_kind(Kind::Lit);
+        self.token(Kind::Str, &format!("\"{name}\""));
+        self.close();
+        true
+    }
+
+    /// Separate two entries from independently quoted lists.
+    pub fn comma(&mut self) {
+        self.token(Kind::Comma, ",");
+    }
+
+    fn token(&mut self, kind: Kind, spelling: &str) {
+        let (index, start) = self.end();
+        self.text.push_str(spelling);
+        self.elems.push(Elem {
+            kind,
+            start,
+            end: self.text.len() as u32,
+            next: index + 1,
+        });
+    }
+
     /// Begin a node like this one. What is added next goes inside it.
     pub fn open(&mut self, node: Node<'_>) {
+        self.open_kind(node.kind());
+    }
+
+    fn open_kind(&mut self, kind: Kind) {
         self.open.push(self.elems.len());
         self.elems.push(Elem {
-            kind: node.kind(),
+            kind,
             start: 0,
             end: 0,
             next: 0,

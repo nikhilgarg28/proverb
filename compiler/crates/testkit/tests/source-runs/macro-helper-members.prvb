@@ -1,0 +1,25 @@
+//~ exit 43
+use std::macros::{Struct, Impl, Error};
+
+fn methods<A>(s: Struct<A>) -> Impl<A> {
+    if s.fields.is_empty() { return `impl A {}`; }
+    `impl A { $if !s.fields.is_empty() { fn answer() -> u32 { 43u32 } } }`
+}
+
+fn checked<T>(s: Struct<T>) -> Result<Impl<T>, Error> {
+    if s.fields.is_empty() { return Err(Error::at(s, "expected a field")); }
+    Ok(methods(s))
+}
+
+macro fn choose<S>(s: Struct<S>) -> Result<Impl<S>, Error> {
+    let selected: Impl<S> = checked(s)?;
+    Ok(selected)
+}
+
+macro fn optional<S>(s: Struct<S>) -> Impl<S> { methods(s) }
+
+#[derive(choose)]
+struct Present { x: bool }
+#[derive(optional)]
+struct Absent {}
+fn main() -> u32 { Present::answer() }

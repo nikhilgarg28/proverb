@@ -1,0 +1,27 @@
+//~ exit 43
+use std::macros::{Struct, Enum, Fields, concat};
+
+pub macro fn mirror<S>(s: Struct<S>) -> Struct {
+    let fields: Fields = `$for f in s.fields {
+        pub $(concat("copy_", f.name)): $(f.ty),
+        pub $(concat("has_", f.name)): bool,
+    }`;
+    `pub struct $(concat(s.name, "Copy")) { $fields }`
+}
+
+pub macro fn tags<E>(e: Enum<E>) -> Enum {
+    `pub enum $(concat(e.name, "Tag")) { $for v in e.variants {
+        $(concat(v.name, "Code"))(u32),
+    } }`
+}
+
+#[derive(mirror)] struct Row { n: u32, ok: bool }
+#[derive(tags)] enum Packet { Empty, Data(u32, bool) }
+
+fn main() -> u32 {
+    let r = RowCopy { copy_n: 43u32, has_n: true, copy_ok: true, has_ok: true };
+    match PacketTag::DataCode(r.copy_n) {
+        PacketTag::DataCode(n) => if r.copy_ok { n } else { 0u32 },
+        PacketTag::EmptyCode(n) => n,
+    }
+}

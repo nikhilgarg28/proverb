@@ -3727,6 +3727,52 @@ fn bounded_equation(st: &Store, t: Tm) -> Option<[Tm; 5]> {
         .then_some([ty, a, b, x, y])
 }
 
+/// The data equality sufficient for a pair whose second component is a
+/// proof. Keep the projection's domain and predicate from the actual goal.
+pub(super) fn certificate_goal(st: &mut Store, goal: Tm) -> Option<([Tm; 5], Tm)> {
+    let [ty, x, y] = eq_parts(st, goal)?;
+    // Unlike numeral reasoning, transport along equality is independent
+    // of the data type. The second projection must still be a proof.
+    let ("PSigma", levels, args) = spine(st, ty)? else {
+        return None;
+    };
+    let [a, b] = args[..] else { return None };
+    if levels != [1, 0] {
+        return None;
+    }
+    let sides = [ty, a, b, x, y];
+    Some((sides, bounded_values(st, sides)))
+}
+
+fn bounded_values(st: &mut Store, [_, a, b, x, y]: [Tm; 5]) -> Tm {
+    let (x, y) = (bounded_value(st, a, b, x), bounded_value(st, a, b, y));
+    tm!(st, ["Eq" @[1] a x y])
+}
+
+/// Transport the range proof as in IntegerSnapshot.sameCertificate.
+/// Pair eta and proof irrelevance close the rebuilt snapshot equation.
+pub(super) fn bounded_proof(st: &mut Store, sides: [Tm; 5], h: Tm) -> Tm {
+    let [ty, a, b, x, y] = sides;
+    let (y_value, y_proof) = bounded_numeral(st, y).unwrap_or_else(|| {
+        (
+            tm!(st, ["PSigma.fst" @[1, 0] a b y]),
+            tm!(st, ["PSigma.snd" @[1, 0] a b y]),
+        )
+    });
+    let body = {
+        let domain = shift(st, b, 2);
+        let [ty, a, b, x] = [ty, a, b, x].map(|t| shift(st, t, 3));
+        tm!(st, [pi [domain {1}] ["Eq" @[1] ty x ["PSigma.mk" @[1, 0] a b {2} {0}]]])
+    };
+    let x_value = tm!(st, ["PSigma.fst" @[1, 0] a b x]);
+    let base = {
+        let [ty, x] = [ty, x].map(|t| shift(st, t, 1));
+        tm!(st, [fun [b x_value] ["Eq.refl" @[1] ty x]])
+    };
+    let p = Along::new(a, x_value, y_value, h).forward(st, body, base);
+    mk::app(st, p, y_proof)
+}
+
 /// Proof search's fact on bounded integers (`types.logical.snapshot.int`):
 /// one equals a numeral exactly when its value, a `Nat` or an `Int`, does.
 /// Each fact `x === N` is read also as `x`'s value `=== N`, and a goal
@@ -3739,11 +3785,6 @@ fn bounded_numerals(
     goal: Tm,
 ) -> Option<Option<Tm>> {
     const PREFIX: &str = "$bounded";
-    // the equation of the values
-    let values = |st: &mut Store, [_, a, b, x, y]: [Tm; 5]| {
-        let (x, y) = (bounded_value(st, a, b, x), bounded_value(st, a, b, y));
-        tm!(st, ["Eq" @[1] a x y])
-    };
     // each fact `x === y` at a bounded type, a side a numeral: the values'
     // equation, by `Eq.rec` along it
     let mut moved: Vec<(String, Tm, Tm)> = vec![];
@@ -3755,7 +3796,7 @@ fn bounded_numerals(
         let Some(sides) = prop_of(t).and_then(|t| bounded_equation(st, t)) else {
             continue;
         };
-        let stated = values(st, sides);
+        let stated = bounded_values(st, sides);
         let [ty, a, b, lhs, rhs] = sides;
         let h = mk::var(st, x);
         // at `v`, `fst lhs = fst v`
@@ -3776,29 +3817,11 @@ fn bounded_numerals(
     // `Eq.rec (fun v _ => forall q: B v, x = mk v q) (fun q => refl x) h (snd y)`,
     // which is `x = y` by pair eta, and `q` is `snd x` by proof irrelevance
     if let Some(sides) = bounded_equation(st, goal) {
-        let sub = values(st, sides);
+        let sub = bounded_values(st, sides);
         let Some(h) = solve_grown(k, st, l, &inner, sub) else {
             return Some(None);
         };
-        let [ty, a, b, x, y] = sides;
-        let (y_value, y_proof) = bounded_numeral(st, y).unwrap_or_else(|| {
-            (
-                tm!(st, ["PSigma.fst" @[1, 0] a b y]),
-                tm!(st, ["PSigma.snd" @[1, 0] a b y]),
-            )
-        });
-        let body = {
-            let domain = shift(st, b, 2);
-            let [ty, a, b, x] = [ty, a, b, x].map(|t| shift(st, t, 3));
-            tm!(st, [pi [domain {1}] ["Eq" @[1] ty x ["PSigma.mk" @[1, 0] a b {2} {0}]]])
-        };
-        let x_value = tm!(st, ["PSigma.fst" @[1, 0] a b x]);
-        let base = {
-            let [ty, x] = [ty, x].map(|t| shift(st, t, 1));
-            tm!(st, [fun [b x_value] ["Eq.refl" @[1] ty x]])
-        };
-        let p = Along::new(a, x_value, y_value, h).forward(st, body, base);
-        let p = mk::app(st, p, y_proof);
+        let p = bounded_proof(st, sides, h);
         return Some(lets(st, p, &moved));
     }
     if moved.is_empty() {
@@ -5740,7 +5763,7 @@ pub(super) fn same_site(st: &mut Store, a: Tm, b: Tm) -> bool {
 }
 
 /// The last fact of the scope that states `goal`, word for word.
-fn by_a_fact(
+pub(super) fn by_a_fact(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],

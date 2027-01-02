@@ -1,0 +1,15 @@
+{
+  "question": "May argument code refer to a variable created with Var::new?",
+  "spec": [
+    "macro.value.var"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Expr, Var};\nmacro fn each(xs: Expr<u32>, body: Expr<()>) -> Expr<()> {\n    let item: Var<u32> = Var::new(\"n\");\n    `{ let $item = $xs; $body }`\n}\n\nfn f(nums: u32) -> u32 {\n    let mut total = 0u32;\n    each!(nums, { total = total | n; });\n    total\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "nothing named `n` is in scope"
+  }
+}

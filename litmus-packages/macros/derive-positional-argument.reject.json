@@ -1,0 +1,15 @@
+{
+  "question": "May a macro in a derive list take a positional argument?",
+  "spec": [
+    "macro.use.options"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl};\nuse std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]\nstruct Opts { prefix: bool }\n\nmacro fn getters<S>(s: Struct<S>, o: Opts) -> Impl<S> { `impl S {}` }\n\n#[derive(getters(true))]\nstruct P { x: u32 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "arguments of a macro in a derive list are written key = value"
+  }
+}

@@ -1,0 +1,21 @@
+//~ exit 43
+use std::macros::{Expr, Elems, ConstArray};
+
+fn pair(x: Expr<u32>) -> Elems { `3u32, $x,` }
+
+macro fn collect(..xs: ConstArray<Expr<u32>>) -> Expr<[u32; 6]> {
+    let mut entries: Elems = ``;
+    for x in xs {
+        entries += pair(x);
+    }
+    let end: Expr<u32> = `11u32`;
+    let all = entries + pair(end);
+    `[$all]`
+}
+
+fn main() -> u32 {
+    let a = collect!(17u32, 43u32);
+    if a[0] == 3u32 && a[1] == 17u32 && a[4] == 3u32 && a[5] == 11u32 {
+        a[3]
+    } else { 0u32 }
+}

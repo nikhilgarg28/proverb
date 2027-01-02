@@ -27,6 +27,9 @@ use std::sync::Arc;
 /// grows with each revision that has an error.
 #[derive(Clone, Default)]
 pub(crate) struct Unchecked {
+    /// A scalar dependency changed. Do not use the published lookup
+    /// until its producers have confirmed the same declarations.
+    pub revalidate: bool,
     /// The functions with other text, all new declarations, and those that
     /// had an error.
     pub written: Vec<Job>,
@@ -229,9 +232,12 @@ impl ResidentBodies {
         let beside = cache.map(|cache| Beside(cache, self));
         let cache = (beside.as_ref()).map(|cache| (cache as &dyn SourceCache, false));
         let (std, kept) = (Some(prefix), Some(&mut next));
-        let found = crate::Collected::of(resolved, threads, target, cache, std, kept);
+        let found = crate::Collected::of(resolved, threads, target, cache, std, kept, None);
+        // Callback lowering needs provisional signatures even if a producer
+        // itself uses a callback. Keep no snapshot or evaluator identity here:
+        // run() recollects before publishing generated members.
         self.signatures = next.signatures;
-        self.declarations = Some(found.keep(prefix, resolved, source, epoch)?);
+        self.declarations = Some(found.keep(prefix, resolved, source, epoch, None)?);
         Some(())
     }
 
@@ -258,7 +264,13 @@ impl ResidentBodies {
             self.unchecked.get_or_insert_default();
             return;
         }
-        let pending = self.unchecked.take().unwrap_or_default();
+        let mut pending = self.unchecked.take().unwrap_or_default();
+        if pending.revalidate {
+            // A second edit overtook a speculative or unsuccessful one.
+            self.declarations = None;
+            self.snapshot = None;
+            return;
+        }
         let Some(epoch) = resolved.declaration_epoch() else {
             return;
         };
@@ -281,6 +293,36 @@ impl ResidentBodies {
         };
         let known = |base: &Snapshot| base.source.same(&saved.source);
         let mut base = self.snapshot.take().filter(known);
+        // Recollect on a possible change to a local declaring program.
+        // Examine every edit, since one revision may change both tiers.
+        if !saved.sigs.member_requests().is_empty()
+            && let Some(changes) = bodies
+        {
+            let Some(base) = base.as_ref() else {
+                return;
+            };
+            for at in changes {
+                let Some(&position) = base.positions.get(at) else {
+                    return;
+                };
+                if let Job::Function(i) = base.jobs[position]
+                    && base.templates.affects_lookup(&saved.sigs, i)
+                {
+                    // Only the scalar program can differ. A template
+                    // edit can change the constructors themselves.
+                    if !stays
+                        || changes.len() != 1
+                        || !pending.written.is_empty()
+                        || pending.declared
+                        || saved.sigs.is_template(i)
+                        || !base.templates.ordinary.reads(i)
+                    {
+                        return;
+                    }
+                    pending.revalidate = true;
+                }
+            }
+        }
         if !stays {
             self.namespace = None;
         }
@@ -300,12 +342,22 @@ impl ResidentBodies {
             }
             (None, Some(edit)) => {
                 let edit = (edit, movement);
-                let followed = self.follow(&mut saved, edit, resolved, threads, is_generated);
+                let followed = self.follow(
+                    &mut saved,
+                    edit,
+                    resolved,
+                    threads,
+                    is_generated,
+                    (base.as_mut(), &mut pending),
+                );
                 let Some(followed) = followed else {
                     return;
                 };
-                base.as_mut().and_then(|base| {
-                    self.reach(&saved, base, pending, &followed, resolved, threads)
+                base.as_mut().and_then(|base| match followed {
+                    Some(followed) => {
+                        self.reach(&saved, base, pending, &followed, resolved, threads)
+                    }
+                    None => Some(pending),
                 })
             }
             (None, None) => return,
@@ -448,8 +500,101 @@ impl ResidentBodies {
         resolved: &Resolved,
         threads: usize,
         is_generated: IsGenerated,
-    ) -> Option<Followed<'a>> {
+        (base, unchecked): (Option<&mut Snapshot>, &mut Unchecked),
+    ) -> Option<Option<Followed<'a>>> {
         let world = &resolved.world;
+        // Free functions and fresh records can retain the code graph when
+        // resolution leaves the entire declaring closure alone. Check
+        // indirect changes and the old and new stages below.
+        let requests = saved.sigs.member_requests();
+        let members = !requests.is_empty();
+        let local = !saved.sigs.macro_fns.is_empty();
+        // A local producer can keep its published methods too. The
+        // checks below exclude changed resolution in the declaring
+        // closure, including ordinary helpers, and new code signatures.
+        let independent_edits = (members || local)
+            && edit.changed.is_empty()
+            && (!edit.added.is_empty() || !edit.removed.is_empty());
+        if independent_edits && !edit.bodies.is_empty() {
+            // A caller can start using the added function in the same edit.
+            // Recheck it in reach(), unless the old body helped produce
+            // declarations or is part of the private macro program.
+            let snapshot = base.as_ref()?;
+            for at in &edit.bodies {
+                let Job::Function(i) = snapshot.jobs[*snapshot.positions.get(at)?] else {
+                    return None;
+                };
+                if saved.sigs.is_template(i)
+                    || snapshot.templates.ordinary.reads(i)
+                    || snapshot.templates.affects_lookup(&saved.sigs, i)
+                {
+                    return None;
+                }
+            }
+        }
+        let constants_only = !members && local && !independent_edits;
+        // A fixed trait body edit can coexist with unrelated computed
+        // requests. Never include a simultaneous edit to their helpers.
+        // refresh_trait_bodies checks each changed entry and its header.
+        let module_bodies = saved.sigs.declaring_templates
+            && !constants_only
+            && edit.added.is_empty()
+            && edit.removed.is_empty()
+            && !edit.changed.is_empty()
+            && edit
+                .changed
+                .iter()
+                .all(|&at| world.file(at.0).parsed.tree.node(at.1).kind() == Kind::MacroItem);
+        if members && !independent_edits {
+            if !edit.added.is_empty() || !edit.removed.is_empty() || !edit.bodies.is_empty() {
+                return None;
+            }
+            if module_bodies {
+                // Avoid revising the entire file before discovering that
+                // a producer must execute again. Use the old identities
+                // only to decline reuse. Check the new ones after revise.
+                let sigs = &saved.sigs;
+                if !sigs.has_generated_traits() {
+                    return None;
+                }
+                for &(file, at) in &edit.changed {
+                    let old = sigs.identities.item_at(file, at)?;
+                    if sigs.fn_of_item.unrecorded().contains_key(&old) {
+                        return None;
+                    }
+                }
+            } else {
+                let &[(file, at)] = edit.changed.as_slice() else {
+                    return None;
+                };
+                if world.file(file).parsed.tree.node(at).kind() != Kind::StructItem {
+                    return None;
+                }
+            }
+        }
+        let mut constants = FastMap::default();
+        if constants_only {
+            if !edit.added.is_empty() || !edit.removed.is_empty() || edit.changed.is_empty() {
+                return None;
+            }
+            for &(file, at) in &edit.changed {
+                let id = saved.sigs.identities.item_at(file, at)?;
+                if world.file(file).parsed.tree.node(at).kind() != Kind::ConstItem {
+                    return None;
+                }
+                let ty = saved
+                    .sigs
+                    .interner
+                    .global_kind(*saved.sigs.values.get(&id)?);
+                if !matches!(
+                    ty,
+                    crate::ty::Kind::Bool | crate::ty::Kind::Char | crate::ty::Kind::Int(_)
+                ) {
+                    return None;
+                }
+                constants.insert(id, ty);
+            }
+        }
         let sigs = Arc::get_mut(&mut saved.sigs)?;
         sigs.identities = Arc::default();
         let revisions = Arc::make_mut(&mut saved.revisions);
@@ -483,6 +628,12 @@ impl ResidentBodies {
             let unit = unit as usize;
             let root = (at.0, revisions.units.root[unit]);
             let kind = revisions.units.kind(unit)?;
+            // A removed method can report its removed impl as its root.
+            // Check the old unit before looking up any such addresses in
+            // the new tree. Evidence changes need fresh member lookup.
+            if independent_edits && (at != root || kind != Kind::FnItem) {
+                return None;
+            }
             if kind == Kind::UseItem {
                 imports.push(at.0);
             }
@@ -491,7 +642,9 @@ impl ResidentBodies {
             }
             if at == root && !stays {
                 let item = revisions.identities.item_at(at.0, at.1);
-                gone.push(Declared::new(root, kind, item));
+                if kind != Kind::MacroInvocation {
+                    gone.push(Declared::new(root, kind, item));
+                }
             } else {
                 written.insert(root);
             }
@@ -504,6 +657,14 @@ impl ResidentBodies {
                 roots = (Some(file), all.map(|root| root.index()).collect());
             }
             let root = roots.1[roots.1.partition_point(|&root| root <= at) - 1];
+            if independent_edits
+                && !matches!(
+                    node((file, root)).kind(),
+                    Kind::FnItem | Kind::StructItem | Kind::ImplItem
+                )
+            {
+                return None;
+            }
             if node((file, root)).kind() == Kind::UseItem {
                 imports.push(file);
             }
@@ -531,7 +692,33 @@ impl ResidentBodies {
         let ids = Arc::make_mut(&mut identities);
         let mut filed = FastMap::default();
         let went: FastSet<_> = gone.iter().map(|d| (d.file, d.node)).collect();
+        let mut renamed = FastSet::default();
+        let mut previous_methods = FastSet::default();
+        let mut current_methods = FastSet::default();
         for change in ids.revise(world, &files, threads) {
+            if constants_only {
+                return None;
+            }
+            if module_bodies {
+                // The address of a declaration *inside* a quote can
+                // change with the size of an earlier quote. No nested
+                // job may depend on this address. Revisions::revise
+                // also checks that all declarations are quoted.
+                let (file, at) = change.at;
+                let Place::Unit(unit) = revisions.place(file, at)? else {
+                    return None;
+                };
+                let root = revisions.units.root[unit as usize];
+                if root == at
+                    || !written.contains(&(file, root))
+                    || base.as_ref()?.positions.contains_key(&change.at)
+                    || change.before.is_some_and(|(_, id)| id.is_some())
+                    || ids.item_at(file, at).is_some()
+                {
+                    return None;
+                }
+                continue;
+            }
             // What came or went did so with a declaration at hand.
             let known = match (change.before, change.now) {
                 (Some((identity, _)), None) => {
@@ -545,15 +732,94 @@ impl ResidentBodies {
                     }
                 }
                 (None, Some(_)) => true,
+                // An emitted free function can keep its address and
+                // acquire a new item number. Remove the old item entry,
+                // reuse the function row at that address, and invalidate
+                // readers of both names. Leave permutations to a full pass.
+                (Some((old, Some(item))), Some(_))
+                    if sigs.independent_module_outputs()
+                        && edit.changed.contains(&change.at)
+                        && written.contains(&change.at)
+                        && node(change.at).kind() == Kind::FnItem
+                        && world
+                            .file(change.at.0)
+                            .expansion
+                            .as_ref()
+                            .is_some_and(|e| node(change.at).span().start >= e.written)
+                        && ids.item_at(change.at.0, change.at.1)? != item
+                        && ids.locate(&old).is_none() =>
+                {
+                    let Place::Unit(unit) = revisions.place(change.at.0, change.at.1)? else {
+                        return None;
+                    };
+                    if revisions.units.kind(unit as usize)? != Kind::FnItem {
+                        return None;
+                    }
+                    filed.insert(change.at, old);
+                    gone.push(Declared::new(change.at, Kind::FnItem, Some(item)));
+                    unchecked.gone_keys.push(old);
+                    renamed.insert(change.at)
+                }
+                // A field permutation can exchange two generated methods
+                // at the same addresses. Recollect their enclosing impl,
+                // dirty both bodies and notify readers of both identities.
+                (Some((old, None)), Some(new))
+                    if sigs.independent_module_outputs()
+                        && edit.changed.contains(&change.at)
+                        && node(change.at).kind() == Kind::FnItem
+                        && world
+                            .file(change.at.0)
+                            .expansion
+                            .as_ref()
+                            .is_some_and(|e| node(change.at).span().start >= e.written)
+                        && ids.item_at(change.at.0, change.at.1).is_none() =>
+                {
+                    let Place::Unit(unit) = revisions.place(change.at.0, change.at.1)? else {
+                        return None;
+                    };
+                    let unit = unit as usize;
+                    filed.insert(change.at, old);
+                    revisions.units.kind(unit)? == Kind::ImplItem
+                        && written.contains(&(change.at.0, revisions.units.root[unit]))
+                        && previous_methods.insert(old)
+                        && current_methods.insert(new)
+                }
                 _ => false,
             };
             if !known {
                 return None;
             }
         }
+        if current_methods != previous_methods {
+            return None;
+        }
         let before = revisions.units.len();
         let names = identities.clone();
         let units = revisions.revise(resolved, names, &files, &written, threads)?;
+        if module_bodies {
+            let base = base?;
+            // Both generated and written signatures were compared by
+            // resolution. A changed template can still be invalid on
+            // an empty input, so always check the definitions again.
+            sigs.identities = identities;
+            if let Some(movement) = movement {
+                sigs.project_positions(movement, &saved.positions, resolved)?;
+            }
+            if sigs.has_generated_traits() {
+                sigs.refresh_trait_bodies(resolved, &edit.changed, &mut unchecked.written)?;
+            } else {
+                sigs.refresh_module_templates(resolved, &edit.changed)?;
+            }
+            self.forget_positions(revisions, files.into_iter());
+            for at in &edit.bodies {
+                unchecked.written.push(base.jobs[*base.positions.get(at)?]);
+            }
+            unchecked.written.sort_unstable();
+            unchecked.written.dedup();
+            base.displace(unchecked, movement)?;
+            base.incremental.revisions = saved.revisions.clone();
+            return Some(None);
+        }
         if !(imports.iter()).all(|&file| {
             let module = world.file(file).module;
             revisions.same_module_traits(resolved, module)
@@ -565,10 +831,31 @@ impl ResidentBodies {
         for unit in units {
             let root = (revisions.units.file[unit], revisions.units.root[unit]);
             let kind = revisions.units.kind(unit)?;
-            if kind == Kind::UseItem {
+            // The invocation records dependencies in Revisions, but it
+            // has no signature or body of its own. Resolution has already
+            // compared each of its emitted declarations independently.
+            if matches!(kind, Kind::UseItem | Kind::MacroInvocation) {
                 continue;
             }
             let decl = node(root);
+            // A macro's revision includes its template, so an initializer
+            // read from a quote also makes that unchanged macro a dependent
+            // unit. Its signature did not change. Check it as a body and
+            // let the template index follow its callers, keeping the new
+            // unit revision for cold replay.
+            if constants_only
+                && kind == Kind::MacroItem
+                && unit < before
+                && !written.contains(&root)
+            {
+                let item = identities.item_at(root.0, root.1)?;
+                let index = sigs.fn_of_item.get(&item)?.0 as usize;
+                if !sigs.is_template(index) {
+                    return None;
+                }
+                unchecked.written.push(Job::Function(index));
+                continue;
+            }
             if !followed(kind)
                 || kind != Kind::FnItem && decl.child(Kind::Extern).is_some()
                 || !stands_apart(world, root, is_generated)
@@ -577,7 +864,7 @@ impl ResidentBodies {
             }
             let declared = Declared::new(root, kind, identities.item_at(root.0, root.1));
             collect.push(declared);
-            if unit < before {
+            if unit < before && !renamed.contains(&root) {
                 known.push(declared);
             }
         }
@@ -585,7 +872,63 @@ impl ResidentBodies {
             return None;
         }
 
+        let reordered = if independent_edits {
+            // Include indirect changes from resolution. Neither definitions,
+            // subjects nor trait evidence can change in this set.
+            if !collect.iter().all(|d| {
+                let at = (d.file, d.node);
+                match d.kind {
+                    Kind::FnItem => d.item.is_some(),
+                    Kind::StructItem | Kind::ImplItem => {
+                        edit.added.contains(&at)
+                            && node(at).child(Kind::Attr).is_none()
+                            && node(at).child(Kind::Bounds).is_none()
+                    }
+                    _ => false,
+                }
+            }) {
+                return None;
+            }
+            for d in gone.iter().chain(&known) {
+                let i = sigs.fn_of_item.unrecorded().get(&d.item?)?.0 as usize;
+                if sigs.is_template(i) || base.as_ref()?.templates.ordinary.reads(i) {
+                    return None;
+                }
+            }
+            None
+        } else if sigs.declaring_templates && !sigs.independent_module_outputs() {
+            let &[(file, node)] = edit.changed.as_slice() else {
+                return None;
+            };
+            if !edit.added.is_empty()
+                || !edit.removed.is_empty()
+                || !edit.bodies.is_empty()
+                || !gone.is_empty()
+                || !collect
+                    .iter()
+                    .any(|d| d.file == file && d.node == node && d.kind == Kind::StructItem)
+                || collect
+                    .iter()
+                    .any(|d| (d.file, d.node) != (file, node) && d.kind != Kind::FnItem)
+            {
+                return None;
+            }
+            // follow() temporarily clears the old identities while
+            // revising the directory. The guest lookup uses the new
+            // path of the still-identical declaring function.
+            sigs.identities = identities.clone();
+            Some(sigs.permute_projectors(
+                resolved,
+                identities.item_at(file, node)?,
+                &base.as_ref()?.templates,
+                self.member_work.get_or_insert_with(Default::default),
+            )?)
+        } else {
+            None
+        };
         let changes = Changes {
+            independent_edits,
+            reordered,
             movement,
             files,
             collect,
@@ -600,15 +943,68 @@ impl ResidentBodies {
             resolved,
             threads,
         )?;
+        if independent_edits {
+            // A new code helper needs a fresh private program even if
+            // it has no callers yet. Use the same test as cold collection.
+            let stages = resolved.code_stages();
+            let result = world.lang_item("result");
+            // Only a fresh receiver cannot affect existing method lookup.
+            for &(_, id) in &revised.added_impls {
+                let imp = &sigs.impls.unrecorded()[id.0 as usize];
+                let crate::ty::Kind::Adt(receiver, _) = sigs.interner.global_kind(imp.self_ty)
+                else {
+                    return None;
+                };
+                if imp.interface.is_some()
+                    || !changes
+                        .collect
+                        .iter()
+                        .any(|d| d.kind == Kind::StructItem && d.item == Some(receiver))
+                {
+                    return None;
+                }
+            }
+            for &id in revised
+                .collected
+                .iter()
+                .chain(revised.added.iter().map(|(_, id)| id))
+            {
+                let f = sigs.fns.original(id.0 as usize)?;
+                if crate::items::code_signature(&sigs.interner, f, &stages, result) {
+                    return None;
+                }
+            }
+        }
+        if constants_only {
+            if !revised.added.is_empty()
+                || !revised.gone.is_empty()
+                || changes.collect.iter().any(|d| d.kind != Kind::ConstItem)
+            {
+                return None;
+            }
+            for (&id, &ty) in &constants {
+                if sigs.interner.global_kind(*sigs.values.get(&id)?) != ty {
+                    return None;
+                }
+            }
+            // A private guest need not have any replay export. Mark the
+            // roots here, then reuse the normal transitive caller walk.
+            crate::templates::constant_readers(
+                resolved,
+                sigs,
+                |id| constants.contains_key(&id),
+                &mut unchecked.written,
+            )?;
+        }
         let touched = changes.files.iter().copied();
         let moved = changes.movement.iter().flat_map(|m| m.files());
         self.forget_positions(revisions, touched.chain(moved));
-        Some(Followed {
+        Some(Some(Followed {
             edit,
             changes,
             revised,
             filed,
-        })
+        }))
     }
 
     /// Take the tables of what was checked on after the declarations, and
@@ -650,6 +1046,18 @@ impl ResidentBodies {
             let f = sigs.fns.original(id.0 as usize)?;
             declared(identities.of(f.file, f.node)?);
         }
+        if let Some(of) = changes.reordered {
+            // The repeated functions share their syntax node. Invalidate
+            // the actual generated jobs and every reader of their keys.
+            declared(sigs.generated_impl(of)?);
+            unchecked
+                .written
+                .push(Job::Header(Header::Impl(of.0 as usize)));
+            for &method in &sigs.impls.unrecorded()[of.0 as usize].methods {
+                declared(sigs.generated_fn(method)?);
+                unchecked.written.push(Job::Function(method.0 as usize));
+            }
+        }
         filed.values().for_each(|id| declared(*id));
         let key = |id| identities.item(world, id);
         let add = |keys: &mut Vec<Key>, sets: &[Dep]| {
@@ -686,9 +1094,11 @@ impl ResidentBodies {
             let i = id.0 as usize;
             if let Some(export) = self.exports[i].take() {
                 index.remove(identities, Job::Function(i), export.read());
-                self.bytes -= export.entry.wire.bytes.len();
             }
-            self.entries[i] = None;
+            if let Some(entry) = self.entries[i].take() {
+                self.bytes -= entry.wire.bytes.len();
+            }
+            base.template_users.revise(sigs, i, &base.calls[i], &[]);
             base.remove(at, index, identities)?;
             base.expose(id, Vec::new());
             unchecked

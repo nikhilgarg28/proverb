@@ -1,0 +1,15 @@
+{
+  "question": "May a trait have two derive macros?",
+  "spec": [
+    "macro.derive"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl};\ntrait Describe { fn describe(&self) -> &str; }\n\nmacro fn one<S>(s: Struct<S>) -> Impl<S: Describe> { `impl Describe for S { fn describe(&self) -> &str { \"one\" } }` }\nmacro fn two<S>(s: Struct<S>) -> Impl<S: Describe> { `impl Describe for S { fn describe(&self) -> &str { \"two\" } }` }\n\nderive Describe using one;\nderive Describe using two;\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Describe` already has a derive macro"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "question": "May a template derive a trait on a type it generates, and use that trait on it?",
+  "spec": [
+    "macro.derive.generated"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Field, ConstArray, Items, Fields, Trait, concat};\nmacro fn builder<S>(s: Struct<S>, derive: ConstArray<Trait>) -> Items {\n    let mut fields: Fields = ``;\n    let mut setters: Items = ``;\n    for f in s.fields {\n        let slot: Field = `$(f.name): Option<$(f.ty)>,`;\n        fields += slot;\n        setters += `fn $(concat(\"with_\", f.name))(self, v: $(f.ty)) -> Self { let mut next = self; next.$slot = Some(v); next }`;\n    }\n    let b: Struct = `#[derive(Clone, $derive)] struct $(concat(s.name, \"Builder\")) { $fields }`;\n    `$b impl $(b.ty) { $setters fn twin(&self) -> Self { self.clone() } }`\n}\n\n#[derive(builder)]\nstruct Request { url: u32, retries: u32 }\n\nfn f(b: &RequestBuilder) -> RequestBuilder { b.twin() }\n"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "question": "Is a value of a `Literal` struct placed as the literal that builds it?",
+  "spec": [
+    "macro.template.splice"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nuse std::logical::{PartialEquiv, Equiv}; #[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]\nstruct Limits { lo: u32, hi: u32 }\n\nmacro fn limits(l: Limits) -> Expr<Limits> { `$l` }\n\nfn f() -> Limits { limits!(lo = 1u32, hi = 9u32) }\n"
+  }
+}

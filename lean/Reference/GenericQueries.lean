@@ -417,6 +417,18 @@ private def readTrait (w : World) (key : String) : Build Unit := do
       definitions := definitions ++ [{name := f.text tok,value := ← encode false (readTy w sc value) : Proverb.AssociatedDefinition}]
     modify fun s => {s with program := {s.program with impls := s.program.impls ++ [
       {name := s!"source implementation {source}:{n}",parameters := ps,indices,application := head,bounds := requirements,associated := definitions}]}}
+  -- A provisional derive head has no written concrete impl to reparse.
+  -- Use its checked receiver, never the template's abstract parameter.
+  for inst in w.instances do
+    let some (fi,b) := inst.deriveSite | continue
+    if inst.application.key != key then continue
+    unless inst.generics.isEmpty && associated.isEmpty do throw implementationRequirements
+    if logicalSelf && !logicalReceiver w inst.application.receiver then
+      throw "unrepresented logical receiver"
+    let head ← implementationHead w #[] inst.application
+    modify fun s => {s with program := {s.program with impls := s.program.impls ++ [
+      {name := s!"derived implementation {fi}:{b}", application := head}]}}
+
 private def readData (w : World) (key : String) : Build Unit := do
   let some a := w.adts[key]? | throw "data declaration is unavailable"
   let tf := w.files[a.file]!

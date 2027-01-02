@@ -1,0 +1,37 @@
+//~ exit 17
+// The selected fields depend on a private helper, with a fallback for other arities.
+use std::macros::{Struct, Field, Impl, Var, Inits};
+
+fn fields_for<S: ?Discard>(s: Struct<S>, me: Var<S>) -> Inits {
+    let mut inits: Inits = ``;
+    for f in s.fields { inits += `$f: $me.$f,`; }
+    inits
+}
+
+fn pair<S: ?Discard>(to: Field, me: Var<S>, from: Field) -> Inits {
+    `$to: $me.$from,`
+}
+fn exchange_pair<S: ?Discard>(s: Struct<S>, me: Var<S>) -> Inits {
+    if s.fields.len() != 2usize {
+        return fields_for(s, me);
+    }
+    match s.fields.get(0usize) {
+        Some(a) => match s.fields.get(1usize) {
+            Some(b) => pair(a, me, b) + pair(b, me, a),
+            None => ``,
+        },
+        None => ``,
+    }
+}
+macro fn rebuild<S: ?Discard>(s: Struct<S>) -> Impl<S> {
+    let me: Var<S> = Var::receiver();
+    let inits = exchange_pair(s, me);
+    `impl S { pub fn rebuilt($me) -> Self { S { $inits } } }`
+}
+
+#[derive(rebuild)]
+struct Pair { x: u32, y: u32 }
+fn main() -> u32 {
+    let value = Pair { x: 43u32, y: 17u32 }.rebuilt();
+    value.x
+}

@@ -1,0 +1,11 @@
+{
+  "question": "May a template break out of a loop the template itself wrote?",
+  "spec": [
+    "macro.template.leave"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn count_to(n: Expr<u32>) -> Expr<u32> {\n    `{ let mut i = 0u32; loop { if i >= $n { break; } i = i + 1u32; } i }`\n}\n\nfn f(n: u32) -> u32 { count_to!(n) }\n"
+  }
+}

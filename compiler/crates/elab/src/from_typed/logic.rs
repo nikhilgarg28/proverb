@@ -1104,9 +1104,11 @@ impl Types<'_> {
             t::Ty::Param(_) | t::Ty::Snap(_) | t::Ty::Arrow { .. } | t::Ty::Ptr(_) => {
                 Sort::Other(ty)
             }
-            t::Ty::Tuple(_) | t::Ty::Float { .. } | t::Ty::Array { .. } | t::Ty::Slice(_) => {
-                Sort::Other(ty)
-            }
+            t::Ty::Tuple(_)
+            | t::Ty::Str
+            | t::Ty::Float { .. }
+            | t::Ty::Array { .. }
+            | t::Ty::Slice(_) => Sort::Other(ty),
             t::Ty::Assoc { args, .. }
                 if matches!(args.first().map(|a| self.d.ty(*a)), Some(t::Ty::Param(_)))
                     || args.first().is_some_and(|a| self.bound_param(*a).is_some()) =>
@@ -1226,7 +1228,7 @@ impl Types<'_> {
             }
             t::Ty::Float { .. } => self.model_type(node, ty),
             t::Ty::Snap(u) => self.snapshot_type(node, *u),
-            t::Ty::Array { .. } | t::Ty::Slice(_) => self.model_type(node, ty),
+            t::Ty::Array { .. } | t::Ty::Slice(_) | t::Ty::Str => self.model_type(node, ty),
             t::Ty::Ptr(_) => self.snapshot_type(node, ty),
             t::Ty::Static(u) => self.type_term(node, *u),
             t::Ty::Arrow { .. } => self.arrow_component(node, ty, None),
@@ -1564,7 +1566,7 @@ impl Types<'_> {
                         "a `match` with no arms on a proof of a proposition other than `False`"
                             .into(),
                     internal: false,
-                    file: None,
+                    origin: None,
                     diagnostic: Some(super::SourceError {
                         file: self.d.file,
                         code: crate::codes::NOT_EXHAUSTIVE.0,
@@ -4240,6 +4242,15 @@ impl Types<'_> {
                 super::sized_fits(self.env.pointer_width, a)
             });
         }
+        if let Some(iface) = self.env.interfaces.get(tr)
+            && let Some(law) = iface.reader_laws.get(n)
+        {
+            return Ok(iface.law_at(
+                law,
+                type_vars(a).map(|x| t_::var(&x)),
+                &iface.super_dicts_at(self.env, a),
+            ));
+        }
         // Core fixes the receiver snapshot to the runtime parameter
         // itself (see `bound_on`). Projecting a fresh associated
         // model here would give a forwarded postcondition a different
@@ -4374,8 +4385,33 @@ impl Types<'_> {
             };
             meets.push(self.where_meet(node, r, w)?);
         }
+        // what meets each supertrait whose dictionary the interface takes
+        // (`core.check.trait`)
+        let mut supers = vec![];
+        for (s, _) in &iface.supers {
+            let Some((_, r)) = i.super_impls.iter().find(|(p, _)| self.d.path_of(*p) == s) else {
+                return unsupported(
+                    node,
+                    "an implementation not known to meet its trait's supertraits",
+                );
+            };
+            supers.push(self.met_by(node, i.self_ty, r)?);
+        }
         let mut assocs = vec![];
         for n in &iface.assocs {
+            if let Some(law) = iface.reader_laws.get(n) {
+                // A law about models can apply even when the receiver has
+                // no known layout, e.g. Static<T> with an unsized target.
+                let vars = type_vars("Self");
+                let instantiated = if law.any_var(&|x| vars[3..].iter().any(|v| x == v)) {
+                    iface.law_at(law, self.type_arg_terms(node, i.self_ty)?, &supers)
+                } else {
+                    let (model, _) = self.model_args(node, i.self_ty)?;
+                    iface.law_at(law, model, &supers)
+                };
+                assocs.push(instantiated);
+                continue;
+            }
             if n == super::RECEIVER_SNAPSHOT {
                 assocs.push(self.snapshot_type(node, i.self_ty)?);
                 continue;
@@ -4470,17 +4506,7 @@ impl Types<'_> {
             }
         }
         args.extend(assocs.iter().cloned());
-        // what meets each supertrait whose dictionary the interface takes
-        // (`core.check.trait`)
-        for (s, _) in &iface.supers {
-            let Some((_, r)) = i.super_impls.iter().find(|(p, _)| self.d.path_of(*p) == s) else {
-                return unsupported(
-                    node,
-                    "an implementation not known to meet its trait's supertraits",
-                );
-            };
-            args.push(self.met_by(node, i.self_ty, r)?);
-        }
+        args.extend(supers);
         let mut fields = vec![];
         for (m, _) in &iface.members {
             if let Some(k) = (0..iface.wheres.len()).find(|k| super::where_field(*k) == *m) {
@@ -4706,6 +4732,7 @@ impl Types<'_> {
                 };
                 for n in iface.assocs.iter().filter(|n| {
                     !fixed.contains(n)
+                        && !iface.reader_laws.contains_key(*n)
                         && super::argument_snapshot(n).is_none()
                         && super::assoc_snapshot(n).is_none()
                         && super::super_assoc(n).is_none()
@@ -5367,7 +5394,7 @@ impl PartialWitness<'_, '_> {
                     .join(", ");
                 return Err(super::Unsupported {
                     node: self.node,
-                    file: None,
+                    origin: None,
                     construct: "a circular logical default".into(),
                     diagnostic: Some(super::SourceError {
                         file: self.tys.d.file,
@@ -5501,6 +5528,21 @@ pub(super) fn project_interface(
 }
 
 impl super::Interface {
+    /// The same proposition at a concrete implementation and at a bound.
+    /// Substitute under the law's binders, including the evidence selected
+    /// for every supertrait used in the statement.
+    fn law_at<const N: usize>(
+        &self,
+        law: &c::TmTree,
+        args: [c::TmTree; N],
+        supers: &[c::TmTree],
+    ) -> c::TmTree {
+        let mut vars: Vec<_> = type_vars("Self").into_iter().zip(args).collect();
+        let names = &self.params[self.params.len() - self.supers.len()..];
+        vars.extend(names.iter().cloned().zip(supers.iter().cloned()));
+        super::holes::subst_under(law, &vars)
+    }
+
     /// The member `at` of the witness `w` of the interface at `args`: its
     /// projection over the interface's parameters, made once, at `args`.
     pub(super) fn projection(
@@ -5751,12 +5793,18 @@ impl Types<'_> {
                     K::Model(p) => &**p,
                     _ => base,
                 };
-                let t::Ty::Array { elem, len } = self.d.ty(place.ty) else {
+                let (array, at) = match self.d.ty(place.ty) {
+                    t::Ty::Snap(array) => (*array, self.term(place, s)?),
+                    _ => (place.ty, self.snapshot(place, s)?),
+                };
+                if name == "array.snapshots" && matches!(self.d.ty(array), t::Ty::Str) {
+                    return Ok(t_::text_list(self.env.pointer_width, at));
+                }
+                let t::Ty::Array { elem, len } = self.d.ty(array) else {
                     return unsupported(e.node, "the snapshot of a non-array");
                 };
                 let elem = self.elements(e.node, *elem)?;
                 let n = len_tm(len);
-                let at = self.snapshot(place, s)?;
                 Ok(if name == "array.size" {
                     t_::array_length(elem, n, at)
                 } else {
@@ -5846,7 +5894,9 @@ impl Types<'_> {
                 len_tm(len),
                 self.term(value, s)?,
             )),
-            K::Struct { fields, base: None } if let t::Ty::Snap(u) = self.d.ty(e.ty) => {
+            K::Struct {
+                fields, base: None, ..
+            } if let t::Ty::Snap(u) = self.d.ty(e.ty) => {
                 let shape = self.snapshot_shape(e.node, *u)?;
                 let Some(decl) = self.env.fields_of(&shape) else {
                     return unsupported(e.node, "this logical form");
@@ -5867,7 +5917,9 @@ impl Types<'_> {
             K::Struct { base: None, .. } | K::Variant { .. } if self.holds_snapshots(e.ty) => {
                 self.snapshot(e, s)
             }
-            K::Struct { fields, base: None } => {
+            K::Struct {
+                fields, base: None, ..
+            } => {
                 let (_, adt, _) = self.adt_at(e.node, e.ty)?;
                 let [(ctor, decl)] = &adt.ctors[..] else {
                     return unsupported(e.node, "this logical form");
@@ -6062,7 +6114,11 @@ impl Types<'_> {
             // of the expression's proposition is due (`elab.hole`).
             K::Prove(p) => {
                 let goal = self.term(p, s)?;
-                self.hole(e.node, goal, "", s)
+                if matches!(&self.d.kind, t::DeclKind::LogicFn(_)) {
+                    self.placed_hole(e.node, goal, "", s)
+                } else {
+                    self.hole(e.node, goal, "", s)
+                }
             }
             K::Component { depth, index } => Ok(c::TmTree::Var {
                 x: component_name(*depth, *index),
@@ -6221,10 +6277,7 @@ impl Types<'_> {
         if self.open_proof(proof, s) {
             for a in args {
                 let t = match a.kind {
-                    t::ExprKind::Hole => {
-                        let id = self.fresh_hole(a.node, "", s)?;
-                        self.hole_at(id, a.node, s)?
-                    }
+                    t::ExprKind::Hole => self.pending_premise(a.node, s)?,
                     _ => self.term(a, s)?,
                 };
                 value = t_::app(value, t);
@@ -6245,10 +6298,9 @@ impl Types<'_> {
             // value now.
             let mut t = match &a.kind {
                 t::ExprKind::Hole if s.holes.is_none() && super::reads_now(&domain) => {
-                    let id = self.fresh_hole(a.node, "", s)?;
-                    self.hole_at(id, a.node, s)?
+                    self.pending_premise(a.node, s)?
                 }
-                t::ExprKind::Hole => self.hole(a.node, (*domain).clone(), "", s)?,
+                t::ExprKind::Hole => self.placed_hole(a.node, (*domain).clone(), "", s)?,
                 _ => {
                     // a proof written as a function proves the premise
                     if matches!(self.d.ty(a.ty), t::Ty::Proof(_)) {
@@ -6482,6 +6534,42 @@ impl Types<'_> {
         Some((ty, args[n + 3..].to_vec()))
     }
 
+    fn placed_declaration(&self) -> bool {
+        matches!(&self.d.kind, t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)
+            if f.attrs.derived_method || f.attrs.module_output)
+    }
+
+    /// The fill pass reads this premise from the proof being applied.
+    /// Keep the placement restriction even when its domain is not yet known.
+    fn pending_premise(&self, node: t::NodeId, s: &mut Scope) -> R<c::TmTree> {
+        let id = self.fresh_hole(node, "", s)?;
+        if self.placed_declaration() {
+            Ok(super::strategy::exact_request(id))
+        } else {
+            self.hole_at(id, node, s)
+        }
+    }
+
+    /// Generated calls and explicit proof requests must use an exact fact,
+    /// including requests nested inside a proof or a logic method.
+    fn placed_hole(
+        &self,
+        node: t::NodeId,
+        goal: c::TmTree,
+        callee: &str,
+        s: &mut Scope,
+    ) -> R<c::TmTree> {
+        if self.placed_declaration() {
+            s.asked += 1;
+            let id = self.fresh_hole(node, callee, s)?;
+            return Ok(super::holes::written(
+                goal,
+                super::strategy::exact_request(id),
+            ));
+        }
+        self.hole(node, goal, callee, s)
+    }
+
     /// A proof of `goal` for the search to find where it stands, in a
     /// logic fn's body (`elab.hole`); `callee` names the fn whose `needs`
     /// it is, if any.
@@ -6558,7 +6646,7 @@ impl Types<'_> {
     /// The proof `p` written for `goal`, which a proof left to find is of.
     fn given_proof(&self, p: &t::Expr, goal: c::TmTree, s: &mut Scope) -> R<c::TmTree> {
         match p.kind {
-            t::ExprKind::Hole => self.hole(p.node, goal, "", s),
+            t::ExprKind::Hole => self.placed_hole(p.node, goal, "", s),
             _ => self.term(p, s),
         }
     }
@@ -6567,6 +6655,12 @@ impl Types<'_> {
     /// reads (`logic.prove.strategy`).
     pub(super) fn hole_at(&self, id: u32, node: t::NodeId, s: &mut Scope) -> R<c::TmTree> {
         use super::strategy::{COMPUTE, LINEAR, crate_of, request};
+        // A proof nested below a logical binder bypasses the runtime hole path.
+        if matches!(&self.d.kind, t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)
+            if f.attrs.module_output)
+        {
+            return Ok(super::strategy::exact_request(id));
+        }
         let within = crate_of(self.d.path_of(self.d.path));
         let strategy = match self.d.strategy(node) {
             None => return Ok(c::TmTree::Hole { id }),
@@ -8254,7 +8348,7 @@ impl Types<'_> {
                 t_::nat_le(lo.clone(), hi.clone()),
                 t_::nat_le(hi.clone(), n),
             );
-            let proof = self.hole(e.node, goal.clone(), "slice bounds", s)?;
+            let proof = self.placed_hole(e.node, goal.clone(), "slice bounds", s)?;
             let taken = t_::apps(ty.of("List.take"), [ty.ty.clone(), hi, xs]);
             let sub = t_::apps(ty.of("List.drop"), [ty.ty.clone(), lo, taken]);
             let checked = t_::apps(
@@ -8328,7 +8422,7 @@ impl Types<'_> {
                 t_::apps(ty.of("List.modify"), [ty.ty.clone(), xs, lo, f]),
             )
         };
-        let proof = self.hole(e.node, goal.clone(), "slice bounds", s)?;
+        let proof = self.placed_hole(e.node, goal.clone(), "slice bounds", s)?;
         let checked = t_::apps(
             t_::lam(goal, t_::lam(t_::list_ty(ty), t_::bound(0))),
             [proof, ys],
@@ -8636,7 +8730,9 @@ impl Types<'_> {
                 s: Arc::new(shape()?),
                 values: es.iter().map(|x| part(x, None)).collect::<R<_>>()?,
             },
-            K::Struct { fields, base: None } => {
+            K::Struct {
+                fields, base: None, ..
+            } => {
                 let s = shape()?;
                 let Some(parts) = self.env.fields_of(&s) else {
                     return unsupported(e.node, "a struct of this type");
@@ -8952,7 +9048,7 @@ impl Types<'_> {
             };
             return Err(super::Unsupported {
                 node: at,
-                file: None,
+                origin: None,
                 construct: "a mismatched proof parameter".into(),
                 diagnostic: Some(super::SourceError {
                     file: self.d.file,
@@ -9150,6 +9246,9 @@ impl Types<'_> {
             };
             let mut t = match goal {
                 // A proof left to find is due at the callee's parameter.
+                Some(goal) if left && matches!(self.d.kind, t::DeclKind::Fn(_)) => {
+                    self.placed_hole(a.node, goal, "", s)?
+                }
                 Some(goal) if left => self.hole(a.node, goal, "", s)?,
                 // a proof whose proposition is the one due here, as a
                 // block: it proves the callee's parameter
@@ -9665,7 +9764,7 @@ impl Types<'_> {
                     args.push(value);
                 }
             }
-            self.hole(node, bound, callee, s)
+            self.placed_hole(node, bound, callee, s)
         })
     }
 
@@ -10170,7 +10269,7 @@ impl Types<'_> {
                 t::Entry::Given(p) => self.given_proof(p, Arc::unwrap_or_clone(domain), s)?,
                 t::Entry::Hole => {
                     let callee = path.rsplit("::").next().unwrap_or(path);
-                    self.hole(e.node, Arc::unwrap_or_clone(domain), callee, s)?
+                    self.placed_hole(e.node, Arc::unwrap_or_clone(domain), callee, s)?
                 }
                 t::Entry::Perm { .. } | t::Entry::Passed(_) => {
                     return unsupported(e.node, "a permission passed to a logic fn");
@@ -10342,6 +10441,7 @@ impl Types<'_> {
                         .zip(assocs)
                         .filter(|(n, _)| {
                             !fixed.contains(n)
+                                && !iface.reader_laws.contains_key(*n)
                                 && super::argument_snapshot(n).is_none()
                                 && super::super_assoc(n).is_none()
                         })
@@ -10565,6 +10665,10 @@ impl Types<'_> {
                         args.push(super::sized_fits(self.env.pointer_width, &q.name));
                         continue;
                     }
+                    if iface.reader_laws.contains_key(n) {
+                        args.push(self.assoc_term(node, &q.name, tr, &b.args, n)?);
+                        continue;
+                    }
                     // nor for a logical parameter's snapshot type, which is
                     // the parameter (`types.logical.snapshot`), or a run-time
                     // one's, its snapshot variable
@@ -10778,7 +10882,7 @@ impl Types<'_> {
             let goal = rebase(&domains[j], j, &vals);
             let proof = match need {
                 t::Entry::Given(p) => self.given_proof(p, goal, s)?,
-                t::Entry::Hole => self.hole(e.node, goal, &callee, s)?,
+                t::Entry::Hole => self.placed_hole(e.node, goal, &callee, s)?,
                 t::Entry::Perm { .. } | t::Entry::Passed(_) => {
                     return unsupported(e.node, "a permission passed to a logic fn");
                 }
@@ -11036,7 +11140,7 @@ impl Types<'_> {
             node,
             construct: "a proposition with no decider".into(),
             internal: false,
-            file: None,
+            origin: None,
             diagnostic: Some(why.error(self.d.file)),
         };
         s.deciding = true;
@@ -12129,7 +12233,7 @@ impl Types<'_> {
         {
             return Err(super::Unsupported {
                 node,
-                file: None,
+                origin: None,
                 construct: "a circular logical default".into(),
                 diagnostic: Some(super::SourceError {
                     file: self.d.file,
@@ -12292,7 +12396,7 @@ impl Types<'_> {
         let name = self.d_fn_local(node, locals[p])?.name;
         Err(super::Unsupported {
             node,
-            file: None,
+            origin: None,
             construct: "a recursive call that is not structural".into(),
             diagnostic: Some(super::SourceError {
                 file: self.d.file,
@@ -14107,6 +14211,17 @@ impl Types<'_> {
     /// parameter stands for its model: it is the first three, its function the
     /// identity.
     fn type_arg_values(&self, node: t::NodeId, a: t::TyId) -> R<[c::TmTree; 4]> {
+        let ([snapshot, model, reader], known) = self.model_args(node, a)?;
+        let layout = match known {
+            Some(t) => t,
+            None => self.layout(node, a)?,
+        };
+        Ok([snapshot, model, reader, layout])
+    }
+
+    /// The snapshot, model and reader, plus a layout only if the binder
+    /// already supplies one. No concrete layout is needed to read a model.
+    fn model_args(&self, node: t::NodeId, a: t::TyId) -> R<([c::TmTree; 3], Option<c::TmTree>)> {
         let var = |x: String| c::TmTree::Var { x };
         if let t::Ty::Param(n) = self.d.ty(a) {
             if self.logic_generic(n) {
@@ -14114,15 +14229,13 @@ impl Types<'_> {
                     domain: Arc::new(var(n.clone())),
                     body: Arc::new(c::TmTree::Bound { i: 0 }),
                 };
-                return Ok([
-                    var(n.clone()),
-                    var(n.clone()),
-                    id,
-                    layout::logical(self.env.pointer_width),
-                ]);
+                return Ok((
+                    [var(n.clone()), var(n.clone()), id],
+                    Some(layout::logical(self.env.pointer_width)),
+                ));
             }
             let [snapshot, model, reader, layout, ..] = type_vars(n).map(var);
-            return Ok([snapshot, model, reader, layout]);
+            return Ok(([snapshot, model, reader], Some(layout)));
         }
         self.model_made(node, a)?;
         let snapshot = self.snapshot_type(node, a)?;
@@ -14135,9 +14248,8 @@ impl Types<'_> {
             && matches!(args.first().map(|u| self.d.ty(*u)), Some(t::Ty::Param(p)) if !self.logic_generic(p))
         {
             let [snapshot, model, reader, layout, ..] = type_vars(x).map(var);
-            return Ok([snapshot, model, reader, layout]);
+            return Ok(([snapshot, model, reader], Some(layout)));
         }
-        let layout = self.layout(node, a)?;
         let model = self
             .model_type(node, a)
             .unwrap_or_else(|_| snapshot.clone());
@@ -14161,7 +14273,7 @@ impl Types<'_> {
                     r: Arc::new(model.clone()),
                 }),
             };
-            return Ok([snapshot, model, f, layout]);
+            return Ok(([snapshot, model, f], None));
         }
         // a logical type is its own model (`types.logical.model`)
         let body = match self.model_of(node, a, c::TmTree::Bound { i: 0 }) {
@@ -14173,7 +14285,7 @@ impl Types<'_> {
             domain: Arc::new(snapshot.clone()),
             body: Arc::new(body),
         };
-        Ok([snapshot, model, f, layout])
+        Ok(([snapshot, model, f], None))
     }
 
     /// The layout of the run-time type `a` (`Kernel.layoutTerm`,

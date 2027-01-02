@@ -649,10 +649,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// of a trait to import counts, and its call says so.
     fn has_method(&mut self, ty: Ty, name: &str, holds: bool) -> bool {
         let sigs = self.cx.sigs;
-        if sigs.derived_methods.contains_key(name)
-            || sigs
-                .blanket_methods(name)
-                .is_some_and(|ms| ms.iter().any(|&m| !holds || self.method_holds(ty, m)))
+        if sigs
+            .blanket_methods(name)
+            .is_some_and(|ms| ms.iter().any(|&m| !holds || self.method_holds(ty, m)))
         {
             return true;
         }

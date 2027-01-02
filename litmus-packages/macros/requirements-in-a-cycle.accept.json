@@ -1,0 +1,11 @@
+{
+  "question": "Are two types whose derived implementations require each other accepted?",
+  "spec": [
+    "macro.require"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, FieldOf, Impl, Var, Stmts};\ntrait Same { fn same(&self, other: &Self) -> bool; }\nimpl Same for u32 { fn same(&self, other: &Self) -> bool { self == other } }\nimpl<T: ?Discard + Same> Same for Option<T> { fn same(&self, other: &Self) -> bool { true } }\nimpl<T: ?Discard + Same> Same for Ptr<T> { fn same(&self, other: &Self) -> bool { true } }\n\nmacro fn same<S: ?Discard>(s: Struct<S>) -> Impl<S: Same> {\n    let me: Var<S> = Var::receiver();\n    let other: Var<S> = Var::new(\"other\");\n    let ok: Var<bool> = Var::new(\"ok\");\n    let mut body: Stmts = ``;\n    for f in s.fields {\n        let g: Some<|T: ?Discard + Same| -> FieldOf<S, T>> = f.require();\n        body += `$ok = $ok && $me.$g.same(&$other.$g);`;\n    }\n    `impl Same for S { fn same(&$me, $other: &Self) -> bool { let mut $ok = true; $body; $ok } }`\n}\n\nderive Same using same;\n\n#[derive(!Discard, Same)]\nstruct A { id: u32, b: Option<Ptr<B>> }\n\n#[derive(!Discard, Same)]\nstruct B { id: u32, a: Option<Ptr<A>> }\n"
+  }
+}

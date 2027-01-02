@@ -1,0 +1,16 @@
+{
+  "question": "May a generator read an earlier output of the same package?",
+  "spec": [
+    "macro.use.function",
+    "macro.fn.tier"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Fn, Name};\nmacro fn forward(name: Name, f: Fn) -> Fn {\n    `fn $name $(f.signature) { $f($(f.arguments)) }`\n}\nfn one() -> u32 { 1u32 }\nforward!(\"other\", one);\nforward!(\"third\", other);\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "this function is generated in the same package"
+  }
+}

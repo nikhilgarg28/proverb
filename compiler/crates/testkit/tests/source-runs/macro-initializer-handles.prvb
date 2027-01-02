@@ -1,0 +1,35 @@
+//~ exit 43
+// A move through an opaque field needs no dictionary or Copy bound.
+use std::macros::{Struct, Impl, Var, Inits};
+
+macro fn rebuild<S: ?Discard>(s: Struct<S>) -> Impl<S> {
+    let me: Var<S> = Var::receiver();
+    let mut inits: Inits = ``;
+    for f in s.fields { inits += `$f: $me.$f,`; }
+    `impl S { pub fn rebuilt($me) -> Self { S { $inits } } }`
+}
+
+#[derive(rebuild)]
+struct Empty {}
+
+struct Opaque { raw: u32 }
+#[derive(rebuild)]
+struct P { x: u32, tag: Opaque, y: u32 }
+
+#[derive(!Discard)]
+struct Token { id: u32 }
+#[derive(!Discard, rebuild)]
+struct Linear { a: Token, b: Token }
+
+fn main() -> u32 {
+    let _ = Empty {}.rebuilt();
+    let p = P { x: 7u32, tag: Opaque { raw: 43u32 }, y: 3u32 }.rebuilt();
+    let pair = Linear { a: Token { id: 2u32 }, b: Token { id: 5u32 } };
+    let Linear { a, b } = pair.rebuilt();
+    let Token { id: first } = a;
+    let Token { id: second } = b;
+    if first == 2u32 && second == 5u32 && p.x == 7u32 && p.y == 3u32 {
+        return p.tag.raw;
+    }
+    1u32
+}

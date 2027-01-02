@@ -1093,6 +1093,13 @@ impl<'a, 'p> Broad<'_, 'a, 'p> {
             if self.logic().alike(x, y) {
                 return Some(tm!(self.st(), ["Eq.refl" @[level] ty x]));
             }
+            // Explicit search can rebuild a range-certified value when
+            // the equality of its projections is already in scope.
+            if let Some((sides, projected)) = super::super::search::certificate_goal(self.st(), p)
+                && let Some(h) = self.known(b, projected)
+            {
+                return Some(super::super::search::bounded_proof(self.st(), sides, h));
+            }
             if let Some((at, x, y)) = data_equation(self.st(), p) {
                 return chained(self.st(), b, at, x, y);
             }

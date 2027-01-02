@@ -1,0 +1,150 @@
+// Code in a macro has no runtime representation (RFC 0016).
+
+pub use foundation::macros::{ConstArray, Expr, Field, FieldOf, Impl, Name, Select, Struct, Var};
+pub use foundation::macros::{Fragments, FragmentOrder, Generic, Generics, Stmts};
+pub use foundation::macros::{Arm, Arms, Decl, Elem, Elems, Enum, Variant, Variants};
+pub use foundation::macros::{VariantBinding, VariantPattern, VariantPayload};
+use std::proof::Goal;
+use std::logical::{ModelOf, widen};
+use std::ops::{Add, AddAssign, Assurance};
+
+/// Read-only attributes of a declaration. A field's `attrs` view
+/// supports `has<A>()` for a concrete literal record type.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.attrs" })]
+pub struct Attrs {}
+
+/// A pattern matching values of `T`.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.pat" })]
+pub struct Pat<T: ?Discard> {}
+
+// The bare Struct category of a checked quotation has a different
+// identity from a subject view Struct<S>. Only the typer can name it.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.record" })]
+struct GeneratedStruct {}
+
+// A generated enum is distinct from a read-only Enum<S> subject.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.generated_enum" })]
+struct GeneratedEnum {}
+
+/// A function declaration in a module.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.fn" })]
+pub struct Fn {}
+
+/// How a function parameter is passed, independently of its type.
+#[derive(Literal)]
+#[attr(Lang { item: "macros.mode" })]
+pub enum Mode {
+    Value,
+    Ref,
+    RefMut,
+}
+
+/// An ordered sequence of declarations for a module.
+#[attr(Lang { item: "macros.items" })]
+pub type Items = Fragments<Fn>;
+
+/// An ordered sequence of named struct fields.
+#[attr(Lang { item: "macros.fields" })]
+pub type Fields = Fragments<Field>;
+
+/// One parameter of a function.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.param" })]
+pub struct Param {}
+
+/// Parameters of a function in declaration order.
+#[attr(Lang { item: "macros.params" })]
+pub type Params = Fragments<Param>;
+
+// A public alias must name a public index. These empty descriptors
+// distinguish the positions even when a sequence is empty.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.init" })]
+pub struct Init {}
+
+#[derive(Copy)]
+#[attr(Lang { item: "macros.arg" })]
+pub struct Arg {}
+
+#[derive(Copy)]
+#[attr(Lang { item: "macros.bound" })]
+pub struct Bound {}
+
+/// Field initializers of a struct expression.
+#[attr(Lang { item: "macros.inits" })]
+pub type Inits = Fragments<Init>;
+
+/// Arguments of a function call.
+#[attr(Lang { item: "macros.args" })]
+pub type Args = Fragments<Arg>;
+
+/// Bounds of a `where` clause.
+#[attr(Lang { item: "macros.bounds" })]
+pub type Bounds = Fragments<Bound>;
+
+/// A quoted type. Its placement can contribute to a signature.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.type" })]
+pub struct Type {}
+
+impl<K: Copy> Add<Fragments<K>> for Fragments<K> {
+    type Output = Fragments<K>;
+
+    logic fn add_ok(a: ModelOf<Fragments<K>>, b: ModelOf<Fragments<K>>) -> Prop {
+        a === a
+    }
+
+    fn add<A: ?Send + Assurance>(self, rhs: Fragments<K>) -> (r: Fragments<K>)
+        needs(&A::Token, bound: @(A::bound(Self::add_ok(self, rhs))))
+        gives(@(Self::add_ok(self, rhs)), @(widen(model!(r)) === model!(self) + model!(rhs)))
+    {
+        let defined = prove!(Self::add_ok(self, rhs))
+            by |g: Goal| g.open(names!(Fragments::add_ok)).check();
+        let p # h = self.joined(rhs);
+        p # (defined, h)
+    }
+}
+
+impl<K: Copy> AddAssign<Fragments<K>> for Fragments<K> {
+    logic fn add_assign_ok(a: ModelOf<Fragments<K>>, b: ModelOf<Fragments<K>>) -> Prop {
+        a === a
+    }
+
+    fn add_assign<A: ?Send + Assurance>(&mut self, rhs: Fragments<K>)
+        needs(&A::Token, bound: @(A::bound(Self::add_assign_ok(self, rhs))))
+        gives(
+            @(Self::add_assign_ok(self, rhs)),
+            @(widen(model!(final!(self))) === model!(self) + model!(rhs)),
+        )
+    {
+        let ok = prove!(Self::add_assign_ok(self, rhs))
+            by |g: Goal| g.open(names!(Fragments::add_assign_ok)).check();
+        let p # h = self.joined(rhs);
+        self = p;
+    }
+}
+
+/// Join two names exactly, preserving their Unicode characters.
+#[attr(Lang { item: "macros.concat" })]
+pub fn concat(left: Name, right: Name) -> Name;
+
+/// A diagnostic to report if the expansion returns `Err`.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.error" })]
+pub struct Error {}
+
+impl Error {
+    /// Blame an expression or a declaration view at the current call site.
+    #[attr(Lang { item: "macros.error.at" })]
+    pub fn at<T: ?Discard>(value: T, message: Name) -> Error;
+}
+
+/// A trait or class selected by a caller in a nested derive list.
+#[derive(Copy)]
+#[attr(Lang { item: "macros.trait" })]
+pub struct Trait {}

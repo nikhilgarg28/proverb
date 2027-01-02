@@ -1,0 +1,38 @@
+//~ exit 43
+use std::macros::{Fn, Name};
+
+macro fn forward(name: Name, f: Fn) -> Fn {
+    `fn $name $(f.signature) { $f($(f.arguments)) }`
+}
+
+macro fn again(f: Fn, name: Name) -> Fn {
+    `fn $name $(f.signature) { $f($(f.arguments)) }`
+}
+
+fn note(_name: &str) {}
+
+macro fn traced(name: Name, f: Fn) -> Fn {
+    `fn $name $(f.signature) {
+        note($(f.name));
+        $f($(f.arguments))
+    }`
+}
+
+fn main() -> u32 {
+    if original(1u32, false) == 1u32 && alternate(9u32, true) == 43u32
+        && traced_merge(1u32, 4u32) == 5u32 {
+        fresh(value(), true)
+    } else { 0u32 }
+}
+
+forward!("fresh", original);
+again!(original, "alternate");
+forward!("value", seed);
+
+traced!("traced_merge", merge);
+fn merge(x: u32, y: u32) -> u32 { x | y }
+
+fn seed() -> u32 { 2u32 }
+fn original(x: u32, take: bool) -> u32 {
+    if take { 43u32 } else { x }
+}

@@ -1,0 +1,12 @@
+{
+  "question": "Can a generator read the input mode independently of the parameter type?",
+  "spec": [
+    "macro.value.decl",
+    "macro.use.function"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Fn, Name, Mode};\nmacro fn count_borrowed(name: Name, f: Fn) -> Fn {\n    let n = f.params.filter(|p| p.mode == Mode::Ref).len();\n    `fn $name() -> usize { $n }`\n}\nfn both(a: &u32, b: u32) -> u32 { b }\ncount_borrowed!(\"count\", both);\n"
+  }
+}

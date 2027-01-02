@@ -724,3 +724,63 @@ fn a_command_sees_a_changed_manifest() {
     w.0.write("Proverb.toml", manifest);
     assert_eq!(w.run(&["run"]).status.code(), Some(1));
 }
+
+#[cfg(jit)]
+#[test]
+fn checking_without_the_entry_drops_the_previous_linked_image() {
+    let w = Workspace::new("fn main() -> u32 { 43 }");
+    let run = |code| {
+        let out = w.run(&["run"]);
+        assert_eq!(out.status.code(), Some(code), "{}", said(&out));
+    };
+    run(43);
+    let daemon = w.daemon().expect("the live compiler");
+    w.0.write("src/main.prvb", "fn value() -> u32 { 41 }");
+    success(&w.run(&["check"]));
+    w.0.write("src/main.prvb", "fn main() -> u32 { 43 }");
+    run(43);
+    w.0.write("src/main.prvb", "fn main() -> u32 { 17 }");
+    run(17);
+    assert_eq!(w.daemon(), Some(daemon));
+}
+
+#[test]
+fn replay_keeps_the_producer_of_a_generated_method_across_helper_edits() {
+    let src = include_str!("../../testkit/tests/source-runs/macro-shared-record.prvb");
+    let changed = src.replace("count: None", "count: Some(31u32)");
+    let w = Workspace::new(src);
+    let run = |source: &str, code| {
+        w.0.write("src/main.prvb", source);
+        let out = w.run(&["run", "--threads", "1"]);
+        assert_eq!(out.status.code(), Some(code), "{}", said(&out));
+    };
+    run(src, 43);
+    let daemon = w.daemon().expect("the live compiler");
+    // The first edit can decode the generated method's unchanged signature.
+    // Restoring the helper must still regenerate the method's body.
+    run(&changed, 47);
+    run(src, 43);
+    run(&changed, 47);
+    run(&src.replace("43u32", "39u32"), 39);
+    assert_eq!(w.daemon(), Some(daemon));
+}
+
+#[test]
+fn edits_track_the_set_of_open_logic_definitions() {
+    let main = "fn main() -> u32 { 43 }\n";
+    let w = Workspace::new(main);
+    for helper in [
+        "",
+        "logic fn reflect(v: bool) -> bool { v }",
+        "open logic fn reflect(v: bool) -> bool { v }",
+        "open logic fn reflect(v: bool) -> bool { false }",
+        "open logic fn renamed(v: bool) -> bool { v }",
+        "logic fn renamed(v: bool) -> bool { v }",
+        "open logic fn renamed(v: bool) -> bool { v }",
+        "",
+    ] {
+        w.0.write("src/main.prvb", format!("{main}{helper}\n"));
+        let out = w.run(&["run", "--threads", "1"]);
+        assert_eq!(out.status.code(), Some(43), "{helper}: {}", said(&out));
+    }
+}

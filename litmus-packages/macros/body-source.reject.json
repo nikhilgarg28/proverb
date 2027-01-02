@@ -1,0 +1,15 @@
+{
+  "question": "Can a generator read implementation source?",
+  "spec": [
+    "macro.use.function"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Fn, Name};\nmacro fn forward(name: Name, f: Fn) -> Fn {\n    let text = f.body.source;\n    `fn $name $(f.signature) { $f($(f.arguments)) }`\n}\nfn one() -> u32 { 1u32 }\nforward!(\"again\", one);\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a function generator cannot inspect the implementation"
+  }
+}

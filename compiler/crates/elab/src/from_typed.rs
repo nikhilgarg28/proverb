@@ -995,6 +995,10 @@ pub struct Interface {
     /// The members that are laws, whose values are proofs: their fields
     /// are eliminated into `Prop` (`core.check.trait`).
     pub laws: BTreeSet<String>,
+    /// Hidden associated propositions fixed by the receiver's model
+    /// reader. The field itself holds a proof of the proposition.
+    #[serde(default)]
+    reader_laws: BTreeMap<String, c::TmTree>,
     /// The trait's `where` bounds, in order (`gen.trait.where`): the
     /// fields [`where_field`] lead `members`, and their traits' associated
     /// types are the last of `assocs`.
@@ -2362,8 +2366,9 @@ impl Env {
         // A trait's logical members, from their declarations; a trait one
         // of whose members does not lower has no interface, and the member
         // reports why.
-        // A trait is built after the traits of its `where` bounds, whose
-        // interfaces its own names (`gen.trait.where`).
+        // A law may use a dictionary supplied by a supertrait or a
+        // `where` bound. Build both before closing the member types,
+        // even when the entire hierarchy is in this package.
         for (d, _) in order::rounds(
             &traits,
             |(d, _)| d.path_of(d.path),
@@ -2371,6 +2376,7 @@ impl Env {
                 tr.wheres
                     .iter()
                     .map(|w| d.path_of(w.bound.r#trait))
+                    .chain(tr.supertraits.iter().map(|s| d.path_of(s.r#trait)))
                     .collect()
             },
         ) {
@@ -2773,7 +2779,7 @@ impl Env {
         let path = d.path_of(d.path);
         if f.ret_mode != t::Mode::Val {
             self.accessors.insert(path.to_string());
-            if projection::element(f) {
+            if t::projection::element(f) {
                 self.element_projections.insert(path.to_string());
             }
             if !f.ret_places.is_empty() {
@@ -3275,14 +3281,40 @@ pub struct Unsupported {
     /// Not a form left for later but a compiler bug: an invariant
     /// elaboration relies on did not hold (P0907).
     pub internal: bool,
-    /// The file of `node`, once the declaration it belongs to is known.
-    pub file: Option<u32>,
+    pub origin: Option<Box<ErrorOrigin>>,
+}
+
+/// A quoted node can be shared by many generated declarations. Keep the
+/// declaration path, and resolve its request against the reporting revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ErrorOrigin {
+    pub file: u32,
+    pub declaration: Option<Box<str>>,
+}
+
+impl ErrorOrigin {
+    fn at(file: u32) -> Box<Self> {
+        Box::new(Self {
+            file,
+            declaration: None,
+        })
+    }
 }
 
 impl Unsupported {
     /// Locate `node` in the file of the declaration being elaborated.
     pub(crate) fn in_file(mut self, file: u32) -> Self {
-        self.file.get_or_insert(file);
+        self.origin.get_or_insert_with(|| ErrorOrigin::at(file));
+        self
+    }
+
+    fn in_declaration(mut self, tree: &t::TypedDecl) -> Self {
+        let origin = self
+            .origin
+            .get_or_insert_with(|| ErrorOrigin::at(tree.file));
+        origin
+            .declaration
+            .get_or_insert_with(|| tree.path_of(tree.path).into());
         self
     }
 }
@@ -3489,7 +3521,7 @@ fn unsupported<T>(node: t::NodeId, construct: &'static str) -> R<T> {
         construct: construct.into(),
         diagnostic: None,
         internal: false,
-        file: None,
+        origin: None,
     })
 }
 
@@ -3501,7 +3533,7 @@ fn bug<T>(node: t::NodeId, invariant: &'static str) -> R<T> {
         construct: invariant.into(),
         diagnostic: None,
         internal: true,
-        file: None,
+        origin: None,
     })
 }
 
@@ -3550,6 +3582,10 @@ impl Elaborated {
         match self {
             Elaborated::Fn(f) => {
                 f.sig.ids(m);
+                for (signature, body) in &mut f.constructors {
+                    signature.ids(m);
+                    body.ids(m);
+                }
                 if let Some(pair) = &mut f.adapter {
                     pair.sig.ids(m);
                     pair.body.ids(m);
@@ -3668,14 +3704,14 @@ impl PendingDecider {
             construct: what.into(),
             diagnostic: None,
             internal: false,
-            file: Some(self.file),
+            origin: Some(ErrorOrigin::at(self.file)),
         };
         let error = |node: t::NodeId, error: SourceError| Unsupported {
             node,
             construct: "a decider".into(),
             diagnostic: Some(error),
             internal: false,
-            file: Some(self.file),
+            origin: Some(ErrorOrigin::at(self.file)),
         };
         let def = env.logic_fns.get(&self.of);
         let def = def.ok_or_else(|| missing("the decider of this logic fn"))?;
@@ -3719,6 +3755,7 @@ impl PendingDecider {
 /// statement of the body comes from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ElabFn {
+    constructors: Vec<(c::FnSig, c::SharedBody)>,
     adapter: Option<Box<restate::Adapter>>,
     pub name: String,
     pub sig: c::FnSig,
@@ -3911,10 +3948,12 @@ fn elaborate_with_reads(
             let mut strings = BTreeMap::new();
             let mut placed = Vec::new();
             let mut pointers = BTreeMap::new();
+            let mut constructors = Vec::new();
             let (body, origins, prims) = match &f.body {
                 Some(b) => {
                     let mut body = Body::new(st, tys, f, names, contract, &sig)?;
                     let (s, chain) = body.run(b)?;
+                    constructors = body.constructors;
                     strings = body.strings;
                     placed = body.constants;
                     pointers = body.pointers;
@@ -3966,6 +4005,7 @@ fn elaborate_with_reads(
                 None => (None, Origins::default(), BTreeMap::new()),
             };
             Ok(Elaborated::Fn(Box::new(ElabFn {
+                constructors,
                 adapter,
                 sig,
                 body: body.map(|body| c::SharedBody::new(name.clone(), &body)),
@@ -4289,7 +4329,7 @@ fn elaborate_with_reads(
                     construct: why.clone().into(),
                     diagnostic: None,
                     internal: false,
-                    file: None,
+                    origin: None,
                 });
             }
             let iface = env.interfaces.get(&name);
@@ -4678,6 +4718,21 @@ fn elaborate_with_reads(
                     evs.push((format!("$where{n}"), tys.evidence(st, d.node, r, &[], &[])?));
                 }
                 member_evidence.push((m.clone(), evs));
+            }
+            // Even a runtime-only trait applies its interface to the
+            // receiver's model or, failing that, its snapshot. Mutually
+            // recursive declarations can still lack both (chapter 127).
+            // Stop here before constructing a witness with no such argument.
+            if let c::Ty::Named { name, .. } = &carrier
+                && !env.snap_shapes.contains_key(&**name)
+                && !env.models.contains_key(&**name)
+                && !env.own_models.contains_key(&**name)
+                && env.contains_itself(name)
+            {
+                return unsupported(
+                    d.node,
+                    "a trait implementation for a recursive type without a model or snapshot",
+                );
             }
             let type_params = tys.ty_params(st, d.node, &i.type_params)?;
             let vars = env
@@ -5120,6 +5175,7 @@ fn build_interface(
         members: vec![],
         defaults: BTreeMap::new(),
         laws: BTreeSet::new(),
+        reader_laws: BTreeMap::new(),
         wheres: vec![],
         supers: vec![],
         families,
@@ -5309,7 +5365,38 @@ fn build_interface(
                 }
             }
             match iface_supers(env, d, tr, &path, &mut iface) {
-                Ok(()) => Some(iface),
+                Ok(()) => {
+                    // Interfaces take model types, not the functions that
+                    // read them. For a law using the reader, abstract the
+                    // proposition as a whole. Both a bound and a witness
+                    // fix it from the actual receiver (core.check.trait).
+                    // Keep its proof in the checked constructor.
+                    let reader = c::kernel::model_fn_name("Self");
+                    for i in 0..iface.members.len() {
+                        let (m, ty) = &iface.members[i];
+                        if !iface.laws.contains(m) || !ty.any_var(&|v| v == reader) {
+                            continue;
+                        }
+                        // Do not capture a variable supplied by an unrelated
+                        // declaration. Only the receiver and its supertrait
+                        // dictionaries are substituted by law_at.
+                        let receiver = logic::type_vars("Self");
+                        let supers = &iface.params[iface.params.len() - iface.supers.len()..];
+                        if ty.any_var(&|v| !receiver.iter().chain(supers).any(|x| x == v)) {
+                            env.refused_supers.insert(path, "a model reader law depending on other interface fields or arguments".into());
+                            return None;
+                        }
+                        let name = format!("$law:{m}");
+                        let param = model(&name);
+                        iface.reader_laws.insert(name.clone(), ty.clone());
+                        iface.members[i].1 = c::tree::var(&param);
+                        iface
+                            .families
+                            .insert(param.clone(), c::TmTree::Sort { u: 0.into() });
+                        iface.hide(tr, name, param);
+                    }
+                    Some(iface)
+                }
                 Err(why) => {
                     env.refused_supers.insert(path, why.to_string());
                     None
@@ -5948,6 +6035,20 @@ impl FnOrigins {
     }
 }
 
+/// A supplied proof argument failed, possibly inside a nested call.
+/// The kernel reports the declaration but no particular argument.
+pub(crate) fn rejected_argument(file: u32) -> SourceError {
+    SourceError {
+        file,
+        code: 312,
+        message: SourceMessage::Plain(
+            "a proof in this definition does not prove the proposition it is passed for",
+        ),
+        help: "Check each proof passed to a call against the proposition its parameter states."
+            .into(),
+    }
+}
+
 /// A lemma's body proves another proposition than its result's.
 fn rejected_result(file: u32) -> SourceError {
     SourceError {
@@ -6004,7 +6105,7 @@ pub(crate) fn after_with_workers<'b>(
     decls: &[impl Tree],
     library: impl Into<c::kernel::Base<'b>>,
     threads: usize,
-    ids: Option<&proverb_types::identity::Identities>,
+    ids: Option<&proverb_types::items::ExportIdentities>,
     cache: Option<Replay<'_>>,
 ) -> R<(c::Program, Vec<FnOrigins>, Option<CheckedLogicEnv>)> {
     let library = library.into();
@@ -6023,14 +6124,14 @@ pub(crate) fn elaborate_program_over<'b, 'd>(
     decls: &'d [impl Tree],
     base: impl Into<c::kernel::Base<'b>>,
     threads: usize,
-    ids: Option<&proverb_types::identity::Identities>,
+    ids: Option<&proverb_types::items::ExportIdentities>,
     cache: Option<Replay<'_>>,
 ) -> R<(c::Program, Vec<FnOrigins>, Option<CheckedLogicEnv>)> {
     let library = base.into();
     let mut computes = computes::Computes::new(env);
     let publish = |parts: &mut Parts<'d>, i: usize, elaborated| {
         let d: &t::TypedDecl = decls[i].borrow();
-        let identity = ids.and_then(|ids| ids.of(proverb_resolve::FileId(d.file), d.node.0));
+        let identity = ids.and_then(|ids| ids.of(d));
         let defines = matches!(elaborated, Elaborated::Definitions(..));
         let rows = Rows::of(env, d, identity, elaborated)?;
         if rows.r#impl.is_some()
@@ -6230,7 +6331,7 @@ fn assemble<'d>(
         node: t::NodeId(0),
         construct: what.into(),
         internal: true,
-        file: None,
+        origin: None,
         diagnostic: None,
     })?;
     for (d, i) in named {
@@ -7077,7 +7178,7 @@ fn admit_filled(
                             node,
                             construct: "a power whose recursion equations are not shown".into(),
                             internal: false,
-                            file: None,
+                            origin: None,
                             diagnostic: None,
                         });
                     }
@@ -7326,7 +7427,7 @@ fn does_not_compute((file, node): (u32, t::NodeId), decider: &str, way: &[String
         node,
         construct: "a decider".into(),
         internal: false,
-        file: Some(file),
+        origin: Some(ErrorOrigin::at(file)),
         diagnostic: Some(SourceError {
             file,
             code: crate::codes::NO_DECIDER.0,
@@ -7352,7 +7453,7 @@ fn unfilled(
         construct: construct.into(),
         diagnostic,
         internal,
-        file: None,
+        origin: None,
     };
     let (id, why) = match e {
         holes::Unfilled::Unproved { id, why, .. } => (id, why),
@@ -7551,7 +7652,7 @@ impl Sources<'_> {
     ) -> Option<Unsupported> {
         self.origin(name)?
             .failed_annotation(failed)
-            .map(|(e, node)| wrong_proof(e, node))
+            .map(|(e, node)| wrong_proof(name, e, node))
     }
 
     /// The proof checker rejected a definition of the logic fn `name`,
@@ -7575,40 +7676,36 @@ impl Sources<'_> {
         if why.ends_with(WRONG_RESULT)
             && let Some((error, node)) = self.origin(name).and_then(FnOrigins::rejected_proof)
         {
-            return wrong_proof(error, node);
+            return wrong_proof(name, error, node);
         }
         let at = at.or_else(|| self.sites.get(name).copied());
         if let Some((file, node)) = at
             && (why.ends_with(WRONG_PROOF) || why.ends_with(WRONG_RESULT))
         {
-            let error = SourceError {
-                file,
-                code: 312,
-                message: SourceMessage::Plain(
-                    "a proof in this definition does not prove the proposition it is passed for",
-                ),
-                help: "Check each proof passed to a call against the proposition its parameter states.".into(),
-            };
-            return wrong_proof(error, node);
+            let error = rejected_argument(file);
+            return wrong_proof(name, error, node);
         }
         Unsupported {
             node: at.map_or(t::NodeId(0), |a| a.1),
             construct: format!("the proof checker rejected the definition of `{decl}`: {why}")
                 .into(),
             internal: true,
-            file: at.map(|a| a.0),
+            origin: at.map(|a| ErrorOrigin::at(a.0)),
             diagnostic: None,
         }
     }
 }
 
 /// `error`, a proof that is not of what it should be, at `node`.
-fn wrong_proof(error: SourceError, node: t::NodeId) -> Unsupported {
+fn wrong_proof(name: &str, error: SourceError, node: t::NodeId) -> Unsupported {
     Unsupported {
         node,
         construct: "a proof".into(),
         internal: false,
-        file: Some(error.file),
+        origin: Some(Box::new(ErrorOrigin {
+            file: error.file,
+            declaration: Some(name.into()),
+        })),
         diagnostic: Some(error),
     }
 }
@@ -7884,7 +7981,7 @@ fn logical_cycles(
             node,
             construct: "propositions declared in terms of each other".into(),
             internal: false,
-            file: Some(file),
+            origin: Some(ErrorOrigin::at(file)),
             diagnostic: Some(SourceError {
                 file,
                 code: crate::codes::RECURSIVE_PROP.0,
@@ -7944,7 +8041,7 @@ fn logical_cycles(
         node,
         construct: "a proof".into(),
         internal: false,
-        file: Some(file),
+        origin: Some(ErrorOrigin::at(file)),
         diagnostic: Some(SourceError {
             file,
             code: crate::codes::LOGICAL_CYCLE.0,
@@ -8757,7 +8854,9 @@ impl Types<'_> {
             },
             K::Tuple(es) if es.is_empty() => c::Datum::Const { c: c::Const::Unit },
             K::Tuple(es) => c::Datum::Fields { xs: all(st, es)? },
-            K::Struct { fields, base: None } => {
+            K::Struct {
+                fields, base: None, ..
+            } => {
                 let declared = match self.ty(st, e.node, e.ty)? {
                     c::Ty::Named { name, .. } => self.env.structs.get(&*name),
                     _ => None,
@@ -8833,7 +8932,7 @@ impl Types<'_> {
                 if offset.exceeded {
                     return Err(Unsupported {
                         node: e.node,
-                        file: None,
+                        origin: None,
                         construct: "a field offset".into(),
                         internal: false,
                         diagnostic: Some(SourceError {
@@ -9320,7 +9419,7 @@ impl Types<'_> {
                     && indices.len() != record.indices
                 {
                     return Err(Unsupported {
-                        node, file: None, construct: "a record without its logical indices".into(), internal: false,
+                        node, origin: None, construct: "a record without its logical indices".into(), internal: false,
                         diagnostic: Some(SourceError {
                             file: self.d.file, code: proverb_types::codes::WRONG_COUNT.0,
                             message: SourceMessage::Plain("this record needs its logical indices"),
@@ -9730,7 +9829,7 @@ impl Types<'_> {
                     bindings.push((n.into(), ty));
                     continue;
                 }
-                let snapshot = if let Some(extent) = self.extent_binding(recv, n) {
+                let fixed = if let Some(extent) = self.extent_binding(recv, n) {
                     extent
                 } else if n == RECEIVER_LAYOUT {
                     c::tree::var(&c::kernel::layout_name(recv))
@@ -9743,7 +9842,8 @@ impl Types<'_> {
                     )
                 } else if n == RECEIVER_SNAPSHOT {
                     c::TmTree::Var { x: recv.into() }
-                } else if argument_snapshot(n).is_some()
+                } else if iface.reader_laws.contains_key(n)
+                    || argument_snapshot(n).is_some()
                     || assoc_snapshot(n).is_some_and(|m| {
                         // A supertrait with an open output obtains its
                         // snapshot from the selected implementation.
@@ -9755,7 +9855,7 @@ impl Types<'_> {
                     continue;
                 };
                 let ty = c::LogicalTy::Ty {
-                    r#type: c::tree::id(st, &snapshot),
+                    r#type: c::tree::id(st, &fixed),
                 };
                 bindings.push((n.into(), c::Ty::logical(ty)));
             }
@@ -10025,6 +10125,13 @@ impl Types<'_> {
             {
                 None
             }
+            // A descriptor join has an ordinary checked implementation.
+            // Its marker only selects the compile-time representation.
+            Some(item)
+                if item == "macros.fragments.joined" && f.body.is_some() && !f.attrs.trusted =>
+            {
+                None
+            }
             // the target's layout constants (`mach.value`)
             Some(item) if f.body.is_none() && mem_intrinsic(item).is_some() => {
                 mem_intrinsic(item).map(|op| c::Intrinsic::Mem { op })
@@ -10237,7 +10344,7 @@ impl Types<'_> {
                 node,
                 construct: "a logical value in the runtime result slot".into(),
                 internal: false,
-                file: None,
+                origin: None,
                 diagnostic: Some(SourceError {
                     file: self.d.file,
                     code: crate::codes::NOT_YET.0,
@@ -11367,7 +11474,7 @@ impl Types<'_> {
             node,
             construct: "a permission at another type".into(),
             internal: false,
-            file: None,
+            origin: None,
             diagnostic: Some(SourceError {
                 file: self.d.file,
                 code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
@@ -11385,7 +11492,7 @@ impl Types<'_> {
             node,
             construct: "an entry lent by `&mut` that is not `mut`".into(),
             internal: false,
-            file: None,
+            origin: None,
             diagnostic: Some(SourceError {
                 file: self.d.file,
                 code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
@@ -11400,7 +11507,7 @@ impl Types<'_> {
             node,
             construct: "an entry that finds its permission taken".into(),
             internal: false,
-            file: None,
+            origin: None,
             diagnostic: Some(SourceError {
                 file: self.d.file,
                 code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
@@ -11417,7 +11524,7 @@ impl Types<'_> {
             node,
             construct: "a missing entry".into(),
             internal: false,
-            file: None,
+            origin: None,
             diagnostic: Some(SourceError {
                 file: self.d.file,
                 code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
@@ -11439,7 +11546,7 @@ impl Types<'_> {
             node,
             construct: "an unconsumed linear value".into(),
             internal: false,
-            file: None,
+            origin: None,
             diagnostic: Some(SourceError {
                 file: self.d.file,
                 code: crate::codes::UNCONSUMED_LINEAR.0,
@@ -11984,6 +12091,7 @@ struct JoinDrops {
 }
 
 struct Body<'a> {
+    constructors: Vec<(c::FnSig, c::SharedBody)>,
     st: &'a mut Store,
     tys: Types<'a>,
     /// The logical locals the body defines (`let x = t`), with their
@@ -12029,6 +12137,7 @@ struct Body<'a> {
     binder_tys: BTreeMap<t::LocalId, c::Ty>,
     /// The function's type parameters, as Core declares them.
     scope: Vec<c::TyParam>,
+    constructor_indices: Vec<(String, c::LogicalTy)>,
     /// For a join point, the locals that some paths to it move and others
     /// do not: each path that reaches it with one whole drops it there
     /// (`values.open.join`, owner decision 2026-12-09).
@@ -12120,6 +12229,9 @@ struct Body<'a> {
     /// The logical results' terms the return being built gives first.
     result_terms: Vec<c::LArg>,
     gives: &'a [t::Give],
+    /// The proof request belongs to this body, even when an invoked
+    /// declaration has the same signature as its generated caller.
+    module_output: bool,
     /// The entries written for the function's `gives` at the return being
     /// elaborated, `v # (p)` (`fn.contract.return`): each written proof
     /// in place of its hole.
@@ -12313,7 +12425,7 @@ fn immutable_assignment(node: t::NodeId, file: u32) -> Unsupported {
             help: "Assign it once on each path, or declare it with `let mut`.".into(),
         }),
         internal: false,
-        file: None,
+        origin: None,
     }
 }
 
@@ -12332,7 +12444,7 @@ fn moved_from_yielded(node: t::NodeId, file: u32) -> Unsupported {
             help: "Lend it with `&`, or take the whole value it is in apart.".into(),
         }),
         internal: false,
-        file: None,
+        origin: None,
     }
 }
 
@@ -12351,7 +12463,7 @@ fn unnamed_value(node: t::NodeId, file: u32) -> Unsupported {
             help: "Bind it with a `let` of its own, to name the value first.".into(),
         }),
         internal: false,
-        file: None,
+        origin: None,
     }
 }
 
@@ -12558,6 +12670,81 @@ fn lent_roots(a: &c::Arg) -> Vec<String> {
 }
 
 impl<'a> Body<'a> {
+    /// A private constructor is an ordinary checked function, local to
+    /// this expansion. The kernel checks the module on its body and checks
+    /// the caller's moves independently. No source path can name it.
+    fn quoted_constructor(
+        &mut self,
+        home: &str,
+        ty: c::Ty,
+        fields: Vec<(usize, String, c::Ty, c::Operand)>,
+    ) -> c::RVal {
+        let name = format!(
+            "{}$constructor{}",
+            self.tys.d.path_of(self.tys.d.path),
+            self.constructors.len()
+        );
+        let take = |x: String, ty: &c::Ty| {
+            let p = c::Place::Loc { x };
+            if self.copy(ty) {
+                c::Operand::Copy { p }
+            } else {
+                c::Operand::Move { p }
+            }
+        };
+        let mut params = vec![];
+        let mut args = vec![];
+        let mut members = vec![];
+        for (i, field, field_ty, value) in fields {
+            let x = format!("p{i}");
+            members.push((field, take(x.clone(), &field_ty)));
+            params.push((x, (c::Mode::Val, field_ty)));
+            args.push(c::Arg::Val { o: value });
+        }
+        let sig = c::FnSig {
+            type_params: self.scope.clone(),
+            generic: self.constructor_indices.clone(),
+            params,
+            needs: vec![],
+            ret: c::FnResult::Owned { ty: ty.clone() },
+            result: "result".into(),
+            gives: vec![],
+            results: 0,
+            c_abi: false,
+            drop_def: false,
+            erased: false,
+            intrinsic: None,
+            closed: vec![],
+            module: Some(home.to_owned()),
+        };
+        let body = c::Stmt::Var {
+            x: "r".into(),
+            ty: ty.clone(),
+            rest: Box::new(c::Stmt::Assign {
+                p: c::Place::Loc { x: "r".into() },
+                r: c::RVal::Struct {
+                    ty: ty.clone(),
+                    fields: members,
+                    logical: vec![],
+                },
+                rest: Box::new(c::Stmt::Ret {
+                    o: take("r".into(), &ty),
+                    gives: vec![],
+                }),
+            }),
+        };
+        let target = restate::own_call(self.st, &name, &sig);
+        self.constructors
+            .push((sig, c::SharedBody::new(name.clone(), &body)));
+        c::RVal::Call {
+            f: target,
+            args,
+            largs: vec![],
+            binds: vec![],
+            apart: vec![],
+        }
+    }
+
     /// `t` interned in the program's store.
     fn id(&mut self, t: &c::TmTree) -> c::Tm {
         c::tree::id(self.st, t)
@@ -13007,7 +13194,7 @@ impl<'a> Body<'a> {
                     node: p.node,
                     construct: "a transport by a proof of no equality".into(),
                     internal: false,
-                    file: None,
+                    origin: None,
                     diagnostic: Some(SourceError {
                         file: self.tys.d.file,
                         code: crate::codes::NOT_AN_EQUALITY.0,
@@ -13166,6 +13353,9 @@ impl<'a> Body<'a> {
             elements: vec![],
             covering: vec![],
             gives: &f.gives,
+            constructors: vec![],
+            constructor_indices: sig.generic.clone(),
+            module_output: f.attrs.module_output,
             result_gives,
             result_temp: None,
             returning: BTreeMap::new(),
@@ -13248,6 +13438,17 @@ impl<'a> Body<'a> {
     /// Core's Copy (`core.check.copy`) in this function.
     fn copy(&self, t: &c::Ty) -> bool {
         self.tys.env.copy(&self.scope, t)
+    }
+
+    fn copies_read(&mut self, e: &t::Expr, mode: t::UseMode) -> R<bool> {
+        match mode {
+            t::UseMode::Copy => Ok(true),
+            t::UseMode::Move => Ok(false),
+            t::UseMode::Placed => {
+                let ty = self.ty(e)?;
+                Ok(self.copy(&ty))
+            }
+        }
     }
 
     /// Lower a block up to its tail. A borrowed refutable pattern needs
@@ -13440,6 +13641,7 @@ impl<'a> Body<'a> {
         // the accessor calls aliases name are released first: what they
         // hold is free again for `gives` (`fn.contract.find.choice`)
         let returned = self.returned_types()?;
+        let proofs = self.return_proofs()?;
         self.release_holds(|_, _| true, &returned)?;
         // the values `gives` returns beside it: the ones written out are
         // read before the drops, which may still borrow the ones found
@@ -13447,8 +13649,8 @@ impl<'a> Body<'a> {
         let slots = self.value_gives(drops)?;
         // the proofs written are read before the drops
         let given = match self.giving.take() {
-            Some(entries) => Some(self.return_entries(entries)?),
-            None if output.is_some() => Some(self.return_entries(vec![])?),
+            Some(entries) => Some(self.return_entries(entries, proofs)?),
+            None if output.is_some() => Some(self.return_entries(vec![], vec![])?),
             None => None,
         };
         let kept: Vec<String> = slots.iter().filter_map(|(_, g)| g.kept(self)).collect();
@@ -13473,7 +13675,7 @@ impl<'a> Body<'a> {
         let mut gives = mem::take(&mut self.result_terms);
         gives.extend(match given {
             Some(gives) => gives,
-            None => self.return_entries(vec![])?,
+            None => self.return_entries(vec![], vec![])?,
         });
         gives.extend(output);
         self.end_with(c::Stmt::Ret { o, gives }, vec![]);
@@ -13515,7 +13717,7 @@ impl<'a> Body<'a> {
         }
         let ps = self.end_other_aliases(ps)?;
         let entries = self.giving.take().unwrap_or_default();
-        let gives = self.return_entries(entries)?;
+        let gives = self.return_entries(entries, vec![])?;
         self.drop_all()?;
         self.end_with(c::Stmt::RetPlaces { ps, gives }, vec![]);
         Ok(())
@@ -14195,7 +14397,10 @@ impl<'a> Body<'a> {
     /// value's type has where the struct declares that field's type with
     /// the index (`Raw { bytes, .. }` with `bytes: Bytes<a, n>`).
     fn struct_literal_ty(&mut self, e: &t::Expr) -> R<Option<c::Ty>> {
-        let t::ExprKind::Struct { fields, base: None } = &e.kind else {
+        let t::ExprKind::Struct {
+            fields, base: None, ..
+        } = &e.kind
+        else {
             return Ok(None);
         };
         let t::Ty::Adt {
@@ -14820,7 +15025,7 @@ impl<'a> Body<'a> {
                     help: "Move the value into a consuming call or explicitly take it apart before leaving this scope.".into(),
                 }),
                 internal: false,
-                file: None,
+                origin: None,
             }
     }
 
@@ -14916,7 +15121,7 @@ impl<'a> Body<'a> {
                     .into(),
             }),
             internal: false,
-            file: None,
+            origin: None,
         }
     }
 
@@ -15087,7 +15292,7 @@ impl<'a> Body<'a> {
                     help: "Return the value, borrow it instead of taking it by value, or remove `const`.".into(),
                 }),
                 internal: false,
-                file: None,
+ origin: None,
             });
         }
         if let Some(drop) = self.drop_of(ty)? {
@@ -15510,7 +15715,7 @@ impl<'a> Body<'a> {
                 help: "Its `drop` takes the whole value. Borrow the payload instead.".into(),
             }),
             internal: false,
-            file: None,
+            origin: None,
         }
     }
 
@@ -15539,7 +15744,7 @@ impl<'a> Body<'a> {
                 help: "Its `drop` takes the whole value. Put the field back first, or borrow or copy the field where it is moved out.".into(),
             }),
             internal: false,
-            file: None,
+            origin: None,
         })
     }
 
@@ -15888,7 +16093,7 @@ impl<'a> Body<'a> {
             return match whole {
                 c::Place::Stat { .. } => Err(Unsupported {
                     node,
-                    file: None,
+                    origin: None,
                     construct: "moving out of a static".into(),
                     internal: false,
                     diagnostic: Some(SourceError {
@@ -15904,7 +16109,7 @@ impl<'a> Body<'a> {
                 // read in place until the arm commits
                 c::Place::Payload { .. } => Err(Unsupported {
                     node,
-                    file: None,
+                    origin: None,
                     construct: "a payload moved out by a guard".into(),
                     internal: false,
                     diagnostic: Some(SourceError {
@@ -17874,7 +18079,7 @@ impl<'a> Body<'a> {
             node: self.leaving.unwrap_or(self.at),
             construct: "an exit with no permission".into(),
             internal: false,
-            file: None,
+            origin: None,
             diagnostic: Some(SourceError {
                 file: self.tys.d.file,
                 code: crate::codes::NO_PERMISSION_AT_EXIT.0,
@@ -20106,12 +20311,12 @@ impl<'a> Body<'a> {
                 {
                     self.record_opaque(e.node, e.ty, &p);
                 }
-                Ok(match mode {
-                    t::UseMode::Copy => {
+                Ok(match self.copies_read(e, *mode)? {
+                    true => {
                         let ty = self.ty(e)?;
                         self.copied(p, ty)
                     }
-                    t::UseMode::Move => {
+                    false => {
                         // A dependent field type may read the whole owner.
                         // Capture it before moving the field unpacks that owner.
                         let ty = self.ty(e)?;
@@ -20213,7 +20418,7 @@ impl<'a> Body<'a> {
             return Ok(c::Operand::Const { c: c::Const::Unit });
         };
         let ty = self.ty(e)?;
-        let consume = mode == t::UseMode::Move;
+        let consume = !self.copies_read(e, mode)?;
         if consume {
             self.moved(e.node, &p)?;
         }
@@ -20352,7 +20557,7 @@ impl<'a> Body<'a> {
                 ),
             }),
             internal: false,
-            file: None,
+            origin: None,
         })
     }
 
@@ -20967,7 +21172,7 @@ impl<'a> Body<'a> {
                 .any(|ty| c::layout::exceeds_limit(&mut env.layout_declarations(&|_| None), ty))
         {
             return Err(Unsupported {
-                node, file: None,
+                node, origin: None,
                 construct: "a byte view".into(), internal: false,
                 diagnostic: Some(SourceError {
                     file: self.tys.d.file,
@@ -21198,11 +21403,20 @@ impl<'a> Body<'a> {
         entries.into_iter().map(entry).collect()
     }
 
+    /// Check implicit runtime obligations after splicing. A derive must
+    /// supply its own proof unless an exact fact is already in scope.
+    fn generated_runtime(&self) -> bool {
+        self.module_output
+            || matches!(&self.tys.d.kind, t::DeclKind::Fn(f) if f.attrs.derived_method)
+    }
+
     /// Evaluate explicit evidence only after the operands it refers to.
     /// The checker supplies the goal at the use site for a pending proof.
     fn proof_slot(&mut self, proof: Option<&t::PrimProof>) -> R<c::Tm> {
         let hole = match proof {
             Some(t::PrimProof::Term(p)) => return self.logic_id(p),
+            // Naming a strategy still requests a proof at this operation.
+            _ if self.generated_runtime() => strategy::exact_request(self.next()),
             Some(t::PrimProof::By(node)) => self.hole_at(*node)?,
             None => c::TmTree::Hole { id: self.next() },
         };
@@ -21218,6 +21432,10 @@ impl<'a> Body<'a> {
     /// A hole that is left at `node`, for the strategy written there.
     fn hole_at(&mut self, node: t::NodeId) -> R<c::TmTree> {
         let id = self.next();
+        // A strategy written in a template cannot initiate search at placement.
+        if self.generated_runtime() {
+            return Ok(strategy::exact_request(id));
+        }
         if self.tys.d.strategy(node).is_none() {
             return Ok(c::TmTree::Hole { id });
         }
@@ -21366,7 +21584,7 @@ impl<'a> Body<'a> {
                     },
                 }),
                 internal: false,
-                file: None,
+                origin: None,
             });
         }
         let (next, strategies) = scope.numbered();
@@ -21863,22 +22081,38 @@ impl<'a> Body<'a> {
     }
 
     fn entries(&mut self, node: t::NodeId, needs: &[t::Entry], yielding: bool) -> R<Vec<c::LArg>> {
+        self.entries_with_reads(node, needs, yielding, vec![])
+    }
+
+    fn entries_with_reads(
+        &mut self,
+        node: t::NodeId,
+        needs: &[t::Entry],
+        yielding: bool,
+        proofs: Vec<Read>,
+    ) -> R<Vec<c::LArg>> {
+        let mut proofs = proofs.into_iter();
         let mut out = vec![];
         for q in needs {
             out.push(match q {
                 t::Entry::Given(p) => c::LArg::Term {
                     t: if yielding {
                         self.release_proof(p)?
+                    } else if let Some(read) = proofs.next() {
+                        let (term, _) = self.settle(read);
+                        self.id(&term)
                     } else {
                         self.logic_id(p)?
                     },
                 },
                 t::Entry::Hole => {
-                    let id = self.next_id;
-                    self.next_id += 1;
-                    c::LArg::Term {
-                        t: c::tree::id(self.st, &c::TmTree::Hole { id }),
-                    }
+                    let hole = self.hole();
+                    let t = if self.generated_runtime() {
+                        strategy::exact_entry(self.st, hole)
+                    } else {
+                        hole
+                    };
+                    c::LArg::Term { t }
                 }
                 // a value entry is an ordinary argument (`value_args`)
                 t::Entry::Perm { ty, .. } if self.tys.value_entry(*ty) => continue,
@@ -22397,7 +22631,73 @@ impl<'a> Body<'a> {
         })
     }
 
-    fn return_entries(&mut self, mut entries: Vec<t::Entry>) -> R<Vec<c::LArg>> {
+    /// A matched payload's equation is in scope while its borrow is live.
+    /// Bind an exact premise that reads it before release. Leave requests
+    /// under binders in place, since their local context is not available
+    /// here. Give the early reads fresh ids so capturing a later use of
+    /// the same snapshot cannot rewrite the premise.
+    fn capture_return_premises(&mut self, term: &c::TmTree) -> c::TmTree {
+        holes::map_written(term, &mut vec![], &mut |id, goal, request, scope| {
+            if !scope.is_empty() || *request != strategy::exact_request(id) {
+                return None;
+            }
+            let reads_hold = goal.holes().into_iter().any(|(_, x)| {
+                x.is_some_and(|x| self.alias_holds.iter().any(|(_, held)| *held == x))
+            });
+            if !reads_hold {
+                return None;
+            }
+            let name = self.fresh("premise");
+            let prop = self.renumber_now(goal, &mut BTreeMap::new());
+            self.let_fact(name.clone(), &prop, request);
+            Some(c::tree::var(&name))
+        })
+    }
+
+    /// A written return proof can mention a borrowed binding. Capture only
+    /// the snapshots it reads through holds that end at this return. Other
+    /// reads (including the restored parent) and proof obligations still
+    /// belong to the return, after release.
+    fn return_proofs(&mut self) -> R<Vec<Read>> {
+        if self.alias_holds.is_empty() || self.accessor {
+            return Ok(vec![]);
+        }
+        let mut proofs = vec![];
+        let entries = self.giving.take();
+        for entry in entries.iter().flatten() {
+            let t::Entry::Given(p) = entry else { continue };
+            let mut read = self.read_term(p)?;
+            if self.generated_runtime() && read.needs.is_empty() {
+                read.term = self.capture_return_premises(&read.term);
+            }
+            let mut values = vec![];
+            for (id, name) in read.holes() {
+                let Some(x) = name else { continue };
+                if !self.alias_holds.iter().any(|(_, held)| *held == x)
+                    || values.iter().any(|(prior, _)| *prior == id)
+                {
+                    continue;
+                }
+                let Some((&local, _)) = self
+                    .aliases
+                    .iter()
+                    .find(|(_, place)| matches!(place, c::Place::Loc { x: held } if *held == x))
+                else {
+                    continue;
+                };
+                let bound = self.capture(id, &x, self.f_local_ty(local), p.node)?;
+                values.push((id, c::TmTree::Var { x: bound }));
+            }
+            if !values.is_empty() {
+                read.fill(&values);
+            }
+            proofs.push(read);
+        }
+        self.giving = entries;
+        Ok(proofs)
+    }
+
+    fn return_entries(&mut self, mut entries: Vec<t::Entry>, proofs: Vec<Read>) -> R<Vec<c::LArg>> {
         entries.resize_with(self.gives.len(), || t::Entry::Hole);
         for (entry, give) in entries.iter_mut().zip(self.gives) {
             if matches!(entry, t::Entry::Hole) && !matches!(self.tys.d.ty(give.ty), t::Ty::Proof(_))
@@ -22409,7 +22709,7 @@ impl<'a> Body<'a> {
                 };
             }
         }
-        self.entries(self.at, &entries, self.accessor)
+        self.entries_with_reads(self.at, &entries, self.accessor, proofs)
     }
 
     /// The logical term a `let` in run-time code binds, where it stands for
@@ -22671,17 +22971,15 @@ impl<'a> Body<'a> {
         })
     }
 
-    fn moved_field_root(e: &t::Expr) -> Option<t::LocalId> {
-        if let t::ExprKind::Use {
-            mode: t::UseMode::Move,
-            place,
-        } = &e.kind
+    fn moved_field_root(&mut self, e: &t::Expr) -> R<Option<t::LocalId>> {
+        if let t::ExprKind::Use { mode, place } = &e.kind
             && let t::ExprKind::Field { base, .. } = &place.kind
             && let t::ExprKind::Local(x) = base.kind
+            && !self.copies_read(e, *mode)?
         {
-            return Some(x);
+            return Ok(Some(x));
         }
-        None
+        Ok(None)
     }
 
     /// [`Self::args`], calling `before(i)` before the `i`-th is evaluated.
@@ -22710,7 +23008,7 @@ impl<'a> Body<'a> {
         for (i, e) in es.iter().enumerate() {
             let e = e.borrow();
             let direct = i >= last_effect
-                && Self::moved_field_root(e).is_some()
+                && self.moved_field_root(e)?.is_some()
                 && has_any_index(self.tys.d, e.ty);
             before(self, i)?;
             args.push(match &e.kind {
@@ -23095,7 +23393,11 @@ impl<'a> Body<'a> {
                 o: self.operand(value)?,
                 n: logic::core_len(len),
             },
-            K::Struct { fields, base } => {
+            K::Struct {
+                fields,
+                base,
+                definition,
+            } => {
                 if base.is_some() {
                     return unsupported(e.node, "struct update syntax");
                 }
@@ -23106,6 +23408,22 @@ impl<'a> Body<'a> {
                 let Some(decl) = self.tys.env.structs.get(&**name) else {
                     return unsupported(e.node, "a struct of this type");
                 };
+                // Move only the construction into the defining module.
+                // Evaluate every argument in the caller, including splices.
+                let home = definition.as_deref().filter(|home| {
+                    let Some(scope) = decl.sealed.as_deref().filter(|s| !s.is_empty()) else {
+                        return false;
+                    };
+                    let in_scope = |module: &str| {
+                        module
+                            .strip_prefix(scope)
+                            .is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+                    };
+                    in_scope(home)
+                        && !in_scope(&self.tys.d.module)
+                        && decl.fields.iter().all(|(_, logical)| !logical)
+                        && matches!(&ty, c::Ty::Named { indices, .. } if indices.is_empty())
+                });
                 // Evaluate in source order. Core takes the resulting
                 // operands in declaration order (core.syntax.rvalues).
                 // Logical fields emit no statements. In particular, reading
@@ -23118,6 +23436,7 @@ impl<'a> Body<'a> {
                     })
                     .unwrap_or(0);
                 let mut runtime = vec![];
+                let mut params = vec![];
                 let mut logical = vec![];
                 if fields.len() != decl.fields.len() {
                     return unsupported(e.node, "a struct with a field left out");
@@ -23133,11 +23452,20 @@ impl<'a> Body<'a> {
                     } else {
                         let early = i < last
                             || Self::copied_before_move(v, fields[i + 1..].iter().map(|(_, v)| v));
-                        runtime.push((index, (f.clone(), self.operand_before(v, early)?)));
+                        let value = self.operand_before(v, early)?;
+                        if home.is_some() {
+                            params.push((index, f.clone(), self.ty(v)?, value));
+                        } else {
+                            runtime.push((index, (f.clone(), value)));
+                        }
                     }
                 }
                 runtime.sort_unstable_by_key(|(index, _)| *index);
                 logical.sort_unstable_by_key(|(index, _)| *index);
+                if let Some(home) = home {
+                    params.sort_unstable_by_key(|(index, ..)| *index);
+                    return Ok(self.quoted_constructor(home, ty, params));
+                }
                 c::RVal::Struct {
                     ty,
                     fields: runtime.into_iter().map(|(_, field)| field).collect(),
@@ -23220,11 +23548,12 @@ impl<'a> Body<'a> {
                 // Capture only indices read from owners about to open.
                 // Unrelated arguments keep their usual evaluation point.
                 if !indices.is_empty() {
-                    let owners: Vec<_> = args
-                        .iter()
-                        .filter_map(Self::moved_field_root)
-                        .map(|x| self.local(x))
-                        .collect();
+                    let mut owners = Vec::new();
+                    for arg in args {
+                        if let Some(x) = self.moved_field_root(arg)? {
+                            owners.push(self.local(x));
+                        }
+                    }
                     if !owners.is_empty() {
                         // All of a record's indices read the same snapshot.
                         let mut captured = BTreeMap::new();
@@ -24048,18 +24377,14 @@ impl<'a> Body<'a> {
             {
                 (self.place(scrutinee)?, false)
             }
-            K::Use {
-                mode: t::UseMode::Copy,
-                place,
-            } => (self.place(place)?, false),
+            K::Use { mode, place } if self.copies_read(scrutinee, *mode)? => {
+                (self.place(place)?, false)
+            }
             // a local this body owns is matched by value; a borrowed
             // parameter names a place it does not own, so a pattern on it
             // is matched there and its bindings borrow, as in a `match`
             // on it (`ops.pat.modes`, owner decision 9)
-            K::Use {
-                mode: t::UseMode::Move,
-                place,
-            } if let K::Local(x) = &place.kind => {
+            K::Use { place, .. } if let K::Local(x) = &place.kind => {
                 let owned = self.owned.contains_key(&self.names[x.0 as usize]);
                 // The pattern consumes the source even when its hidden
                 // representation is Copy. Materialize the move just as for
@@ -24769,7 +25094,7 @@ impl<'a> Body<'a> {
     fn unlike_payloads<T>(&self, node: t::NodeId) -> R<T> {
         Err(Unsupported {
             node,
-            file: None,
+            origin: None,
             internal: false,
             construct: "different ignored payloads in let alternatives".into(),
             diagnostic: Some(SourceError {
@@ -27259,6 +27584,11 @@ fn plain_expr(e: &t::Expr) -> bool {
         t::ExprKind::Lit(_) | t::ExprKind::ConstParam(_) | t::ExprKind::Local(_) => true,
         t::ExprKind::Use { place, .. } => matches!(place.kind, t::ExprKind::Local(_)),
         t::ExprKind::Block(b) => plain_block(b),
+        // Written proofs do not add runtime work. Keep them on each path
+        // with its constructor equations, just like the plain result.
+        t::ExprKind::Giving { value, entries } => {
+            entries.iter().all(|e| matches!(e, t::Entry::Given(_))) && plain_expr(value)
+        }
         t::ExprKind::Return(value) => value.as_deref().is_none_or(plain_expr),
         _ => false,
     }

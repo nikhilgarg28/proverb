@@ -1,0 +1,18 @@
+//~ exit 43
+use std::macros::{Fn, Name};
+
+macro fn forward(name: Name, f: Fn) -> Fn {
+    `fn $name $(f.signature) { $f($(f.arguments)) }`
+}
+
+fn write(x: &mut u32, y: &u32, z: u32) { x = y | z; }
+fn read(x: &u32) -> u32 { x }
+forward!("assign", write);
+forward!("view", read);
+
+fn main() -> u32 {
+    let mut a = 0u32;
+    let b = 41u32;
+    assign(&mut a, &b, 2u32);
+    view(&a)
+}

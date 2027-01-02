@@ -235,6 +235,275 @@ pub(crate) fn const_value(reader: &Reader<'_>, sigs: &Sigs, id: ItemId) -> R<Con
     item_value(reader, sigs, id)
 }
 
+/// Constant arguments to a macro use the ordinary constant evaluator.
+/// Admission walks both sides of a short circuit, even when one side
+/// cannot affect this value. Record reads of named initializers through
+/// Reader so that the caller's replay key includes them.
+pub(crate) fn macro_scalar_source<'r>(
+    reader: &Reader<'r>,
+    sigs: &Sigs,
+    file: FileId,
+    arg: Node<'r>,
+) -> bool {
+    macro_constant_source(reader, sigs, file, arg, false)
+}
+
+// Attributes also admit data constructors. Inspect all operands before
+// evaluation so an unevaluated branch cannot hide a call or a layout read.
+// The evaluator still short-circuits when computing the actual value.
+pub(crate) fn macro_constant_source<'r>(
+    reader: &Reader<'r>,
+    sigs: &Sigs,
+    file: FileId,
+    arg: Node<'r>,
+    aggregate: bool,
+) -> bool {
+    if arg.kind() == K::Lit {
+        return true;
+    }
+    let mut pending = vec![(file, arg, None)];
+    let mut seen = std::collections::HashSet::new();
+    let eval = Eval::new(ConstCx::of_body(reader, sigs));
+    while let Some((file, e, owner)) = pending.pop() {
+        match e.kind() {
+            K::Lit => continue,
+            K::ParenExpr | K::TupleExpr => {}
+            K::PrefixExpr if e.child(K::Bang).is_some() || e.child(K::Minus).is_some() => {}
+            K::BinExpr
+                if matches!(
+                    eval.operator(file, e).as_str(),
+                    "&&" | "||"
+                        | "&"
+                        | "|"
+                        | "^"
+                        | "+"
+                        | "-"
+                        | "*"
+                        | "/"
+                        | "%"
+                        | "<<"
+                        | ">>"
+                        | "=="
+                        | "!="
+                        | "<"
+                        | "<="
+                        | ">"
+                        | ">="
+                ) => {}
+            K::ArrayExpr | K::RepeatExpr | K::CastExpr | K::ChainExpr if aggregate => {}
+            K::StructExpr if aggregate => {
+                pending.extend(
+                    e.children()
+                        .filter(|n| n.kind() == K::FieldInit)
+                        .map(|n| (file, n, owner)),
+                );
+                continue;
+            }
+            K::FieldInit if aggregate && e.children().any(|n| !n.is_token()) => {}
+            K::CallExpr if aggregate => {
+                let Some(callee) = e.child(K::PathExpr) else {
+                    return false;
+                };
+                match crate::items::last_segment(callee).and_then(|n| reader.def(file, n.index())) {
+                    Some(Def::Variant(..)) => {}
+                    Some(Def::Item(id)) if sigs.adts.get(&id).is_some_and(|a| a.tuple) => {}
+                    _ => return false,
+                }
+                let Some(args) = e.child(K::Args) else {
+                    return false;
+                };
+                pending.extend(
+                    args.children()
+                        .filter(|n| !n.is_token())
+                        .map(|n| (file, n, owner)),
+                );
+                continue;
+            }
+            K::PathExpr | K::FieldInit => {
+                let Some(def) = constant_path(reader, file, e) else {
+                    return false;
+                };
+                if matches!(def, Def::Item(id) | Def::Variant(id, _) if reader.module_output(id)) {
+                    return false;
+                }
+                if aggregate && matches!(def, Def::Variant(..)) {
+                    continue;
+                }
+                let Some((source, node, scope)) =
+                    initializer_site(reader, sigs, file, e, owner, def)
+                else {
+                    return false;
+                };
+                if !aggregate && scope.is_some() {
+                    return false;
+                }
+                if seen.insert((source, node)) {
+                    let Some(init) = initializer(reader.node(source, node)) else {
+                        return false;
+                    };
+                    pending.push((source, init, scope));
+                }
+                continue;
+            }
+            _ => return false,
+        }
+        pending.extend(
+            e.children()
+                .filter(|n| crate::check::is_expr(n.kind()))
+                .map(|n| (file, n, owner)),
+        );
+    }
+    true
+}
+
+// Shorthand fields name the constant directly on the identifier.
+// Resolve the same dependencies for admission and diagnostic tracing.
+fn constant_path(reader: &Reader<'_>, file: FileId, e: Node<'_>) -> Option<Def> {
+    let name = match e.kind() {
+        K::PathExpr => crate::items::last_segment(e)?,
+        K::FieldInit if e.children().all(|n| n.is_token()) => e.child(K::Ident)?,
+        _ => return None,
+    };
+    reader.def(file, name.index())
+}
+
+fn initializer_site(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    file: FileId,
+    e: Node<'_>,
+    _owner: Option<crate::items::ImplId>,
+    def: Def,
+) -> Option<(FileId, u32, Option<crate::items::ImplId>)> {
+    match def {
+        Def::Member => {
+            let (imp, k) = crate::items::declared_const(
+                sigs,
+                &ConstCx::of_body(reader, sigs).member(file, e)?,
+            )?;
+            let i = &sigs.impls[imp.0 as usize];
+            Some((i.file, i.consts[k].node, Some(imp)))
+        }
+        Def::Item(id) => {
+            let item = reader.item(id);
+            (item.kind == ItemKind::Const).then_some((item.file, item.node, None))
+        }
+        _ => None,
+    }
+}
+
+/// Explain a rejected macro input in terms of the forbidden dependency it
+/// depends on. Only follow resolved constant reads and direct calls. This
+/// walk never grants permission to run a call in a constant expression.
+pub(crate) fn argument_restriction<'r>(
+    reader: &Reader<'r>,
+    sigs: &Sigs,
+    file: FileId,
+    arg: Node<'r>,
+) -> Option<String> {
+    let std = reader.std();
+    let queries = [
+        (std.lang_item("mem.size_of"), "size_of"),
+        (std.lang_item("mem.align_of"), "align_of"),
+        (std.lang_item("layout.size"), "layout_size"),
+        (std.lang_item("layout.align"), "layout_align"),
+    ];
+    let mut pending = vec![(file, arg, None)];
+    let mut seen = std::collections::HashSet::new();
+    while let Some((file, node, owner)) = pending.pop() {
+        if matches!(node.kind(), K::FnItem | K::MacroItem | K::TemplateExpr) {
+            continue;
+        }
+        pending.extend(
+            node.children()
+                .filter(|n| !n.is_token())
+                .map(|n| (file, n, owner)),
+        );
+        let Some(def) = constant_path(reader, file, node) else {
+            continue;
+        };
+        if let Def::Item(id) | Def::Variant(id, _) = def
+            && reader.module_output(id)
+        {
+            return Some(format!(
+                "cannot name generated declaration `{}`",
+                reader.item(id).name
+            ));
+        }
+        if let Some((source, index, scope)) = initializer_site(reader, sigs, file, node, owner, def)
+        {
+            if seen.insert((source, index))
+                && let Some(body) = initializer(reader.node(source, index))
+            {
+                pending.push((source, body, scope));
+            }
+            continue;
+        }
+        let Def::Item(id) = def else { continue };
+        if !node.parent().is_some_and(|p| p.kind() == K::CallExpr) {
+            continue;
+        }
+        let item = reader.item(id);
+        if item.kind != ItemKind::Fn || !seen.insert((item.file, item.node)) {
+            continue;
+        }
+        if let Some((_, name)) = queries.iter().find(|(q, _)| *q == Some(id)) {
+            return Some(format!("does not use {name}"));
+        }
+        if let Some(body) = reader.node(item.file, item.node).child(K::Block) {
+            pending.push((item.file, body, None));
+        }
+    }
+    None
+}
+
+/// The inferred type is local to the struct header. Rebuild a closed
+/// attribute's type from its resolved declaration so the constant evaluator
+/// sees the field types, including Static targets and integer widths.
+pub(crate) fn attribute_value<'r>(
+    reader: &Reader<'r>,
+    sigs: &Sigs,
+    file: FileId,
+    arg: Node<'r>,
+    declaration: ItemId,
+) -> R<ConstValue> {
+    if !macro_constant_source(reader, sigs, file, arg, true) {
+        return Err(not_constant(
+            file,
+            arg,
+            "a nonconstant attribute",
+            "expected a constant",
+        ));
+    }
+    let mut types = crate::ty::Types::new(&sigs.interner);
+    let expected = sigs
+        .adts
+        .get(&declaration)
+        .filter(|a| a.generics.is_empty() && a.indices.is_empty())
+        .map(|_| {
+            let empty = types.mk_list(&[]);
+            Want::Type(types.mk(Kind::Adt(declaration, empty)))
+        });
+    let mut eval = Eval::new(ConstCx::of_body(reader, sigs));
+    eval.types = Some(types.view());
+    eval.expr(file, arg, &expected.ok_or(NoValue::Unsupported)?)
+}
+
+pub(crate) fn macro_scalar(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    file: FileId,
+    arg: Node<'_>,
+    ty: Ty,
+) -> R<ConstValue> {
+    // Option arguments use the declaration's types. The evaluator
+    // needs that view to follow array elements and immutable handles.
+    let types = crate::ty::Types::new(&sigs.interner);
+    let mut eval = Eval::new(ConstCx::of_body(reader, sigs));
+    eval.types = Some(types.view());
+    eval.expr(file, arg, &Want::Type(ty))
+}
+
 /// The value the constant or static `id` is declared with.
 pub(crate) fn item_value(reader: &Reader<'_>, sigs: &Sigs, id: ItemId) -> R<ConstValue> {
     Eval::new(ConstCx::of_body(reader, sigs)).item(id)

@@ -1,0 +1,16 @@
+{
+  "question": "Is the derive impl form still accepted?",
+  "spec": [
+    "gen.derive.impl"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Count { fn count(&self) -> usize; }\nstruct Item {}\nderive impl Count for Item { fn count(&self) -> usize { 1usize } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`derive impl` is no longer supported",
+    "stage": "syntax"
+  }
+}

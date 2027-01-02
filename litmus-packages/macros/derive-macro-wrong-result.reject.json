@@ -1,0 +1,16 @@
+{
+  "question": "Must a derive macro give an implementation of the trait it derives?",
+  "spec": [
+    "macro.derive",
+    "macro.value.impl"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl};\ntrait Describe { fn describe(&self) -> &str; }\n\nmacro fn describe<S>(s: Struct<S>) -> Impl<S> { `impl S { fn describe(&self) -> &str { $(s.name) } }` }\n\nderive Describe using describe;\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "describe does not give Impl<S: Describe>"
+  }
+}

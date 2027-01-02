@@ -494,37 +494,27 @@ pub(super) fn expand_callbacks(
     // their call signatures before the literals become concrete records.
     let first = inputs.files.len() - clients;
     while requires_expansion(&inputs.files[first..]) {
-        let std = prefix.map(|p| &p.resolved);
-        let mut provisional = inputs.clone().resolve(std, options.threads);
+        let mut provisional = super::resolve_client(inputs.clone(), prefix, options.threads);
         if provisional.errors() != 0 {
-            break;
+            // A producer can itself use a callback. Its implementation
+            // doesn't exist until this round lowers the literal. Pending
+            // names in callers are resolved on the next complete pass.
+            let Some(stage) = prefix.and_then(|p| {
+                proverb_resolve::records::Stage::organized(&p.resolved, &inputs, options.threads)
+            }) else {
+                break;
+            };
+            provisional = stage.into_written();
         }
-        let start = provisional.world.files.len() - clients;
-        let files = start as u32..provisional.world.files.len() as u32;
-        let files: Vec<_> = files.map(FileId).collect();
-        let checked = proverb_types::check_selected(
-            prefix.map(|p| &p.types),
+        match standalone_round(
             &provisional,
+            prefix,
+            &mut inputs,
+            wrappers,
+            trace,
             options.threads,
             options.target,
-            &|sigs| {
-                let scope = callbacks::Scope {
-                    files: &files,
-                    functions: &callbacks::functions(sigs, start),
-                    left: &[],
-                    threads: options.threads,
-                };
-                callbacks::readers(&provisional, scope, sigs)
-            },
-        );
-        let scope = callbacks::Scope {
-            files: &files,
-            functions: &callbacks::functions(&checked.sigs, start),
-            left: &[],
-            threads: options.threads,
-        };
-        let files = &mut Arc::make_mut(&mut inputs.files).as_mut_slice()[first..];
-        match round(&provisional, &checked, scope, files, wrappers, trace) {
+        ) {
             Ok(true) => {}
             Ok(false) => break,
             Err(reports) => {
@@ -536,6 +526,51 @@ pub(super) fn expand_callbacks(
         }
     }
     Ok(Expanded::Ready(inputs))
+}
+
+// Pending declarations are unavailable until callbacks in their producers
+// have been lowered. Never store this partial resolution in a live session.
+fn standalone_round(
+    provisional: &Resolved,
+    prefix: Option<&proverb_sysroot::Prefix>,
+    inputs: &mut Inputs,
+    wrappers: &mut [FileWrappers],
+    trace: &mut Trace,
+    threads: usize,
+    target: proverb_target::Target,
+) -> std::result::Result<bool, Vec<(FileId, Diagnostic)>> {
+    let first = if prefix.is_some() {
+        0
+    } else {
+        inputs.files.len() - wrappers.len()
+    };
+    let clients = inputs.files.len() - first;
+    let start = provisional.world.files.len() - clients;
+    let files = start as u32..provisional.world.files.len() as u32;
+    let files: Vec<_> = files.map(FileId).collect();
+    let checked = proverb_types::check_selected(
+        prefix.map(|p| &p.types),
+        provisional,
+        threads,
+        target,
+        &|sigs| {
+            let scope = callbacks::Scope {
+                files: &files,
+                functions: &callbacks::functions(sigs, start),
+                left: &[],
+                threads,
+            };
+            callbacks::readers(provisional, scope, sigs)
+        },
+    );
+    let scope = callbacks::Scope {
+        files: &files,
+        functions: &callbacks::functions(&checked.sigs, start),
+        left: &[],
+        threads,
+    };
+    let files = &mut Arc::make_mut(&mut inputs.files).as_mut_slice()[first..];
+    round(provisional, &checked, scope, files, wrappers, trace)
 }
 
 /// Rewrite the callbacks of the package's files whose signatures are known

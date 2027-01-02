@@ -1,0 +1,36 @@
+//~ exit 43
+use std::macros::{Struct, Field, Impl, Name, ConstArray, concat};
+
+fn label(field: Field) -> Name { concat("get_", field.name) }
+
+fn first(fields: ConstArray<Field>) -> Name {
+    match fields.get(0usize) {
+        Some(field) => label(field),
+        None => "empty",
+    }
+}
+
+macro fn describe<S: ?Discard>(s: Struct<S>) -> Impl<S> {
+    let fields = s.fields;
+    let key = first(fields);
+    let value = first(fields.rev());
+    let code = if key == "get_left" {
+        if value == "get_right" { 17u32 } else { 2u32 }
+    } else {
+        if key == "empty" { 5u32 } else { 9u32 }
+    };
+    `impl S { fn value() -> u32 { $code } }`
+}
+
+#[derive(describe)] struct Pair { left: u32, right: bool }
+#[derive(describe)] struct Flip { right: bool, left: u32 }
+#[derive(describe)] struct Equal { left: bool, right: u32 }
+#[derive(describe)] struct Empty {}
+
+fn main() -> u32 {
+    if Pair::value() != 17u32 { return 1u32; }
+    if Flip::value() != 9u32 { return 2u32; }
+    if Equal::value() != 17u32 { return 3u32; }
+    if Empty::value() != 5u32 { return 4u32; }
+    43u32
+}

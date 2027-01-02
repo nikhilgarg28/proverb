@@ -1,0 +1,12 @@
+{
+  "question": "May a constant argument of a macro be any constant expression of its type?",
+  "spec": [
+    "macro.use.params",
+    "macro.use.const"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nconst BASE: u32 = 4u32;\n\nmacro fn add(e: Expr<u32>, n: u32) -> Expr<u32> { `$e.wrapping_add($n)` }\n\nfn f(x: u32) -> u32 { add!(x, BASE * 2u32) }\n"
+  }
+}

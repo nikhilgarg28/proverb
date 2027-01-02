@@ -1,0 +1,15 @@
+{
+  "question": "Is a variable of the macro code named in a template without `$` rejected?",
+  "spec": [
+    "macro.template.splice"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`n` stands for code"
+  },
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn bad(e: Expr<u32>, n: u32) -> Expr<u32> { `$e | n` }\n"
+  }
+}

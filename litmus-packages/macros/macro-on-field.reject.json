@@ -1,0 +1,16 @@
+{
+  "question": "May a macro be applied to a field?",
+  "spec": [
+    "macro.use.attribute",
+    "macro.attr"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, concat};\nmacro fn builder<S>(s: Struct<S>) -> Struct { `struct $(concat(s.name, \"View\")) {}` }\nstruct P { #[builder] x: u32 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "an attribute on a field is #[attr(..)]"
+  }
+}

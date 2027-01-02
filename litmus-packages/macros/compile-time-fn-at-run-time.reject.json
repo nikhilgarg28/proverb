@@ -1,0 +1,15 @@
+{
+  "question": "Is a function whose signature mentions a code type rejected when run-time code calls it?",
+  "spec": [
+    "macro.fn"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a macro helper can only run while computing code"
+  },
+  "files": {
+    "app/main.prvb": "use std::macros::{Fields, Name};\nfn slot(name: Name) -> Fields { Fields::new() }\n\nfn main() { let s: Fields = slot(\"x\"); }\n"
+  }
+}

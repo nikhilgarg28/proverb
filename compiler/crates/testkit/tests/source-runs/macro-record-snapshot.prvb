@@ -1,0 +1,23 @@
+//~ exit 43
+use std::logical::{PartialEquiv, Equiv};
+use std::macros::{Struct, Impl};
+trait Faithful: Eq {
+    logic fn separate(a: Snap<Self>, b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    ) -> @(a === b);
+}
+derive Faithful using attach;
+macro fn attach<S: DerivedModel>(_s: Struct<S>) -> Impl<S: Faithful> {
+    `impl Faithful for S {
+        logic fn separate(a: Snap<Self>, b: Snap<Self>,
+            h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+        ) -> @(a === b) {
+            match a {
+                S { .. } => _,
+            }
+        }
+    }`
+}
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Faithful)]
+struct Empty {}
+fn main() -> u32 { 43 }

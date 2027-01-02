@@ -1,0 +1,16 @@
+{
+  "question": "Is a function that computes a `Name` rejected when run-time code calls it?",
+  "spec": [
+    "macro.fn",
+    "macro.value.name"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a macro helper can only run while computing code"
+  },
+  "files": {
+    "app/main.prvb": "use std::macros::{Name, concat};\nfn with(name: Name) -> Name { concat(\"with_\", name) }\n\nfn main() { let s: Name = with(\"x\"); }\n"
+  }
+}

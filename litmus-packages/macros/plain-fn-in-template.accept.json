@@ -1,0 +1,12 @@
+{
+  "question": "May a template declare an ordinary function?",
+  "spec": [
+    "macro.fn.no-macro",
+    "macro.template"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Fn, Name};\nmacro fn one(name: Name) -> Fn { `fn $name() -> u32 { 1u32 }` }\n\none!(\"uno\");\n\nfn f() -> u32 { uno() }\n"
+  }
+}

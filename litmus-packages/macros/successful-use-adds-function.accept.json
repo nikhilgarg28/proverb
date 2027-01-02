@@ -1,0 +1,12 @@
+{
+  "question": "Does success install a sibling while keeping the input callable?",
+  "spec": [
+    "macro.error.atomic",
+    "macro.use.function"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Fn, Name, Error};\nmacro fn maybe(name: Name, f: Fn, fail: bool) -> Result<Fn, Error> {\n    let sibling: Fn = `fn $name $(f.signature) { $f($(f.arguments)) }`;\n    if fail { return Err(Error::at(f, \"generation refused\")); }\n    Ok(sibling)\n}\nfn one() -> u32 { 1u32 }\nmaybe!(\"two\", one, false);\nfn both() -> u32 { one().wrapping_add(two()) }\n"
+  }
+}

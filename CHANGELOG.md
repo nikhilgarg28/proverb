@@ -26,6 +26,14 @@ can still serve successive exclusive sides of a `Merged`. The
 
 ## 2027-01-01
 
+### Typed macros (RFC 0016, draft)
+
+- Chapter 21 proposes checked templates, named function generators and
+  opt-in derives. It records the rules for named scalar arguments,
+  options records and data attributes. A declaring use may rely on an
+  earlier derived implementation if its dependencies are acyclic.
+- RFC 0244 governs blanket implementations independently of derives.
+
 ### Blanket implementations by header (RFC 0244, accepted)
 
 An implementation may now use a bare type parameter as its receiver.

@@ -1,3 +1,24 @@
+error[P0225]: this implementation of `PartialEq` needs `<Holder as Model>::M: PartialEquiv`, which no bound or implementation gives
+   --> app/main.prvb:10:10
+    |
+ 10 | #[derive(PartialEq)]
+    |          ^^^^^^^^^ the requirement is not met here
+   ::: foundation/cmp/mod.prvb:269:6
+    |
+269 |     `impl<$gens> PartialEq for S {
+    |      ---------------------------- implementation generated from here
+    |
+    = `PartialEq` requires `<Self as Model>::M: PartialEquiv` of every type that implements it
+help: implement that trait for the type, or bound the implementation's type parameters so that it holds
+
+error[P0271]: field `plain` requires `PartialEq`
+  --> app/main.prvb:11:17
+   |
+10 | #[derive(PartialEq)]
+   |          --------- requested here
+11 | struct Holder { plain: Plain, y: u32 }
+   |                 ^^^^^ required by macro `attach`
+
 error[P0225]: this implementation of `PartialEquiv` is missing `symm`, `trans`
   --> app/main.prvb:16:1
    |
@@ -105,27 +126,4 @@ error[P0225]: this implementation of `PartialEquiv` is missing `symm`, `trans`
 27 |     logic fn trans(a: Self, b: Self, c: Self, h1: @(a == b), h2: @(b == c)) -> @(a == c);
    |              ----- `PartialEquiv` requires the function `trans`
 help: provide a definition for `symm`, `trans` in this implementation
-
-error[P0225]: this implementation of `PartialEq` needs `<Holder as Model>::M: PartialEquiv`, which no bound or implementation gives
-  --> app/main.prvb:10:10
-   |
-10 | #[derive(PartialEq)]
-   |          ^^^^^^^^^ the requirement is not met here
-   |
-   = this is in the `PartialEq` implementation derived for `Holder`
-   = `PartialEq` requires `<Self as Model>::M: PartialEquiv` of every type that implements it
-help: implement that trait for the type, or bound the implementation's type parameters so that it holds
-
-error[P0225]: `Plain` does not satisfy `PartialEq` required by `eq`
-  --> app/main.prvb:10:10
-   |
-10 | #[derive(PartialEq)]
-   |          ^^^^^^^^^ missing `Plain: PartialEq`
-  ::: foundation/cmp/mod.prvb:12:8
-   |
-12 |     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other));
-   |        -- the signature requires `Plain: PartialEq`
-   |
-   = this is in the `PartialEq` implementation derived for `Holder`
-help: provide an applicable implementation, or declare the required bound on the caller's type parameter
 

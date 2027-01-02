@@ -109,7 +109,7 @@ impl Types<'_> {
                         let name = path.rsplit("::").next().unwrap_or(path);
                         return Err(super::Unsupported {
                             node,
-                            file: None,
+                            origin: None,
                             construct: "a missing bound on a hidden type".into(),
                             internal: false,
                             diagnostic: Some(super::SourceError {

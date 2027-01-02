@@ -1,0 +1,26 @@
+//~ exit 43
+use std::macros::{ConstArray, Expr, Stmts, Var};
+
+fn reset(v: Var<u32>, x: Expr<u32>) -> Stmts {
+    `$v = $x;`
+}
+
+fn include(v: Var<u32>, x: Expr<u32>) -> Stmts {
+    `$v |= $x;`
+}
+
+macro fn bits(start: Expr<u32>, ..xs: ConstArray<Expr<u32>>) -> Expr<u32> {
+    let v: Var<u32> = Var::new("value");
+    let mut updates = reset(v, start);
+    for x in xs {
+        updates += include(v, x);
+    }
+    `{ let mut $v = 0u32; $updates $v }`
+}
+
+fn main() -> u32 {
+    let value = 1u32;
+    let a = bits!(32u32, 8u32, value);
+    let b = bits!(2u32);
+    if a == 41u32 && b == 2u32 { a | b } else { 0u32 }
+}

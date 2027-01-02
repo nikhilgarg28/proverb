@@ -1,0 +1,38 @@
+//~ exit 43
+use std::macros::{ConstArray, Expr};
+
+macro fn choose(x: Expr<u32>, first: bool, second: bool) -> Expr<u32> {
+    `{
+        let mut v = 0u32;
+        $if first {
+            let piece = $x;
+            v = piece;
+        } else $if second {
+            v = 8u32;
+        }
+        v
+    }`
+}
+
+macro fn gather(..xs: ConstArray<u32>) -> Expr<u32> {
+    `{
+        let mut v = 0u32;
+        $for x in xs {
+            $if x != 2u32 {
+                v = v | $x;
+            }
+        }
+        v
+    }`
+}
+
+fn main() -> u32 {
+    let piece = 1u32;
+    let mut ran = false;
+    let mut skipped = false;
+    let a = choose!({ ran = !ran; piece }, true, true);
+    let b = choose!({ skipped = true; 4u32 }, false, true);
+    let c = choose!({ skipped = true; 4u32 }, false, false);
+    let d = gather!(32u32, 2u32, 1u32);
+    if !ran || skipped || c != 0u32 || d != 33u32 { 0u32 } else { a | b | d | 2u32 }
+}

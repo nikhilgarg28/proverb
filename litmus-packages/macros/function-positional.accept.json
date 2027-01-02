@@ -1,0 +1,12 @@
+{
+  "question": "Can a macro put the declaration before the output name in its own parameter list?",
+  "spec": [
+    "macro.use.function",
+    "macro.use.params"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Fn, Name};\nmacro fn forward(f: Fn, name: Name) -> Fn {\n    `fn $name $(f.signature) { $f($(f.arguments)) }`\n}\nfn one() -> u32 { 1u32 }\nforward!(one, \"another\");\n"
+  }
+}

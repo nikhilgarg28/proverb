@@ -1,0 +1,15 @@
+{
+  "question": "Is a macro use inside a template of a declaring macro rejected?",
+  "spec": [
+    "macro.fn.tier"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl, Expr};\nmacro fn one() -> Expr<u32> { `1u32` }\n\nmacro fn with_one<S>(s: Struct<S>) -> Impl<S> { `impl S { fn one() -> u32 { one!() } }` }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a template of a declaring macro contains no use of a macro"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "question": "Is a bound on the subject's type written on the macro's type parameter a requirement of each use?",
+  "spec": [
+    "macro.require",
+    "macro.use.params"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl};\ntrait Named { fn name() -> &str; }\nimpl Named for P { fn name() -> &str { \"P\" } }\n\nmacro fn shout<S: Named>(s: Struct<S>) -> Impl<S> { `impl S { fn shout() -> &str { S::name() } }` }\n\n#[derive(shout)]\nstruct P { x: u32 }\n\nfn f() -> &str { P::shout() }\n"
+  }
+}

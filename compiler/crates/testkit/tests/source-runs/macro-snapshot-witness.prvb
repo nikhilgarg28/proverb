@@ -1,0 +1,80 @@
+//~ exit 43
+use std::logical::{PartialEquiv, Equiv, refute};
+use std::macros::{Enum, Impl, Arms, Generics, Var, Expr, Stmts};
+trait Faithful: Eq {
+    logic fn separate(a: Snap<Self>, b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    ) -> @(a === b);
+}
+use std::proof::search;
+impl Faithful for bool {
+    logic fn separate(a: Snap<Self>, b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    ) -> @(a === b) { prove!(_) by search }
+}
+impl Faithful for u32 {
+    logic fn separate(a: Snap<Self>, b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    ) -> @(a === b) { prove!(_) by search }
+}
+logic fn recover<T: Faithful>(a: Snap<T>, b: Snap<T>,
+    h: @(<T as Model>::model(a) == <T as Model>::model(b))
+) -> @(a === b) { T::separate(a, b, h) }
+open logic fn related<T: Faithful>(a: Snap<T>, b: Snap<T>) -> Prop { <T as Model>::model(a) == <T as Model>::model(b) }
+logic fn contra<T>(a: Snap<T>, b: Snap<T>, h: @(false)) -> @(a === b) {
+    let g: @(a === b) = unreachable(refute(h));
+    g
+}
+macro fn attach<S: Eq + DerivedModel>(e: Enum<S>) -> Impl<S: Faithful> {
+    let mut gens: Generics = ``;
+    for param in e.generics { gens = `$gens $(param.name): Faithful + Eq + PartialEq,`; }
+    let l: Var<Snap<S>> = Var::new("a");
+    let r: Var<Snap<S>> = Var::new("b");
+    let mut cases: Arms = ``;
+    for v in e.variants {
+        let a = v.bind();
+        let mut rhs: Arms = ``;
+        for w in e.variants {
+            let b = w.bind();
+            if v.name == w.name {
+                let mut i = 0usize;
+                let mut steps: Stmts = ``;
+                let mut claim: Expr<Prop> = `true`;
+                for x in a.fields {
+                    match b.fields.get(i) {
+                        Some(y) => {
+                            let left: Some<|T: Faithful + Eq + PartialEq| -> Expr<Snap<T>>> = x.require();
+                            let part: Expr<Prop> = `related($left, $y)`;
+                            if i == 0usize { claim = part; } else { claim = `$claim && $part`; }
+                            let step: Stmts = `let p = recover($left, $y, _);`;
+                            steps = `$steps $step`;
+                        }
+                        None => {}
+                    }
+                    i = i.wrapping_add(1usize);
+                }
+                let yes: Arms = `$(b.pat) => { let fields: @($claim) = _; $steps; let x: @($l === $r) = _; x },`;
+                rhs = `$rhs $yes`;
+            } else {
+                let no: Arms = `$(b.pat) => { contra($l, $r, _) },`;
+                rhs = `$rhs $no`;
+            }
+        }
+        let arm: Arms = `$(a.pat) => { let p: @($l === $r) = match $r { $rhs }; p },`;
+        cases = `$cases $arm`;
+    }
+    `impl<$gens> Faithful for S {
+        logic fn separate(left: Snap<Self>, right: Snap<Self>,
+            h: @(<S as Model>::model(left) == <S as Model>::model(right))
+        ) -> @(left === right) {
+            let $l = left;
+            let $r = right;
+            match left { $cases }
+        }
+    }`
+}
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, attach)]
+enum Tag<T> { First, Last(T), Third(T, bool) }
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, attach)]
+enum Group { Item(Tag<u32>), Other(Tag<bool>, bool) }
+fn main() -> u32 { 43 }

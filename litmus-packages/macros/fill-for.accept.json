@@ -1,0 +1,11 @@
+{
+  "question": "Does `$for` place its body once for each field?",
+  "spec": [
+    "macro.template.fill"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl, concat};\nmacro fn getters<S>(s: Struct<S>) -> Impl<S> {\n    `impl S { $for f in s.fields { fn $(concat(\"get_\", f.name))(&self) -> &$(f.ty) { &self.$f } } }`\n}\n\n#[derive(getters)]\nstruct P { x: u32, y: bool }\n\nfn f(p: &P) -> (&u32, &bool) { (p.get_x(), p.get_y()) }\n"
+  }
+}

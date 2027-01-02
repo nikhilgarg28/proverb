@@ -1,0 +1,16 @@
+{
+  "question": "Is a declaration constructed before an error discarded without reserving its name?",
+  "spec": [
+    "macro.error.atomic",
+    "macro.use.function"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Fn, Name, Error};\nmacro fn maybe(name: Name, f: Fn, fail: bool) -> Result<Fn, Error> {\n    let sibling: Fn = `fn $name $(f.signature) { $f($(f.arguments)) }`;\n    if fail { return Err(Error::at(f, \"generation refused\")); }\n    Ok(sibling)\n}\nfn one() -> u32 { 1u32 }\nmaybe!(\"two\", one, true);\nfn two() -> u32 { one() }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "generation refused"
+  }
+}

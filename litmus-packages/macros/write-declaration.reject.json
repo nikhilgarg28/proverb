@@ -1,0 +1,15 @@
+{
+  "question": "May a macro rename the item it is given?",
+  "spec": [
+    "macro.value.decl"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl};\nmacro fn rename<S>(s: Struct<S>) -> Impl<S> {\n    s.name = \"Other\";\n    `impl S {}`\n}\n\n#[derive(rename)]\nstruct Pair { a: u32 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "name of a declaration cannot be assigned"
+  }
+}

@@ -1,0 +1,27 @@
+//~ exit 43
+use std::macros::{Struct, Items, concat};
+
+fn record<T>(s: Struct<T>) -> Struct {
+    `struct $(concat(s.name, "View")) { item: T }`
+}
+
+fn forward(d: Struct) -> Struct { d }
+
+macro fn selected<S>(s: Struct<S>) -> Items {
+    let candidate: Struct = forward(record(s));
+    if s.fields.is_empty() { `` } else { `$candidate` }
+}
+
+#[derive(selected)]
+struct Row { value: u32 }
+#[derive(selected)]
+struct Empty {}
+
+// Constructing the candidate for Empty must not claim its name.
+struct EmptyView { number: u32 }
+
+fn main() -> u32 {
+    let row = RowView { item: Row { value: 40u32 } };
+    let other = EmptyView { number: 3u32 };
+    row.item.value.wrapping_add(other.number)
+}

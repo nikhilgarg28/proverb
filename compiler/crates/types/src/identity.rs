@@ -231,7 +231,12 @@ impl Identities {
                 self.own.by_module.remove(&change.at);
                 if let Some(item) = item {
                     let row = item.0 as usize - self.base.by_item.len();
-                    self.own.by_item[row] = change.now;
+                    // A renamed generated declaration can stay at the
+                    // same node but receive a new item number. The old
+                    // number is a hole. number_items installs the new one.
+                    self.own.by_item[row] = change
+                        .now
+                        .filter(|_| world.items.get(item.0 as usize).is_some());
                     if change.now.is_none() {
                         self.own.items.remove(&change.at);
                     }

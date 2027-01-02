@@ -6,6 +6,8 @@ publish.workspace = true
 description = "Elaboration: a checked surface program to the core"
 
 [dependencies]
+proverb-eval = { path = "../eval" }
+proverb-erase = { path = "../erase" }
 proverb-work = { path = "../work" }
 proverb-target = { path = "../target_config" }
 proverb-syntax = { path = "../syntax" }

@@ -1,0 +1,17 @@
+//~ exit 43
+use std::macros::{Struct, Items, concat};
+fn markers<S>(s: Struct<S>) -> Items {
+    let mut out: Items = ``;
+    for p in s.generics {
+        out += `struct $(concat("Marker_", p.name)) {}`;
+    }
+    out
+}
+macro fn mark<S>(s: Struct<S>) -> Items { markers(s) }
+#[derive(mark)]
+struct Example<A, B> { left: A, right: B }
+fn main() -> u32 {
+    let _ = Marker_A {};
+    let _ = Marker_B {};
+    43u32
+}

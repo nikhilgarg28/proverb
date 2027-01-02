@@ -1,0 +1,12 @@
+{
+  "question": "May a plain function whose result is a code type write a template?",
+  "spec": [
+    "macro.fn",
+    "macro.template"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nfn one() -> Expr<u32> { `1u32` }\n\nmacro fn two() -> Expr<u32> { let a = one(); `$a + $a` }\n\nfn f() -> u32 { two!() }\n"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "question": "Is text spliced where a member is used rejected where the macro is declared?",
+  "spec": [
+    "macro.template.splice"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl, Var, Stmts};\nmacro fn clear_all<S>(s: Struct<S>) -> Impl<S> {\n    let me: Var<S> = Var::receiver();\n    let mut clears: Stmts = ``;\n    for f in s.fields { clears += `let _old = &$me.$(f.name);`; }\n    `impl S { fn peek_all(&$me) { $clears } }`\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "text introduces a name and does not look one up"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "question": "Is a template rejected in a function whose signature mentions no code type?",
+  "spec": [
+    "macro.fn"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "a template produces code"
+  },
+  "files": {
+    "app/main.prvb": "fn count() -> u32 { let e: u32 = `1u32`; 1u32 }\n"
+  }
+}

@@ -229,6 +229,9 @@ fn whole(ir: &proverb_erase::Program, v: &proverb_eval::Val) -> String {
     };
     match v {
         Val::Empty => "_".into(),
+        Val::Name(_) | Val::Diagnostic { .. } | Val::Pack { .. } | Val::Made { .. } => {
+            unreachable!("runtime comparison has no macro host")
+        }
         Val::Unit => "unit".into(),
         Val::Int(n) => n.to_string(),
         Val::Bool(b) => b.to_string(),

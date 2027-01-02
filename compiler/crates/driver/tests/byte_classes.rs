@@ -296,8 +296,23 @@ fn primitive_paths_select_the_same_writer_as_qualified_calls() {
          use foundation::mem::IntoBytes;
          logic fn flag(x: Snap<bool>) -> @(bool::bytes(x) === <bool as IntoBytes>::bytes(x)) { _ }
          logic fn letter(x: Snap<char>) -> @(char::bytes(x) === <char as IntoBytes>::bytes(x)) { _ }
+         logic fn writer<T: IntoBytes>(x: Snap<T>) -> @(T::bytes(x) === <T as IntoBytes>::bytes(x)) { _ }
+         logic fn text(x: Snap<str>) -> foundation::logical::List<Snap<u8>> { <str as IntoBytes>::bytes(x) }
+         fn main() {}",
+    );
+}
+
+// text.bytes adds an inherent method. Under mod.method.clash even a
+// call in logic selects it, so the logical writer needs a trait path.
+#[test]
+fn text_byte_view_takes_precedence_over_the_logical_writer() {
+    refused(
+        "use foundation::logical::Snap;
+         use foundation::mem::IntoBytes;
          logic fn text(x: Snap<str>) -> @(str::bytes(x) === <str as IntoBytes>::bytes(x)) { _ }
          fn main() {}",
+        "P0230",
+        "logical code cannot call a runtime function",
     );
 }
 

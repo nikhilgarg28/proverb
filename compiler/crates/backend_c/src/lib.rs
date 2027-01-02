@@ -265,7 +265,7 @@ fn numbered(p: &Program, ty: TypeId, id: usize, layouts: &[Layout], tag: &Tag, o
         std::iter::once(n).chain(high)
     };
     if tag.bytes > 0 {
-        member("pv_tag", number(tag.read()).collect());
+        member("pv_tag", number(tag.bytes).collect());
     }
     for (i, v) in d.variants.iter().enumerate() {
         let mut parts = vec![];

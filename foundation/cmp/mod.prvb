@@ -3,7 +3,7 @@
 // it and declares the orders. Each trait states its law against the model.
 // In a contract, `a == b` is the model's equivalence (`logic.eq.equiv`).
 
-use foundation::logical::{ModelOf, PartialEquiv, Equiv};
+use foundation::logical::{ModelOf, PartialEquiv, Equiv, Snap, subst};
 
 // `a == b` calls `eq` and `a != b` calls `ne` (`ops.trait.compare`, RFC
 // 0037). `ne` is provided and is not overridden.
@@ -39,3 +39,237 @@ impl PartialEq for char {
 impl Eq for char {}
 
 // `PartialEq` and `Eq` for each integer type are in `int.prvb`, generated.
+
+use foundation::macros::{
+    Impl,
+    Struct,
+    Var,
+    Stmts,
+    Field,
+    FieldOf,
+    Generics,
+    Decl,
+    Arms,
+    Expr,
+    Elems,
+};
+
+derive PartialEq using attach;
+
+logic fn same_nil() -> @(true <==> true) {
+    _
+}
+
+// A comparison at two known constructors proves the method's guarantee
+// after substituting the two equalities introduced by the match arms.
+logic fn compare_at<T: ?Discard>(
+    a: Snap<T>,
+    b: Snap<T>,
+    x: Snap<T>,
+    y: Snap<T>,
+    r: bool,
+    l: @(a === x),
+    k: @(b === y),
+    h: @(r <==> <T as Model>::model(x) == <T as Model>::model(y)),
+) -> @(r <==> <T as Model>::model(a) == <T as Model>::model(b))
+where ModelOf<T>: PartialEquiv
+{
+    let left: @(x === a) = _;
+    let right: @(y === b) = _;
+    let one = subst(left, |p: Snap<T>| r <==> <T as Model>::model(p) == <T as Model>::model(y), h);
+    subst(right, |q: Snap<T>| r <==> <T as Model>::model(a) == <T as Model>::model(q), one)
+}
+
+logic fn first_differs(r: bool, p: Prop, q: Prop, h: @(r <==> p), no: @(!(r === true))) -> @(
+    false <==> p && q
+) {
+    _
+}
+
+logic fn last_agrees(
+    r: bool,
+    s: bool,
+    p: Prop,
+    q: Prop,
+    h: @(r <==> p),
+    yes: @(r),
+    k: @(s <==> q),
+) -> @(s <==> p && q) {
+    _
+}
+
+// p describes the fields already compared. Only first and the two
+// borrowed operands are needed at runtime. A false prefix skips eq.
+pub fn compare_next<A: ?Discard + PartialEq>(
+    p: Prop,
+    first: bool,
+    h: @(first <==> p),
+    a: &A,
+    b: &A,
+) -> (r: bool)
+    gives(@(r <==> p && a == b))
+{
+    if same: first {
+        let last # k = a.eq(&b);
+        let decided =
+            last_agrees(first, last, p, <ModelOf<A> as PartialEquiv>::equiv(a, b), h, same, k);
+        return last # (decided);
+    } else {
+        let decided = first_differs(first, p, <ModelOf<A> as PartialEquiv>::equiv(a, b), h, same);
+        return false # (decided);
+    }
+}
+
+fn retain<S: ?Discard>(g: Some<|T: ?Discard + PartialEq| -> FieldOf<S, T>>) -> Some<
+    |U: ?Discard + PartialEq| -> FieldOf<S, U>,
+> {
+    g
+}
+
+fn checked<S: ?Discard>(f: Field) -> Some<|T: ?Discard + PartialEq| -> FieldOf<S, T>> {
+    f.require()
+}
+
+// Bind the same variant twice so each payload has its own locals.
+// One fallback covers every different tag without enumerating pairs.
+macro fn attach<S: ?Discard>(subject: Decl<S>) -> Impl<S: PartialEq> {
+    match subject.as_struct() {
+        Some(record) => {
+            return attach_record(record);
+        }
+        None => {},
+    }
+    let mut gens: Generics = ``;
+    for param in subject.generics {
+        gens = `$gens $(param.name): PartialEq,`;
+    }
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    let mut cases: Arms = ``;
+    match subject.as_enum() {
+        None => {}
+        Some(e) => {
+            for v in e.variants {
+                let a = v.bind();
+                let mut xs: Elems = ``;
+                for x in a.fields {
+                    let t: Some<|T: ?Discard + PartialEq| -> Expr<T>> = x.require();
+                    let elem: Elems = `snap!($t),`;
+                    xs = xs.joined(elem);
+                }
+                let lhs: Expr<Snap<S>> = `$v($xs)`;
+                let b = v.bind();
+                let mut ys: Elems = ``;
+                for y in b.fields {
+                    let t: Some<|T: ?Discard + PartialEq| -> Expr<T>> = y.require();
+                    let elem: Elems = `snap!($t),`;
+                    ys = ys.joined(elem);
+                }
+                let rhs_value: Expr<Snap<S>> = `$v($ys)`;
+                // Use both match identities while the payload bindings
+                // are in scope. Only the resulting proof crosses release.
+                let mut i = 0usize;
+                let ok: Var<bool> = Var::new("ok");
+                let pr: Var<Any> = Var::new("proof");
+                let prefix: Var<Prop> = Var::new("prefix");
+                let mut steps: Stmts = `let $ok = true; let $pr = same_nil();`;
+                for x in a.fields {
+                    match b.fields.get(i) {
+                        Some(y) => {
+                            let left: Some<|T: ?Discard + PartialEq| -> Expr<T>> =
+                                x.require();
+                            if i == 0usize {
+                                steps = `let $ok # k =
+                                    $left.eq(&$y); let $pr = k; let $prefix: Prop =
+                                    $left == $y;`;
+                            } else {
+                                let step: Stmts = `let $ok # k =
+                                    compare_next(
+                                        $prefix,
+                                        $ok,
+                                        $pr,
+                                        &$left,
+                                        &$y,
+                                    ); let $pr = k; let $prefix: Prop =
+                                    $prefix && $left == $y;`;
+                                steps = `$steps $step`;
+                            }
+                        }
+                        None => {},
+                    }
+                    if i < a.fields.len() {
+                        i += 1usize;
+                    }
+                }
+                let yes: Arms = `$(b.pat) => {
+                    $steps;
+                    let law =
+                        compare_at<S>(
+                            snap!($me),
+                            snap!($other),
+                            $lhs,
+                            $rhs_value,
+                            $ok,
+                            _,
+                            _,
+                            $pr,
+                        );
+                    $ok # (law)
+                },`;
+                let mut rhs: Arms = yes;
+                if e.variants.len() > 1usize {
+                    let no: Arms = `_ => false # (prove!(false <==> $me == $other)),`;
+                    rhs = `$rhs $no`;
+                }
+                let sub: Expr<bool> = `match &$other {
+                    $rhs
+                }`;
+                let arm: Arms = `$(a.pat) => $sub,`;
+                cases = `$cases $arm`;
+            }
+        },
+    }
+    `impl<$gens> PartialEq for S {
+        fn eq(&$me, $other: &Self) -> (r: bool) gives(@(r <==> $me == $other)) {
+            match &$me {
+                $cases
+            }
+        }
+    }`
+}
+
+fn attach_record<S: ?Discard>(s: Struct<S>) -> Impl<S: PartialEq> {
+    let mut gens: Generics = ``;
+    for param in s.generics {
+        gens = `$gens $(param.name): PartialEq,`;
+    }
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    let v: Var<bool> = Var::new("value");
+    let p: Var<Any> = Var::new("proof");
+    let prefix: Var<Prop> = Var::new("prefix");
+    let mut steps: Stmts = `let $v = true; let $p = same_nil();`;
+    // The first relation starts the prefix. A leading true conjunct
+    // would change the proposition for every nonempty product.
+    let mut first = true;
+    for field in s.fields {
+        let x: Some<|T: ?Discard + PartialEq| -> FieldOf<S, T>> = retain(checked<S>(field));
+        if first {
+            let begin: Stmts = `let $v # k = $me.$x.eq(&$other.$x); let $p = k; let $prefix: Prop =
+                $me.$x == $other.$x;`;
+            steps = begin;
+            first = false;
+        } else {
+            let step: Stmts = `let $v # k =
+                compare_next($prefix, $v, $p, &$me.$x, &$other.$x); let $p = k; let $prefix: Prop =
+                $prefix && $me.$x == $other.$x;`;
+            steps = `$steps $step`;
+        }
+    }
+    `impl<$gens> PartialEq for S {
+        fn eq(&$me, $other: &Self) -> (r: bool) gives(@(r <==> $me == $other)) {
+            $steps;
+            $v # ($p)
+        }
+    }`
+}

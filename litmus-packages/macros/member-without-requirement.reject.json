@@ -1,0 +1,15 @@
+{
+  "question": "Is a member call on a field rejected where the macro is declared when nothing required gives that member?",
+  "spec": [
+    "macro.template.opaque"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl, Var, Stmts};\nmacro fn total_len<S>(s: Struct<S>) -> Impl<S> {\n    let me: Var<S> = Var::receiver();\n    let total: Var<usize> = Var::new(\"total\");\n    let mut adds: Stmts = ``;\n    for f in s.fields { adds += `$total = $total.wrapping_add($me.$f.len());`; }\n    `impl S { fn total_len(&$me) -> usize { let mut $total = 0usize; $adds; $total } }`\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "nothing required of the field's type gives len"
+  }
+}

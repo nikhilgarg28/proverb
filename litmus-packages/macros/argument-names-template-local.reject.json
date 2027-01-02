@@ -1,0 +1,15 @@
+{
+  "question": "Can an argument refer to a variable the template declares?",
+  "spec": [
+    "macro.value.identity"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::Expr;\nmacro fn with_tmp(e: Expr<i64>) -> Expr<i64> { `{ let tmp = 1; $e }` }\n\nfn f() -> i64 { with_tmp!(tmp) }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "nothing named `tmp` is in scope"
+  }
+}

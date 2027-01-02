@@ -664,6 +664,46 @@ mach.type.arg	outside the fragment
 mach.type.records	outside the fragment
 mach.value	outside the fragment
 mach.value.size	outside the fragment
+macro.attr	partly	Reference.MacroRun.attributeRow	Check the attribute table for repeated keys
+macro.collision	partly	Reference.MacroDecls.publish	Check generated slots against written, imported and generated headers
+macro.derive	partly	Reference.MacroStage.inspect	Audit dispatch after provisional publication
+macro.derive.generated	partly	Reference.MacroDependencies.audit	Audit reads of generated implementations
+macro.error	partly	Reference.MacroDecls.Fallible.run	First refusing guard determines the result
+macro.error.atomic	partly	Reference.MacroDecls.Fallible.finish	Failed result contributes no batch
+macro.fn	partly	Reference.MacroProgram.compile	Compile a checked producer and its reachable helpers
+macro.fn.code	partly	Reference.MacroRun.expand	Evaluate a checked closure with a bounded interpreter
+macro.fn.no-macro	outside the fragment		The shared model lacks a complete source call graph for nested macro invocations.
+macro.fn.tier	partly	Reference.MacroDecls.schedule	Availability of inputs before a declaring macro runs
+macro.model.derived	outside the fragment		The shared model lacks the complete generated model and its projection laws.
+macro.require	partly	Reference.MacroDecls.publish	Check header obligations after gathering the batch
+macro.require.bounds	partly	Reference.MacroFields.check	Check field evidence at the consuming site
+macro.template	partly	Reference.MacroQuotes.checkProducer	Check the source template of a producer
+macro.template.fill	partly	Reference.MacroQuotes.link	Link checked template operands
+macro.template.fragment	partly	Reference.MacroDecls.assemble	Check fragment compatibility during assembly
+macro.template.leave	partly	Reference.Place.Bindings.leave	Account for handles when leaving a binder scope
+macro.template.opaque	partly	Reference.Place.Bindings.fits	Check handle compatibility without inspecting caller syntax
+macro.template.proof	partly	Reference.MacroDecls.FunctionInput.exactFact	Select an existing proposition by identity
+macro.template.scope	partly	Reference.Place.Bindings.resolve	Resolve a handle in the current scope
+macro.template.splice	partly	Reference.MacroQuotes.sequenceOperands	Collect sequence operands in source order
+macro.use.attribute	partly	Reference.MacroRun.getAttribute	Read an attribute by field and key
+macro.use.call	partly	Reference.MacroProgram.Program.run	Run the compiled macro at a call
+macro.use.const	partly	Reference.MacroDecls.Constants.fill	Fill a constant declaration slot
+macro.use.expansion	partly	Reference.MacroRun.expandObserved	Track observations during expansion
+macro.use.function	partly	Reference.MacroDecls.FunctionInput.ByMode.place	Select and place parameter fragments by mode
+macro.use.options	partly	Reference.MacroRun.bindOptions	Bind supplied options in declaration order
+macro.use.params	partly	Reference.MacroDecls.ParameterFragments.read	Read a parameter fragment
+macro.use.variadic	partly	Reference.MacroRun.expand	Admit a trailing input pack
+macro.value.any	outside the fragment		The shared model lacks general existential expression opening.
+macro.value.array	partly	Reference.MacroRun.repeatInput	Construct a bounded repeated input
+macro.value.code	partly	Reference.MacroQuotes.checked	Compute checked template layouts
+macro.value.decl	partly	Reference.MacroDecls.Subject.accepts	Check the shape of a declaration argument
+macro.value.generated	partly	Reference.MacroDecls.getters	Generate field getters from an authorized record view
+macro.value.identity	partly	Reference.MacroDecls.Getter.identity	Distinguish a getter by its template and name
+macro.value.impl	partly	Reference.MacroDecls.mount	Admit a receiver shape and instantiate its methods
+macro.value.name	partly	Reference.MacroDecls.Spelling.eval	Compute a name from an input spelling
+macro.value.trait	outside the fragment		The shared model lacks complete trait descriptor construction from source.
+macro.value.type	partly	Reference.MacroDecls.SubjectType.place	Substitute the actual subject into a type leaf
+macro.value.var	partly	Reference.MacroDecls.Binding.bind	Bind payload variables in the variant layout
 mem.abandon	outside the fragment
 mem.addr	outside the fragment
 mem.alloc.arena	outside the fragment
@@ -737,7 +777,7 @@ mod.no-declaration	outside the fragment
 mod.package	outside the fragment
 mod.package.name	outside the fragment
 mod.path	outside the fragment
-mod.prelude	outside the fragment
+mod.prelude	outside the fragment		The shared resolver lacks the complete standard prelude inventory.
 mod.signature	outside the fragment
 mod.spec	outside the fragment
 mod.spec.closed	outside the fragment

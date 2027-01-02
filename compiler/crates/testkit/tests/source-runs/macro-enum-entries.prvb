@@ -1,0 +1,12 @@
+//~ exit 43
+use std::macros::{Enum, Impl, Items, Variant, concat};
+fn entry(v: Variant) -> Items {
+    `fn $(concat("has_", v.name))() -> u32 { 43u32 }`
+}
+macro fn tags<S>(s: Enum<S>) -> Impl<S> {
+    let mut methods: Items = ``;
+    for v in s.variants { methods += entry(v); }
+    `impl S { $methods }`
+}
+#[derive(tags)] enum Shape { Point, Circle(u32), Rect(u32, u32) }
+fn main() -> u32 { Shape::has_Circle() }

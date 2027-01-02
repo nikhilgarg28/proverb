@@ -1,0 +1,12 @@
+{
+  "question": "Is a computed `Name` placed where an expression goes the string literal of its text?",
+  "spec": [
+    "macro.value.name",
+    "macro.template.splice"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl, concat};\nmacro fn label<S>(s: Struct<S>) -> Impl<S> { `impl S { fn label() -> &str { $(concat(s.name, \"!\")) } }` }\n\n#[derive(label)]\nstruct P { x: u32 }\n\nfn f() -> &str { P::label() }\n"
+  }
+}

@@ -16,6 +16,7 @@ pub mod codes;
 mod coherence;
 mod constants;
 mod count;
+mod declaring_calls;
 mod defaults;
 mod dropping;
 mod exposure;
@@ -46,8 +47,10 @@ mod send;
 mod specs;
 mod statics;
 pub use associated::implemented;
+mod templates;
 pub use foreign::{ResultStruct, ViewNames, c_text};
 pub use specs::closure_restatement;
+pub use templates::MacroWork;
 pub mod ty;
 pub mod typed_out;
 
@@ -373,7 +376,7 @@ pub fn check(resolved: &Resolved, threads: usize) -> Checked {
         false,
         proverb_target::Target::host(),
         None,
-        Bodies::All,
+        Bodies::All(None),
         None,
     )
     .0
@@ -388,7 +391,7 @@ pub fn check_with_locals(resolved: &Resolved, threads: usize) -> Checked {
         true,
         proverb_target::Target::host(),
         None,
-        Bodies::All,
+        Bodies::All(None),
         None,
     )
     .0
@@ -401,7 +404,16 @@ pub fn check_for_target(
     locals: bool,
     target: proverb_target::Target,
 ) -> Checked {
-    run(resolved, threads, locals, target, None, Bodies::All, None).0
+    run(
+        resolved,
+        threads,
+        locals,
+        target,
+        None,
+        Bodies::All(None),
+        None,
+    )
+    .0
 }
 
 /// `check_for_target`, leaving the bodies of the standard library's
@@ -421,7 +433,7 @@ pub fn check_beside_checked_std(
         locals,
         target,
         None,
-        Bodies::Client,
+        Bodies::Client(None),
         None,
     )
     .0
@@ -431,6 +443,8 @@ pub fn check_beside_checked_std(
 /// program from: its declarations' identities and merged signatures. The
 /// library is loaded first, so they are a prefix of every program's.
 pub struct TypesPrefix {
+    // Never serialized or inherited by another library.
+    prepared: templates::LibrarySlot,
     sources: replay::LibrarySources,
     end: DeclStart,
     identities: std::sync::Arc<identity::Identities>,
@@ -453,16 +467,22 @@ struct DeclStart {
 impl TypesPrefix {
     pub fn new(std: &proverb_resolve::StdPrefix, threads: usize) -> TypesPrefix {
         let resolved = std.resolved();
-        let mut sigs = items::collect(resolved, threads, std.target());
+        let (mut sigs, producers) = items::collect_library(resolved, threads, std.target());
+        sigs.target = std.target();
         std::sync::Arc::make_mut(&mut sigs.identities).freeze();
         let identities = sigs.identities.clone();
         let reader = Reader::new(resolved);
         derive(&reader, &mut sigs);
         let foreign = foreign::Values::new(reader, &sigs);
         let reports = reports(&reader, &sigs, &foreign, threads);
+        templates::freeze_producers(resolved, &mut sigs, producers);
+        // As in image::decode, library templates are already checked.
+        // Only a client declaration should disable ordinary revision.
+        sigs.declaring_templates = false;
         let _ = collect_hidden(resolved, &mut sigs, threads, 0, false, |_| true);
         sigs.hidden_reads.clear();
         TypesPrefix {
+            prepared: Default::default(),
             sources: replay::LibrarySources::new(resolved),
             end: DeclStart {
                 items: resolved.world.items.len(),
@@ -486,13 +506,26 @@ pub fn check_beside_prefix(
     locals: bool,
     target: proverb_target::Target,
 ) -> Checked {
+    check_beside_prefix_using(prefix, resolved, threads, locals, target, None)
+}
+
+/// Keep client bodies for source-based consumers, including those which
+/// need computed declarations before ordinary method lookup.
+pub fn check_beside_prefix_using(
+    prefix: &TypesPrefix,
+    resolved: &Resolved,
+    threads: usize,
+    locals: bool,
+    target: proverb_target::Target,
+    evaluator: Option<typed_out::macro_code::Prepare>,
+) -> Checked {
     run(
         resolved,
         threads,
         locals,
         target,
         None,
-        Bodies::Client,
+        Bodies::Client(evaluator),
         Some(prefix),
     )
     .0
@@ -508,13 +541,26 @@ pub fn check_with_prefix(
     locals: bool,
     target: proverb_target::Target,
 ) -> Checked {
+    check_with_prefix_using(prefix, resolved, threads, locals, target, None)
+}
+
+/// Check all source bodies independently of worker exports. Declaration
+/// computations need an evaluator before callers can look up their methods.
+pub fn check_with_prefix_using(
+    prefix: &TypesPrefix,
+    resolved: &Resolved,
+    threads: usize,
+    locals: bool,
+    target: proverb_target::Target,
+    evaluator: Option<typed_out::macro_code::Prepare>,
+) -> Checked {
     run(
         resolved,
         threads,
         locals,
         target,
         None,
-        Bodies::All,
+        Bodies::All(evaluator),
         Some(prefix),
     )
     .0
@@ -565,15 +611,55 @@ pub fn check_for_export(
     target: proverb_target::Target,
     cache: Option<(&dyn replay::SourceCache, bool)>,
 ) -> (Checked, SourceReuse) {
+    check_for_export_using(prefix, resolved, threads, target, cache, None)
+}
+
+/// Supply the evaluator for computed templates on the export path.
+pub fn check_for_export_using(
+    prefix: &TypesPrefix,
+    resolved: &Resolved,
+    threads: usize,
+    target: proverb_target::Target,
+    cache: Option<(&dyn replay::SourceCache, bool)>,
+    evaluator: Option<typed_out::macro_code::Prepare>,
+) -> (Checked, SourceReuse) {
     run(
         resolved,
         threads,
         true,
         target,
         cache,
-        Bodies::Export(None),
+        Bodies::Export(None, evaluator),
         Some(prefix),
     )
+}
+
+/// An evaluator whose successful library preparation depends only on
+/// the frozen program and target. Each backend uses its own static
+/// descriptor. Per-invocation state must remain private to each call.
+pub struct MacroBackend(pub typed_out::macro_code::Prepare);
+
+impl MacroBackend {
+    /// A one-shot export can reuse the checked library without
+    /// subscribing to per-declaration results or keeping a session.
+    pub fn check_for_export(
+        &'static self,
+        prefix: &TypesPrefix,
+        resolved: &Resolved,
+        threads: usize,
+        target: proverb_target::Target,
+        cache: Option<(&dyn replay::SourceCache, bool)>,
+    ) -> (Checked, SourceReuse) {
+        run(
+            resolved,
+            threads,
+            true,
+            target,
+            cache,
+            Bodies::Backend(None, self),
+            Some(prefix),
+        )
+    }
 }
 
 /// As [`check_for_export`], and hand each tree to `ready` as soon as it is
@@ -592,11 +678,32 @@ pub fn check_and_stream(
         true,
         target,
         cache,
-        Bodies::Export(Some(ready)),
+        Bodies::Export(Some(ready), None),
         Some(prefix),
     )
 }
 
+impl MacroBackend {
+    pub fn check_and_stream(
+        &'static self,
+        prefix: &TypesPrefix,
+        resolved: &Resolved,
+        threads: usize,
+        target: proverb_target::Target,
+        cache: Option<(&dyn replay::SourceCache, bool)>,
+        ready: &Ready<'_>,
+    ) -> (Checked, SourceReuse) {
+        run(
+            resolved,
+            threads,
+            true,
+            target,
+            cache,
+            Bodies::Backend(Some(ready), self),
+            Some(prefix),
+        )
+    }
+}
 /// Reuse clean declaration shards and body checks. Diagnostics are always
 /// computed for dirty items using their current source locations. With a
 /// `prefix`, the program was resolved after it, and the library's
@@ -615,13 +722,14 @@ pub fn check_with_cache(
         true,
         target,
         Some((cache, verify)),
-        Bodies::All,
+        Bodies::All(None),
         prefix,
     )
 }
 
 #[derive(Default)]
 pub struct SourceReuse {
+    pub macros: MacroWork,
     pub resident: Option<replay::ResidentBodies>,
     pub signatures: replay::Reuse,
     pub bodies: replay::Reuse,
@@ -762,6 +870,8 @@ fn body_context<'r>(
         reader,
         sigs,
         locals,
+        module_template: false,
+        capture_only: false,
         impl_conditions: sigs
             .impls
             .iter()
@@ -771,10 +881,14 @@ fn body_context<'r>(
 
 #[derive(Clone, Copy)]
 enum Bodies<'a> {
-    All,
-    Client,
+    Backend(Option<&'a Ready<'a>>, &'static MacroBackend),
+    All(Option<typed_out::macro_code::Prepare>),
+    Client(Option<typed_out::macro_code::Prepare>),
     Selected(&'a (dyn Fn(&Sigs) -> Vec<FnId> + Sync)),
-    Export(Option<&'a Ready<'a>>),
+    Export(
+        Option<&'a Ready<'a>>,
+        Option<typed_out::macro_code::Prepare>,
+    ),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -834,6 +948,7 @@ impl Collected {
         cache: Option<(&dyn replay::SourceCache, bool)>,
         prefix: Option<&TypesPrefix>,
         kept: Option<&mut ResidentBodies>,
+        macros: Option<(templates::Evaluation<'_>, &mut Option<templates::Early>)>,
     ) -> Self {
         let identities = Arc::new(match prefix {
             Some(p) => {
@@ -850,7 +965,7 @@ impl Collected {
             let revisions = replay::Revisions::new(resolved, target, ids, library, threads);
             Arc::new(revisions)
         });
-        let (mut sigs, signatures, differ) = items::collect_with_cache(
+        let (mut sigs, signatures, differ, producers) = items::collect_with_cache(
             resolved,
             identities.clone(),
             threads,
@@ -864,6 +979,10 @@ impl Collected {
         if live {
             sigs.report_reads = ReportReads::kept();
         }
+        if let Some((evaluation, early)) = macros {
+            *early = templates::before_lookup(resolved, &mut sigs, evaluation, producers);
+        }
+        sigs.check_record_demands(&Reader::new(resolved));
         derive(&Reader::new(resolved), &mut sigs);
         Self {
             sigs: Arc::new(sigs),
@@ -881,10 +1000,12 @@ impl Collected {
         resolved: &Resolved,
         source: &BodyRevision,
         epoch: &DeclarationEpoch,
+        backend: Option<&'static MacroBackend>,
     ) -> Option<replay::Declarations> {
         let (fns, impls) = (prefix.end.fns, prefix.end.impls);
         let positions = revise::PositionIndex::new(&self.sigs, fns, impls, resolved);
         Some(replay::Declarations {
+            backend,
             positions: Arc::new(positions),
             source: source.clone(),
             epoch: epoch.clone(),
@@ -905,14 +1026,40 @@ fn run(
     plan: Bodies<'_>,
     prefix: Option<&TypesPrefix>,
 ) -> (Checked, SourceReuse) {
+    run_attempt(
+        resolved,
+        threads,
+        locals,
+        target,
+        cache,
+        (plan, false),
+        prefix,
+    )
+}
+
+fn run_attempt(
+    resolved: &Resolved,
+    threads: usize,
+    locals: bool,
+    target: proverb_target::Target,
+    cache: Option<(&dyn replay::SourceCache, bool)>,
+    (plan, recollect): (Bodies<'_>, bool),
+    prefix: Option<&TypesPrefix>,
+) -> (Checked, SourceReuse) {
     // whether a body is left unchecked: one of the standard library's,
     // when the caller reads none of them
-    let ready = match plan {
-        Bodies::Export(ready) => ready,
+    let (stream, evaluator) = match plan {
+        Bodies::Backend(stream, backend) => (stream, Some(backend.0)),
+        Bodies::Export(stream, evaluator) => (stream, evaluator),
+        Bodies::All(evaluator) | Bodies::Client(evaluator) => (None, evaluator),
+        _ => (None, None),
+    };
+    let export = matches!(plan, Bodies::Export(..) | Bodies::Backend(..));
+    let backend = match plan {
+        Bodies::Backend(_, backend) => Some(backend),
         _ => None,
     };
-    let export = matches!(plan, Bodies::Export(_));
-    let skipped = |file: FileId| !matches!(plan, Bodies::All) && resolved.world.beside_std(file);
+    let skipped = |file: FileId| !matches!(plan, Bodies::All(_)) && resolved.world.beside_std(file);
     let verify = cache.is_some_and(|(_, verify)| verify);
     let cache = cache.map(|(cache, _)| cache);
     let prior = cache.and_then(|c| c.resident());
@@ -922,14 +1069,46 @@ fn run(
         .zip(prefix)
         .zip(resolved.body_revision())
         .filter(|_| export && prior.is_some());
-    let saved = scope.and_then(|((epoch, prefix), _)| {
-        let saved = prior?.declarations.as_ref()?;
-        (!verify
-            && epoch.same(&saved.epoch)
-            && target == saved.sigs.target
-            && std::sync::Arc::ptr_eq(&prefix.identities, &saved.prefix))
-        .then_some(saved)
-    });
+    let saved = scope
+        .filter(|_| !recollect)
+        .and_then(|((epoch, prefix), _)| {
+            let saved = prior?.declarations.as_ref()?;
+            // A scalar edit preserves the epoch. A failed or skipped advance
+            // leaves no current producer snapshot to justify reusing its output.
+            if !saved.sigs.member_requests().is_empty()
+                && !resolved
+                    .body_revision()?
+                    .same(&prior?.snapshot.as_ref()?.source)
+            {
+                return None;
+            }
+            (!verify
+                && match (backend, saved.backend) {
+                    (Some(a), Some(b)) => std::ptr::eq(a, b),
+                    (None, None) => true,
+                    _ => false,
+                }
+                && epoch.same(&saved.epoch)
+                && target == saved.sigs.target
+                && std::sync::Arc::ptr_eq(&prefix.identities, &saved.prefix))
+            .then_some(saved)
+        });
+    let macro_counts = prior
+        .and_then(|r| r.member_work.as_deref())
+        .map(templates::Counts::take_preflight)
+        .unwrap_or_default();
+    let evaluation = templates::Evaluation {
+        check: evaluator,
+        counts: &macro_counts,
+        // One-shot exports can use the library image but have no next
+        // revision to consume a newly serialized local executable.
+        reuse_local: stream.is_some(),
+        reuse: backend
+            .zip(prefix)
+            .filter(|_| !verify)
+            .map(|(b, p)| (b, &p.prepared)),
+    };
+    let mut early = None;
     let mut providers = Providers::default();
     let found = if let Some(saved) = saved {
         let next = resident.as_mut().unwrap();
@@ -948,8 +1127,16 @@ fn run(
         }
     } else {
         let cache = cache.map(|cache| (cache, verify));
-        let mut found = Collected::of(resolved, threads, target, cache, prefix, resident.as_mut());
-        if locals || export || (prefix.is_none() && !matches!(plan, Bodies::All)) {
+        let mut found = Collected::of(
+            resolved,
+            threads,
+            target,
+            cache,
+            prefix,
+            resident.as_mut(),
+            Some((evaluation, &mut early)),
+        );
+        if locals || export || (prefix.is_none() && !matches!(plan, Bodies::All(_))) {
             providers = collect_hidden(
                 resolved,
                 std::sync::Arc::make_mut(&mut found.sigs),
@@ -964,7 +1151,7 @@ fn run(
     if let (Some(((epoch, prefix), source)), Some(next)) = (scope, &mut resident) {
         next.declarations = match saved {
             Some(saved) => Some(saved.clone()),
-            None => found.keep(prefix, resolved, source, epoch),
+            None => found.keep(prefix, resolved, source, epoch, backend),
         };
     }
     let Collected {
@@ -977,7 +1164,10 @@ fn run(
     let incremental = cache.zip(table.as_deref());
     let reader = Reader::new(resolved);
     let foreign = foreign::Values::new(reader, &sigs);
-    let cx = body_context(reader, &sigs, &foreign, locals);
+    let mut cx = body_context(reader, &sigs, &foreign, locals);
+    // Callback expansion only infers signatures. The subsequent full check
+    // must validate every reader against the published implementations.
+    cx.capture_only = matches!(plan, Bodies::Selected(_));
     let layouts = keys::layouts(&identities, &resolved.world, &foreign);
     // Only a retained signature table certifies identical numbering.
     // Fresh collections (even relocatable ones) need a fresh directory.
@@ -1001,12 +1191,14 @@ fn run(
     // numbered the declarations otherwise. The other variants only occur in
     // batch mode, which never does a reverse lookup.
     let start = prefix
-        .filter(|_| !matches!(plan, Bodies::All) && resolved.world.client_package().is_some())
+        .filter(|_| !matches!(plan, Bodies::All(_)) && resolved.world.client_package().is_some())
         .map_or_else(DeclStart::default, |p| p.end);
     let jobs = parent.map_or_else(
         || {
             if let Bodies::Selected(wanted) = plan {
-                let wanted = wanted(&sigs).into_iter();
+                let wanted = wanted(&sigs)
+                    .into_iter()
+                    .filter(|id| !sigs.rejected_method(sigs.fns[id.0 as usize].owner));
                 return Arc::new(wanted.map(|id| Job::Function(id.0 as usize)).collect());
             }
             let mut jobs = Vec::new();
@@ -1020,13 +1212,20 @@ fn run(
                 );
             }
             for (i, f) in sigs.fns.indexed_from(start.fns) {
-                if !skipped(f.file) {
+                if !sigs.library_template(i)
+                    && !sigs.rejected_method(f.owner)
+                    && !skipped(sigs.publication_file(&resolved.world, f.owner, f.file))
+                {
                     jobs.push(Job::Function(i));
                 }
             }
             if !export {
                 for (i, bound) in sigs.impls.iter().enumerate().skip(start.impls) {
-                    if !skipped(bound.file) {
+                    if !skipped(sigs.publication_file(
+                        &resolved.world,
+                        Some(ImplId(i as u32)),
+                        bound.file,
+                    )) {
                         jobs.extend((0..bound.associated.len()).map(|k| Job::Associated(i, k)));
                         jobs.push(Job::ImplHeader(i));
                     }
@@ -1065,6 +1264,16 @@ fn run(
         |p| p.jobs.clone(),
     );
     let route = |index: usize| {
+        let generated = match jobs[index] {
+            Job::Function(i) => sigs.generated_fn(FnId(i as u32)),
+            Job::Header(typed_out::Header::Impl(i)) | Job::ImplHeader(i) => {
+                sigs.generated_impl(ImplId(i as u32))
+            }
+            _ => None,
+        };
+        if let Some(identity) = generated {
+            return identity;
+        }
         let (file, node) = match jobs[index] {
             Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
             Job::Header(h) => h.source(resolved, &sigs),
@@ -1083,8 +1292,14 @@ fn run(
                   tree: &Option<typed_out::SharedTree>,
                   signature,
                   used: Option<&replay::BodyKeys>| {
-        if let (Some(ready), Some(Ok(tree))) = (ready, tree) {
-            ready(
+        if let (Some(stream), Some(Ok(tree))) = (stream, tree) {
+            if !sigs.macro_fns.is_empty()
+                && (matches!(jobs[index], Job::Function(i) if sigs.is_template(i))
+                    || templates::guest_header(resolved, FileId(tree.file), tree.node.0))
+            {
+                return;
+            }
+            stream(
                 ExportSlot {
                     inputs: used.and_then(replay::BodyInputs::of),
                     signature,
@@ -1102,7 +1317,8 @@ fn run(
         .iter()
         .map(|_| FileTypes::default())
         .collect();
-    if parent.is_none() && !matches!(plan, Bodies::Selected(_)) {
+    let report_signatures = parent.is_none() && !matches!(plan, Bodies::Selected(_));
+    if report_signatures {
         for (file, d) in &sigs.diags {
             files[file.0 as usize].diags.push(d.clone());
         }
@@ -1132,13 +1348,21 @@ fn run(
                 Some(table.export_namespace(resolved, &sigs, threads))
             }
         });
-    let previous = prior.filter(|p| namespace.is_some() && p.namespace == namespace);
+    let previous = prior.filter(|p| !recollect && namespace.is_some() && p.namespace == namespace);
     // Only a fully validated live export avoids the worker. Portable
     // decoding, storage and differential checks stay off the dispatcher.
-    let live_export =
-        |i: usize| previous?.live_export(resolved, i, &sigs.fns[i], current.as_ref()?);
+    let live_export = |i: usize| {
+        let old = previous?.live_export(resolved, i, &sigs.fns[i], current.as_ref()?)?;
+        // Re-emit placed bodies when declaration inputs may have changed.
+        // The type-check result still follows its ordinary replay keys.
+        if !sigs.macro_fns.is_empty() && old.calls_template(&sigs) {
+            return None;
+        }
+        Some(old)
+    };
     let unchecked = parent.and_then(|_| prior?.unchecked.as_ref());
-    let replay_export = |index: usize| {
+    let revalidate = unchecked.is_some_and(|u| u.revalidate);
+    let replay_body = |index: usize| {
         let Job::Function(i) = jobs[index] else {
             return None;
         };
@@ -1187,7 +1411,26 @@ fn run(
         let keys = current.keys(&deps, file, decl);
         Some(keys.unwrap_or_else(|| vec![keys::Key::Whole]))
     };
-    let compute = |index: usize, publish: bool, mut batch: Option<replay::Prefetched>| {
+    let check_function = |id| {
+        if emit
+            && !verify
+            && cx.locals
+            && let Some(result) = sigs.placed_function(&cx.reader, id)
+        {
+            macro_counts
+                .placed_functions
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return result;
+        }
+        check::check_fn(&cx, id)
+    };
+    let compute = |index: usize,
+                   publish: bool,
+                   mut batch: Option<replay::Prefetched>,
+                   templates: Option<&templates::Templates>| {
+        // Private bodies take the same typed-body route. They must keep
+        // their expression table until Program::add and must never be
+        // sent to runtime emission or the ordinary live export table.
         let i = match jobs[index] {
             Job::Header(header) => {
                 let mut result = check::FnResult::default();
@@ -1253,7 +1496,7 @@ fn run(
                 providers
                     .get(&id)
                     .and_then(|slot| slot.lock().unwrap().take())
-                    .unwrap_or_else(|| check::check_fn(&cx, id))
+                    .unwrap_or_else(|| check_function(id))
             };
             let Some((cache, revisions)) = incremental else {
                 return (check_body(), None);
@@ -1264,7 +1507,7 @@ fn run(
             let Some(block) = decl.child(proverb_syntax::Kind::Block) else {
                 let mut result = check::FnResult::default();
                 let at = (signature.file, signature.node);
-                bodyless = noted(at, &mut || result = check::check_fn(&cx, id));
+                bodyless = noted(at, &mut || result = check_function(id));
                 return (result, None);
             };
             let content = batch.as_ref().map_or_else(
@@ -1279,7 +1522,9 @@ fn run(
             // what the stages after this one find the body by
             let key = content;
             let archive = revisions.identities.file(signature.file);
-            let slot = revisions.identities.of(signature.file, signature.node);
+            let slot = sigs
+                .generated_fn(id)
+                .or_else(|| revisions.identities.of(signature.file, signature.node));
             let check_recorded = || {
                 record::scoped(|| {
                     record::record(record::Dep::Std);
@@ -1298,7 +1543,7 @@ fn run(
                 })
             };
             let (Some(slot), Some(current)) = (slot, current.as_ref()) else {
-                return (check::check_fn(&cx, id), None);
+                return (check_function(id), None);
             };
             let decode = |wire: replay::CheckedBody| {
                 let result = replay::decode_body(
@@ -1306,12 +1551,15 @@ fn run(
                     &resolved.world,
                     &revisions.identities,
                     current,
-                    signature.file,
+                    signature,
                     decl,
                     wire,
                 )?;
                 // A body for the other role cannot supply this declaration.
                 let logical = signature.logic || check::elided(block);
+                if templates.is_none() && !check::private_stage(&cx, id) {
+                    return None;
+                }
                 (result.logical.is_some() == logical).then_some(result)
             };
             let record = |keys, revision, wire: std::borrow::Cow<'_, [u8]>| {
@@ -1447,6 +1695,23 @@ fn run(
             (body, counted.then_some((key, Outcome::Computed)))
         };
         let (mut result, mut status) = body();
+        let Some(templates) = templates else {
+            debug_assert!(!publish);
+            // A private function has no runtime export to own its
+            // dependencies. Index them as unconditional job reads.
+            let reads = used.as_ref().and_then(|keys| match keys {
+                BodyKeys::Resident(entry, _) => Some(Arc::from(entry.keys.as_slice())),
+                BodyKeys::Owned(_) => None,
+            });
+            return Found {
+                result,
+                status,
+                used,
+                reads,
+                text,
+                ..Found::default()
+            };
+        };
         // A live export consumer needs the typed expressions, but never
         // the display-only local summaries for --types. Their absolute spans
         // would tie every retained export to an unrelated edit earlier in
@@ -1463,12 +1728,17 @@ fn run(
             && result.diags.iter().all(|(_, d)| d.is_warning()))
         .then(|| {
             let export = || {
-                typed_out::function(
+                typed_out::function_using(
                     resolved,
                     &sigs,
                     FnId(i as u32),
                     result.body.as_ref().or(result.logical.as_ref()),
+                    (templates, &macro_counts),
                 )
+                .and_then(|(mut tree, end)| {
+                    templates.place(resolved, &mut tree, &macro_counts)?;
+                    Ok((tree, end))
+                })
             };
             let exported = match current.as_ref().filter(|_| scope.is_some()) {
                 None => export(),
@@ -1542,6 +1812,227 @@ fn run(
             reads,
         }
     };
+    // On a body edit keep unaffected entries and their results. A new
+    // guest needs the helpers used by its own private program only.
+    let private_bodies = std::cell::Cell::new(0usize);
+    let early = std::cell::RefCell::new(early);
+    // Removing a job fills its slot with the last one. Only freshly
+    // collected jobs are ordered by function number.
+    let job_index = |job: Job| {
+        let Some(base) = parent else {
+            return jobs.binary_search(&job).ok();
+        };
+        let at = match job {
+            Job::Function(i) => {
+                let f = sigs.fns.original(i)?;
+                (f.file, f.node)
+            }
+            Job::Header(header) => header.source(resolved, &sigs),
+            Job::Associated(..) | Job::Types(_) | Job::ImplHeader(_) => return None,
+        };
+        let index = *base.positions.get(&at)?;
+        if base.jobs.get(index) == Some(&job) {
+            return Some(index);
+        }
+        let index = *base.generated_positions.as_ref()?.get(&job)?;
+        (base.jobs.get(index) == Some(&job)).then_some(index)
+    };
+    let function_job = |i| job_index(Job::Function(i));
+    let prepare_templates = |patch: Option<(&[usize], &templates::Templates)>| {
+        let mut prepared = FastMap::default();
+        let mut templates = templates::Templates::default();
+        // Serial checking retains bodies and preparation diagnostics too.
+        // Only export translates the remaining private templates here.
+        if (emit || !export)
+            && patch.is_none()
+            && let Some(ready) = early.borrow_mut().take()
+        {
+            templates = ready.templates;
+            private_bodies.set(ready.bodies.len());
+            for (i, result) in ready.bodies {
+                if let Some(job) = function_job(i) {
+                    prepared.insert(job, std::sync::Mutex::new(Some(result)));
+                }
+            }
+        }
+        if emit && !sigs.macro_fns.is_empty() {
+            let computing = |i: usize| {
+                let f = &sigs.fns[i];
+                sigs.computation(f, resolved.world.file(f.file).parsed.tree.node(f.node))
+                    .is_some()
+            };
+            let local = patch.and_then(|(edits, prior)| {
+                let changed = templates::Templates::changed(
+                    resolved,
+                    &sigs,
+                    &jobs,
+                    edits,
+                    computing,
+                    function_job,
+                )?;
+                Some((changed, Some(prior)))
+            });
+            let (indices, retain) = local.unwrap_or_else(|| {
+                let all = sigs
+                    .macro_fns
+                    .iter()
+                    .filter_map(|&i| function_job(i).map(|k| (k, i)))
+                    .collect();
+                (all, None)
+            });
+            let mut indices = indices;
+            if !prepared.is_empty() {
+                // A helper can belong to both tiers. Include it in the
+                // second program, reusing its already checked body.
+                let late = indices
+                    .iter()
+                    .filter_map(|&(job, _)| (!prepared.contains_key(&job)).then_some(job))
+                    .collect::<Vec<_>>();
+                indices = templates::Templates::changed(
+                    resolved,
+                    &sigs,
+                    &jobs,
+                    &late,
+                    computing,
+                    function_job,
+                )
+                .unwrap_or(indices);
+            }
+            let mut found = proverb_resolve::in_parallel(indices.len(), threads, |k| {
+                let (index, i) = indices[k];
+                if let Some(checked) = prepared.get(&index) {
+                    return checked.lock().unwrap().take().unwrap();
+                }
+                if computing(i) {
+                    return compute(index, false, None, None);
+                }
+                // Do not notify a subscriber during speculative preparation.
+                if !revalidate && let Some(hit) = replay_body(index) {
+                    return hit;
+                }
+                compute(index, false, None, Some(&templates))
+            });
+            let code: Vec<_> = indices
+                .iter()
+                .enumerate()
+                .filter_map(|(k, &(_, i))| computing(i).then_some((k, i)))
+                .collect();
+            private_bodies.set(
+                private_bodies.get()
+                    + code
+                        .iter()
+                        .filter(|&&(k, _)| {
+                            !prepared.contains_key(&indices[k].0)
+                                && !matches!(found[k].status, Some((_, Outcome::Reused)))
+                        })
+                        .count(),
+            );
+            let expand = if code.is_empty() {
+                None
+            } else {
+                // A runtime function can supply a scalar computation to
+                // the guest. Its normal export serves both stages, and
+                // the runtime consumer must still see it exactly once.
+                let mut diagnosed = false;
+                let shared = templates::ordinary::Ordinary::collect(
+                    resolved,
+                    &sigs,
+                    code.iter()
+                        .map(|&(k, i)| (i, found[k].result.body.as_ref())),
+                )
+                .and_then(|graph| {
+                    templates.ordinary = templates.ordinary.replacing(&indices, graph.clone());
+                    graph
+                        .functions()
+                        .map(|i| {
+                            let job = function_job(i)
+                                .ok_or_else(|| format!("missing body for {}", sigs.fns[i].name))?;
+                            let result = if patch.is_none() {
+                                replay_body(job)
+                                    .unwrap_or_else(|| compute(job, true, None, Some(&templates)))
+                            } else {
+                                compute(job, false, None, Some(&templates))
+                            };
+                            let tree = result
+                                .tree
+                                .as_ref()
+                                .and_then(|tree| tree.as_ref().ok())
+                                .map(|t| {
+                                    typed_out::shared_tree(
+                                        resolved,
+                                        &sigs,
+                                        FnId(i as u32),
+                                        result.result.body.as_ref(),
+                                        || Ok((**t).clone()),
+                                    )
+                                })
+                                .transpose()
+                                .map_err(|err| err.what.to_owned())?;
+                            diagnosed |= result.result.diags.iter().any(|(_, d)| !d.is_warning());
+                            let calls = result.result.callees.iter().map(|&(_, id)| id).collect();
+                            prepared.insert(job, std::sync::Mutex::new(Some(result)));
+                            tree.map(|tree| typed_out::macro_code::Shared {
+                                index: i,
+                                tree,
+                                calls,
+                            })
+                            .ok_or_else(|| {
+                                format!("could not export shared function {}", sigs.fns[i].name)
+                                    .into()
+                            })
+                        })
+                        .collect()
+                });
+                // Report a broken shared body on its own declaration.
+                // A second export error on the first private entry would
+                // depend on which unrelated roots were reused.
+                if diagnosed {
+                    None
+                } else {
+                    templates::prepare(
+                        resolved,
+                        &sigs,
+                        shared,
+                        &code,
+                        &mut found,
+                        evaluation,
+                        // The debug differential check compares every job,
+                        // including the private slots retained in a session.
+                        resident.is_some() || cfg!(debug_assertions),
+                    )
+                }
+            };
+            // The private trees above must not be placed using the old
+            // snapshot. Retain the unaffected definitions only now.
+            if let Some(prior) = retain {
+                let graph = prior.ordinary.replacing(&indices, templates.ordinary);
+                templates = prior.clone();
+                templates.ordinary = graph;
+            }
+            for ((index, i), mut result) in indices.into_iter().zip(found) {
+                let entry = expand.as_ref().filter(|_| computing(i));
+                if !computing(i)
+                    && let Some(Ok(tree)) = &result.tree
+                    && let Err(reason) = proverb_typed::place::template_signature(tree)
+                {
+                    let f = &sigs.fns[i];
+                    result.result.diags.push((
+                        f.file,
+                        proverb_syntax::Diagnostic::new(
+                            crate::codes::MACRO_UNSUPPORTED,
+                            reason,
+                            f.name_span,
+                            "this template cannot be placed",
+                        ),
+                    ));
+                    result.tree = None;
+                }
+                templates.insert(resolved, &sigs, i, result.tree.as_ref(), entry);
+                prepared.insert(index, std::sync::Mutex::new(Some(result)));
+            }
+        }
+        (prepared, templates)
+    };
     // What was left to check is usable only with the declarations of this
     // revision. If anything else is needed, run ordinary reduction before
     // publishing anything.
@@ -1555,22 +2046,66 @@ fn run(
         let readers = unchecked.readers.iter();
         let readers = readers.filter(|reader| !old.holds(current, reader));
         let left = (unchecked.written.iter().copied()).chain(readers.map(|reader| reader.job));
-        let index = |job: Job| {
-            let at = match job {
-                Job::Function(i) => (sigs.fns[i].file, sigs.fns[i].node),
-                Job::Header(header) => header.source(resolved, &sigs),
-                Job::Associated(..) | Job::Types(_) | Job::ImplHeader(_) => return None,
-            };
-            base.positions.get(&at).copied()
-        };
-        let edits: Vec<usize> = left.map(index).collect::<Option<_>>()?;
+        let mut edits: Vec<usize> = left.map(job_index).collect::<Option<_>>()?;
+        let mut next = base.clone();
+        let mut prepared = FastMap::default();
+        if !sigs.macro_fns.is_empty() {
+            // The written set includes affected templates. Follow calls by
+            // function number, resolving each job in this revision.
+            base.templates
+                .ordinary
+                .include(&jobs, &mut edits, function_job)?;
+            if edits
+                .iter()
+                .any(|&k| matches!(jobs[k], Job::Function(i) if sigs.is_template(i)))
+            {
+                // Only body edits, with the previous declaration identities.
+                // Compute the affected callers before replacing any edges.
+                base.template_users
+                    .include(&jobs, &mut edits, function_job)?;
+                edits.sort_unstable();
+                edits.dedup();
+                (prepared, next.templates) = prepare_templates(Some((&edits, &base.templates)));
+                if prepared.is_empty() {
+                    return None;
+                }
+                // Include disconnected jobs when we had to rebuild
+                // the complete evaluator program.
+                edits.extend(prepared.keys().copied());
+                edits.sort_unstable();
+                edits.dedup();
+            }
+        }
+        if revalidate {
+            if prepared.is_empty() {
+                return None;
+            }
+            let rebuilt = prepared.keys().filter_map(|&job| match jobs[job] {
+                Job::Function(i) => Some(i),
+                _ => None,
+            });
+            for method in next.templates.revalidate(
+                &base.templates,
+                resolved,
+                &sigs,
+                &macro_counts,
+                rebuilt,
+            )? {
+                edits.push(function_job(method.0 as usize)?);
+            }
+            edits.sort_unstable();
+            edits.dedup();
+        }
         // The jobs find what they do on their own, so that an edit of what
         // many functions use has every core.
         let found = proverb_resolve::in_parallel(edits.len(), threads, |k| {
-            Some(compute(edits[k], false, None))
+            let at = edits[k];
+            if let Some(slot) = prepared.get(&at) {
+                return slot.lock().unwrap().take();
+            }
+            Some(compute(at, false, None, Some(&next.templates)))
         });
         let mut found: Vec<Found> = found.into_iter().collect::<Option<_>>()?;
-        let mut next = base.clone();
         next.incremental.revisions = table.as_ref()?.clone();
         let mut memo = old.fork();
         memo.namespace = namespace;
@@ -1578,6 +2113,9 @@ fn run(
         let mut functions = 0;
         let mut failed = false;
         let mut calls = Vec::new();
+        // A declaration edit can make even an unchanged helper depend
+        // on a generated name through a signature several calls away.
+        let mut closure_changed = unchecked.declared && !sigs.declaring_helpers().is_empty();
         let mut changes = Vec::new();
         for (&index, found) in edits.iter().zip(&mut found) {
             next.reports.jobs.remove(&index);
@@ -1593,6 +2131,15 @@ fn run(
             if let Job::Function(i) = jobs[index] {
                 let at = (sigs.fns[i].file, sigs.fns[i].node);
                 calls.push((at, i));
+                next.template_users
+                    .revise(&sigs, i, &base.calls[i], &found.result.callees);
+                closure_changed |= next.declaring.revise(
+                    FnId(i as u32),
+                    found.result.generated_read,
+                    std::mem::take(&mut found.result.dispatch),
+                    &base.calls[i],
+                    &found.result.callees,
+                );
                 next.calls[i] = std::mem::take(&mut found.result.callees);
                 let exposure = std::mem::take(&mut found.result.exposure);
                 next.expose(FnId(i as u32), exposure);
@@ -1612,11 +2159,20 @@ fn run(
         };
         let changed: Vec<_> = calls.iter().map(|&(_, i)| FnId(i as u32)).collect();
         failed |= !next.exposures.allows(resolved, &sigs, &changed);
+        let violations = if closure_changed {
+            next.declaring.check(resolved, &sigs, |i| &next.calls[i])
+        } else {
+            Vec::new()
+        };
+        failed |= !violations.is_empty();
         if failed {
             // The next revision goes on from the last one without errors,
             // with all of this still to check.
             let mut files = next.reports.files(resolved);
             next.exposures.check(resolved, &sigs, &mut files);
+            for (_, file, diag) in violations {
+                files[file.0 as usize].diags.push(diag);
+            }
             finish_diagnostics(resolved, &mut files);
             memo.visited = edits.len();
             memo.sparse = true;
@@ -1670,15 +2226,39 @@ fn run(
             if base.read.contains(&at) && !sigs.hidden_reads.contains_key(&FnId(i as u32)) {
                 return None;
             }
-            let prior = old.exports[i].as_ref();
-            let bytes = |export: &Arc<replay::Export>| export.entry.wire.bytes.len();
-            memo.bytes -= prior.map_or(0, bytes);
+            if let Some(entry) = &old.entries[i] {
+                memo.bytes -= entry.wire.bytes.len();
+            }
             let Some((export, _)) = found.output else {
-                // It has no body, so that what follows reads its header.
-                if found.status.is_some() {
-                    return None;
+                if let Some((key, outcome)) = found.status {
+                    // The evaluator already consumed the checked body.
+                    // Keep its portable record for the next edit, and its
+                    // tree for verification. It has no runtime replacement.
+                    if !prepared.contains_key(&index) || !sigs.is_template(i) {
+                        return None;
+                    }
+                    let Some(BodyKeys::Resident(entry, _)) = &found.used else {
+                        return None;
+                    };
+                    let bodies = current.bodies(&entry.keys)?;
+                    if !bodies.is_empty() {
+                        Arc::make_mut(&mut next.read).extend(bodies);
+                    }
+                    reused += usize::from(matches!(outcome, Outcome::Reused));
+                    memo.bytes += entry.wire.bytes.len();
+                    memo.entries[i] = Some(entry.clone());
+                    memo.exports[i] = None;
+                    next.trees[index].1 = tree;
+                    next.reads[index] = Some(found.reads?);
+                    next.revisions[i] = Some(key);
+                    next.incremental.body_keys[i] = found.used;
+                    next.incremental.contents[i] = found.text;
+                    continue;
                 }
-                replace(at, &tree, found.signature, None);
+                // It has no body, so that what follows reads its header.
+                if !sigs.is_template(i) {
+                    replace(at, &tree, found.signature, None);
+                }
                 next.trees[index].1 = tree;
                 memo.entries[i] = None;
                 memo.exports[i] = None;
@@ -1694,17 +2274,19 @@ fn run(
                 Arc::make_mut(&mut next.read).extend(bodies);
             }
             reused += usize::from(matches!(outcome, Outcome::Reused));
-            memo.bytes += bytes(&export);
+            memo.bytes += export.entry.wire.bytes.len();
             memo.entries[i] = Some(export.entry.clone());
             // The tree can be the same as before, and yet name a function
             // that declares something else now.
-            changes.push(Replacement {
-                site: at,
-                key: route(index),
-                tree: export.tree.clone(),
-                end: Some(export.end),
-                inputs: Some(replay::BodyInputs::of(found.used.as_ref()?)?),
-            });
+            if !sigs.is_template(i) {
+                changes.push(Replacement {
+                    site: at,
+                    key: route(index),
+                    tree: export.tree.clone(),
+                    end: Some(export.end),
+                    inputs: Some(replay::BodyInputs::of(found.used.as_ref()?)?),
+                });
+            }
             next.trees[index].1 = tree;
             memo.exports[i] = Some(export);
             memo.update_source(resolved, at.0);
@@ -1775,7 +2357,7 @@ fn run(
     if let Some((checked, mut memo, bodies)) = patch() {
         let beyond = |left: &advance::Unchecked| left.declared || checked.errors() != 0;
         if cfg!(debug_assertions) && unchecked.is_some_and(beyond) {
-            let plan = Bodies::Export(None);
+            let plan = Bodies::Export(None, evaluator);
             let (fresh, _) = run(resolved, threads, locals, target, None, plan, prefix);
             checked.assert_same(&fresh);
         }
@@ -1787,6 +2369,7 @@ fn run(
         return (
             checked,
             SourceReuse {
+                macros: macro_counts.report(private_bodies.get()),
                 resident: Some(memo),
                 signatures,
                 bodies,
@@ -1794,6 +2377,26 @@ fn run(
                 signatures_differ,
             },
         );
+    }
+    if revalidate {
+        // No exports have been submitted. A failed comparison invalidates
+        // the declarations themselves, not just the ordinary body cache.
+        let (checked, mut reuse) = run_attempt(
+            resolved,
+            threads,
+            locals,
+            target,
+            cache.map(|c| (c, verify)),
+            (plan, true),
+            prefix,
+        );
+        let work = macro_counts.report(private_bodies.get());
+        reuse.macros.private_bodies += work.private_bodies;
+        reuse.macros.local_executable_hits += work.local_executable_hits;
+        reuse.macros.evaluations += work.evaluations;
+        reuse.macros.placements += work.placements;
+        reuse.macros.placed_functions += work.placed_functions;
+        return (checked, reuse);
     }
     // Ask for the results of many functions at a time, unless the session has
     // most of them: then nearly every group would be asked for in vain.
@@ -1810,7 +2413,26 @@ fn run(
             .collect::<Vec<_>>();
         Some((cache, revisions, current.as_ref()?, groups))
     });
+    // Keep the job slots and the single reduction for diagnostics and
+    // replay accounting. Definitions are typed once before callers and
+    // never passed to an elaboration subscriber.
+    let (prepared, templates) = prepare_templates(None);
+    let replay_export = |index| {
+        if !prepared.is_empty() && prepared.contains_key(&index) {
+            return None;
+        }
+        replay_body(index)
+    };
     let work = |index: usize| {
+        if !prepared.is_empty()
+            && let Some(entry) = prepared.get(&index)
+        {
+            return entry
+                .lock()
+                .unwrap()
+                .take()
+                .expect("each definition reduced once");
+        }
         let row = batches
             .as_ref()
             .and_then(|(cache, revisions, current, groups)| {
@@ -1823,7 +2445,8 @@ fn run(
                     decl.child(proverb_syntax::Kind::Block)?;
                     Some((
                         revisions.identities.file(f.file),
-                        revisions.identities.of(f.file, f.node)?,
+                        sigs.generated_fn(FnId(i as u32))
+                            .or_else(|| revisions.identities.of(f.file, f.node))?,
                     ))
                 };
                 let content = |i: usize| {
@@ -1856,7 +2479,7 @@ fn run(
                     Some((a, s, content(i)))
                 })
             });
-        compute(index, true, row)
+        compute(index, true, row, Some(&templates))
     };
     let count = sigs.fns.len();
     let slots = if export { 0 } else { count };
@@ -1864,6 +2487,8 @@ fn run(
     let mut logical: Vec<_> = (0..slots).map(|_| None).collect();
     let mut exposures = exposure::Index::default();
     let mut callees = vec![vec![]; count];
+    let mut declaring = declaring_calls::Closure::default();
+    let mut template_users = templates::Users::default();
     let mut body_reuse = replay::Reuse::default();
     if let Some(next) = resident.as_mut() {
         next.entries = vec![None; count].into();
@@ -2015,6 +2640,10 @@ fn run(
                     {
                         hidden.push((FnId(i as u32), h));
                     }
+                    if scope.is_some() && !sigs.macro_fns.is_empty() {
+                        template_users.revise(&sigs, i, &[], &r.callees);
+                    }
+                    declaring.record(FnId(i as u32), r.generated_read, r.dispatch);
                     exposures.record(FnId(i as u32), r.exposure);
                     callees[i] = r.callees;
                 }
@@ -2042,6 +2671,10 @@ fn run(
             memo.restart_loaded += loaded;
         }
     }
+    for (id, file, diag) in declaring.check(resolved, &sigs, |i| &callees[i]) {
+        failed.push(Job::Function(id.0 as usize));
+        files[file.0 as usize].diags.push(diag);
+    }
     let exposing = exposures.check(resolved, &sigs, &mut files);
     failed.extend(exposing.into_iter().map(|id| Job::Function(id.0 as usize)));
     reports.imports =
@@ -2049,7 +2682,19 @@ fn run(
     for (file, d) in reports.imports.unused(resolved, skipped) {
         files[file.0 as usize].diags.push(d);
     }
+    if report_signatures
+        && !sigs.macro_fns.is_empty()
+        && sigs.diags.iter().any(|(_, d)| d.code == codes::MACRO_STAGE)
+    {
+        templates::explain_options(resolved, &sigs, &mut files);
+    }
     finish_diagnostics(resolved, &mut files);
+    if report_signatures
+        && sigs.declaring_templates
+        && sigs.diags.iter().any(|(_, d)| !d.is_warning())
+    {
+        sigs.remove_repeated_template_errors(resolved, &mut files);
+    }
     // A provisional tree cannot admit a partial target. This includes
     // errors found only after exposure and import checking.
     let functions = exported_functions;
@@ -2111,7 +2756,7 @@ fn run(
         }),
     };
     if cfg!(debug_assertions) && saved.is_some() && checked.errors() == 0 {
-        let plan = Bodies::Export(None);
+        let plan = Bodies::Export(None, evaluator);
         let (fresh, _) = run(resolved, threads, locals, target, None, plan, prefix);
         checked.assert_same(&fresh);
     }
@@ -2158,6 +2803,23 @@ fn run(
                 revision: checked.export_revision.clone(),
                 files: checked.files.clone(),
                 positions: Arc::new(sites.iter().copied().zip(0..).collect()),
+                generated_positions: checked.sigs.generated.as_ref().map(|_| {
+                    Arc::new(
+                        jobs.iter()
+                            .enumerate()
+                            .filter_map(|(index, &job)| {
+                                match job {
+                                    Job::Function(i) => checked.sigs.generated_fn(FnId(i as u32)),
+                                    Job::Header(typed_out::Header::Impl(i)) => {
+                                        checked.sigs.generated_impl(ImplId(i as u32))
+                                    }
+                                    _ => None,
+                                }
+                                .map(|_| (job, index))
+                            })
+                            .collect(),
+                    )
+                }),
                 sites: Arc::new(sites),
                 jobs,
                 reads: job_reads.into(),
@@ -2165,7 +2827,10 @@ fn run(
                 reports,
                 exposures: Arc::new(exposures),
                 trees: trees.clone(),
+                templates,
+                template_users,
                 calls: calls.clone(),
+                declaring,
                 revisions: checked.revisions.clone(),
                 incremental: inputs.clone(),
                 functions,
@@ -2175,6 +2840,7 @@ fn run(
     (
         checked,
         SourceReuse {
+            macros: macro_counts.report(private_bodies.get()),
             resident,
             signatures,
             bodies: body_reuse,
@@ -2217,7 +2883,10 @@ impl Checked {
             let tree = |(_, tree): &typed_out::SharedExport| {
                 // What the compiler does not support yet has no tree.
                 let tree = tree.as_ref().ok()?.clone();
-                Some(((tree.file, tree.node.0), tree))
+                Some((
+                    (tree.file, tree.node.0, tree.path_of(tree.path).to_owned()),
+                    tree,
+                ))
             };
             trees.filter_map(tree).collect::<BTreeMap<_, _>>()
         };
@@ -2232,8 +2901,9 @@ impl Checked {
         let calls = |checked: &Self| {
             let calls = checked.exported_calls.iter().flat_map(|calls| calls.iter());
             let place = |f: usize| {
+                let key = checked.sigs.generated_fn(FnId(f as u32));
                 let f = &checked.sigs.fns[f];
-                (f.file.0, f.node)
+                (f.file.0, f.node, key)
             };
             let made = |(i, calls): (usize, &Vec<(u32, FnId)>)| {
                 let mut calls: Vec<_> = (calls.iter())
@@ -2820,9 +3490,17 @@ fn unsized_signatures(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnost
         if let (Some((Mode::Val, _)), Some(ty)) = (f.receiver, f.written_receiver.or(f.self_ty)) {
             check(ty, f.name_span);
         }
-        for p in &f.params {
+        for (index, p) in f.params.iter().enumerate() {
             if p.mode == Mode::Val {
-                check(p.ty, p.span);
+                // A Name is passed by value to the guest. Its caller-side
+                // type is str so the call accepts a literal spelling.
+                let ty = match sigs.macro_code.get(&(f.file.0, f.node)) {
+                    Some(templates::Code::Entry {
+                        params, constants, ..
+                    }) if constants.contains(&index) => params[index],
+                    _ => p.ty,
+                };
+                check(ty, p.span);
             }
         }
         if f.ret_mode == Mode::Val

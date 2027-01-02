@@ -1,0 +1,16 @@
+{
+  "question": "May the options struct hold code?",
+  "spec": [
+    "macro.use.params",
+    "macro.use.options"
+  ],
+  "rfc": "0016",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "use std::macros::{Struct, Impl, Expr};\nstruct Opts { inv: Expr<bool> }\n\nmacro fn checked<S>(s: Struct<S>, o: Opts) -> Impl<S> { `impl S {}` }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Opts is not Literal"
+  }
+}

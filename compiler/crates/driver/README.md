@@ -703,8 +703,27 @@ unopened. The `checked-components` timing reports `available_modules`,
 loaded `modules` and decoded `module_records`. Ordinary disk requests
 still check all files and module declarations. Public functions
 can be omitted only because these consumers produce no public library
-artifact. Logic, trait implementations, nested functions, imports, derives,
-conditional compilation and foreign declarations use the complete path.
+artifact. The driver retains private imports from `std`, including groups
+of plain names such as `use std::macros::{Expr, ConstArray};`. A macro call
+brings in its templates and private helpers transitively. Edits to a macro
+or a function used to compute code also activate its evaluation callers.
+A package with macros keeps simple scalar constants as roots. Changing
+an initializer follows readers through constants and macro calls, provided
+the header stays fixed and no constant name occurs in a declaration header.
+Other constant edits require the full source. Structs and enums with only
+the built-in `Literal` and optional `Copy` markers stay in the active set.
+The index checks their resolved identities against the original spans.
+For a function generator it can retain a checked parameter filter ending
+in `.len()` in a binding or splice. It records the predicate's original
+span only for a generator returning the standard `Fn`. The whole template
+and its invocations remain roots. A change to the filter or a closure in
+runtime code still requires the complete source. A successful generator
+returning `Result<Fn, Error>` or `Result<Items, Error>` also keeps its
+definition and invocation as roots. Changing a guard or its Boolean
+argument checks the complete source again, including the error path.
+Other imports, logic, trait implementations, nested functions, generating
+derives, conditional compilation and foreign declarations use the complete
+path.
 A complete build, Core export, type dump, trust report or independent
 verification requires all source inputs.
 

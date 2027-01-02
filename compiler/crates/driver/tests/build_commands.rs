@@ -8243,7 +8243,8 @@ fn chapter13_checks_the_implementation_of_a_derived_relation() {
     );
     let missing = w.run(&args);
     assert!(
-        !missing.status.success() && text(&missing).contains("deriving `Untouched`"),
+        !missing.status.success()
+            && text(&missing).contains("error[P0271]: Untouched cannot be derived for `Pair`"),
         "{}",
         text(&missing)
     );
@@ -9021,7 +9022,11 @@ fn chapter13_jitter_erases_nested_shared_loans_like_aot() {
         format!("{src}\n#[test] fn probe() -> Result<(), u32> {{ Err(main()) }}"),
     );
     let (cold, lazy) = failing_reports(&w, &["--jit", "--verify-incremental"]);
-    assert!(lazy.iter().any(|row| row["code"] == 42), "{lazy:?}");
+    assert!(
+        lazy.iter().any(|row| row["code"] == 42),
+        "{lazy:?} {}",
+        text(&cold)
+    );
     let (hits, emitted) = reuse_counts(&cold, "jitter-object");
     assert_eq!(hits, 0);
     assert!(emitted > 0);
@@ -10436,6 +10441,400 @@ fn chapter13_live_some_result_changes_the_callers_dispatch() {
         let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
         assert_eq!(reports.len(), 1, "{events:?}");
         assert_eq!(reports[0]["code"], expected, "{ty}");
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
+fn restarted_macro_edit_checks_obligations_in_an_unselected_caller() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"placed\"\n");
+    let spare = (0..40)
+        .map(|i| format!("fn spare_{i}() -> u32 {{ {i}u32 }}\n"))
+        .collect::<String>();
+    let gravel = std::env::var_os("PROVERB_KV_BACKEND").is_none_or(|v| v == "gravel");
+    // The selected test never uses the macro. The new arithmetic proof
+    // obligation arises only after placing the result in hidden.
+    for (i, (body, success)) in [
+        ("$e", true),
+        ("$e + 1u32", false),
+        ("$e.wrapping_add(1u32)", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "use std::macros::Expr;
+                fn build(e: Expr<u32>) -> Expr<u32> {{ `{body}` }}
+                macro fn inner(e: Expr<u32>) -> Expr<u32> {{ let t = build(e); t }}
+                macro fn outer(e: Expr<u32>) -> Expr<u32> {{ `inner!($e)` }}
+                {spare}
+                fn hidden(n: u32) -> u32 {{ outer!(n) }}
+                #[test] fn report() {{}}"
+            ),
+        );
+        let mut command = w.command(&["test", "--session", "--timings", "report"]);
+        command.env("PROVERB_KV_DIR", w.0.join("db"));
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        let (events, done) = request();
+        assert_eq!(done["success"], success, "{body} {events:?}");
+        if !success {
+            assert!(events.iter().any(|e| e["code"] == "P0312"), "{events:?}");
+            assert!(!events.iter().any(|e| e["event"] == "finished"));
+        }
+        if i > 0 && gravel {
+            let slices = done["stages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|s| s["stage"] == "checked-components")
+                .map(|s| s["omitted"].as_u64().unwrap())
+                .collect::<Vec<_>>();
+            // A session without --verify-incremental checks just the test
+            // target, including on a successful restart. All forty spare
+            // bodies must be omitted from that check.
+            assert_eq!(slices, [40], "{body}");
+        }
+        drop(request);
+        assert_eq!(child.wait().unwrap().success(), success);
+    }
+}
+
+#[test]
+fn live_macro_fixed_edit_preserves_computed_results() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"templates\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    let mut common = String::from(
+        "use std::macros::Expr;
+        macro fn outer(e: Expr<u32>) -> Expr<u32> { `inner!($e)` }
+        fn caller() -> u32 { spare_0!(outer!(10u32), true) }
+        #[test] fn report() -> Result<(),u32> { Err(caller()) }\n",
+    );
+    for i in 0..12 {
+        common.push_str(&format!(
+            "macro fn spare_{i}(x: Expr<u32>, flag: bool) -> Expr<u32> {{
+            if flag {{ x }} else {{ `0u32` }}
+        }}\n"
+        ));
+    }
+    common.push_str(
+        "fn relay(x: Expr<u32>) -> Expr<u32> { id(x) }\nfn id(x: Expr<u32>) -> Expr<u32> { x }\n",
+    );
+    for (body, expected, private) in [
+        ("`$e.wrapping_add(1u32)`", 11, None),
+        ("`$e.wrapping_add(2u32)`", 12, Some(0u64)),
+        ("let t = e; `$t.wrapping_add(3u32)`", 13, Some(1)),
+        ("let t = relay(e); `$t.wrapping_add(5u32)`", 15, Some(3)),
+        ("let t = id(e); `$t.wrapping_add(6u32)`", 16, Some(2)),
+        ("`$e.wrapping_add(1u32)`", 11, Some(0)),
+        ("`$e.wrapping_add(4u32)`", 14, Some(0)),
+    ] {
+        w.write(
+            "src/lib.prvb",
+            format!("{common}macro fn inner(e: Expr<u32>) -> Expr<u32> {{ {body} }}\n"),
+        );
+        let (events, done) = request();
+        assert!(
+            events
+                .iter()
+                .any(|e| e["event"] == "finished" && e["code"] == expected),
+            "{events:?}"
+        );
+        if let Some(private) = private {
+            let stages = done["stages"].as_array().unwrap();
+            let work = stages
+                .iter()
+                .filter(|s| s["stage"] == "macro-work")
+                .collect::<Vec<_>>();
+            assert_eq!(work.len(), 1);
+            for s in work {
+                // Replay can retain unchanged private helpers.
+                assert!(s["private_bodies"].as_u64().unwrap() <= private, "{s}");
+                assert_eq!(s["evaluations"], u64::from(private != 0), "{s}");
+                assert_eq!(s["placements"], 3, "{s}");
+            }
+            let visits = stages
+                .iter()
+                .filter(|s| s["stage"] == "resident-bodies")
+                .map(|s| s["visited"].as_u64().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(visits.len(), 1);
+            let limit = 3 + private.saturating_sub(1u64);
+            assert!(
+                visits.iter().all(|&n| (1..=limit).contains(&n)),
+                "{visits:?}"
+            );
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
+fn live_macro_initializer_edit_only_reaches_its_constant_readers() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"initializers\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    let fillers = (0..40)
+        .map(|i| format!("fn spare_{i}() -> u32 {{ {i}u32 }}\n"))
+        .collect::<String>();
+    for (i, (base, mask, expected)) in [
+        (42, "BASE", 85),
+        (52, "BASE", 105),
+        (52, "2u32", 5),
+        (62, "2u32", 5),
+        (62, "BASE", 125),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "use std::macros::Expr;
+             const BASE: u32 = {base}u32;
+             const MASK: u32 = {mask};
+             macro fn fixed() -> Expr<u32> {{ `$MASK` }}
+             macro fn selected(n: u32) -> Expr<u32> {{ `$(n ^ MASK)` }}
+             fn caller() -> u32 {{ fixed!().wrapping_add(selected!(1u32)) }}
+             #[test] fn report() -> Result<(), u32> {{ Err(caller()) }}
+             {fillers}"
+            ),
+        );
+        let (events, done) = request();
+        assert!(
+            events
+                .iter()
+                .any(|e| e["event"] == "finished" && e["code"] == expected),
+            "{events:?}"
+        );
+        if i == 0 {
+            continue;
+        }
+        let stages = done["stages"].as_array().unwrap();
+        let visits = stages
+            .iter()
+            .filter(|s| s["stage"] == "resident-bodies")
+            .map(|s| s["visited"].as_u64().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(visits.len(), 1);
+        assert!(visits.iter().all(|&n| n <= 4), "{i} {visits:?}");
+        let runs = stages
+            .iter()
+            .filter(|s| s["stage"] == "macro-work")
+            .map(|s| s["evaluations"].as_u64().unwrap())
+            .sum::<u64>();
+        assert_eq!(runs, if i == 3 { 0 } else { 1 }, "revision {i}");
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
+fn live_macro_scalar_reads_distinguish_runtime_and_evaluation() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"scalar\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    let fillers = (0..40)
+        .map(|i| format!("fn spare_{i}() -> u32 {{ {i}u32 }}\n"))
+        .collect::<String>();
+    // Disconnected guest programs share the same package. Rechecking
+    // them all on an ordinary helper edit would scale with the package.
+    let neighbors = (0..16)
+        .map(|i| {
+            format!(
+                "fn test_{i}(n: u32) -> bool {{ n == 1u32 }}\n\
+             macro fn other_{i}(n: u32) -> Expr<bool> {{ `$(test_{i}(n))` }}\n"
+            )
+        })
+        .collect::<String>();
+    // The call to runtime belongs to the generated program. Remove
+    // and re-add the evaluation edge to enabled while it still has
+    // a runtime caller, then edit a different retained dependency.
+    for (i, (value, select, runtime, result)) in [
+        (3, "enabled(n)", "b", 43),
+        (2, "enabled(n)", "b", 44),
+        (2, "enabled(n)", "!b", 43),
+        (2, "false", "!b", 43),
+        (3, "false", "!b", 43),
+        (3, "enabled(n)", "!b", 44),
+        (3, "enabled(n)", "!b", 99),
+        (3, "enabled(n)", "!b", 0),  // reject
+        (3, "enabled(n)", "!b", 44), // repair
+        (2, "enabled(n)", "!b", 43),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let neighbors = if i == 6 {
+            neighbors.replacen("n == 1u32", "n == 0u32", 1)
+        } else if i == 7 {
+            neighbors.replacen("n == 1u32", "n == true", 1)
+        } else {
+            neighbors.clone()
+        };
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "use std::macros::Expr;
+            fn enabled(n: u32) -> bool {{ n == {value}u32 }}
+            fn include(n: u32) -> bool {{ {select} }}
+            fn runtime(b: bool) -> bool {{ {runtime} }}
+            macro fn selected(n: u32) -> Expr<bool> {{ `runtime($(include(n)))` }}
+            fn caller() -> u32 {{ if selected!(3u32) {{ 43u32 }} else {{ 44u32 }} }}
+            fn plain(n: u32) -> bool {{ enabled(n) }}
+            {fillers}
+            {neighbors}
+            #[test] fn report() -> Result<(),u32> {{
+                Err(if other_0!(1u32) {{ caller() }} else {{ 99u32 }})
+            }}"
+            ),
+        );
+        let (events, done) = request();
+        if i == 7 {
+            // One bad body should receive its ordinary type diagnostic,
+            // with no follow-on error at an unrelated private entry.
+            assert!(events.iter().any(|e| e["code"] == "P0200"), "{events:?}");
+            assert!(
+                events
+                    .iter()
+                    .all(|e| e["code"] != "P0272" && e["event"] != "finished"),
+                "{events:?}"
+            );
+            continue;
+        }
+        assert!(
+            events
+                .iter()
+                .any(|e| e["event"] == "finished" && e["code"] == result),
+            "{events:?}"
+        );
+        if i > 0 && i != 8 {
+            let stages = done["stages"].as_array().unwrap();
+            let visits = stages
+                .iter()
+                .filter(|s| s["stage"] == "resident-bodies")
+                .map(|s| s["visited"].as_u64().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(visits.len(), 1);
+            let guest = matches!(i, 1 | 3 | 5 | 6 | 9);
+            let limit = if guest { 4 } else { 1 };
+            assert!(
+                visits.iter().all(|&v| (1..=limit).contains(&v)),
+                "{i} {visits:?}"
+            );
+            let runs = stages
+                .iter()
+                .filter(|s| s["stage"] == "macro-work")
+                .map(|s| {
+                    assert!(s["private_bodies"].as_u64().unwrap() <= 1, "{s}");
+                    s["evaluations"].as_u64().unwrap()
+                })
+                .sum::<u64>();
+            // A normal session builds just the test target. Only its
+            // changes to selected and other_0 run a guest.
+            let expected = match i {
+                1 | 3 | 5 | 6 | 9 => 1,
+                _ => 0,
+            };
+            assert_eq!(runs, expected);
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
+fn live_macro_helper_replaces_only_transitive_users() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"templates\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    let fillers = (0..40)
+        .map(|i| format!("fn spare_{i}() -> u32 {{ {i}u32 }}\n"))
+        .collect::<String>();
+    // Change an actual helper, remove a caller's edge, change the helper
+    // again, then restore the edge. The last two revisions exercise a
+    // failed edit and recovery from the last successful snapshot.
+    for (i, (amount, which, result)) in [
+        ("1u32", "outer", Some(11)),
+        ("2u32", "outer", Some(12)),
+        ("2u32", "other", Some(10)),
+        ("3u32", "other", Some(10)),
+        ("3u32", "outer", Some(13)),
+        ("4u32", "outer", Some(14)),
+        ("true", "outer", None),
+        ("5u32", "outer", Some(15)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "use std::macros::Expr;
+            fn build(e: Expr<u32>) -> Expr<u32> {{ `$e.wrapping_add({amount})` }}
+            macro fn inner(e: Expr<u32>) -> Expr<u32> {{ let t = build(e); t }}
+            macro fn outer(e: Expr<u32>) -> Expr<u32> {{ `inner!($e)` }}
+            macro fn other(e: Expr<u32>) -> Expr<u32> {{ `$e` }}
+            {fillers}
+            fn caller() -> u32 {{ {which}!(10u32) }}
+            #[test] fn report() -> Result<(),u32> {{ Err(caller()) }}"
+            ),
+        );
+        let (events, done) = request();
+        assert!(
+            !events
+                .iter()
+                .any(|e| e["code"] == "P0906" || e["code"] == "P0907")
+        );
+        let Some(expected) = result else {
+            assert!(events.iter().any(|e| e["code"] == "P0200"), "{events:?}");
+            assert!(!events.iter().any(|e| e["event"] == "finished"));
+            continue;
+        };
+        assert!(
+            events
+                .iter()
+                .any(|e| e["event"] == "finished" && e["code"] == expected),
+            "{events:?}"
+        );
+        if matches!(i, 1 | 3 | 5) {
+            let stages = done["stages"].as_array().unwrap();
+            let visits: Vec<_> = stages
+                .iter()
+                .filter(|s| s["stage"] == "resident-bodies")
+                .map(|s| s["visited"].as_u64().unwrap())
+                .collect();
+            assert_eq!(visits.len(), 1);
+            assert!(visits.iter().all(|&v| v > 0 && v <= 5), "{visits:?}");
+            let work = stages
+                .iter()
+                .filter(|s| s["stage"] == "macro-work")
+                .collect::<Vec<_>>();
+            assert_eq!(work.len(), 1);
+            for s in work {
+                assert!(s["private_bodies"].as_u64().unwrap() <= 2, "{s}");
+                assert_eq!(s["evaluations"], if i == 3 { 0 } else { 1 }, "{s}");
+                assert_eq!(s["placements"], if i == 3 { 0 } else { 2 }, "{s}");
+            }
+        }
     }
     drop(request);
     assert_eq!(child.wait().unwrap().code(), Some(1));
@@ -13584,7 +13983,9 @@ fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
         (
             "impl-termination/derive-field-without.reject",
             false,
-            Some("P0300"),
+            // The checked Clone producer identifies the unmet field
+            // requirement. P0300 meant the compiler lacked a producer.
+            Some("P0271"),
         ),
         ("trust-roots/import-lists-abort.accept", false, None),
         (
@@ -19063,4 +19464,66 @@ fn chapter13_live_const_fn_mark_invalidates_the_caller() {
     }
     drop(request);
     assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
+fn adding_a_function_keeps_unrelated_bodies_with_macros() {
+    // The first session builds a library prefix. Subsequent sessions
+    // restore the same prefix from its image.
+    let sysroot = Workspace::new();
+    let mut counts = vec![];
+    for decl in [
+        "",
+        "use std::macros::Expr; macro fn keep(x: Expr<u32>) -> Expr<u32> { `$x` }",
+        "#[derive(Clone)] struct S { x: u32 }",
+        "use std::logical::{Equiv, PartialEquiv}; #[derive(PartialEq, Eq, Model(derive(PartialEquiv, Equiv)))] struct S { x: u32 }",
+    ] {
+        let w = Workspace::new();
+        fs::create_dir(w.0.join("src")).unwrap();
+        w.write("Proverb.toml", "[package]\nname = \"addition\"\n");
+        let mut command = w.command(&["test", "--session", "--timings", "report"]);
+        command.env("PROVERB_SYSROOT", &sysroot.0);
+        let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+        let mut src = format!("{decl}\n#[test] fn report() -> Result<(),u32> {{ Ok(()) }}\n");
+        for i in 0..3000 {
+            src.push_str(&format!("fn spare{i}() -> u32 {{ {i}u32 }}\n"));
+        }
+        for i in 0..5 {
+            w.write("src/lib.prvb", &src);
+            let (events, done) = request();
+            assert_eq!(done["success"], true, "{events:?}");
+            if i > 0 {
+                let stages = done["stages"].as_array().unwrap();
+                for stage in stages.iter().filter(|s| s["stage"] == "resident-bodies") {
+                    counts.push((decl, i, stage["visited"].as_u64().unwrap()));
+                }
+            }
+            let add = format!("fn added{i}() -> u32 {{ 1u32 }}\n");
+            if i == 0 {
+                src.push_str(&add);
+            }
+            if i == 1 {
+                src.insert_str(0, &add);
+            }
+            if i == 3 {
+                src.push_str(
+                    "struct Added { v: u32 }\nimpl Added { fn value(&self) -> u32 { self.v } }\n",
+                );
+                src = src.replace("added2();", "Added { v: added2() }.value();");
+            }
+            if i == 2 {
+                src.insert_str(src.find("#[test]").unwrap(), &add);
+                src = src.replace("Ok(())", "let _a = added2(); Ok(())");
+            }
+        }
+        drop(request);
+        assert!(child.wait().unwrap().success());
+    }
+    assert!(
+        counts.len() == 16
+            && counts
+                .iter()
+                .all(|(_, i, n)| *n <= if *i == 4 { 40 } else { 2 }),
+        "{counts:?}"
+    );
 }

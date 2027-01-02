@@ -1,0 +1,27 @@
+//~ exit 43
+use std::macros::{Enum, Impl, Arms, VariantBinding, VariantPayload};
+
+fn capture(b: VariantBinding, x: VariantPayload) -> Arms {
+    `$(b.pat) => { let y: u32 = $x; y },`
+}
+
+macro fn read<S>(s: Enum<S>) -> Impl<S> {
+    let mut arms: Arms = ``;
+    for v in s.variants {
+        let b = v.bind();
+        match b.fields.get(1usize) {
+            None => { arms += `$(b.pat) => 1u32,`; }
+            Some(x) => { arms += capture(b, x); }
+        }
+    }
+    `impl S { fn value(&self) -> u32 { match self { $arms } } }`
+}
+
+#[derive(read)]
+enum Test { Unit, Tag(bool, u32) }
+
+fn main() -> u32 {
+    let unit = Test::Unit;
+    let tag = Test::Tag(false, 42u32);
+    unit.value().wrapping_add(tag.value())
+}

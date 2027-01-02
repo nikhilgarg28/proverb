@@ -278,9 +278,12 @@ pub(crate) fn chapter13_rejection(
             "Supply complete checked Core, including all proof terms.",
         );
     }
-    let result = proverb_elab::diagnostics::rejection(e, &source.origins.to_vec(), |index| {
-        loaded.files.get(index as usize).map(|file| &**file)
-    });
+    let result = proverb_elab::diagnostics::rejection_with_derives(
+        e,
+        &source.origins.to_vec(),
+        &loaded.files,
+        &source.derive_sites,
+    );
     match result {
         Ok((file, diagnostic)) => {
             let at = file as usize;

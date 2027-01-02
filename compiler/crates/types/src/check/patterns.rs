@@ -229,6 +229,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let subs: Vec<Node<'r>> = p.children().filter(|c| is_pattern(c.kind())).collect();
         match p.kind() {
             K::WildPat | K::RestPat => Pat::Wild,
+            // The subject binder and DerivedModel are checked by struct_pattern.
+            // There is one constructor and no constraints on any of its fields.
+            K::StructPat if self.whole_record_model(p, ty) => Pat::Wild,
+            // A closed logical method sees the producer's record shape.
+            // At placement the ordinary concrete coverage check runs again.
+            K::StructPat if self.whole_subject_snapshot(p, ty) => Pat::Wild,
+            K::MacroPat
+                if self.computing_code
+                    && p.parent().is_some_and(|n| n.kind() == K::ClosureParam)
+                    && p.child(K::Splice).is_some() =>
+            {
+                Pat::Wild
+            }
+            K::MacroPat => {
+                use crate::items::BoolPattern;
+                match self.cx.reader.bool_pattern(self.file, p) {
+                    Some(BoolPattern::Wild) => Pat::Wild,
+                    Some(BoolPattern::Literal(b)) => match self.value_ctor(ty, ConstValue::Bool(b))
+                    {
+                        Some(c) => Pat::Ctor(c, Vec::new()),
+                        None => reported(opaque),
+                    },
+                    None => reported(opaque),
+                }
+            }
             K::ParenPat | K::RefPat => match subs.first() {
                 Some(s) => self.lower_pat(*s, ty, opaque),
                 None => reported(opaque),
@@ -257,6 +282,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     _ => reported(opaque),
                 }
             }
+            K::IdentPat if p.child(K::Splice).is_some() => Pat::Wild,
             K::IdentPat => {
                 let Some(name) = p.child(K::Ident) else {
                     return reported(opaque);
@@ -594,13 +620,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// The arms of a `match` on a value of type `sty`: every value is
-    /// matched by an unguarded arm, and every arm and alternative matches
-    /// a value the ones before it do not.
-    pub(super) fn check_arms(&mut self, n: Node<'r>, sty: Ty, arms: &[Node<'r>]) {
+    /// Check reachability and exhaustiveness. Return the site of
+    /// the implicit empty arm if a statement fill needs one.
+    pub(super) fn check_arms(
+        &mut self,
+        n: Node<'r>,
+        sty: Ty,
+        arms: &[Node<'r>],
+    ) -> Option<Node<'r>> {
         match self.kind(sty) {
-            Kind::Proof => return self.check_proof_arms(n, arms),
-            Kind::Unknown | Kind::Error | Kind::Var(_) | Kind::Param(_) => return,
+            Kind::Proof => {
+                self.check_proof_arms(n, arms);
+                return None;
+            }
+            Kind::Unknown | Kind::Error | Kind::Var(_) | Kind::Param(_) => return None,
             _ => {}
         }
         let mut rows: Vec<Pat> = Vec::new();
@@ -621,7 +654,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         let missing = self.missing(&rows, sty, 3);
         if missing.is_empty() {
-            return;
+            return None;
+        }
+        if self.computing_code
+            && let Some(dollar) = n.child(K::Dollar)
+            && let Some(hole) = n.parent()
+            && hole.kind() == K::Splice
+            && hole.parent().is_some_and(|s| s.kind() == K::ExprStmt)
+        {
+            return Some(dollar);
         }
         let shown = self.show(sty);
         let list = and_list(&missing);
@@ -659,6 +700,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             "add an arm for {list}, or `_ => ..` for every value not matched"
         ));
         self.report(d);
+        None
     }
 
     /// Up to `most` values no row matches, as the source writes them.

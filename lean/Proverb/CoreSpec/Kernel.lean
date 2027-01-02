@@ -5687,6 +5687,12 @@ def baseLogic (P : Program) : Logic KTm KTy where
         apps (c "PSigma.mk" [1, 0]) [embed domain, embed range, listLen u E xs, length]
       | none => .unrepresented "the length of text"
     | _, _ => .unrepresented "the length of text"
+  textBytes t :=
+    let E := intTy 8 false
+    let R := textRange P.usize
+    let xs := seqList 1 E R t
+    let length := apps (c "And.left") [textFits P.usize xs, textValid xs, seqProof 1 E R t]
+    seqMk 1 E (sliceRange P.usize 1 E) xs length
   count T t :=
     match seqParts P T with
     | some (u, E, R, _, _) => listLen u E (seqList u E R t)

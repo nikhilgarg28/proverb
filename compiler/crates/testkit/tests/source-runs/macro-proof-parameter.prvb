@@ -1,0 +1,19 @@
+//~ exit 43
+use std::macros::{Struct, Impl};
+trait Choose {
+    fn pick(&self, x: bool, y: bool, h: @(x)) -> u32;
+}
+macro fn attach<S>(_s: Struct<S>) -> Impl<S: Choose> {
+    `impl Choose for S {
+        fn pick(&self, a: bool, b: bool, k: @(a)) -> u32 {
+            let q: @(a) = k;
+            if b { 7u32 } else { $(43u32) }
+        }
+    }`
+}
+#[derive(attach)]
+struct P { x: u32 }
+fn main() -> u32 {
+    let p = P { x: 3u32 };
+    p.pick(true, false, _)
+}
