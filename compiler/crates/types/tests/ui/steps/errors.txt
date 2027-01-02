@@ -267,84 +267,118 @@ help: borrow it
     |
 131 | fn missing_borrow(x: u32) -> u32 { let y: &u32 = &x; *y }
 
-error[P0206]: `+` is not defined for `Box<u32, Malloc>`
-   --> app/main.prvb:134:43
+error[P0202]: `put` takes `x` by `&mut`, and the argument is passed by `&`
+   --> app/main.prvb:132:34
     |
-134 | fn add_box(b: &Box<u32, Malloc>) -> u32 { b + 1 }
+129 | fn put(x: &mut u32) { *x = 42; }
+    |           -------- taken by `&mut`
+...
+132 | fn wrong_type(mut b: bool) { put(&b); }
+    |                                  ^^ passed by `&`
+    |
+    = an argument is written with the mode of its parameter
+
+error[P0200]: expected `u32`, found `bool`
+   --> app/main.prvb:132:35
+    |
+129 | fn put(x: &mut u32) { *x = 42; }
+    |           -------- the parameter `x` is `u32`
+...
+132 | fn wrong_type(mut b: bool) { put(&b); }
+    |                                   ^ this is `bool`
+
+error[P0202]: this binding requires an exclusive borrow
+   --> app/main.prvb:133:56
+    |
+133 | fn wrong_type_binding(mut b: bool) { let y: &mut u32 = &b; *y = 42; }
+    |                                             -------- this type requires an exclusive borrow
+    |                                                        ^^ initialized by `&`
+
+error[P0200]: expected `u32`, found `bool`
+   --> app/main.prvb:133:57
+    |
+133 | fn wrong_type_binding(mut b: bool) { let y: &mut u32 = &b; *y = 42; }
+    |                                                  --- annotated as `u32`
+    |                                                         ^ this is `bool`
+
+error[P0206]: `+` is not defined for `Box<u32, Malloc>`
+   --> app/main.prvb:137:43
+    |
+137 | fn add_box(b: &Box<u32, Malloc>) -> u32 { b + 1 }
     |                                           ^ this borrows a `Box<u32, Malloc>`
     |                                             - `+` needs the value
     |
     = the arithmetic operators are defined on integers and floats of one type
 help: write `**b`, which is a `u32`
     |
-134 | fn add_box(b: &Box<u32, Malloc>) -> u32 { **b + 1 }
+137 | fn add_box(b: &Box<u32, Malloc>) -> u32 { **b + 1 }
 
 error[P0206]: `==` is not defined for `Box<u32, Malloc>`
-   --> app/main.prvb:135:48
+   --> app/main.prvb:138:48
     |
-135 | fn compare_box(b: &Box<u32, Malloc>) -> bool { b == 3 }
+138 | fn compare_box(b: &Box<u32, Malloc>) -> bool { b == 3 }
     |                                                ^ this borrows a `Box<u32, Malloc>`
     |                                                  -- `==` needs the value
     |
     = equality is defined on primitive types, and on types that implement `PartialEq`
 help: write `**b`, which is a `u32`
     |
-135 | fn compare_box(b: &Box<u32, Malloc>) -> bool { **b == 3 }
+138 | fn compare_box(b: &Box<u32, Malloc>) -> bool { **b == 3 }
 
 error[P0206]: `-` is not defined for `Box<u32, Malloc>`
-   --> app/main.prvb:138:49
+   --> app/main.prvb:141:49
     |
-138 | fn neg_unsigned(b: &Box<u32, Malloc>) -> u32 { -b }
+141 | fn neg_unsigned(b: &Box<u32, Malloc>) -> u32 { -b }
     |                                                - `Box<u32, Malloc>` leads to a `u32`
     |                                                 ^ this borrows a `Box<u32, Malloc>`
     |
     = negation is defined on signed integers and floats
 
 error[P0206]: `+` is not defined for `Box<u32, Malloc>`
-   --> app/main.prvb:139:44
+   --> app/main.prvb:142:44
     |
-139 | fn add_bool(b: &Box<u32, Malloc>) -> u32 { b + true }
+142 | fn add_bool(b: &Box<u32, Malloc>) -> u32 { b + true }
     |                                            ^ this borrows a `Box<u32, Malloc>`
     |                                              - `Box<u32, Malloc>` leads to a `u32`
     |
     = the arithmetic operators are defined on integers and floats of one type
 
 error[P0200]: expected `Box<u32, Malloc>`, found `bool`
-   --> app/main.prvb:139:48
+   --> app/main.prvb:142:48
     |
-139 | fn add_bool(b: &Box<u32, Malloc>) -> u32 { b + true }
+142 | fn add_bool(b: &Box<u32, Malloc>) -> u32 { b + true }
     |                                            - this side determines the expected type
     |                                                ^^^^ this is `bool`
 
 error[P0206]: `==` is not defined for `Box<u32, Malloc>`
-   --> app/main.prvb:140:49
+   --> app/main.prvb:143:49
     |
-140 | fn compare_bool(b: &Box<u32, Malloc>) -> bool { b == false }
+143 | fn compare_bool(b: &Box<u32, Malloc>) -> bool { b == false }
     |                                                 ^ this borrows a `Box<u32, Malloc>`
     |                                                   -- `Box<u32, Malloc>` leads to a `u32`
     |
     = equality is defined on primitive types, and on types that implement `PartialEq`
 
 error[P0200]: expected `Box<u32, Malloc>`, found `bool`
-   --> app/main.prvb:140:54
+   --> app/main.prvb:143:54
     |
-140 | fn compare_bool(b: &Box<u32, Malloc>) -> bool { b == false }
+143 | fn compare_bool(b: &Box<u32, Malloc>) -> bool { b == false }
     |                                                 - this side determines the expected type
     |                                                      ^^^^^ this is `bool`
 
 error[P0206]: `+` is not defined for `Box<u32, Malloc>`
-   --> app/main.prvb:141:47
+   --> app/main.prvb:144:47
     |
-141 | fn other_width(b: &Box<u32, Malloc>) -> u32 { b + 1u8 }
+144 | fn other_width(b: &Box<u32, Malloc>) -> u32 { b + 1u8 }
     |                                               ^ this borrows a `Box<u32, Malloc>`
     |                                                 - `Box<u32, Malloc>` leads to a `u32`
     |
     = the arithmetic operators are defined on integers and floats of one type
 
 error[P0200]: expected `Box<u32, Malloc>`, found `u8`
-   --> app/main.prvb:141:51
+   --> app/main.prvb:144:51
     |
-141 | fn other_width(b: &Box<u32, Malloc>) -> u32 { b + 1u8 }
+144 | fn other_width(b: &Box<u32, Malloc>) -> u32 { b + 1u8 }
     |                                               - this side determines the expected type
     |                                                   ^^^ this is `u8`
 

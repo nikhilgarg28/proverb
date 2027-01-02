@@ -129,6 +129,9 @@ fn via_binding(x: &Box<u32, Malloc>) -> u32 { let y: &u32 = give(x); *y }
 fn put(x: &mut u32) { *x = 42; }
 fn wrong_borrow(mut b: Box<u32, Malloc>) { put(&b); let _n = b.into_inner(); }
 fn missing_borrow(x: u32) -> u32 { let y: &u32 = x; *y }
+fn wrong_type(mut b: bool) { put(&b); }
+fn wrong_type_binding(mut b: bool) { let y: &mut u32 = &b; *y = 42; }
+fn grouped_binding(x: &Box<u32, Malloc>) -> u32 { let ((y)): &u32 = x; *y }
 
 // Neither operator reads through both the reference and the box.
 fn add_box(b: &Box<u32, Malloc>) -> u32 { b + 1 }

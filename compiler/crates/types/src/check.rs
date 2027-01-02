@@ -1242,6 +1242,16 @@ pub(crate) fn is_pattern(k: K) -> bool {
     )
 }
 
+/// Grouping does not turn a single binding into a destructuring pattern.
+pub(crate) fn ungroup_pattern(mut p: Node<'_>) -> Node<'_> {
+    while p.kind() == K::ParenPat
+        && let Some(inner) = p.children().find(|c| is_pattern(c.kind()))
+    {
+        p = inner;
+    }
+    p
+}
+
 /// Whether a block statement is code that runs: an expression with
 /// something in it, or a `let`, never a declaration.
 fn runs(s: Node<'_>) -> bool {
@@ -7747,13 +7757,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn let_stmt(&mut self, s: Node<'r>) -> Ty {
         let pat = s.children().find(|c| is_pattern(c.kind()));
+        let binding = pat.map(ungroup_pattern);
+        let name = binding
+            .filter(|p| p.kind() == K::IdentPat)
+            .and_then(|p| p.child(K::Ident));
         let annot = s.children().find(|c| crate::items::is_type_node(c.kind()));
         let init = s
             .children()
             .skip_while(|c| c.kind() != K::Eq)
             .find(|c| is_expr(c.kind()));
         // Preserve contextual callback types through simple local moves.
-        if let Some(id) = s.child(K::IdentPat).and_then(|p| p.child(K::Ident))
+        if let Some(id) = name
             && let Some(value) = init
         {
             let literal = match value.kind() {
@@ -7777,12 +7791,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // local has each binder's opaque type
         let mut hidden_as = None;
         // A typed alias uses the same mode and place as a borrowed parameter.
-        let alias = annot.filter(|t| {
-            !self.logic
-                && t.kind() == K::RefType
-                && init.is_some()
-                && pat.is_some_and(|p| p.kind() == K::IdentPat)
-        });
+        let alias = annot
+            .filter(|t| !self.logic && t.kind() == K::RefType && init.is_some() && name.is_some());
         let annot = alias
             .and_then(|a| a.children().find(|c| is_type_node(c.kind())))
             .or(annot);
@@ -7793,10 +7803,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.lower_at(t, SomeAt::Value)
             };
             // the local's name tells two `let` opaque types apart
-            let local = pat
-                .filter(|p| p.kind() == K::IdentPat)
-                .and_then(|p| p.child(K::Ident))
-                .map(|n| n.text(self.text).to_string());
+            let local = name.map(|n| n.text(self.text).to_string());
             let ty = match self.let_some(ty, t, local.as_deref()) {
                 Some((checked, bound)) => {
                     hidden_as = Some(bound);
@@ -7809,11 +7816,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if let Some(t) = annot {
             self.propositions(t);
         }
-        if let (Some(proof), Some(name)) = (
-            s.proof_annotation(),
-            pat.filter(|p| p.kind() == K::IdentPat)
-                .and_then(|p| p.child(K::Ident)),
-        ) {
+        if let (Some(proof), Some(name)) = (s.proof_annotation(), name) {
             self.stated.insert(name.index(), proof.index());
         }
         // `let x = &p;` names a place
@@ -7867,7 +7870,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.expect(p, ty, Some(&exp));
                 }
             }
-            let mode = if annotated.is_some() && pat.is_some_and(|p| p.kind() == K::IdentPat) {
+            let mode = if annotated.is_some() && name.is_some() {
                 let mut d = Diagnostic::new(
                     codes::MISMATCH,
                     "a borrow is used where the value is needed",
@@ -7927,7 +7930,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // a pattern that takes apart a place reached through a local
             // held by `&` or `&mut` matches it in that mode, as `match`
             // does (`ops.pat.modes`); a plain name still takes the value
-            let mode = match pat {
+            let mode = match binding {
                 Some(p) if p.kind() != K::IdentPat => self.held_mode(init, Mode::Val),
                 // `let y = x;` of a borrow `x` is the borrow (`refs.value`)
                 Some(_) if !self.logic && annotated.is_none() => {
@@ -7982,7 +7985,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.subject_pattern(p, ty, mode, init);
             self.matched = of;
             if mode != Mode::Val
-                && let Some(name) = p.child(K::Ident)
+                && let Some(name) = name
                 && let Some(local) = self.locals.get_mut(&name.index())
             {
                 local.origin = Origin::Alias;
@@ -7994,8 +7997,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.require_irrefutable(p, ty, "`let`");
             }
             if init.is_none()
-                && p.kind() == K::IdentPat
-                && let Some(name) = p.child(K::Ident)
+                && let Some(name) = name
                 && let Some(local) = self.locals.get_mut(&name.index())
             {
                 local.deferred = true;
@@ -13869,19 +13871,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(e) = inner else {
             return self.unknown();
         };
-        let t = if reborrowed || written == mode || written == Mode::Mut && mode == Mode::Shr {
-            self.check_borrow(a, e, mode, exp)
-        } else if written == Mode::Shr && mode == Mode::Mut {
-            // Report the wrong borrow once. The shared place may have a
-            // different type before the suggested exclusive borrow follows it.
-            let ty = self.check_place(e, None, false);
-            if let Some(exp) = exp {
-                self.try_unify(ty, exp.ty);
-            }
-            ty
-        } else {
-            self.check_place(e, exp, written == Mode::Mut)
-        };
+        // Check the target even when the borrow mode is wrong. Changing
+        // `&` to `&mut` only suffices if every required step is available.
+        let before = self.diags.len();
+        let t = self.check_borrow(a, e, mode, exp);
         let held = reborrowed.then(|| self.borrowed(e)).flatten();
         let written = match held {
             Some(held) if held == mode || mode == Mode::Shr => mode,
@@ -13890,7 +13883,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let fits = self.borrow_mode_fits(a, written, mode);
         if !fits {
-            self.wrong_mode(a, inner, fname, pname, mode, written, file, span);
+            let target_ok = !self.errors_since(before) && !self.unsaid(t);
+            self.wrong_mode(a, e, fname, pname, mode, written, file, span, target_ok);
         }
         if is_ref && !self.is_place(e) {
             self.report(
@@ -13922,13 +13916,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn wrong_mode(
         &mut self,
         arg: Node<'r>,
-        inner: Option<Node<'r>>,
+        inner: Node<'r>,
         fname: Option<&str>,
         pname: &str,
         mode: Mode,
         written: Mode,
         file: FileId,
         span: Span,
+        target_ok: bool,
     ) {
         let mut d = if let Some(fname) = fname {
             let message = if pname.is_empty() {
@@ -13967,14 +13962,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .also(span, format!("this type requires {needs}"))
         };
         let start = arg.span().start;
-        let inner_start = inner.map_or(start, |i| i.span().start);
+        let inner_start = inner.span().start;
         d = match (mode, written) {
             (Mode::Val, _) => d.fix("pass the value", Span::new(start, inner_start), ""),
             (Mode::Shr, Mode::Val) => d.fix("borrow it", Span::at(start), "&"),
             (Mode::Mut, Mode::Val) => d.fix("borrow it exclusively", Span::at(start), "&mut "),
             (Mode::Shr, Mode::Mut) => d.fix("borrow it shared", Span::new(start, inner_start), "&"),
             // a name held by `&` cannot be lent by `&mut` either
-            (Mode::Mut, Mode::Shr) if arg.kind() == K::RefExpr => d.fix(
+            (Mode::Mut, Mode::Shr) if target_ok && arg.kind() == K::RefExpr => d.fix(
                 "borrow it exclusively",
                 Span::new(start, inner_start),
                 "&mut ",

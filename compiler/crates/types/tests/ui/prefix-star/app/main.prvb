@@ -45,6 +45,14 @@ fn use_reverse(p: &mut Point) { let (y, x) = reverse(p); *y = *x; }
 fn wrong_split(p: &mut Point) { let (x, y) = split(p); *x = *y; }
 fn wrong_reverse(p: &mut Point) { let (y, x) = reverse(p); *x = *y; }
 
+// Parentheses around a name do not change the annotation or the initializer.
+fn grouped(x: &u32) -> u32 { let ((y)): u32 = x; y }
+fn grouped_mut(x: &mut u32) -> u32 { let (y): u32 = &mut *x; y }
+fn grouped_own(x: u32) -> u32 { let (y): u32 = &x; y }
+fn grouped_copy(x: &u32) -> u32 { let (y): u32 = *x; y }
+fn grouped_inferred(x: &u32) -> u32 { let (y) = x; *y }
+fn grouped_tuple(p: &mut Point) { let ((x, y)) = split(p); *y = *x; }
+
 fn invert(x: &bool) -> bool { !x }
 fn negate(x: &i32) -> i32 needs(@(0 <= x)) { -x }
 fn update(x: &mut u32, y: &u32, shift: &u8) {

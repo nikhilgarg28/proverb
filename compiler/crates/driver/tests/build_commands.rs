@@ -17408,6 +17408,10 @@ fn value_annotation_requires_reading_the_borrow() {
         "fn overwrite(x: &mut u32) { let y: u32 = x; *y = 77; }",
         "fn copy(x: &u32) -> u32 { let y: u32 = x; y }",
         "fn read(x: u32) -> u32 { let y: u32 = &x; *y }",
+        "fn get(x: &u32) -> u32 { let (y): u32 = x; *y }",
+        "fn overwrite(x: &mut u32) { let (y): u32 = &mut *x; *y = 77; }",
+        "fn own(x: u32) -> u32 { let (y): u32 = &x; *y }",
+        "fn grouped(x: &mut u32) { let ((y)): u32 = x; *y = 77; }",
     ] {
         w.write("main.prvb", source);
         let out = w.run(&["check", "main.prvb"]);
@@ -17421,6 +17425,8 @@ fn value_annotation_requires_reading_the_borrow() {
     w.write(
         "main.prvb",
         "fn inferred(x: &u32) -> u32 { let y = x; *y }
+         fn grouped(x: &u32) -> u32 { let ((y)) = x; *y }
+         fn copied(x: &mut u32) -> u32 { let (y): u32 = *x; y }
          fn copy(x: &u32) -> u32 { let y: u32 = *x; y }
          fn bump(n: &mut u32) { *n = (*n).wrapping_add(1); }",
     );
@@ -18671,6 +18677,37 @@ fn main() -> u32 needs(Heap, Abort) {
         "{message}"
     );
     assert!(!message.contains("argument"), "{message}");
+}
+
+/// Changing a shared borrow to an exclusive one cannot turn a bool into a u32.
+#[test]
+fn wrong_borrow_mode_keeps_an_independent_type_error() {
+    let w = Workspace::new();
+    for body in [
+        "put(&b);",
+        "let y: &mut u32 = &b; *y = 42;",
+        "let ((y)): &mut u32 = &b; *y = 42;",
+    ] {
+        w.write(
+            "main.prvb",
+            format!("fn put(x: &mut u32) {{ *x = 42; }}\nfn f(mut b: bool) {{ {body} }}"),
+        );
+        let out = w.run(&["check", "main.prvb"]);
+        let message = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{message}");
+        assert!(message.contains("error[P0202]"), "{message}");
+        assert!(
+            message.contains("error[P0200]: expected `u32`, found `bool`"),
+            "{message}"
+        );
+        assert!(!message.contains("&mut b"), "{message}");
+    }
+    w.write(
+        "main.prvb",
+        "fn main() -> u32 { let mut b = 1u32; { let ((y)): &mut u32 = &mut b; *y = 42; } b }",
+    );
+    let run = w.run(&["run", "main.prvb"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
 }
 
 /// Coercions are ordinary accessor calls. Check both the proof from a
