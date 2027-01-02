@@ -1,0 +1,244 @@
+// Heap: an ordinary Corp in std, over malloc/free.
+//
+// Spike file, not compiled (see machine.prvb's header).
+//
+// Heap is library code with no special status. Everything here is checked;
+// the proofs (`{ _ }` below) are Part 2 of the spike, in Lean. It is
+// deliberately a thin Corp over malloc (like Rust's `Global`): it adds the
+// meaning of typed cells and the allocation discipline, not its own free
+// list. A carving allocator is arena.prvb.
+//
+// What Heap guarantees to holders of its Shares (all proved, none trusted):
+//   - alloc returns memory overlapping no other live allocation (from
+//     malloc's contract + tags), aligned as asked, or None;
+//   - free takes back exactly one whole allocation, once;
+//   - Init<T, p, f>: p is live, aligned, and holds a valid T equal to
+//     `value`; nobody can write it while any fraction is held; at f = 1
+//     nobody else can read it either;
+//   - Uninit<T, p>: the cell is yours to write; reading it is impossible;
+//   - Block<p, n>: you may free it, and must give back all n bytes to do so.
+
+use std::machine::{Ptr, Addr, BlockId, AbsByte, Scalar, Op, Reply, load, store, forget, copy};
+use std::corp::{Corp, Share, Post, View, Tag, tag_of, triple, exchange};
+use std::env::{malloc, free};
+use std::layout::{size_of, align_of, encode, decode};
+use std::perm::Charter;
+use std::logical::{Nat, Seq, Snap};
+
+// ---------------------------------------------------------------------------
+// The Corp
+// ---------------------------------------------------------------------------
+
+// One Heap per program. No runtime state: malloc keeps the books.
+pub struct Heap { _seal: () }
+
+// Per byte: nothing, a fraction of it promising a byte, or a conflict.
+// Fractions join only if they promise the same byte, and never exceed 1.
+#[derive(Logical, Copy)]
+pub enum CellStake { Nothing, Own(f: Frac, b: AbsByte), Clash }
+
+// Per block: nothing, or the obligation to return all n bytes (one holder).
+#[derive(Logical, Copy)]
+pub enum BlockStake { Nothing, Owe(n: Nat), Clash }
+
+// A Heap Stake covers any set of cells and blocks at once, so one Share
+// is enough for any number of allocations (no "ghost collections").
+#[derive(Logical)]
+pub struct HeapStake {
+    pub cells: Map<Addr, CellStake>,        // GAP(map)
+    pub blocks: Map<BlockId, BlockStake>,
+}
+
+impl Charter for HeapStake {
+    // pointwise; Own(f, b) + Own(g, b) = Own(f + g, b) if f + g <= 1;
+    // anything else that meets is Clash; Owe + Owe = Clash.
+    logic fn join(a: Self, b: Self) -> Self { .. }
+    logic fn valid(a: Self) -> Prop { /* no Clash anywhere */ .. }
+    logic fn empty() -> Self { /* Nothing everywhere */ .. }
+    // the five laws: proved (Part 2)
+}
+
+impl Corp for Heap {
+    type Stake = HeapStake;
+    type Record = View;                         // Heap reads its blocks as they are
+    logic fn interpret(v: View) -> View { v }
+
+    // Exact accounting: every live Heap block is owed exactly once, and
+    // each of its bytes is owned at fraction 1 in total, promising the
+    // byte memory actually holds. Nothing is issued for dead blocks.
+    logic fn balanced(r: View, x: HeapStake) -> Prop {
+        forall |b: BlockId| match r.blocks.get(b) {
+            Some(blk) => x.blocks.get(b) === BlockStake::Owe(len(blk.bytes))
+                && forall |i: Nat| i < len(blk.bytes) ==>
+                       x.cells.get(Addr { block: b, off: i }) === CellStake::Own(1, blk.bytes[i]),
+            None => x.blocks.get(b) === BlockStake::Nothing
+                && forall |i: Nat| x.cells.get(Addr { block: b, off: i }) === CellStake::Nothing,
+        }
+    }
+    logic fn lawful(r: View, x: HeapStake, h: @(Self::balanced(r, x))) -> @(Charter::valid(x)) { _ }
+    logic fn covers(x: HeapStake, a: Nat) -> Prop { .. }
+}
+
+// Stake builders used by the typed wrappers.
+pub open logic fn cells(at: Addr, f: Frac, bs: Seq<AbsByte>) -> HeapStake { .. }   // Own(f, bs[i]) at at+i
+pub open logic fn owe(b: BlockId, n: Nat) -> HeapStake { .. }
+
+// ---------------------------------------------------------------------------
+// What users hold
+// ---------------------------------------------------------------------------
+// Identity (which cell, what type, what fraction) in type parameters;
+// state (the value) in a logical field; the proof ties the Share to both.
+// Sealed: built only here, so the `ok` invariant is Heap's to maintain.
+
+// A cell holding a valid T. Was `PointsTo` (name tentative; card open).
+#[derive(Phantom, !Discard)]
+pub struct Init<T, p: Ptr<T>, f: Frac> {
+    pub value: Snap<T>,                                          // logical
+    share: Share<Heap>,
+    ok: @(share.stake === cells(p.addr, f, encode::<T>(value)) && aligned(p, align_of::<T>())),
+}
+
+// A cell sized and aligned for T, holding nothing anyone may read.
+#[derive(Phantom, !Discard)]
+pub struct Uninit<T, p: Ptr<T>> {
+    bytes: Seq<AbsByte>,                                         // logical, whatever is there
+    share: Share<Heap>,
+    ok: @(share.stake === cells(p.addr, 1, bytes) && len(bytes) === size_of::<T>()
+          && aligned(p, align_of::<T>())),
+}
+
+// The right (and duty) to free one allocation of n bytes.
+#[derive(Phantom, !Discard)]
+pub struct Block<p: Ptr<u8>, n: Nat> {
+    share: Share<Heap>,
+    ok: @(share.stake === owe(p.addr.block, n) && p.addr.off === 0),
+}
+
+// ---------------------------------------------------------------------------
+// Methods
+// ---------------------------------------------------------------------------
+
+impl Heap {
+    // Allocate room for one T. malloc's block is born tagged Heap (it is
+    // Heap's Share we pass), so the Triple proof can issue Owe + Own(1, Uninit..).
+    pub fn alloc<T>() -> Option<(p: Ptr<T>, b: Block<p.cast(), size_of::<T>()>, u: Uninit<T, p>)> {
+        let mut s = Share::<Heap>::empty();
+        let r = malloc::<Heap>(size_of::<T>(), &mut s, post_alloc(size_of::<T>()), by alloc_ok(..));
+        match r {
+            None => { s.drop_empty(); None }                      // nothing was born
+            Some(raw) => {
+                let p = raw.cast::<T>();
+                let (sb, su) = s.split(owe(..), cells(..), by _);
+                Some((p, Block { share: sb, ok: _ }, Uninit { bytes: uninit(size_of::<T>()), share: su, ok: _ }))
+            }
+        }
+    }
+
+    // Give an allocation back: the Block and every byte of it.
+    pub fn free<T>(p: Ptr<T>, b: Block<p.cast(), size_of::<T>()>, u: Uninit<T, p>) {
+        let mut s = b.share.join(u.share);
+        free::<Heap>(p.cast(), &mut s, post_free(), by free_ok(..));
+        s.drop_empty();                                          // the Triple left Nothing
+    }
+}
+
+impl<T: Scalar, p: Ptr<T>> Uninit<T, p> {
+    // Write the first value. One `store` instruction.
+    pub fn write(self, v: T) -> (i: Init<T, p, 1>) gives(@(i.value === snap!(v))) {
+        let mut s = self.share;
+        store::<Heap, T>(p, &mut s, v, post_write(p, v), by write_ok(..));
+        Init { value: snap!(v), share: s, ok: _ }
+    }
+}
+
+impl<T: Scalar, p: Ptr<T>, f: Frac> Init<T, p, f> {
+    // Read at any fraction. One `load` instruction.
+    pub fn read(&self) -> (v: T) gives(@(snap!(v) === self.value)) {
+        load::<Heap, T>(p, &self.share, post_read(p, f, self.value), by read_ok(..))
+    }
+}
+
+impl<T: Scalar, p: Ptr<T>> Init<T, p, 1> {
+    // Overwrite: needs the whole cell (a half holder cannot prove write_ok).
+    pub fn set(&mut self, v: T) gives(@(final!(self).value === snap!(v))) {
+        store::<Heap, T>(p, &mut self.share, v, post_write(p, v), by write_ok(..));
+        self.value = snap!(v);
+    }
+
+    // Move the value out; the cell becomes Uninit. A load plus a `forget`
+    // that emits no code.
+    pub fn take(self) -> (v: T, u: Uninit<T, p>) gives(@(snap!(v) === self.value)) {
+        let v = load::<Heap, T>(p, &self.share, post_read(p, 1, self.value), by read_ok(..));
+        let mut s = self.share;
+        forget::<Heap>(p.cast(), size_of::<T>(), &mut s, post_forget(..), by forget_ok(..));
+        (v, Uninit { bytes: uninit(size_of::<T>()), share: s, ok: _ })
+    }
+}
+
+impl<T, p: Ptr<T>, f: Frac> Init<T, p, f> {
+    // Halves, for shared reading. No code.
+    #[attr(Erase)]
+    pub fn halve(self) -> (Init<T, p, f / 2>, Init<T, p, f / 2>) {
+        let (a, b) = self.share.split(cells(p.addr, f / 2, encode::<T>(self.value)),
+                                      cells(p.addr, f / 2, encode::<T>(self.value)), by _);
+        (Init { value: self.value, share: a, ok: _ }, Init { value: self.value, share: b, ok: _ })
+    }
+
+    // Two halves of the same cell agree on the value: Charter join of
+    // Own(f, b) and Own(g, b') is Clash unless b === b', and a Clash is
+    // never valid. This is where "readers agree" comes from.
+    #[attr(Erase)]
+    pub fn unite<g: Frac>(self, other: Init<T, p, g>) -> (i: Init<T, p, f + g>)
+        gives(@(self.value === other.value), @(i.value === self.value));
+}
+
+// Ranges: n cells of raw bytes, for buffers and for allocators layered on
+// Heap (arena_on_heap.prvb). Same pattern as Init/Uninit.
+#[derive(Phantom, !Discard)]
+pub struct UninitRange<p: Ptr<u8>, n: Nat> { bytes: Seq<AbsByte>, share: Share<Heap>, ok: @(..) }
+#[derive(Phantom, !Discard)]
+pub struct InitRange<p: Ptr<u8>, n: Nat, f: Frac> { pub bytes: Seq<AbsByte>, share: Share<Heap>, ok: @(..) }
+
+impl Heap {
+    pub fn alloc_bytes(n: usize) -> Option<(p: Ptr<u8>, b: Block<p, n>, u: UninitRange<p, n>)>;
+}
+impl<p: Ptr<u8>, n: Nat> UninitRange<p, n> {
+    // Split at an offset; erased (a Charter split of the Share).
+    #[attr(Erase)]
+    pub fn split_at(self, at: Nat, len: Nat, h: @(at + len <= n))
+        -> (mid: UninitRange<p.offset(at), len>, rest: UninitRange<p, n>);   // rest keeps the other bytes
+    // n raw bytes as an Uninit<T>, when size and alignment fit. Erased.
+    #[attr(Erase)]
+    pub fn retype_uninit<T>(self, h: @(n === size_of::<T>() && aligned(p, align_of::<T>())))
+        -> Uninit<T, p.cast()>;
+}
+
+// Non-scalar T (structs, arrays): reading and writing a whole value is a
+// sequence of scalar loads/stores at the field offsets, plus `forget` on
+// padding. FINDING F4 in README: this wants a compiler-provided
+// `load_value<C, T>` / `store_value<C, T>` defined as exactly that
+// sequence (no new machine semantics, lowered to one aggregate load/store
+// or memcpy), so std does not hand-write per-type code.
+
+// ---------------------------------------------------------------------------
+// The lemmas each method's `by` refers to (Part 2 proves them in Lean)
+// ---------------------------------------------------------------------------
+// Statements only. Each is a `triple::<Heap>` for one operation. Sealed
+// interpretation: provable only in this module.
+//
+// alloc_ok:  triple(empty, Birth{Heap, MALLOC, n, 16, Uninit, Normal},
+//                   next = owe(b, n) + cells(b, 1, uninit(n)) if born, empty if not)
+//            Why it holds: the new block is fresh (malloc's trusted effect), so
+//            no outside holder f can mention it; balance on the new block is
+//            exactly what we issue.
+// free_ok:   triple(owe(b, n) + cells(b, 1, _), Retire{b, MALLOC}, next = empty)
+//            Why: balance + our Owe means b is live, from malloc, and nobody
+//            else holds any byte of it.
+// read_ok:   triple(cells(p, f, encode(v)), Load{size, align, p}, ok = bytes = encode(v))
+//            Why: balance forces memory at p to equal what our fraction
+//            promises; the block is live and ours; decode(encode v) = v.
+// write_ok:  triple(cells(p, 1, _), Store{p, encode(v)}, next = cells(p, 1, encode(v)))
+//            Why: at fraction 1, balance forces every outside f to hold
+//            Nothing at p, so changing those bytes disturbs nobody.
+//            A half holder cannot prove this: f may hold the other half.
+// forget_ok: like write_ok with Uninit bytes.

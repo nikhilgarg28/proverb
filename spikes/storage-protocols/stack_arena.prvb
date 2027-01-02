@@ -1,0 +1,95 @@
+// An allocator Corp over a stack buffer, tied to a lifetime, passed to
+// children. (Nikhil's questions, 2026-12-16 16:37Z and 16:39Z: can `using`
+// and some std work turn stack data into lifetime-tagged storage?)
+//
+// Spike file, not compiled (see machine.prvb's header).
+//
+// Yes. `using` already has exactly the shape needed (spec ch6,
+// `ops.using.*`): `enter` gives a fresh logical key, a value bound to it and
+// a permission held while inside; `exit` consumes the permission; and no
+// value whose type mentions the key can leave the block (`ops.using.key`).
+// So the scoped block hand-over (open question C1.2) is a Scope impl in
+// std, and needs no new primitive beyond the Retag effect.
+
+use std::ops::Scope;
+use std::corp::{Corp, Share};
+use std::lifetime::Lifetime;
+use std::machine::Ptr;
+
+// A stack buffer of N bytes. Uninitialised, so creating it costs nothing.
+// Its block is a Frame block (Core-owned) until a `using` lends it out.
+pub struct StackBuf<const N: usize> { bytes: [Slot<u8>; N] }
+
+impl<const N: usize> StackBuf<N> {
+    pub fn new() -> StackBuf<N> { StackBuf { bytes: Slot::uninit_array() } }
+}
+
+// The Corp. `k` is the `using` key, so each block is a distinct Corp.
+pub struct StackArena<k: Lifetime> { base: Ptr<u8>, cap: usize, next: usize }
+impl<k: Lifetime> Corp for StackArena<k> { /* as Arena<k> in arena.prvb */ .. }
+
+// The arena's authority: the Share for everything not yet handed out.
+// Fungible: two cannot exist at once (their join is Clash), so "any two
+// that coexist agree" holds, and contracts can find it by type.
+#[derive(Phantom, !Discard)]
+pub struct Books<k: Lifetime> { share: Share<StackArena<k>> }
+impl<k: Lifetime> Fungible for Books<k> { .. }
+
+// The policy is chosen by a method, as `lend()` does (`using r = p.lend()`):
+// the buffer is storage, the returned handle is a Scope whose Inside is one
+// policy's Corp. One buffer can serve different policies at different
+// times (`buf.arena()`, `buf.pool::<T>()`), and users add their own
+// policies without touching StackBuf.
+impl<const N: usize> StackBuf<N> {
+    pub fn arena(&mut self) -> ArenaScope<'_, N>;            // just &mut self, renamed
+}
+pub struct ArenaScope<'b, const N: usize> { buf: &'b mut StackBuf<N> }
+
+impl<'b, const N: usize> Scope for ArenaScope<'b, N> {
+    type Key = Lifetime;
+    type Inside<k: Lifetime> = StackArena<k>;
+    type Deed<k: Lifetime> = Books<k>;
+
+    // Retag the buffer's Frame block to StackArena<k>, issue the Books.
+    trusted "Enter retags the buffer's block to a fresh StackArena<k> and issues its books"
+    fn enter(&self) -> (k: Lifetime, x: StackArena<k>) gives(Books<k>);
+
+    // Retag it back to the frame. Sound because of `ops.using.key`: at the
+    // block's end no value whose type mentions k is alive, so every Cell
+    // has been given back into the Books, and the Books are the whole issue.
+    trusted "Exit: nothing typed with k survives the block, so the books are whole; retag back to the frame"
+    fn exit<k: Lifetime>(&self) needs(Books<k>);
+}
+
+impl<k: Lifetime> StackArena<k> {
+    pub fn put<T: Scalar>(&mut self, v: T) -> Option<(p: Ptr<T>, c: Cell<k, T, p>)>
+        needs(&mut Books<k>);                                // found by type
+    pub fn get<T: Scalar, p: Ptr<T>>(&self, c: &Cell<k, T, p>) -> T;
+    pub fn give_back<T, p: Ptr<T>>(&mut self, c: Cell<k, T, p>) needs(&mut Books<k>);
+}
+
+// Using it.
+fn work() -> u32 {
+    let mut buf = StackBuf::<65536>::new();      // 64 KiB on the stack, not initialised
+    using arena = buf.arena() {                          // enter: retag, Books<k> now in context
+        let x = child(&mut arena);
+        let y = child(&mut arena);
+        x + y
+    }                                            // exit: Books<k> consumed, block back to the frame
+}
+
+// Children take the arena by &mut; its Books follow by contract lookup.
+fn child<k: Lifetime>(arena: &mut StackArena<k>) -> u32 needs(&mut Books<k>) {
+    let (p, c) = arena.put::<u32>(7).unwrap();
+    let v = arena.get(&c);
+    arena.give_back(c);                          // forgetting this is a compile error:
+    v                                            // Cell<k, ..> is !Discard and cannot leave the block
+}
+
+// What std needs: StackBuf, ArenaScope + StackArena (the arena policy),
+// Books, and the two trusted Scope functions (per policy). What Core needs: only the Retag effect in
+// the machine model, used by those two functions. No `with_block`
+// primitive, no new syntax.
+//
+// After erasure: a 64 KiB stack array, bump arithmetic, stores and loads.
+// enter/exit compile to nothing.
