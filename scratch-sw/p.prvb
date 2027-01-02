@@ -1,0 +1,14 @@
+fn exclusive() needs(&mut Abort) {}
+
+fn twice() -> bool needs(&mut Abort) {
+    let small =
+        [&Abort] |x: u32| {
+            assert!(x < 4);
+            true
+        };
+    let a = small(1);
+    exclusive();
+    a && small(2)
+}
+
+fn main() {}

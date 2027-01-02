@@ -1,0 +1,90 @@
+#[derive(Copy)]
+struct Pair {
+    a: u32,
+    b: Option<u32>,
+}
+
+#[derive(!Discard)]
+struct Big {
+    s: Option<Box<u32, Malloc>>,
+}
+
+fn name(x: &u32) -> u32 {
+    let y = x;
+    *y
+}
+
+fn named_mut(p: &mut Pair) {
+    let q = p;
+    q.a = 4;
+}
+
+fn call(s: &[u32]) -> u32 needs(@(0 < s.len())) {
+    let f = s.first();
+    *f
+}
+
+fn copied(p: &Pair) -> u32 {
+    match p.b {
+        Some(n) => n,
+        None => 0,
+    }
+}
+
+fn through(p: &Pair) -> u32 {
+    if let Some(n) = p.b {
+        n
+    } else {
+        0
+    }
+}
+
+fn there(b: &Big) -> bool {
+    match b.s {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn inside(b: &Big) -> u32 {
+    match &b.s {
+        Some(v) => **v,
+        None => 0,
+    }
+}
+
+fn whole(o: &Option<u32>) -> u32 {
+    match o {
+        Some(n) => *n,
+        None => 0,
+    }
+}
+
+fn value(o: &Option<u32>) -> u32 {
+    match *o {
+        Some(n) => n,
+        None => 0,
+    }
+}
+
+fn lent(x: &u32) -> u32 {
+    name(&x)
+}
+
+fn taken(p: &Pair) -> u32 {
+    let Pair { a, b: _ } = *p;
+    a
+}
+
+fn main() -> u32 {
+    let mut p = Pair { a: 1, b: Some(3) };
+    named_mut(&mut p);
+    if name(&p.a) == 4 && copied(&p) == 3 && through(&p) == 3 && whole(&p.b) == 3
+        && value(&p.b) == 3
+        && taken(&p) == 4
+        && lent(&p.a) == 4 {
+        0
+    } else {
+        1
+    }
+}

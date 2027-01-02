@@ -1,0 +1,46 @@
+struct Pair {
+    a: u32,
+    b: u32,
+}
+
+fn both(p: &mut Pair) -> (a: &mut u32, b: &mut u32)
+    gives(@(final!(p) === Pair { a: final!(a), b: final!(b) }))
+{
+    (&mut p.a, &mut p.b)
+}
+
+fn one_each(p: &mut Pair) -> (a: &u32, b: &mut u32) {
+    (&p.a, &mut p.b)
+}
+
+fn named(p: &mut Pair) {
+    let (x, y) = both(p);
+    *x = 1;
+    *y = 2;
+}
+
+fn mixed(p: &mut Pair) {
+    let (x, y) = one_each(p);
+    *y = *x;
+}
+
+fn cut(s: &mut [u32]) needs(@(2 <= s.len())) {
+    let (a, b) = s.split_at_mut(1);
+    a[0] = 4;
+    b[0] = 5;
+}
+
+fn again(s: &mut [u32], mid: usize) -> (a: &mut [u32], b: &mut [u32]) needs(@(mid <= s.len())) {
+    let (l, r) = s.split_at_mut(mid);
+    (l, r)
+}
+
+fn main() -> u32 {
+    let mut p = Pair { a: 0, b: 0 };
+    named(&mut p);
+    if p.a == 1 && p.b == 2 {
+        0
+    } else {
+        1
+    }
+}

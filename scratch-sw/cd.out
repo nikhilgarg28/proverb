@@ -1,0 +1,13 @@
+warning: function `hint` is never used
+   --> /home/nikhil/.job/work/st/1/tree/third_party/gravel/src/disk/compact.rs:197:15
+    |
+197 | pub(super) fn hint(g: &GroupHeader, i: usize) -> usize {
+    |               ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 374 filtered out; finished in 0.77s
+

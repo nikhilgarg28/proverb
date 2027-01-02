@@ -1,0 +1,169 @@
+expectation changes (167). Each needs the owner's agreement and a reason in the description:
+  litmus-packages/cells/mutex-moved-while-locked.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/cells/mutex-on-the-stack.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/cells/write-with-a-shared-right.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/closure-lists/fact-about-changed.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/closure-lists/fact-by-name.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/closure-lists/fact-unlisted.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/closure-lists/fact-unproved.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/closure-lists/fact.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/closure-lists/permission-of-a-scope.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/closure-lists/proof-about-older-value.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/closure-needs/about-a-captured-value.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/closure-needs/through-a-handle.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/closure-needs/to-a-closure-type.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/closure-needs/two-entries.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/constants/cycle-through-member-tables.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/constants/hidden-type-argument.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/constants/hidden-type-borrow.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/constants/hidden-type-in-contract.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/constants/hidden-type-label.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/constants/hidden-type-length.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/constants/hidden-type-table.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/constants/hidden-type-value.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/constants/text-compared-handle.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/constants/text-unmarked.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref-as-in-rust/argument-follows.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref-as-in-rust/arithmetic-may-overflow.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref-as-in-rust/arithmetic-on-a-reference.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref-as-in-rust/arithmetic-through-two.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref-as-in-rust/assignment-follows.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref-as-in-rust/let-follows.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref-as-in-rust/operand.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref-as-in-rust/postfix.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/argument-box.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/argument-by-value.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/argument-fact.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/argument-itself.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/argument-overlap.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/argument-ref-dead.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/argument-ref.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/argument-slice.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/argument-steps.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/argument-unfollowed.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/constant-written.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/constant.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/contract-step.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/dot-undetermined.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/generic.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/operand.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/own-type-other-contract.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/own-type-written-other.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/own-type-written.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/own-type.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/step-assign.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/step-builtin.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/step-computed-kept.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/step-computed.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/step-index.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/step-move.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/step-place.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/step-result.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/step-shared-written.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/deref/written.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/direct-captures/stable.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/fibers/drop-that-waits-in-a-lock-block.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/fibers/group-over-lent-data.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/fibers/scoped-group-handle-leaves.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/fibers/set-while-open.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/fibers/shared-by-the-fibers-of-a-thread.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/fibers/wait-with-shared-data-open.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/fibers/yield-in-a-lock-block.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/foreign-boundary/trait-for-a-foreign-object.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/lock-when/block-knows-the-condition.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/lock-when/condition-with-a-capture.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/lock-when/lock-block-knows-nothing.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/lock-when/waits-for-a-value.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/references-with-lifetimes/assignment-borrows-again.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/references-with-lifetimes/comparing-references.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/references-with-lifetimes/ends-in-a-branch.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/references-with-lifetimes/final-of-a-payload.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/references-with-lifetimes/frozen.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/references-with-lifetimes/lookup-then-part.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/references-with-lifetimes/name-is-the-reference.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/references-with-lifetimes/reference-for-a-value.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/references-with-lifetimes/result-of-two.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/references-with-lifetimes/result-through-a-local.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/references-with-lifetimes/swapped-references.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/references-with-lifetimes/two-from-the-caller.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/references-with-lifetimes/write-without-star.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/representation-change/agreement.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/representation-change/agreement.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/representation-change/alignment.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/representation-change/alignment.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/representation-change/mutable.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/representation-change/mutable.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/representation-change/own-setter.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/representation-change/own-setter.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/representation-change/slot-slice.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/representation-change/slot-slice.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/runtimes/a-loop-in-a-lock-block.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/runtimes/reader-that-stays-on-its-thread.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/runtimes/simulation-in-a-lock-block.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/threads/guard-not-released.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/threads/guard-without-deadlock.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/threads/guard.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/threads/lazy.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/threads/lent-to-a-thread.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/threads/lent-value-in-two-threads.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/threads/lock-in-a-lock-block.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/threads/lock-in-a-try-lock-block.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/threads/scoped-handle-goes-to-another-thread.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/threads/scoped-thread-leaves-its-block.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/threads/two-locks-in-one-step.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/threads/two-locks-that-may-be-one.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/threads/wait-in-a-lock-block.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/threads/write-from-two-threads.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/trait-values/fn-address-under-destructure.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/trait-values/key-in-hidden-type.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/trait-values/upcast-drops-key.reject.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus-packages/using-period/closure-needs-one.accept.json: a package example's files, entry, syntax validation or expected error changed or was removed
+  litmus/bytes-class/check-uses-earlier-proof.accept.prvb: the program of a decided example changed
+  litmus/bytes-class/newtype-of-text.accept.prvb: the program of a decided example changed
+  litmus/cell-views/cell-in-its-place.accept.prvb: the program of a decided example changed
+  litmus/cell-views/content-behind-a-borrow.reject.prvb: the program of a decided example changed
+  litmus/cell-views/number-in-place-of-a-cell.reject.prvb: the program of a decided example changed
+  litmus/fn-accessor/accessor-result-and-its-argument.reject.prvb: the program of a decided example changed
+  litmus/fn-accessor/alias-ends-at-an-unrelated-result.accept.prvb: the program of a decided example changed
+  litmus/fn-accessor/alias-part-and-held-part.reject.prvb: the program of a decided example changed
+  litmus/fn-accessor/exclusive-alias-and-held-place.reject.prvb: the program of a decided example changed
+  litmus/fn-accessor/exclusive-alias-and-place-both-shared.reject.prvb: the program of a decided example changed
+  litmus/fn-accessor/exclusive-aliases-apart.accept.prvb: the program of a decided example changed
+  litmus/fn-accessor/shared-alias-and-exclusive-place.reject.prvb: the program of a decided example changed
+  litmus/fn-accessor/shared-alias-and-held-place.accept.prvb: the program of a decided example changed
+  litmus/fn-contract/inferred-from-a-later-block.reject.prvb: the program of a decided example changed
+  litmus/fn-contract/inferred-from-a-later-use.accept.prvb: the program of a decided example changed
+  litmus/life-project/split-fields.accept.prvb: the program of a decided example changed
+  litmus/life-project/split-same-field.reject.prvb: the program of a decided example changed
+  litmus/machine/star-on-ptr.reject.prvb: the program of a decided example changed
+  litmus/ops-union/union-in-a-part.accept.prvb: the program of a decided example changed
+  litmus/ops-union/union-in-an-element-or-not.reject.prvb: the program of a decided example changed
+  litmus/ops-union/union-in-an-element-then-written.reject.prvb: the program of a decided example changed
+  litmus/ops-union/union-in-an-element-with-more.accept.prvb: the program of a decided example changed
+  litmus/ops-union/union-in-another-element.reject.prvb: the program of a decided example changed
+  litmus/ops-union/union-in-another-field-with-more.reject.prvb: the program of a decided example changed
+  litmus/partial/finish-box.accept.prvb: the program of a decided example changed
+  litmus/partial/open-borrowed.reject.prvb: the program of a decided example changed
+  litmus/transmute/recast-box.accept.prvb: the program of a decided example changed
+  litmus/transmute/tagged-live.accept.prvb: the program of a decided example changed
+  litmus/transmute/view-holds-the-place.reject.prvb: the program of a decided example changed
+  litmus/transmute/view-larger-elements.accept.prvb: the program of a decided example changed
+  litmus/transmute/view-mut-bool.reject.prvb: the program of a decided example changed
+  litmus/transmute/view-mut-checked.accept.prvb: the program of a decided example changed
+  litmus/transmute/view-mut-parts.accept.prvb: the program of a decided example changed
+  litmus/transmute/view-mut-row.accept.prvb: the program of a decided example changed
+  litmus/transmute/view-mut-unchecked.reject.prvb: the program of a decided example changed
+  litmus/transmute/view-part.accept.prvb: the program of a decided example changed
+  litmus/type-numeric/accessor-dependent-parent.reject.prvb: the program of a decided example changed
+  litmus/type-numeric/accessor-forward.accept.prvb: the program of a decided example changed
+  litmus/type-numeric/accessor-forward.reject.prvb: the program of a decided example changed
+  litmus/type-numeric/accessor-replacement.accept.prvb: the program of a decided example changed
+  litmus/type-numeric/accessor-replacement.reject.prvb: the program of a decided example changed
+  litmus/type-numeric/nested-accessor.accept.prvb: the program of a decided example changed
+  litmus/type-numeric/nested-accessor.reject.prvb: the program of a decided example changed
+  litmus/type-numeric/tuple-accessor.accept.prvb: the program of a decided example changed
+  litmus/type-numeric/tuple-accessor.reject.prvb: the program of a decided example changed
+  litmus/types-slice/array-loan-width.reject.prvb: the program of a decided example changed
+  litmus/types-slice/array-loan.accept.prvb: the program of a decided example changed
+  litmus/types-slice/empty-array-loan.accept.prvb: the program of a decided example changed
+pr-check against origin/main: 399 files changed, 0 errors, 167 expectation changes

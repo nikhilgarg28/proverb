@@ -1,0 +1,53 @@
+struct Pair {
+    a: u32,
+    b: Option<u32>,
+}
+
+struct Big {
+    s: Option<Box<u32, Malloc>>,
+}
+
+fn name(x: &u32) -> u32 {
+    x
+}
+
+fn call(s: &[u32]) -> u32 needs(@(0 < s.len())) {
+    s.first()
+}
+
+fn result(p: &Pair) -> (r: &u32) {
+    p.a
+}
+
+fn again(x: &u32) -> u32 {
+    let y = &x;
+    *y
+}
+
+fn lent(x: &u32) -> u32 {
+    name(&x)
+}
+
+fn lent_mut(x: &mut u32) {
+    bump(&mut x);
+}
+
+fn bump(x: &mut u32) {
+    x = 1;
+}
+
+fn captured(x: &u32) -> u32 {
+    let f = [x] || *x;
+    f()
+}
+
+fn postfix(x: &Box<u32, Malloc>) -> u32 {
+    x.*
+}
+
+fn moved(b: &Big) -> u32 {
+    match b.s {
+        Some(v) => *v,
+        None => 0,
+    }
+}
