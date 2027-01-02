@@ -30,20 +30,20 @@ fn size<T: ?Discard>(xs: &[T]) -> usize {
 }
 
 fn count<T: ?Discard, A: ?Discard + Allocator>(v: &Vec<T, A>) -> usize {
-    size(&v.as_slice())
+    size(v.as_slice())
 }
 
 fn append<T: Copy, A: ?Discard + Allocator>(v: &mut Vec<T, A>, xs: &[T]) -> bool
     needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
 {
-    v.extend_from_slice(&xs).is_ok()
+    v.extend_from_slice(xs).is_ok()
 }
 
 // Writing through the slice leaves the number of elements.
 fn bump_all(v: &mut Vec<u32, Malloc>)
     gives(@(len(Vec::elems(snap!(final!(v)))) === len(Vec::elems(snap!(v)))))
 {
-    bump(&mut v.as_mut_slice());
+    bump(v.as_mut_slice());
 }
 
 fn numbers() needs(&Heap, &Abort) {
@@ -59,12 +59,12 @@ fn numbers() needs(&Heap, &Abort) {
     // These fit only in a new block.
     let four = [3u32, 4, 5, 6];
     assert(append(&mut v, &four[..]));
-    assert(digits(&v.as_slice()) == 123456);
+    assert(digits(v.as_slice()) == 123456);
     // These fit in the block that is there.
     let two = [7u32, 8];
     assert(append(&mut v, &two[..]));
     bump_all(&mut v);
-    assert(digits(&v.as_slice()) == 23456789);
+    assert(digits(v.as_slice()) == 23456789);
     v.clear();
     v.deinit();
 }
@@ -102,7 +102,7 @@ fn bytes() needs(&Heap, &Abort) {
     }
     assert(count(&v) == 3000);
     assert(v.capacity() <= 6000);
-    assert(repeats(&v.as_slice()));
+    assert(repeats(v.as_slice()));
     v.clear();
     v.deinit();
 }

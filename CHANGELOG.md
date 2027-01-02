@@ -13,12 +13,47 @@ only the current rules; the history lives here.
   earlier derived implementation if its dependencies are acyclic.
 - RFC 0244 governs blanket implementations independently of derives.
 
+### Blanket implementations by header (RFC 0244, accepted)
+
+An implementation may now use a bare type parameter as its receiver.
+Previously only a derived trait could supply one implementation for
+every type. Compare complete headers for overlap, ignoring bounds.
+Plain trait bounds may only be on the implemented parameter. A
+same-receiver step that needs the new allowance cannot be in a cycle.
+Core checks the chosen implementation and its premises even at an
+abstract receiver. `Lend` and `LendMut` now use blanket implementations.
+
+### Logic methods on the runtime type come first (RFC 0246, accepted)
+
+A plain or final dot receiver can now supply a snapshot when the selected
+method requires one. Previously it always supplied the model and could
+skip a trait method for the model's method. Ordinary arguments still
+require explicit snapshots. Logic methods now spell out the receiver
+unless `Self` is known to be logical. Inside a method taking
+`self: ModelOf<Self>`, dot syntax searches the model alone. Qualify a
+sibling call as `Self::other(self)`.
+
+### Functions in constants, with `const fn` (RFC 0243, accepted)
+
+- Constants and statics may call functions marked `const fn`, as in
+  `static NEXT: Atomic<u64> = Atomic::new(0);`, and `[const { e }; N]` makes
+  each element by itself (`const.fn`, `static.made`, `types.array.repeat.const`).
+- The core accepts such a run only if the function stands on its own
+  (`core.check.run`). That it returned what the compiler says is trusted
+  (`trusted.evaluator`). Other constants stay literals that the core checks.
+- It isn't built yet.
+
 ### Naming all variants consumes a payload-free linear enum (RFC 0239, accepted)
 
 - A by-value match that names every variant in unguarded patterns consumes
   a payload-free `!Discard` enum before the selected arm body runs
   (`values.match.move`). Match on `&x` to keep x available.
 - An irrefutable `let` naming the only variant consumes it too.
+
+### Rust's `std` without a crate (RFC 0249, accepted, not built)
+
+`std = true` in `[dependencies.rust]` lets a package use Rust's own library as `rust::std`, which was `rust::rust_std`, without listing
+a Rust crate. A package that lists a crate has it as before.
 
 ### More Rust functions cross (RFC 0232, accepted)
 
@@ -33,7 +68,22 @@ only the current rules; the history lives here.
 - Core checks the common shape at each exit. Entry and back edges retain
   the loop head rule (`core.check.join`, `core.check.loop`).
 
+### Owned enum patterns (RFCs 0236 and 0238, accepted)
+
+- After a successful pattern, named locals end newest first. Ignored enum
+  fields then drop in declaration order, including nested fields (`values.drop`).
+- A failed pattern can rule out variants when checking whether an enum
+  still needs explicit use. A failed guard alone cannot rule out its variant.
+  An explicitly linear enum still requires use (`ops.pat.linear`).
+
 ## 2026-12-31
+
+### A value changes type with a proof (RFC 0187, accepted)
+
+- `reinterpret(x, y)` turns `x` into the target value `y` when a proof says that the bytes of `x` represent `y` and that every permission and duty
+  inside stays the same (`reprchange.image`, `reprchange.authority`). `view_as` and `view_mut_with` do it behind a borrow (`reprchange.shared`,
+  `reprchange.write`).
+- `coerce` and `transmute` keep their names and contracts. The library builds their proofs, and the core only checks them (`reprchange.derived`).
 
 ### Implementations' heads are compared as types are
 
@@ -192,6 +242,17 @@ only the current rules; the history lives here.
 - A claim to nothing can be made and given up, an exchange may use a claim that is only lent, and a lent claim to a state
   lends its stake (`corp.trait`, `corp.claim`, `env.birth`). Authors of types such as `Arc` need these.
 - On x86-64, a fence for the compiler alone keeps a `Relaxed` read before later stores (`trusted.atomics`).
+
+### Fixed layouts, `transmute` and `coerce` (RFC 0111, accepted, only `align` built)
+
+- `#[repr(..)]` fixes where a type's bytes are (`layout.repr`). `IntoBytes`, `TryFromBytes` and `FromBytes` are derived,
+  and say which bytes are a type's values (`bytes.class`).
+- `transmute` and `view` read bytes as another type, by value or behind a borrow, and need a proof that they are one of
+  its values. A hole usually finds it, with two new steps (`transmute.proof`).
+- `coerce` gives a value another type and leaves it what it is: newtypes, regrouped arrays, and types found equal at run
+  time (`coerce.match`).
+- A type parameter named in a contract may be fixed by the expected type, and never by what the caller has in scope
+  (`fn.contract.determined`) ([chapter 111](spec/111-proposed-fixed-layouts.md)).
 
 ## 2026-12-26
 

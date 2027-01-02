@@ -531,6 +531,16 @@ structure InherentConst where
   logicFn : Option Nat := none
   deriving Inhabited
 
+/-- An implementation of a type without a trait, where it is written. -/
+structure ImplBlock where
+  /-- the type's name, resolved -/
+  base : RDef
+  file : Nat
+  node : Nat
+  /-- the type as it is written -/
+  type : Nat
+  deriving Inhabited
+
 /-- How many of a function's generic parameters are written, those of an
 enclosing implementation included: the binders of its parameters' `Some`
 types come after them (`gen.some.param`). -/
@@ -539,6 +549,7 @@ def FnSig.writtenGenerics (s : FnSig) : Nat := s.generics.size - s.someParams
 structure World where
   files : Array TFile
   pointerBits : Nat := 64
+  implBlocks : Array ImplBlock := #[]
   /-- some import declares an object of foreign code -/
   foreignObjects : Bool := false
   byPath : Std.HashMap String Nat
@@ -672,6 +683,10 @@ def metByEvery (w : World) (key : String) : Bool :=
 /-- Whether `key` is `foundation`'s `Typed` (`logic.typeid`), which a
 type meets by its structure. -/
 def isTyped (w : World) (key : String) : Bool := w.lang.get? "typed" == some key
+
+/-- A blanket would replace evidence supplied by the compiler. -/
+def structuralTrait (w : World) (key : String) : Bool :=
+  ["typed", "model", "drop", "scope", "scope_mut", "fungible"].any (fun n => w.lang.get? n == some key)
 
 /-- `Typed` by a type's structure (`logic.typeid`): none when `t` has no
 key, else the type parameters and associated types it is made of, which
@@ -855,7 +870,7 @@ def representedDerive (w : World) (fi b : Nat) : Bool := Id.run do
   let some (.item key) := tf.names[name]? | return false
   let isAny (items : List String) := items.any (w.lang.get? · == some key)
   let some args := f.child b "DeriveArgs" |
-    return isAny (["model", "drop", "fungible", "cmp.partial_eq", "cmp.eq"] ++ modelRelations)
+    return isAny (["model", "drop", "fungible", "cmp.partial_eq", "cmp.eq", "bytes.into", "bytes.try", "bytes.from"] ++ modelRelations)
   -- `Model(derive(R, ..))`, each `R` one of the relations by its own name
   let relations := modelRelations.filterMap fun item => do
     let (file, decl) ← w.locate (← w.lang.get? item)
@@ -1163,18 +1178,1095 @@ def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
                    boundNodes := generic.boundNodes ++ asked
                    closed }
 
+/-- Whether a field's type is logical: a proof, a permission, a logical
+type of `std`, or a type of the program declared `Logical`. -/
+partial def logicalTy (w : World) (fi : Nat) (n : Nat) : Bool :=
+  let tf := w.files[fi]!
+  let f := tf.src
+  let n := f.unparenthesized n
+  match f.kind n with
+  | "ProofType" => true
+  | "PathType" =>
+    match (segments f n).1.back? with
+    | some last => match tf.names[last]?.getD .unresolved with
+      | .builtin "logical" _ => true
+      | .builtin "marker" _ => true
+      -- a model, `ModelOf<T>`, is a logical value (`types.logical.model`)
+      | .planned "logical" "ModelOf" => true
+      | .item key => w.kinds[key]? == some "PermItem" || w.kinds[key]? == some "PropItem" ||
+        (w.locate key).any (fun (file,decl) =>
+          ["StructItem", "EnumItem"].contains (w.files[file]!.src.kind decl) &&
+          hasClass w file decl "Logical")
+      | d => logicalStdDef d
+    | none => false
+  | _ => false
+
+/-! ## The values of constant expressions
+
+`const.expr` says which expressions are constant ones, and `const.eval` what
+each computes. A value is worked out from what is written alone, since the
+lengths in a type are read before any body is checked. The types here are
+therefore only those that a value is read by. -/
+
+/-- The value of a constant expression. -/
+inductive ConstValue
+  | int (v : Int)
+  | char (c : Nat)
+  | bool (b : Bool)
+  /-- a text, by how many bytes it has -/
+  | text (bytes : Nat)
+  | tuple (parts : List ConstValue)
+  | struct (fields : List (String × ConstValue))
+  | variant (v : Nat) (payload : List ConstValue)
+  | array (parts : List ConstValue)
+  /-- `[e; n]`, its length if it is known -/
+  | repeated (value : ConstValue) (count : Option Nat)
+  /-- a handle, with the length of the array that one to a slice leads to -/
+  | handle (value : ConstValue) (count : Option Nat)
+  deriving Inhabited
+
+/-- Why an expression has no value here. -/
+inductive NoValue
+  /-- it is no constant expression -/
+  | notConstant
+  /-- an operation in it has no result, which is this error -/
+  | stops (code : String)
+  /-- what a constant that it names is declared with has none, which is
+  reported there -/
+  | declared
+  /-- a `static mut`, which has no handle -/
+  | noHandle
+  /-- the sizes of these types need each other in a circle -/
+  | sizes (types : List (Nat × Nat))
+  /-- this reference does not work it out -/
+  | unsupported
+
+abbrev Eval := Except NoValue
+
+/-- The implementation that a declaration or a body is in, by the name of the
+type it is for. -/
+inductive Owner
+  /-- with the type as it is written -/
+  | block (base : RDef) (file type : Nat)
+  | body (base : RDef) (self : Ty)
+  deriving Inhabited
+
+def Owner.base : Owner → RDef
+  | .block base .. | .body base _ => base
+
+/-- The type expected of an expression, or that one has. -/
+inductive Want
+  | unknown
+  | int (name : String)
+  /-- one written in a declaration, with what the parameters there and
+  `Self` stand for, and the implementation it is, if it is one -/
+  | written (file node : Nat) (params : List (Nat × Want)) (self : Option Want)
+      (owner : Option Owner := none)
+  /-- a struct, enum or union at these arguments -/
+  | data (key : String) (args : List Want)
+  /-- one of the body that a handle is formed in -/
+  | type (t : Ty)
+  deriving Inhabited
+
+inductive Length
+  | known (n : Nat)
+  | written (file node : Nat) (params : List (Nat × Want)) (owner : Option Owner)
+  | open
+
+/-- A type by its outermost part, as far as values are read by it. -/
+inductive Shape
+  | int (name : String)
+  | slice (elem : Want)
+  | array (elem : Want) (len : Length)
+  | tuple (parts : List Want)
+  | data (key : String) (args : List Want)
+  | static (target : Want)
+  | pointer
+  /-- a pointer to a function -/
+  | function
+  /-- a logical type, a proof or `!`, whose values take no bytes -/
+  | empty
+  /-- another type of the language -/
+  | named (name : String)
+  | other
+
+/-- What a handle is formed from (`types.static.form`). -/
+inductive Formed
+  /-- the expression is a handle itself, or its branches form it -/
+  | own
+  | static (key : String)
+  | value (node : Nat)
+
+/-- How a type is laid out (`mach.value`). `pointer` says that a value is one
+pointer and nothing else: an enum of it or nothing stores no tag. -/
+structure Layout where
+  size : Nat := 0
+  align : Nat := 1
+  pointer : Bool := false
+  deriving Inhabited
+
+namespace Layout
+
+/-- The first multiple of `align` from `n` on. -/
+def upTo (n align : Nat) : Nat := (n + align - 1) / align * align
+
+/-- A number of so many bits, aligned to its size. -/
+def scalar (bits : Nat) : Layout := { size := bits / 8, align := bits / 8 }
+
+/-- A struct or a tuple of these fields. -/
+def product (fields : List Layout) : Layout :=
+  let all := fields.foldl (init := ({} : Layout)) fun all l =>
+    { size := upTo all.size l.align + l.size
+      align := max all.align l.align
+      pointer := if l.size == 0 then all.pointer else all.size == 0 && l.pointer }
+  { all with size := upTo all.size all.align }
+
+/-- A union of these variants. -/
+def over (variants : List Layout) : Layout :=
+  let size := (variants.map (·.size)).foldl max 0
+  let align := (variants.map (·.align)).foldl max 1
+  { size := upTo size align, align }
+
+/-- An enum of these variants: a pointer alone where the other variant is
+nothing, and otherwise the variants after a tag of 32 bits. -/
+def tagged (variants : List Layout) : Layout :=
+  match variants with
+  | [a, b] =>
+    if a.pointer && b.size == 0 then { a with pointer := false }
+    else if b.pointer && a.size == 0 then { b with pointer := false }
+    else behindTag
+  | _ => behindTag
+where
+  behindTag : Layout :=
+    let all := over variants
+    let size := (variants.map (·.size)).foldl max 0
+    if size == 0 then scalar 32 else
+      let align := max all.align 4
+      { size := upTo (upTo 4 all.align + size) align, align }
+
+end Layout
+
+/-- Where a constant expression stands. -/
+structure ConstCx where
+  w : World
+  file : Nat
+  /-- the implementation that the expression belongs to -/
+  owner : Option Owner := none
+  /-- the constants being worked out, and the types whose sizes are, by file
+  and declaration, the last first, with whether it is a type: one that needs
+  itself has no value (`const.eval.order`) -/
+  active : List ((Nat × Nat) × Bool) := []
+  /-- how many were when the last array length was begun: the types after
+  them are held inline, one by the other -/
+  inline : Nat := 0
+  /-- how deep the parts of a type may still nest -/
+  depth : Nat := 64
+
+/-- How many type aliases one type may stand for, one after another. -/
+def aliasLimit : Nat := 64
+
+/-- The declared or primitive type that a name is of, also by an alias without
+parameters of one that is written without arguments. -/
+partial def typeHead (w : World) (d : RDef) (fuel : Nat := aliasLimit) : Option RDef := do
+  match d with
+  | .builtin "prim" _ => return d
+  | .item key =>
+    let kind := w.kinds.getD key ""
+    if ["StructItem", "EnumItem", "UnionItem"].contains kind then return d
+    guard (kind == "TypeItem" && fuel > 0)
+    let (fi, decl) ← w.locate key
+    let f := w.files[fi]!.src
+    guard (f.child decl "Generics").isNone
+    let target ← (f.nodes decl).find? (isType <| f.kind ·)
+    guard (f.kind target == "PathType" && !f.holds target "GenericArgs")
+    typeHead w (← w.files[fi]!.names[← (segments f target).1.back?]?) (fuel - 1)
+  | _ => none
+
+/-- The implementation that the declaration `decl` stands in, whose `Self` it
+may name (`const.local`). -/
+def ownerAround (w : World) (fi decl : Nat) : Option Owner := do
+  let tf ← w.files[fi]?
+  let f := tf.src
+  let type ← ((f.nodes (← f.implAround? decl)).filter (isType <| f.kind ·)).back?
+  let base ← typeHead w (← tf.names[← (segments f type).1.back?]?)
+  return .block base fi type
+
+/-- What the parameters of a declaration stand for at these arguments: one
+without an argument is its default. -/
+def standing (w : World) (fi decl : Nat) (args : List Want) : List (Nat × Want) :=
+  (genericsIn w.files[fi]!.src decl).toList.zipIdx.foldl (init := []) fun known (g, i) =>
+    let default := (g.default.map (Want.written fi · known none)).getD .unknown
+    known ++ [(g.decl, args[i]?.getD default)]
+
+namespace ConstCx
+
+def src (c : ConstCx) : SFile := c.w.files[c.file]!.src
+def def? (c : ConstCx) (tok : Nat) : Option RDef := c.w.files[c.file]!.names[tok]?
+
+/-- What `Self` stands for. -/
+def self (c : ConstCx) : Option Want := c.owner.map fun
+  | .block _ file type => .written file type [] none
+  | .body _ self => .type self
+
+/-- The last name of a path, or the name itself. -/
+def nameTok (c : ConstCx) (n : Nat) : Option Nat :=
+  if c.src.kind n == "Ident" then some n else (segments c.src n).1.back?
+
+partial def unparen (f : SFile) (n : Nat) : Nat :=
+  if f.kind n == "ParenExpr" then ((f.nodes n)[0]?.map (unparen f)).getD n else n
+
+/-- An operator's tokens: `<<` is two. -/
+def operator (f : SFile) (n : Nat) : String :=
+  String.join (((f.children n).toList.filter f.isToken).map f.text)
+
+/-! ### Types -/
+
+def shape (w : World) (want : Want) (fuel : Nat := aliasLimit) : Shape :=
+  match fuel, want with
+  | _, .int name => .int name
+  | _, .data key args => .data key args
+  | _, .type t => match t with
+    | .int name => .int name
+    | .slice e => .slice (.type e)
+    | .array e n => .array (.type e) ((n.count.map Length.known).getD .open)
+    | .tuple ts => .tuple (ts.map .type)
+    | .adt key args => .data key (args.map .type)
+    | .static t => .static (.type t)
+    | .ptr _ => .pointer
+    | .fnPtr .. => .function
+    | _ => .other
+  | fuel + 1, .written fi n params self owner => Id.run do
+    let tf := w.files[fi]!
+    let f := tf.src
+    let n := f.unparenthesized n
+    let within (c : Nat) := Want.written fi c params self owner
+    let first := ((f.nodes n)[0]?.map within).getD .unknown
+    match f.kind n with
+    | "ArrayType" =>
+      return .array first (((f.nodes n)[1]?.map (Length.written fi · params owner)).getD .open)
+    | "SliceType" => return .slice first
+    | "TupleType" => return .tuple ((f.nodes n).toList.map fun c =>
+        if f.kind c != "Param" then within c
+        else (((f.nodes c).find? (isType <| f.kind ·)).map within).getD .unknown)
+    | "FnType" => return .function
+    | "NeverType" | "ProofType" => return .empty
+    | "PathType" | "PathExpr" =>
+      if logicalTy w fi n then return .empty
+      let (toks, args) := segments f n
+      let args := ((args.map f.nodes).getD #[]).toList.map within
+      match toks.back?.bind (tf.names[·]?) with
+      | some (.builtin kind name) =>
+        if intNames.contains name then return .int name
+        if name == "Static" then return .static (args.headD .unknown)
+        if name == "Ptr" then return .pointer
+        return if kind == "prim" then .named name else .other
+      | some (.item key) =>
+        let kind := w.kinds.getD key ""
+        if ["StructItem", "EnumItem", "UnionItem"].contains kind then return .data key args
+        if kind != "TypeItem" then return .other
+        let some (gi, decl) := w.locate key | return .other
+        let g := w.files[gi]!.src
+        let some ty := (g.nodes decl).find? (isType <| g.kind ·) | return .other
+        return shape w (.written gi ty (standing w gi decl args) none) fuel
+      | some (.loc d "generic") => return shape w ((params.lookup d).getD .unknown) fuel
+      | some .selfType => return shape w (self.getD .unknown) fuel
+      | _ => return .other
+    | _ => return .other
+  | _, _ => .other
+
+/-- How many `Static`s the type starts with. -/
+partial def handles (w : World) (want : Want) : Nat :=
+  match shape w want with
+  | .static t => handles w t + 1
+  | _ => 0
+
+/-- The declaration of a field of a struct or union, in the declaration's
+file. -/
+def field? (w : World) (key name : String) : Option (Nat × Nat) := do
+  let (fi, decl) ← w.locate key
+  let f := w.files[fi]!.src
+  let node ← match f.child decl "TupleFieldList" with
+    | some list => ((f.nodes list).filter (f.kind · == "TupleField"))[← name.toNat?]?
+    | none =>
+      let fields := f.nodes (← f.child decl "FieldList")
+      fields.find? fun d => f.kind d == "Field" && (f.child d "Ident").map f.text == some name
+  return (fi, node)
+
+/-- The type of a part of a struct, enum or union, written at a node of its
+declaration. -/
+def partWant (w : World) (key : String) (args : List Want) (fi ty : Nat) : Want :=
+  let params := ((w.locate key).map fun (fi, decl) => standing w fi decl args).getD []
+  .written fi ty params (some (.data key args))
+
+def fieldWant (w : World) (of : Want) (name : String) : Want :=
+  match shape w of with
+  | .tuple parts => ((name.toNat?.bind (parts[·]?))).getD .unknown
+  | .data key args => (do
+      let (fi, node) ← field? w key name
+      let f := w.files[fi]!.src
+      let ty ← (f.nodes node).find? (isType <| f.kind ·)
+      return partWant w key args fi ty).getD .unknown
+  | _ => .unknown
+
+/-- The type of a variant's or a tuple struct's part. -/
+def payloadWant (w : World) (of : Want) (builds : RDef) (i : Nat) : Want :=
+  match builds, shape w of with
+  | .variant _ v, .data key args => (do
+      let (fi, decl) ← w.locate key
+      let f := w.files[fi]!.src
+      let list ← f.child decl "VariantList"
+      let variant ← ((f.nodes list).filter (f.kind · == "Variant"))[v]?
+      let ty ← (f.nodes (← f.child variant "TupleType"))[i]?
+      return partWant w key args fi ty).getD .unknown
+  | _, _ => fieldWant w of (toString i)
+
+/-- The type that a declaration, or a conversion `e as T`, writes. -/
+def declaredWant (c : ConstCx) (decl : Nat) : Want :=
+  match (c.src.nodes decl).find? (isType <| c.src.kind ·) with
+  | some ty => .written c.file ty [] c.self c.owner
+  | none => .unknown
+
+/-- The type that a path names a member of. -/
+def qualifier? (c : ConstCx) (n : Nat) : Option RDef := do
+  match ← c.def? (← (segments c.src n).1.pop.back?) with
+  | .selfType => c.owner.map (·.base)
+  | named => typeHead c.w named
+
+/-- The constant of an implementation that a path names, and its
+implementation. -/
+def member? (c : ConstCx) (n : Nat) : Option (ImplBlock × Nat) := do
+  let base ← c.qualifier? n
+  let name := c.src.text (← (segments c.src n).1.back?)
+  c.w.implBlocks.findSome? fun i => do
+    guard (i.base == base)
+    let f := c.w.files[i.file]!.src
+    let consts := (f.nodes (← f.child i.node "ItemList")).filter (f.kind · == "ConstItem")
+    let decl ← consts.find? fun m => (f.child m "Ident").any (f.text · == name)
+    return (i, decl)
+
+/-- The context of the constant `decl` of an implementation. -/
+def within (c : ConstCx) (i : ImplBlock) : ConstCx :=
+  { c with file := i.file, owner := some (.block i.base i.file i.type) }
+
+/-- The type that the constant or static named at `n` is declared with, and
+the static. -/
+def declaration? (c : ConstCx) (n : Nat) : Option (Want × Option String) := do
+  match ← c.def? (← c.nameTok n) with
+  | .member =>
+    let (i, decl) ← c.member? n
+    return (declaredWant (c.within i) decl, none)
+  | .item key =>
+    let kind := c.w.kinds.getD key ""
+    guard (["ConstItem", "StaticItem"].contains kind)
+    let (fi, decl) ← c.w.locate key
+    return (declaredWant { c with file := fi, owner := ownerAround c.w fi decl } decl,
+      if kind == "StaticItem" then some key else none)
+  | _ => none
+
+/-- Whether `n` calls `size_of` (`true`) or `align_of`, and the type
+arguments that it writes. -/
+def sizeCall? (c : ConstCx) (n : Nat) : Option (Bool × Array Nat) := do
+  let f := c.src
+  guard (f.kind n == "CallExpr")
+  let callee ← (f.nodes n).find? (f.kind · == "PathExpr")
+  let .item key ← c.def? (← c.nameTok callee) | none
+  let size := c.w.lang.get? "mem.size_of" == some key
+  guard (size || c.w.lang.get? "mem.align_of" == some key)
+  return (size, argNodes f (segments f callee).2)
+
+/-- The type that `size_of<T>()` or `align_of<T>()` asks about, and whether
+it asks for the size. -/
+def query? (c : ConstCx) (n : Nat) : Option (Bool × Nat) := do
+  let (size, #[ty]) ← c.sizeCall? n | none
+  guard (c.src.nodes (← c.src.child n "Args")).isEmpty
+  return (size, ty)
+
+/-- The type of an expression, as far as it says it by itself. -/
+partial def typeOf (c : ConstCx) (n : Nat) : Want :=
+  let f := c.src
+  let parts := f.nodes n
+  let part (i : Nat) := ((parts[i]?.map c.typeOf)).getD .unknown
+  let either (a b : Want) := if a matches .unknown then b else a
+  match f.kind n with
+  | "Lit" => (((f.child n "Int").bind fun tok => suffix (f.text tok)).filter
+      intNames.contains |>.map .int).getD .unknown
+  | "ParenExpr" | "PrefixExpr" | "Block" | "ExprStmt" => part 0
+  | "BinExpr" =>
+    let op := operator f n
+    -- a count's type says nothing of the result's
+    if ["<<", ">>"].contains op then part 0
+    else if ["+", "-", "*", "/", "%", "&", "|", "^"].contains op then either (part 0) (part 1)
+    else .unknown
+  | "IfExpr" => if parts.size == 3 then either (part 1) (part 2) else .unknown
+  | "CastExpr" => c.declaredWant n
+  | "PathExpr" | "PathType" | "Ident" => ((c.declaration? n).map Prod.fst).getD .unknown
+  -- `len()` is the only call of a method that has a value
+  | "MethodCall" => .int "usize"
+  | "FieldExpr" => (do
+      let base := unparen f (← parts[0]?)
+      let name := f.text (← fieldTok f n)
+      if f.kind base == "TupleExpr" then
+        return c.typeOf (← (f.nodes base)[← name.toNat?]?)
+      return fieldWant c.w (c.typeOf base) name).getD .unknown
+  | "IndexExpr" => (do
+      let base := unparen f (← parts[0]?)
+      if f.kind base == "ArrayExpr" then return c.typeOf (← (f.nodes base)[0]?)
+      match shape c.w (c.typeOf base) with
+      | .array elem _ => some elem
+      | _ => none).getD .unknown
+  | "StructExpr" | "CallExpr" =>
+    if (c.query? n).isSome then .int "usize" else (do
+      let path ← parts.find? fun p => ["PathExpr", "PathType"].contains (f.kind p)
+      match ← c.def? (← c.nameTok path) with
+      | .variant key _ => some (Want.data key [])
+      | .item _ | .selfType =>
+        some (Want.written c.file path [] c.self c.owner)
+      | _ => none).getD .unknown
+  | _ => .unknown
+where
+  fieldTok (f : SFile) (n : Nat) : Option Nat :=
+    ((f.children n).toList.dropWhile (f.kind · != "Dot")).find?
+      fun t => ["Ident", "Int"].contains (f.kind t)
+
+def int? (c : ConstCx) (n : Nat) : Option String :=
+  match shape c.w (c.typeOf n) with
+  | .int name => some name
+  | _ => none
+
+/-- Whether an expression is made only of numbers without a type. -/
+partial def untyped (c : ConstCx) (n : Nat) : Bool :=
+  let f := c.src
+  match f.kind n with
+  | "Lit" => f.has n "Int" && ((c.typeOf n) matches .unknown)
+  | "IfExpr" => ((f.nodes n).toList.drop 1).all c.untyped
+  | "ParenExpr" | "PrefixExpr" | "Block" | "ExprStmt" | "BinExpr" => (f.nodes n).all c.untyped
+  | _ => false
+
+/-! ### Sizes -/
+
+/-- The types of a struct's fields, in their order. -/
+def fields (w : World) (key : String) (args : List Want) : List Want := (do
+  let (fi, decl) ← w.locate key
+  let f := w.files[fi]!.src
+  let lists := (f.nodes decl).toList.filter (["FieldList", "TupleFieldList"].contains <| f.kind ·)
+  let fields := (lists.flatMap fun l => (f.nodes l).toList).filter
+    (["Field", "TupleField"].contains <| f.kind ·)
+  return fields.map fun d => match (f.nodes d).find? (isType <| f.kind ·) with
+    | some ty => partWant w key args fi ty
+    | none => .unknown).getD []
+
+/-- The types in each variant of an enum or union. -/
+def variants (w : World) (key : String) (args : List Want) : List (List Want) := (do
+  let (fi, decl) ← w.locate key
+  let f := w.files[fi]!.src
+  let list ← f.child decl "VariantList"
+  return ((f.nodes list).toList.filter (f.kind · == "Variant")).map fun v =>
+    match f.child v "TupleType" with
+    | some payload => match shape w (partWant w key args fi payload) with
+      | .tuple parts => parts
+      | _ => []
+    | none => []).getD []
+
+/-- Whether a value of the type does not exist when the program runs
+(`types.class.phantom`). -/
+def phantom (w : World) (want : Want) : Nat → Bool
+  | 0 => false
+  | fuel + 1 => match shape w want with
+    | .empty => true
+    | .tuple parts => parts.all (phantom w · fuel)
+    | .array elem _ => phantom w elem fuel
+    | .data key args => (w.locate key).any fun (fi, decl) =>
+      hasClass w fi decl "Logical" || hasClass w fi decl "Phantom" &&
+        match w.kinds.getD key "" with
+        | "StructItem" => (fields w key args).all (phantom w · fuel)
+        | "EnumItem" =>
+          let variants := variants w key args
+          variants.length ≤ 1 && variants.flatten.all (phantom w · fuel)
+        | _ => false
+    | _ => false
+
+/-! ### What is a constant expression -/
+
+/-- Whether a name is one of a constant or a variant. -/
+def named (c : ConstCx) (n : Nat) : Eval Unit :=
+  match (c.nameTok n).bind c.def? with
+  | some .member | some (.variant ..) => pure ()
+  | some (.item key) => match c.w.kinds.getD key "" with
+    | "ConstItem" => pure ()
+    | "StaticItem" => throw .notConstant
+    | _ => throw .unsupported
+  -- the parameters of an implementation (`const.impl`)
+  | some (.loc _ "generic") => throw .unsupported
+  | some (.loc ..) => throw .notConstant
+  | _ => throw .unsupported
+
+/-- The variant or tuple struct that a call builds. -/
+def builds? (c : ConstCx) (n : Nat) : Option RDef := do
+  let callee ← (c.src.nodes n).find? (c.src.kind · == "PathExpr")
+  let d ← c.def? (← c.nameTok callee)
+  match d with
+  | .variant .. => some d
+  | .item key =>
+    let (fi, decl) ← c.w.locate key
+    guard (c.w.kinds[key]? == some "StructItem" && c.w.files[fi]!.src.has decl "TupleFieldList")
+    return d
+  | _ => none
+
+/-- The parts of a constant expression, each with the type expected of it.
+Whatever the parts are, one of another form is none (`const.expr`). -/
+def parts (c : ConstCx) (n : Nat) (want : Want) : Eval (List (Nat × Want)) := do
+  let f := c.src
+  let nodes := (f.nodes n).toList
+  let plain (ps : List Nat) := ps.map (·, Want.unknown)
+  match f.kind n with
+  | "Lit" => return []
+  | "PathExpr" | "PathType" | "Ident" => c.named n; return []
+  | "ParenExpr" => return nodes.map (·, want)
+  | "Block" => match nodes with
+    | [only] =>
+      if f.kind only == "ExprStmt" then
+        if f.has only "Semi" then throw .notConstant
+        let some e := (f.nodes only)[0]? | throw .unsupported
+        return [(e, want)]
+      if (f.kind only).endsWith "Stmt" || (f.kind only).endsWith "Item" then throw .notConstant
+      return [(only, want)]
+    | _ => throw .notConstant
+  | "TupleExpr" =>
+    let types := match shape c.w want with
+      | .tuple ts => ts
+      | _ => []
+    return nodes.zipIdx.map fun (e, i) => (e, types[i]?.getD .unknown)
+  | "ArrayExpr" | "RepeatExpr" =>
+    let elem := match shape c.w want with
+      | .array e _ | .slice e => e
+      | _ => .unknown
+    return nodes.zipIdx.map fun (e, i) =>
+      (e, if f.kind n == "RepeatExpr" && i == 1 then .int "usize" else elem)
+  | "StructExpr" =>
+    if f.has n "DotDot" then throw .unsupported
+    (nodes.filter (f.kind · == "FieldInit")).mapM fun init => do
+      let some name := f.child init "Ident" | throw .unsupported
+      -- `P { x }` names the constant `x`
+      return (((f.nodes init).back?).getD name, fieldWant c.w want (f.text name))
+  | "CallExpr" =>
+    if (c.query? n).isSome then return []
+    let some d := c.builds? n | throw .notConstant
+    let args := ((f.child n "Args").map f.nodes).getD #[]
+    return args.toList.zipIdx.map fun (e, i) => (e, payloadWant c.w want d i)
+  | "PrefixExpr" | "ChainExpr" => return plain nodes
+  | "CastExpr" => return plain (nodes.take 1)
+  | "BinExpr" =>
+    -- a proof written with the operator (`by`) is a third part
+    if nodes.length != 2 then throw .unsupported
+    return plain nodes
+  | "IfExpr" => match nodes with
+    | [test, yes, no] => return [(test, .unknown), (yes, want), (no, want)]
+    | _ => throw .notConstant
+  | "FieldExpr" | "IndexExpr" =>
+    let some base := nodes.head? | throw .unsupported
+    if handles c.w (c.typeOf base) > 0 then throw .notConstant
+    match nodes with
+    | [base] => return plain [base]
+    | [base, i] =>
+      if f.kind i == "RangeExpr" then throw .notConstant
+      return [(base, .unknown), (i, .int "usize")]
+    | _ => throw .unsupported
+  | "MethodCall" =>
+    let some of := nodes.head? | throw .unsupported
+    -- `NAME.*.len()` and `NAME.len()` are the same
+    let of := if f.kind of == "DerefExpr" then ((f.nodes of)[0]?).getD of else of
+    let name := ((f.children n).toList.dropWhile (f.kind · != "Dot")).find? (f.kind · == "Ident")
+    let args := ((f.child n "Args").map f.nodes).getD #[]
+    if (name.map f.text) != some "len" || !args.isEmpty ||
+        (shape c.w (c.typeOf of)) matches .data .. then throw .notConstant
+    return plain [of]
+  | k =>
+    if ["DerefExpr", "LetExpr", "MatchExpr", "WhileExpr", "LoopExpr", "ForExpr", "TryExpr",
+        "TryBlockExpr", "ClosureExpr", "RefExpr"].contains k then throw .notConstant
+    throw .unsupported
+
+/-- What an expression does where a `Static<target>` is expected. -/
+def forms (c : ConstCx) (n : Nat) (target : Want) : Eval Formed := do
+  let f := c.src
+  let bare := unparen f n
+  if ["IfExpr", "Block"].contains (f.kind bare) ||
+      handles c.w (c.typeOf bare) > handles c.w target then return .own
+  if ["PathExpr", "Ident"].contains (f.kind bare) then
+    if let some (_, some key) := c.declaration? bare then
+      if let some (fi, decl) := c.w.locate key then
+        if c.w.files[fi]!.src.has decl "Mut" then throw .noHandle
+      return .static key
+  return .value bare
+
+/-- An expression that is not computed is still a constant one. -/
+partial def isConstant (c : ConstCx) (n : Nat) (want : Want) : Eval Unit := do
+  if let .static target := shape c.w want then
+    match ← c.forms n target with
+    | .own => pure ()
+    | .static _ => return
+    | .value e => return ← c.isConstant e target
+  (← c.parts n want).forM fun (p, want) => c.isConstant p want
+
+/-! ### Values -/
+
+/-- `v` if it is a value of the type. Values past `i128::MAX` are not held. -/
+def fit (c : ConstCx) (name : String) (v : Int) : Eval ConstValue := do
+  let bits := width name c.w.pointerBits
+  let (lo, hi) : Int × Int := if signed name then (-(2 ^ (bits - 1)), 2 ^ (bits - 1) - 1)
+    else (0, 2 ^ bits - 1)
+  if v < lo || v > hi then throw (.stops "P0207")
+  if v ≥ 2 ^ 127 then throw .unsupported
+  return .int v
+
+/-- A bit operator on the two's complement forms. -/
+def bitwise (name : String) (op : Nat → Nat → Nat) (a b : Int) : Int :=
+  let code (v : Int) := (v % 2 ^ 128).toNat
+  let v := op (code a) (code b)
+  if signed name && v ≥ 2 ^ 127 then (v : Int) - 2 ^ 128 else v
+
+/-- The integer operators (`ops.int`). -/
+def arithmetic (c : ConstCx) (op name : String) (a b : Int) : Eval ConstValue :=
+  let bits := width name c.w.pointerBits
+  match op with
+  | "+" => c.fit name (a + b)
+  | "-" => c.fit name (a - b)
+  | "*" => c.fit name (a * b)
+  | "/" => if b == 0 then throw (.stops "P0207") else c.fit name (a.tdiv b)
+  | "%" =>
+    if b == 0 || (signed name && b == -1 && a == -(2 ^ (bits - 1))) then throw (.stops "P0207")
+    else c.fit name (a.tmod b)
+  -- `a << b` is `a * 2^b`, and `a >> b` is `floor(a / 2^b)`
+  | "<<" =>
+    if b < 0 then throw .unsupported
+    else if a == 0 then return .int 0
+    else if b ≥ bits then throw (.stops "P0207") else c.fit name (a * 2 ^ b.toNat)
+  | ">>" => if b < 0 then throw .unsupported else return .int (a.fdiv (2 ^ min b.toNat 128))
+  | "&" => return .int (bitwise name (· &&& ·) a b)
+  | "|" => return .int (bitwise name (· ||| ·) a b)
+  | "^" => return .int (bitwise name (· ^^^ ·) a b)
+  | _ => throw .unsupported
+
+/-- What an operator that the compiler does not supply is, for these
+operands: one that a type defines, unless they are scalars. -/
+def undefined (operands : List ConstValue) : NoValue :=
+  if operands.all fun v => v matches .int _ | .bool _ | .char _ then .unsupported
+  else .notConstant
+
+def hex (digits : List Char) : Option Nat :=
+  digits.foldlM (init := 0) fun n c => do
+    let d := if c.isDigit then c.toNat - 48 else c.toLower.toNat - 87
+    guard (d < 16)
+    return 16 * n + d
+
+partial def unescape : List Char → Option (List Nat)
+  | [] => some []
+  | '\\' :: 'x' :: a :: b :: rest => do return (← hex [a, b]) :: (← unescape rest)
+  | '\\' :: 'u' :: '{' :: rest => do
+    let digits := rest.takeWhile (· != '}')
+    return (← hex (digits.filter (· != '_'))) :: (← unescape (rest.drop (digits.length + 1)))
+  | '\\' :: c :: rest => do
+    let v ← [('n', 10), ('r', 13), ('t', 9), ('0', 0), ('\\', 92), ('\'', 39), ('"', 34)].lookup c
+    return v :: (← unescape rest)
+  | c :: rest => do return c.toNat :: (← unescape rest)
+
+/-- What stands between the quotes of a character or text token, as the
+number of each character. -/
+def quoted (text : String) : Option (List Nat) :=
+  let inner := ((text.toList.dropWhile fun c => c != '"' && c != '\'').drop 1).dropLast
+  if text.startsWith "r" then some (inner.map Char.toNat) else unescape inner
+
+mutual
+
+partial def value (c : ConstCx) (n : Nat) (want : Want) : Eval ConstValue := do
+  if let .static target := shape c.w want then
+    if let some handle ← c.formed n target then return handle
+  let f := c.src
+  let parts ← c.parts n want
+  match f.kind n, parts with
+  | "Lit", _ => c.literal n false
+  | "PathExpr", _ | "PathType", _ | "Ident", _ => c.nameValue n
+  | "ParenExpr", [(e, want)] | "Block", [(e, want)] => c.value e want
+  | "TupleExpr", _ => return .tuple (← c.all parts)
+  | "ArrayExpr", _ => return .array (← c.all parts)
+  | "RepeatExpr", [(e, elem), (count, usize)] =>
+    let v ← c.value e elem
+    -- a length that is a parameter is known only in its type
+    return .repeated v (← match c.value count usize with
+      | .ok (.int n) => pure (some n.toNat)
+      | .ok _ | .error .unsupported => pure none
+      | .error why => throw why)
+  | "StructExpr", _ =>
+    let names := ((f.nodes n).filter (f.kind · == "FieldInit")).toList.filterMap
+      fun init => (f.child init "Ident").map f.text
+    return .struct (names.zip (← c.all parts))
+  | "CallExpr", _ =>
+    if let some (size, ty) := c.query? n then
+      let l ← c.layout (.written c.file ty [] c.self c.owner)
+      return .int (if size then l.size else l.align)
+    let vs ← c.all parts
+    match c.builds? n with
+    | some (.variant _ v) => return .variant v vs
+    | _ => return .struct (vs.zipIdx.map fun (v, i) => (toString i, v))
+  | "PrefixExpr", [(e, _)] =>
+    let minus := f.has n "Minus"
+    if minus && f.kind e == "Lit" then return ← c.literal e true
+    let int := c.intIn e want
+    match ← c.operand e int, int with
+    | .bool b, _ => if f.has n "Bang" then return .bool (!b) else throw .unsupported
+    | .int v, some name =>
+      if minus then c.fit name (-v)
+      else if !f.has n "Bang" then throw .unsupported
+      else c.fit name (if signed name then -v - 1 else 2 ^ width name c.w.pointerBits - 1 - v)
+    | v, _ => throw (undefined [v])
+  | "BinExpr", [(l, _), (r, _)] => c.binary n l r want
+  | "ChainExpr", _ =>
+    -- each neighbors' comparison, up to the first that fails
+    let mut holds := true
+    let mut left := none
+    let mut op := ""
+    for t in f.children n do
+      if f.isToken t then op := op ++ f.text t
+      else
+        if let some l := left then
+          if holds then holds ← c.compare l op t else c.isConstant t .unknown
+        left := some t
+        op := ""
+    return .bool holds
+  | "CastExpr", [(e, _)] =>
+    let some to := c.int? n | throw .unsupported
+    -- a number written under `as` has the type it is converted to
+    let number := if f.kind e == "PrefixExpr" && f.has e "Minus" then ((f.nodes e)[0]?).getD e else e
+    let from? := (c.int? e).orElse fun _ =>
+      if f.kind number == "Lit" then some to else if c.untyped e then some "i32" else none
+    match ← c.operand e from? with
+    | .int v => c.fit to v
+    | .char v => c.fit to v
+    | _ => throw .unsupported
+  | "IfExpr", [(test, _), (yes, want), (no, _)] =>
+    let holds ← c.truth test
+    c.isConstant (if holds then no else yes) want
+    c.value (if holds then yes else no) want
+  | "FieldExpr", [(base, _)] =>
+    let some name := typeOf.fieldTok f n | throw .unsupported
+    let v := match ← c.value base .unknown with
+      | .struct fields => fields.lookup (f.text name)
+      | .tuple vs => (f.text name).toNat?.bind (vs[·]?)
+      | _ => none
+    let some v := v | throw .unsupported
+    return v
+  | "IndexExpr", [(base, _), (i, usize)] =>
+    let array ← c.value base .unknown
+    let .int i ← c.value i usize | throw .unsupported
+    let found ← match array with
+      | .array vs => pure (if i < 0 then none else vs[i.toNat]?)
+      | .repeated v (some len) => pure (if 0 ≤ i && i < len then some v else none)
+      | .struct _ | .variant .. => throw .notConstant
+      | _ => throw .unsupported
+    let some v := found | throw (.stops "P0207")
+    return v
+  | "MethodCall", [(of, _)] => return .int (← length (← c.value of .unknown))
+  | _, _ => throw .unsupported
+
+partial def all (c : ConstCx) (parts : List (Nat × Want)) : Eval (List ConstValue) :=
+  parts.mapM fun (p, want) => c.value p want
+
+partial def truth (c : ConstCx) (n : Nat) : Eval Bool := do
+  let .bool b ← c.value n .unknown | throw .unsupported
+  return b
+
+/-- An operand in an integer type, unless it has another. -/
+partial def operand (c : ConstCx) (n : Nat) (int : Option String) : Eval ConstValue :=
+  c.value n ((int.map .int).getD .unknown)
+
+partial def intIn (c : ConstCx) (n : Nat) (want : Want) : Option String :=
+  (c.int? n).orElse fun _ => match shape c.w want with
+    | .int name => some name
+    | _ => none
+
+partial def compare (c : ConstCx) (l : Nat) (op : String) (r : Nat) : Eval Bool := do
+  let int := (c.int? l).orElse fun _ => (c.int? r).orElse fun _ =>
+    if c.untyped l && c.untyped r then some "i32" else none
+  let a ← c.operand l int
+  let b ← c.operand r int
+  let (a, b) : Int × Int ← match a, b with
+    | .int a, .int b => pure (a, b)
+    | .bool a, .bool b => pure ((a.toNat : Int), (b.toNat : Int))
+    | .char a, .char b => pure ((a : Int), (b : Int))
+    | a, b => throw (undefined [a, b])
+  match op with
+  | "==" => return a == b
+  | "!=" => return a != b
+  | "<" => return a < b
+  | "<=" => return a ≤ b
+  | ">" => return a > b
+  | ">=" => return a ≥ b
+  | _ => throw .unsupported
+
+partial def binary (c : ConstCx) (n l r : Nat) (want : Want) : Eval ConstValue := do
+  let op := operator c.src n
+  -- the right side is computed only where the program would run it
+  if ["&&", "||"].contains op then
+    let left ← c.truth l
+    if left == (op == "&&") then return .bool (← c.truth r)
+    c.isConstant r .unknown
+    return .bool left
+  if ["==", "!=", "<", "<=", ">", ">="].contains op then
+    return .bool (← c.compare l op r)
+  let int := c.intIn n want
+  let a ← c.operand l int
+  -- a count without a type is a `u32` (`ops.int.bits`)
+  let b ← c.operand r
+    (if ["<<", ">>"].contains op then some ((c.int? r).getD "u32") else int)
+  match a, b, int with
+  | .bool a, .bool b, _ => match op with
+    | "&" => return .bool (a && b)
+    | "|" => return .bool (a || b)
+    | "^" => return .bool (a != b)
+    | _ => throw .unsupported
+  | .int a, .int b, some name => c.arithmetic op name a b
+  | a, b, _ => throw (undefined [a, b])
+
+partial def literal (c : ConstCx) (n : Nat) (negative : Bool) : Eval ConstValue := do
+  let f := c.src
+  let some tok := (f.children n).back? | throw .unsupported
+  let text := f.text tok
+  let v := match f.kind tok with
+    | "Int" => (intValue text).bind fun v =>
+      if v < 2 ^ 127 then some (ConstValue.int (if negative then -(v : Int) else v)) else none
+    | "Char" => if negative then none else (quoted text).bind fun (cs : List Nat) => match cs with
+      | [v] => some (if text.startsWith "b" then .int v else .char v)
+      | _ => none
+    | "Str" => if negative then none else (quoted text).map fun (cs : List Nat) =>
+      if text.startsWith "b" then .array (cs.map fun v => .int (Int.ofNat v))
+      else .text (String.ofList (cs.map Char.ofNat)).utf8ByteSize
+    | "True" => if negative then none else some (.bool true)
+    | "False" => if negative then none else some (.bool false)
+    | _ => none
+  let some v := v | throw NoValue.unsupported
+  return v
+
+/-- What a constant or static is declared with. -/
+partial def declared (c : ConstCx) (decl : Nat) : Eval ConstValue := do
+  if c.active.contains ((c.file, decl), false) then throw .declared
+  let c := { c with active := ((c.file, decl), false) :: c.active }
+  let f := c.src
+  let some init := ((f.children decl).toList.dropWhile (f.kind · != "Eq")).find?
+    (!f.isToken ·) | throw .unsupported
+  match c.value init (c.declaredWant decl) with
+  | .error .unsupported => throw .unsupported
+  | .error _ => throw .declared
+  | .ok v => return v
+
+partial def item (c : ConstCx) (key : String) : Eval ConstValue := do
+  let some (fi, decl) := c.w.locate key | throw .unsupported
+  declared { c with file := fi, owner := ownerAround c.w fi decl } decl
+
+partial def nameValue (c : ConstCx) (n : Nat) : Eval ConstValue := do
+  match (c.nameTok n).bind c.def? with
+  | some (.item key) => c.item key
+  | some (.variant _ v) => return .variant v []
+  | some .member =>
+    let some (i, decl) := c.member? n | throw .unsupported
+    declared (c.within i) decl
+  | _ => throw .unsupported
+
+/-- The handle that an expression forms where a `Static<target>` is
+expected, or none if it is one itself or its branches form it. -/
+partial def formed (c : ConstCx) (n : Nat) (target : Want) : Eval (Option ConstValue) := do
+  let slice := (shape c.w target) matches .slice _
+  match ← c.forms n target with
+  | .own => return none
+  | .static key =>
+    let some (fi, decl) := c.w.locate key | throw .unsupported
+    let there := { c with file := fi, owner := ownerAround c.w fi decl }
+    let len := match slice, shape c.w (there.declaredWant decl) with
+      | true, .array _ len => (c.lengthOf len).toOption
+      | _, _ => none
+    -- its value is read only for its length
+    return some (.handle (((c.item key).toOption).getD (.tuple [])) len)
+  | .value e =>
+    let v ← c.value e target
+    return some (.handle v (← if slice then some <$> length v else pure none))
+
+/-- An array's length, as its type has it. -/
+partial def lengthOf (c : ConstCx) : Length → Eval Nat
+  | .known n => pure n
+  | .open => throw .unsupported
+  | .written fi e params owner => do
+    let c := { c with file := fi }
+    let e := soleExpr c.src e
+    -- a const parameter is what stands for it where the type is written
+    if let some (.loc d "generic") := (c.nameTok e).bind c.def? then
+      match params.lookup d with
+      | some (.written fi e params _ owner) => return ← c.lengthOf (.written fi e params owner)
+      | some (.type (.number n)) => return n
+      | _ => throw .unsupported
+    let .int n ← value { c with owner, inline := c.active.length } e (.int "usize")
+      | throw .unsupported
+    return n.toNat
+
+/-- How a value of a type is laid out. -/
+partial def layout (c : ConstCx) (want : Want) : Eval Layout := do
+  if c.depth == 0 then throw .unsupported
+  let c := { c with depth := c.depth - 1 }
+  let bits := c.w.pointerBits
+  let word := Layout.scalar bits
+  let fits (l : Layout) : Eval Layout := do
+    if l.size < 2 ^ (bits - 1) then return l
+    throw .unsupported
+  let product (parts : List Want) := do fits (Layout.product (← parts.mapM c.layout))
+  match shape c.w want with
+  | .empty => return {}
+  | .int name => return .scalar (width name bits)
+  | .named "bool" => return .scalar 8
+  | .named "char" | .named "f32" => return .scalar 32
+  | .named "f64" => return .scalar 64
+  | .pointer => return { word with pointer := true }
+  | .function => return word
+  | .static target => match shape c.w target with
+    | .slice _ | .named "str" => return .product [word, word]
+    | .other => throw .unsupported
+    | _ => return { word with pointer := true }
+  | .array elem len =>
+    let elem ← c.layout elem
+    let len ← c.lengthOf len
+    if elem.size * len == 0 then return {}
+    fits { size := elem.size * len, align := elem.align }
+  | .tuple parts => product parts
+  | .slice _ | .named _ | .other => throw .unsupported
+  | .data key args =>
+    let some at_ := c.w.locate key | throw .unsupported
+    let (fi, decl) := at_
+    if hasClass c.w fi decl "Logical" then return {}
+    -- with arguments, one type may hold another of the same declaration
+    let c ← if !args.isEmpty then pure c else
+      match c.active.findIdx? (· == (at_, true)) with
+      | none => pure { c with active := (at_, true) :: c.active }
+      | some i =>
+        -- a type that holds itself is refused where it is declared
+        -- (`types.decl.finite`)
+        if c.active.length - 1 - i ≥ c.inline then throw .unsupported
+        let circle := c.active.take (i + 1)
+        throw (if circle.all (·.2) then .sizes (circle.map (·.1)) else .declared)
+    let product (parts : List Want) := do fits (Layout.product (← parts.mapM c.layout))
+    match c.w.kinds.getD key "" with
+    | "StructItem" =>
+      let l ← product (fields c.w key args)
+      -- what lies in a cell gives no spare values (`cell.bytes`)
+      let l := if c.w.files[fi]!.src.langAttr decl == some "cell.content" then { l with pointer := false } else l
+      let (si, spec) := c.w.structSpecs.getD at_ at_
+      let some n := c.w.files[si]!.src.declaredAlign spec | return l
+      let n ← c.lengthOf (.written si n (standing c.w si spec args) none)
+      if l.size == 0 || n ≤ l.align || n > 2 ^ 28 || n != 2 ^ n.log2 then return l
+      fits { size := Layout.upTo l.size n, align := n }
+    | kind =>
+      if kind == "EnumItem" && phantom c.w want 64 then return {}
+      let variants ← (variants c.w key args).mapM product
+      fits (if kind == "UnionItem" then Layout.over variants else Layout.tagged variants)
+
+/-- The length of a text or an array, or of one that a handle leads to. -/
+partial def length : ConstValue → Eval Nat
+  | .text n => pure n
+  | .array vs => pure vs.length
+  | .repeated _ (some n) | .handle _ (some n) => pure n
+  | .handle v none => length v
+  | _ => throw .unsupported
+
+end
+
+/-- The count that a constant expression stands for, or `P0200` for a value
+of another type than `usize`. -/
+def count (c : ConstCx) (n : Nat) : Eval Nat :=
+  match shape c.w (c.typeOf n) with
+  | .int "usize" => do
+    let .int v ← c.value n (.int "usize") | throw .unsupported
+    return v.toNat
+  | .pointer | .function | .empty | .other => throw .unsupported
+  | _ => throw (.stops "P0200")
+
+/-- Whether an implementation of the type has a function of this name. -/
+def hasFunction (w : World) (base : RDef) (name : String) : Bool :=
+  let all := match base with
+    | .item key => (w.methods.getD key #[]) ++ (w.ifaceMethods.getD key #[])
+    | .builtin _ prim => (w.intMethods.getD prim #[]) ++ (w.intIfaceMethods.getD prim #[]) ++
+        (w.scalarMethods.getD prim #[])
+    | _ => #[]
+  all.any fun i => w.fns[i]!.name == name
+
+/-- Check the name of an implementation's constant, `Type::NAME`, where no body
+checks it. That the type has it is clear without comparing type arguments. -/
+def namesMember (c : ConstCx) (n : Nat) : Eval Unit := do
+  let some (i, decl) := c.member? n
+    | throw (if (c.qualifier? n).isSome then .stops "P0203" else .unsupported)
+  let there := c.w.files[i.file]!.src
+  if there.has i.node "Generics" || c.src.holds n "GenericArgs" then throw .unsupported
+  let own := i.file == c.file && c.src.within n i.node
+  if c.src.holds n "SelfUpper" && !own && there.holds i.type "GenericArgs" then
+    throw .unsupported
+  if !visibleFrom c.w (visibility there decl) i.file c.file then throw (.stops "P0204")
+
+/-- The fields, the elements and the length that an expression reads from a
+constant by its name, where no body checks it: each is one that a value of
+the type has. Gives the indices, which are counts themselves. -/
+partial def reads (c : ConstCx) (n : Nat) : Eval (List Nat) := do
+  let f := c.src
+  let n := unparen f n
+  if ["PathExpr", "Ident"].contains (f.kind n) then
+    c.named n
+    if (c.nameTok n).bind c.def? matches some .member then c.namesMember n
+    return []
+  let parts ← c.parts n .unknown
+  let some (base, _) := parts.head? | throw .unsupported
+  let of := c.typeOf base
+  let indices ← match f.kind n, parts, shape c.w of with
+    | "FieldExpr", _, .tuple ts =>
+      let some name := typeOf.fieldTok f n | throw .unsupported
+      if (((f.text name).toNat?.bind (ts[·]?))).isNone then throw (.stops "P0203")
+      pure []
+    | "FieldExpr", _, .data key _ =>
+      let some name := typeOf.fieldTok f n | throw .unsupported
+      let some (fi, node) := field? c.w key (f.text name) | throw (.stops "P0203")
+      let g := c.w.files[fi]!.src
+      let some (_, decl) := c.w.locate key | throw .unsupported
+      if !visibleFrom c.w (min (visibility g node) (visibility g decl)) fi c.file then
+        throw (.stops "P0204")
+      pure []
+    | "IndexExpr", [_, (i, _)], .array .. => pure [i]
+    -- the dot follows one `Static`, and `.*` before it another
+    | "MethodCall", _, _ =>
+      let steps := if f.has n "DerefExpr" then 1 else 0
+      let n := handles c.w of
+      if n < steps || n > steps + 1 then throw .unsupported
+      pure []
+    | _, _, _ => throw .unsupported
+  return (← c.reads base) ++ indices
+
+end ConstCx
+
 /-- Why a written const argument gives no number: another expression is
 wanted there (the error's code), or this reference does not work it out. -/
 abbrev Count := Except (Option String)
 
 /-- The value of a constant expression of type `usize` (`const.eval`): a
-number, a constant of that type, and an integer operator on two such
-expressions where the result is a `usize` (`P0207` where it is none). -/
-partial def countValue (w : World) (fi n : Nat) (busy : List String := []) : Count Nat := do
+number, a constant of that type or a part of one, and an integer operator on
+two such expressions where the result is a `usize` (`P0207` where it is
+none). -/
+partial def countValue (w : World) (fi n : Nat) : Count Nat := do
   let tf := w.files[fi]!
   let f := tf.src
   let n := soleExpr f n
   let fits (v : Nat) : Count Nat := if v < 2 ^ w.pointerBits then pure v else throw (some "P0207")
+  let owner := (w.implBlocks.find? fun i => i.file == fi && f.within n i.node).map fun i =>
+    Owner.block i.base fi i.type
+  let c : ConstCx := { w, file := fi, owner }
+  let read {α} (e : Eval α) : Count α := e.mapError fun
+    | .stops code => some code
+    | .notConstant => some "P0330"
+    -- a circle without a constant, at the type in it that is declared first
+    | .sizes types =>
+      let first := types.foldl (fun a b => if pairLt b a then b else a) types.head!
+      if first.1 == fi && f.within n first.2 then some "P0337" else none
+    | _ => none
   match f.kind n with
   | "Lit" =>
     let some tok := f.child n "Int" | throw (some "P0200")
@@ -1190,27 +2282,28 @@ partial def countValue (w : World) (fi n : Nat) (busy : List String := []) : Cou
     -- no type computes with a const parameter (`types.arg.const`)
     | .loc d "generic" => throw (some (if (f.constParam d).isSome then "P0294" else "P0209"))
     | .item key =>
-      if busy.contains key then throw none
       if w.kinds[key]? != some "ConstItem" then
         throw (if ["StructItem", "EnumItem", "UnionItem", "TypeItem", "TraitItem"].contains
           (w.kinds.getD key "") then some "P0209" else none)
-      let some (gi, decl) := w.locate key | throw none
-      let g := w.files[gi]!
-      let some ty := (g.src.nodes decl).find? (fun c => isType (g.src.kind c)) | throw none
-      match (segments g.src ty).1.back?.bind (g.names[·]?) with
-      | some (.builtin "prim" "usize") =>
-        let some value := ((g.src.children decl).toList.dropWhile (g.src.kind · != "Eq")).find?
-          (fun c => !g.src.isToken c) | throw none
-        -- what is wrong with a constant is reported at its declaration
-        (countValue w gi value (key :: busy)).mapError fun _ => none
-      | some (.builtin "prim" _) => throw (some "P0200")
-      | _ => throw none
+      read (c.count n)
+    | .member =>
+      read (c.namesMember n)
+      read (c.count n)
     | _ => throw none
+  | "FieldExpr" | "IndexExpr" | "MethodCall" =>
+    for i in ← read (c.reads n) do let _ ← countValue w fi i
+    read (c.count n)
+  | "CallExpr" =>
+    match c.sizeCall? n with
+    | some (_, #[]) => throw (some "P0334")
+    | some (_, #[_]) => if (c.query? n).isSome then read (c.count n) else throw none
+    | some _ => throw (some "P0201")
+    | none => throw none
   | "BinExpr" =>
     let [a, b] := (f.nodes n).toList | throw none
     let op := String.join (((f.children n).toList.filter f.isToken).map f.text)
-    let a ← countValue w fi a busy
-    let b ← match countValue w fi b busy with
+    let a ← countValue w fi a
+    let b ← match countValue w fi b with
       -- a shift's count is of any unsigned type (`ops.int.bits`)
       | .error (some "P0200") => throw (if op == "<<" || op == ">>" then none else some "P0200")
       | b => b
@@ -1256,31 +2349,19 @@ def constArg (w : World) (sc : TyScope) (n : Nat) : Ty :=
 /-- The error of a written const argument. -/
 def countError (w : World) (fi n : Nat) (scope : Option TyScope) : Array (String × Nat) :=
   match readCount w (scope.getD { file := fi, generics := #[], selfTy := none }) n with
+  | .error (some "P0337") =>
+    let f := w.files[fi]!.src
+    let decl := (List.range n).reverse.find? fun d =>
+      ["StructItem", "EnumItem", "UnionItem"].contains (f.kind d) && f.within n d
+    #[("P0337", ((decl.bind (f.child · "Ident")).getD n))]
   | .error (some code) => #[(code, n)]
   | _ => #[]
 
-/-- Whether a field's type is logical: a proof, a permission, a logical
-type of `std`, or a type of the program declared `Logical`. -/
-partial def logicalTy (w : World) (fi : Nat) (n : Nat) : Bool :=
-  let tf := w.files[fi]!
-  let f := tf.src
-  let n := f.unparenthesized n
-  match f.kind n with
-  | "ProofType" => true
-  | "PathType" =>
-    match (segments f n).1.back? with
-    | some last => match tf.names[last]?.getD .unresolved with
-      | .builtin "logical" _ => true
-      | .builtin "marker" _ => true
-      -- a model, `ModelOf<T>`, is a logical value (`types.logical.model`)
-      | .planned "logical" "ModelOf" => true
-      | .item key => w.kinds[key]? == some "PermItem" || w.kinds[key]? == some "PropItem" ||
-        (w.locate key).any (fun (file,decl) =>
-          ["StructItem", "EnumItem"].contains (w.files[file]!.src.kind decl) &&
-          hasClass w file decl "Logical")
-      | d => logicalStdDef d
-    | none => false
-  | _ => false
+/-- The types whose size or alignment an expression asks for. -/
+partial def measured (w : World) (fi n : Nat) : Array Nat :=
+  match ({ w, file := fi } : ConstCx).query? n with
+  | some (_, ty) => #[ty]
+  | none => (w.files[fi]!.src.nodes n).flatMap (measured w fi)
 
 def logicalConstant (w : World) (key : String) : Bool := Id.run do
   if w.kinds[key]? != some "ConstItem" then return false
@@ -1819,7 +2900,8 @@ where
                 | some body =>
                   let inner := readTy w { file := fi, generics := gens, selfTy := none } body
                     (key :: busy)
-                  inner.subst (fit gens.size).toArray
+                  let given := writtenArgs w sc gens gargs busy
+                  inner.subst ((List.range gens.size).map (given.getD · .unknown)).toArray
           | _ => .error
       | .unresolved => .error
       | _ => .unknown
@@ -1890,6 +2972,8 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
   let tf := w.files[fi]!
   let f := tf.src
   let mut out := (notTypes w fi n).map ("P0209", ·)
+  let count (scope : Option TyScope) (n : Nat) :=
+    countError w fi n scope ++ (measured w fi n).flatMap (typeErrors w fi · scope)
   let rec walk (scope : Option TyScope) (n : Nat) : Array (String × Nat) := Id.run do
     let mut acc := #[]
     if f.kind n == "PathType" then
@@ -1917,11 +3001,11 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
             let required := (a.generics.filter (·.default.isNone)).size
             if given > a.generics.size || given < required then acc := acc.push ("P0201", n)
             for (g, node) in a.generics.zip (argNodes f gargs) do
-              if g.kind == .const then acc := acc ++ countError w fi node scope
+              if g.kind == .const then acc := acc ++ count scope node
           if let (some arguments, some count) := (f.child n "ValueArgs", logicalStructIndices w (.item key)) then
             if (f.nodes arguments).size != count then acc := acc.push ("P0201", n)
     if f.kind n == "ArrayType" then
-      if let some len := (f.nodes n)[1]? then acc := acc ++ countError w fi len scope
+      if let some len := (f.nodes n)[1]? then acc := acc ++ count scope len
     -- inside a trait value type, its binders are in scope
     if let some form := anyFormOf w fi n then
       let params := (f.nodes form).filter (f.kind · == "Param")
@@ -1965,6 +3049,11 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
     return acc
   out := out ++ walk scope n
   return out
+
+/-- The errors of a written const argument, also in the types that it asks the
+size of. -/
+def countErrors (w : World) (fi n : Nat) (scope : Option TyScope) : Array (String × Nat) :=
+  countError w fi n scope ++ (measured w fi n).flatMap (typeErrors w fi · scope)
 
 /-- Explicit coverage boundary for short forms whose relevant candidates this
 reference cannot yet represent. `unknown` must not masquerade as success. -/
@@ -2444,6 +3533,27 @@ private def implHead (tf : TFile) (n : Nat) : String × List String × Array Str
     if f.isToken i then tokens := tokens.push (f.text i)
   return (tf.pkg, f.dirs, tokens)
 
+/-- Enter the constant or static `n` with its type. -/
+def declareValue (w : World) (fi n : Nat) : World := Id.run do
+  let tf := w.files[fi]!
+  let f := tf.src
+  let some t := (f.nodes n).find? (isType <| f.kind ·) | return w
+  let around := (f.implAround? n).bind fun i => ((f.nodes i).filter (isType <| f.kind ·)).back?
+  let sc : TyScope := { file := fi, generics := #[], selfTy := none }
+  let selfTy := around.map (readTy w sc)
+  let ty := readTy w { sc with selfTy } t
+  -- the name of a `static mut` is its handle (`static.mut.handle`)
+  let ty := match w.lang.get? "mem.static_mut" with
+    | some handle => if f.kind n == "StaticItem" && f.has n "Mut" then .adt handle [ty] else ty
+    | none => ty
+  let w := { w with values := w.values.insert (keyOf tf n) ty }
+  -- a constant of a logical type is a logical constant (`const.logical`): a
+  -- logic fn with no parameters
+  if f.kind n != "ConstItem" || !logicalTy w fi t then return w
+  return { w with
+    fnOf := w.fnOf.insert (keyOf tf n) w.fns.size
+    fns := w.fns.push { constantFn f fi n #[] ty with owner := selfTy } }
+
 def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
   let mut w : World := { files, pointerBits, byPath := {}, adts := {}, fns := #[], methods := {}, ifaceMethods := {}, localFns := {}, fnOf := {},
                          ifaces := {}, values := {}, kinds := {} }
@@ -2461,6 +3571,20 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
     for n in fileDecls tf.src 0 do
       if itemKinds.contains (tf.src.kind n) then
         w := { w with kinds := w.kinds.insert (keyOf tf n) (tf.src.kind n) }
+    for n in tf.src.localConstants do
+      w := { w with kinds := w.kinds.insert (keyOf tf n) (tf.src.kind n) }
+  -- the implementations without a trait, whose constants types may name
+  for fi in [0:files.size] do
+    let tf := files[fi]!
+    let f := tf.src
+    for n in f.nodes 0 do
+      if f.kind n != "ImplItem" then continue
+      let #[type] := (f.nodes n).filter (isType <| f.kind ·) | continue
+      let named := ((segments f type).1.back?).bind (tf.names[·]?)
+      let some base := named.bind (typeHead w ·) | continue
+      -- only std has one of a primitive type
+      if base matches .item _ || tf.standard then
+        w := { w with implBlocks := w.implBlocks.push { base, file := fi, node := n, type } }
   -- An open struct has its public fields and classes in the spec.
   for fi in [:files.size] do
     let tf := files[fi]!
@@ -2611,6 +3735,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
             let tok ← (segments f path).1.back?
             let .item key ← tf.names[tok]? | none
             if w.kinds[key]? == some "TraitItem" then some key else none
+        if (selfTy matches .param _) && implementedTrait.any (structuralTrait w) then continue
         let traitContext := implementedTrait.map fun key =>
           let (_, args) := segments f tys[0]!
           {key,receiver := selfTy,arguments := (argNodes f args).map (readTy w sc) : TraitApplication}
@@ -2633,7 +3758,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           if f.kind m == "ConstItem" && !iface then
             let some head := selfNode | continue
             let some tok := (segments f head).1.back? | continue
-            let some base := tf.names[tok]? | continue
+            let some base := (tf.names[tok]?).bind (typeHead w ·) | continue
             let some name := f.child m "Ident" | continue
             let some ty := (f.nodes m).find? (fun c => isType (f.kind c)) | continue
             constants := constants.push {
@@ -2707,21 +3832,9 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           if f.kind m == "FnItem" then
             w := { w with fnOf := w.fnOf.insert (keyOf tf m) w.fns.size,
                           fns := w.fns.push (collectFn w fi m #[] none) }
-      | "ConstItem" | "StaticItem" =>
-        let sc : TyScope := { file := fi, generics := #[], selfTy := none }
-        if let some t := (f.nodes n).find? (fun c => isType (f.kind c)) then
-          let ty := readTy w sc t
-          -- the name of a `static mut` is its handle (`static.mut.handle`)
-          let ty := match w.lang.get? "mem.static_mut" with
-            | some handle => if f.kind n == "StaticItem" && f.has n "Mut" then .adt handle [ty] else ty
-            | none => ty
-          w := { w with values := w.values.insert (keyOf tf n) ty }
-          -- a constant of a logical type is a logical constant
-          -- (`const.logical`): a logic fn with no parameters
-          if f.kind n == "ConstItem" && logicalTy w fi t then
-            w := { w with fnOf := w.fnOf.insert (keyOf tf n) w.fns.size,
-                          fns := w.fns.push (constantFn f fi n #[] ty) }
+      | "ConstItem" | "StaticItem" => w := declareValue w fi n
       | _ => pure ()
+    for n in f.localConstants do w := declareValue w fi n
   for fi in [0:files.size] do
     let tf := files[fi]!
     for n in nestedFunctions tf.src 0 do

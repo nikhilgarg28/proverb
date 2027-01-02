@@ -123,6 +123,7 @@ impl P<'_> {
             Unfold,
             Using,
             Try,
+            Asm,
             SelfLower,
             SelfUpper,
             Lt,
@@ -133,7 +134,7 @@ impl P<'_> {
     /// An expression that is complete at its closing brace when it starts a
     /// statement: `if c { a } else { b }` needs no `;` after it.
     fn at_block_like(&self) -> bool {
-        self.at_any(&[If, Match, While, Loop, For, LBrace, Using, Try])
+        self.at_any(&[If, Match, While, Loop, For, LBrace, Using, Try, Asm])
     }
 
     pub(crate) fn expr(&mut self) {
@@ -449,9 +450,11 @@ impl P<'_> {
                 self.expr_bp(PREFIX);
                 PrefixExpr
             }
+            // the value that it leads to, as `x.*` (`ops.deref.star`)
             Star => {
-                self.prefix_star();
-                PrefixExpr
+                self.bump();
+                self.expr_bp(PREFIX);
+                DerefExpr
             }
             Amp => {
                 self.bump();
@@ -536,38 +539,6 @@ impl P<'_> {
             }
         };
         Some(self.close(m, kind))
-    }
-
-    /// `*x`, which is written `x.*` (`syntax.expr`), and `**x`, which is
-    /// written `x.*.*`.
-    fn prefix_star(&mut self) {
-        let at = self.pos;
-        while self.eat(Star) {}
-        let steps = ".*".repeat(self.pos - at);
-        let atom = !self.at_any(&[Minus, Bang, Amp]);
-        let start = self.tok(0).start as usize;
-        self.expr_bp(PREFIX);
-        let end = self.prev_end() as usize;
-        let text = self.text;
-        self.report_at(at, |p| {
-            let mut d = Diagnostic::new(
-                codes::OLD_SPELLING,
-                "`.*` is written after the value that it follows",
-                p.tok(0).span(),
-                "not written so",
-            );
-            if start < end {
-                let value = &text[start..end];
-                let now = if atom {
-                    format!("{value}{steps}")
-                } else {
-                    format!("({value}){steps}")
-                };
-                let span = Span::new(p.tok(0).start, end as u32);
-                d = d.fix(format!("write `{now}`"), span, now);
-            }
-            d
-        });
     }
 
     fn postfix_expr(&mut self) -> Option<Closed> {
@@ -787,6 +758,10 @@ impl P<'_> {
                     |p| p.at_any(&[Amp, Mut, SelfLower]) || p.at_type_start(),
                     Self::capture,
                 );
+                // the names of the method's parameters (`fn.closure.generics`)
+                if self.at(Lt) {
+                    self.generics();
+                }
                 self.closure();
                 ClosureExpr
             }
@@ -887,6 +862,31 @@ impl P<'_> {
                 self.bump();
                 self.body("the body of the try block");
                 TryBlockExpr
+            }
+            // `asm x86_64 [rax = x] { .. }` (`syntax.asm`)
+            Asm => {
+                self.bump();
+                self.expect(
+                    Ident,
+                    "the architecture that the `asm` block is for, such as `x86_64`",
+                );
+                if self.at(LBracket) {
+                    self.list(
+                        RBracket,
+                        AsmInputs,
+                        "the inputs of the `asm` block",
+                        |p| p.at(Ident),
+                        |p| {
+                            let input = p.open();
+                            p.bump();
+                            p.expect(Eq, "`=` and the value that the register starts with");
+                            p.expr();
+                            p.close(input, AsmInput);
+                        },
+                    );
+                }
+                self.body("the instructions of the `asm` block");
+                AsmExpr
             }
             Using => {
                 self.using_head();
@@ -1188,8 +1188,12 @@ impl P<'_> {
     /// local's; resolution tells the two apart (`fn.capture.entry`).
     fn capture(&mut self) {
         let entry = self.open();
-        self.eat(Amp);
+        let borrows = self.eat(Amp);
         self.eat(Mut);
+        // `&*x` borrows what the borrow `x` leads to
+        if borrows {
+            self.eat(Star);
+        }
         if self.at(SelfLower) {
             self.bump();
         } else if self.at_type_start() {
@@ -1208,11 +1212,18 @@ impl P<'_> {
         let toks = self.toks;
         let tables = self.generic.get_or_insert_with(|| GenericTables::new(toks));
         let close = tables.pairs[self.pos];
-        if close == NO_PAIR || toks[close as usize + 1].kind != Pipe {
+        if close == NO_PAIR || !matches!(toks[close as usize + 1].kind, Pipe | Lt) {
             return false;
         }
         let before = self.save();
         self.pos = close as usize + 1;
+        if self.at(Lt) {
+            self.generics();
+            if self.errors_since(&before) || !self.at(Pipe) {
+                self.restore(before);
+                return false;
+            }
+        }
         self.closure_params();
         let complete = !self.errors_since(&before);
         self.restore(before);

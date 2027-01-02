@@ -53,11 +53,11 @@ impl PartMut<Pair> for Second {
 
 fn main() -> u32 {
     let mut p = Pair { a: 1, b: 2 };
-    using p.lend_mut() as r {
+    using *p.lend_mut() as r {
         match project_mut(r, Second {}) {
             Ok(mut second) => {
-                let x = &mut second.deref_mut();
-                x = 42;
+                let x = &mut *second.deref_mut();
+                *x = 42;
             }
             Err(_) => {},
         }

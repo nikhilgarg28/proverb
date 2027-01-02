@@ -146,11 +146,15 @@ pub struct Enum {
     /// A union (`types.union`): no tag is stored, every payload starts at
     /// offset 0.
     pub untagged: bool,
-    /// The integer type of the tag of an `extern enum` (`layout.repr.tag`): a
-    /// value is a struct of C of the tag and a union of the payloads. The tag
-    /// of any other enum that stores one is a `u32`.
+    /// The integer type of a declared tag (`layout.repr.tag`): a value is a
+    /// struct of C of the tag and a union of the payloads. The tag of any
+    /// other enum that stores one is a `u32`.
     #[serde(default)]
     pub tag: Option<TypeId>,
+    /// The stored bit pattern of a declared tag, by variant. Empty when the
+    /// compiler chooses the tag.
+    #[serde(default)]
+    pub tag_values: Vec<u64>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub struct LocalId(pub usize);
@@ -479,6 +483,94 @@ pub struct Program {
     /// of its declaration (`foreign.callback`): C has one for all of them.
     #[serde(default)]
     pub imported_instances: std::collections::BTreeMap<usize, String>,
+    /// The functions without a body that are instances of generic Rust
+    /// functions (`rust.generic.instances`).
+    #[serde(default)]
+    pub rust_calls: std::collections::BTreeMap<usize, RustCall>,
+    /// The generic Rust types of which the program has values.
+    #[serde(default)]
+    pub rust_rooms: Vec<RustRoom>,
+}
+
+/// The generic Rust code that a program can use, as the bridge to its crates
+/// declares it, by the paths of the declarations.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Rust {
+    /// What no other program has, for the names of the C functions.
+    pub names: String,
+    /// The generic imports that are functions of Rust, and how many of their
+    /// parameters are values.
+    pub functions: std::collections::BTreeMap<String, usize>,
+    /// The types that are Rust's, with and without type parameters.
+    pub types: std::collections::BTreeSet<String>,
+    /// The structs for the bytes of a value of a generic Rust type. What they
+    /// declare says nothing about their size.
+    pub rooms: std::collections::BTreeSet<String>,
+    /// Rust's traits that a program can implement, and the functions by which
+    /// Rust calls such an implementation, with the number of their parameters
+    /// that are values (`rust.generic.implement`).
+    pub traits: std::collections::BTreeMap<String, Vec<(String, usize)>>,
+    /// The size and alignment that rustc gives such a struct at its type
+    /// arguments, by the name of that instance. An unknown one is taken to
+    /// be empty, and a build asks rustc for it (`rust.generic.sizes`).
+    pub sizes: std::collections::BTreeMap<String, (u64, u64)>,
+}
+
+/// An instance of a generic Rust function. The C function takes the address of
+/// the place for the result, that of each argument, and for each of `own` the
+/// address of a pointer to the function that drops a value, or null.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct RustCall {
+    /// The name of the C function.
+    pub symbol: String,
+    /// The name of the import.
+    pub function: String,
+    pub arguments: Vec<RustArgument>,
+    /// The types of the program in the arguments, each once.
+    pub own: Vec<RustType>,
+    /// What these implement of Rust's traits, as far as the bounds ask for it:
+    /// the position in `own`, and the trait with its type arguments. After the
+    /// addresses for `own`, the function takes those of pointers to each
+    /// function of these traits.
+    pub implemented: Vec<(usize, String, Vec<RustArgument>)>,
+    /// How many addresses the C function takes.
+    pub parameters: usize,
+}
+
+/// A type argument of generic Rust code.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub enum RustArgument {
+    /// A type that is the same in both languages, by its name.
+    Same(String),
+    /// A Rust type by the path of its declaration, at its arguments.
+    Rust(String, Vec<RustArgument>),
+    /// A type of the program, by its position in `own`.
+    Own(usize),
+}
+
+/// A type of the program that Rust code is used with.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct RustType {
+    pub name: String,
+    pub ty: TypeId,
+    /// A copy of its bytes is a value too.
+    pub copy: bool,
+    /// It holds a cell (`cell.holds`).
+    pub cell: bool,
+}
+
+/// The bytes of a value of a generic Rust type at these arguments, with the
+/// size and alignment that the program was erased with.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct RustRoom {
+    /// The name of the instance in [`Rust::sizes`].
+    pub shown: String,
+    /// The path of the struct.
+    pub name: String,
+    pub arguments: Vec<RustArgument>,
+    pub own: Vec<RustType>,
+    pub size: u64,
+    pub align: u64,
 }
 
 pub(crate) fn source_symbol(name: &str) -> [u8; 32] {
@@ -659,6 +751,8 @@ pub enum Operand {
     SizeOf(TypeId),
     /// The alignment in bytes of a concrete type, as a `usize`.
     AlignOf(TypeId),
+    /// The byte offset of a concrete struct field, counting retained fields.
+    OffsetOf(TypeId, usize),
     /// Whether a value of a concrete type is one pointer and nothing else
     /// ([`Program::is_pointer`]), as a `bool`.
     IsPointer(TypeId),
@@ -740,10 +834,18 @@ pub enum Value {
     Struct(usize, Vec<Operand>),
     Enum(usize, usize, Vec<Operand>),
     Address(Place),
+    /// The data pointer stored in a slice descriptor, even for an empty range.
+    SliceData(Place),
     Load(LocalId),
     /// Internal layout adapter: object pointers only, never function pointers.
     /// Erasure introduces this after the original generic body was checked.
     PointerCast(Operand, TypeId),
+    /// Observe the address as a target word. This does not grant access.
+    PointerAddress(Operand),
+    /// A non-inbounds byte displacement by tag bits known to be clear,
+    /// and its inverse. Both preserve the base pointer's provenance.
+    PointerTag(Operand, Operand),
+    PointerClear(Operand, Operand),
     /// A pointer plus a number of bytes (a `usize`), as a pointer of the
     /// destination's type: how a shared generic body reaches a field whose
     /// offset it computes from witnesses.
@@ -911,7 +1013,7 @@ macro_rules! globals {
                     Operand::ForeignFn(id) => visit(GlobalRef::ForeignFn(id)),
                     Operand::Address(id) => visit(GlobalRef::Static(id)),
                     Operand::Read(p) => place(p, visit),
-                    Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
+                    Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::OffsetOf(t, _) | Operand::IsPointer(t) => {
                         visit(GlobalRef::Type(t))
                     }
                     Operand::U32(_) | Operand::Integer { .. } | Operand::Bool(_)
@@ -936,12 +1038,12 @@ macro_rules! globals {
                     match v {
                         Value::Use(o) | Value::CharConversion(o) | Value::FloatBitConversion(o)
                         | Value::Not(o) | Value::Count(_, o) | Value::Neg(_, o)
-                        | Value::IsNull(o) | Value::JoinThread(o) | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
+                        | Value::PointerAddress(o) | Value::IsNull(o) | Value::JoinThread(o) | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
                         Value::Convert(_, o, t) | Value::PointerCast(o, t) => {
                             operand(o, &mut visit)?;
                             visit(GlobalRef::Type(t))?;
                         }
-                        Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) | Value::TryAlloc(a, b)
+                        Value::Prim(_, _, a, b) | Value::PointerTag(a, b) | Value::PointerClear(a, b) | Value::Offset(a, b) | Value::Slot(a, b) | Value::TryAlloc(a, b)
                         | Value::StartThread(a, b) => {
                             operand(a, &mut visit)?;
                             operand(b, &mut visit)?;
@@ -965,7 +1067,7 @@ macro_rules! globals {
                         Value::Array(os) => {
                             for o in os { operand(o, &mut visit)?; }
                         }
-                        Value::Address(p) | Value::Range(p, ..) | Value::Len(p, ..) => {
+                        Value::Address(p) | Value::SliceData(p) | Value::Range(p, ..) | Value::Len(p, ..) => {
                             place(p, &mut visit)?;
                         }
                         Value::EmptyPtr | Value::NullPtr | Value::SlotMark | Value::Load(_) => {}
@@ -1028,11 +1130,14 @@ impl Stmt {
                 | Value::Convert(_, o, _)
                 | Value::CharConversion(o)
                 | Value::FloatBitConversion(o)
+                | Value::PointerAddress(o)
                 | Value::PointerCast(o, _)
                 | Value::IsNull(o)
                 | Value::JoinThread(o)
                 | Value::ArrayRepeat(o) => visit(o),
                 Value::Prim(_, _, a, b)
+                | Value::PointerTag(a, b)
+                | Value::PointerClear(a, b)
                 | Value::Offset(a, b)
                 | Value::Slot(a, b)
                 | Value::TryAlloc(a, b)
@@ -1049,6 +1154,7 @@ impl Stmt {
                     os.iter().for_each(visit)
                 }
                 Value::Address(_)
+                | Value::SliceData(_)
                 | Value::Load(_)
                 | Value::Range(..)
                 | Value::Len(..)
@@ -1232,6 +1338,15 @@ impl Program {
             _ => 32,
         }
     }
+
+    pub fn tag_value(&self, e: usize, variant: usize) -> u64 {
+        self.enums[e]
+            .tag_values
+            .get(variant)
+            .copied()
+            .unwrap_or(variant as u64)
+    }
+
     /// Whether some variant of the enum has a payload with bytes.
     pub fn has_payload(&self, e: usize) -> bool {
         let mut fields = self.enums[e].variants.iter().flat_map(|v| &v.fields);

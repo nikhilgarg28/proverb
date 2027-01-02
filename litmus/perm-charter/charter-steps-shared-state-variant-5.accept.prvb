@@ -63,7 +63,7 @@ struct Right<R: ?Discard + Charter, key: Asset<R>> {
 #[attr(Erase)] fn replay<R: ?Discard + Charter, key: Asset<R>, e: R>(
     value: Nat, count: Nat, held: &Share<R, key, e>
 ) needs(@(e === R::empty()), @(value === count)) {
-    let valid = Share::validate(&held);
+    let valid = Share::validate(held);
 }
 
 logic fn answer() -> @(42 === 42) { _ }

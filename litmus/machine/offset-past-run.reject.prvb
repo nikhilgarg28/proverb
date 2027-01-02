@@ -21,7 +21,7 @@ impl<T: ?Discard> State<HeapStake, (Loc, Nat)> for Cells<T> {
 fn cell<T: ?Discard, a: Loc, n: Nat>(p: Ptr<T>, c: &Claim<Heap, (Loc, Nat), Cells<T>, {(a, n)}>, k: usize) -> (q: Ptr<T>)
     needs(@(p.loc() === a))
 {
-    offset<T, HeapStake, Heap, (Loc, Nat), Cells<T>, {(a, n)}>(p, &c, k) //~ error[P0312]: cannot prove
+    offset<T, HeapStake, Heap, (Loc, Nat), Cells<T>, {(a, n)}>(p, c, k) //~ error[P0312]: cannot prove
 }
 
 fn main() -> u32 { 0 }

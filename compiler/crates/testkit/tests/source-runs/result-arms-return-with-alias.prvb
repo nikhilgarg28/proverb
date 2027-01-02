@@ -9,7 +9,7 @@ fn choose(p: &mut Pair, b: bool, u: u32, v: u32)
           @((b === false) ==> model!(final!(p)).first === model!(v)),
           @(model!(final!(p)).second === model!(p).second)) {
     let slot = &mut p.first;
-    if b { slot = u; } else { slot = v; }
+    if b { *slot = u; } else { *slot = v; }
 }
 
 fn main() -> u32 {

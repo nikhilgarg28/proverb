@@ -10,8 +10,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/lib.prvb": "use foundation::arch::x86_64::mov32_mem;\nfn fill(x: &mut u32)\n    gives(@(final!(x) === 4294967295))\n{\n    let set: @(x === 4294967295) = asm x86_64 [rdi = x.ptr()] {\n        mov32_mem(rdi.mem(&mut x), -1);\n        _\n    };\n}\n"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "RFC 0121 asm code is not parsed yet; this is paper source."
   }
 }

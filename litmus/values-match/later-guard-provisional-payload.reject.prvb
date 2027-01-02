@@ -13,13 +13,13 @@ fn inspect<T: ?Discard>(t: &T, take: bool) -> bool { take }
 fn transfer<T: ?Discard>(t: T) -> T { t }
 fn collect<T: ?Discard>(d: Delivery<T>, first: bool, second: bool, seen: &mut u32) -> T {
     match d {
-        Delivery::Mail(a) if { seen = if seen == 0 { 1 } else { 99 }; inspect(&a, first) } => { seen = if seen == 1 { 11 } else { 99 }; a },
-        Delivery::Desk(ticket) => { seen = 33; ticket },
+        Delivery::Mail(a) if { *seen = if *seen == 0 { 1 } else { 99 }; inspect(&a, first) } => { *seen = if *seen == 1 { 11 } else { 99 }; a },
+        Delivery::Desk(ticket) => { *seen = 33; ticket },
         Delivery::Mail(b) if {
-            let previous = seen;
-            seen = 2;
+            let previous = *seen;
+            *seen = 2;
             previous == 1 && { let moved = transfer(b); inspect(&moved, second) } //~ error[P0308]: `b` is moved out of a place held by `&`
-        } => { seen = if seen == 2 { 22 } else { 99 }; b },
+        } => { *seen = if *seen == 2 { 22 } else { 99 }; b },
         _ => unpack(d),
     }
 }

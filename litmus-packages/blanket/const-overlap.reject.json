@@ -1,0 +1,16 @@
+{
+  "question": "Do distinct names for const parameters distinguish headers?",
+  "spec": [
+    "gen.impl.coherence"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Tag<const N: usize> {}\nimpl<T, const N: usize> Tag<N> for T {}\nimpl<const M: usize> Tag<M> for bool {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "overlapping implementations"
+  }
+}

@@ -3,7 +3,7 @@
   "paths": [
     "matching::Shape"
   ],
-  "file": 86,
+  "file": 87,
   "module": "matching",
   "node": 1,
   "tys": [
@@ -60,7 +60,7 @@
     "matching::Named",
     "matching::Shape"
   ],
-  "file": 86,
+  "file": 87,
   "module": "matching",
   "node": 32,
   "tys": [
@@ -109,7 +109,7 @@
     "matching::area",
     "matching::Shape"
   ],
-  "file": 86,
+  "file": 87,
   "module": "matching",
   "node": 52,
   "tys": [
@@ -164,19 +164,19 @@
           "name": "w",
           "ty": 1,
           "mutable": false,
-          "node": 119
+          "node": 123
         },
         {
           "name": "h",
           "ty": 1,
           "mutable": false,
-          "node": 122
+          "node": 126
         },
         {
           "name": "w",
           "ty": 1,
           "mutable": false,
-          "node": 150
+          "node": 162
         }
       ],
       "body": {
@@ -272,14 +272,14 @@
                                     }
                                   },
                                   {
-                                    "node": 104,
+                                    "node": 106,
                                     "ty": 1,
                                     "role": "runtime",
                                     "kind": {
                                       "use": {
                                         "mode": "copy",
                                         "place": {
-                                          "node": 104,
+                                          "node": 106,
                                           "ty": 1,
                                           "role": "runtime",
                                           "kind": {
@@ -294,14 +294,14 @@
                             }
                           },
                           {
-                            "node": 108,
+                            "node": 112,
                             "ty": 1,
                             "role": "runtime",
                             "kind": {
                               "use": {
                                 "mode": "copy",
                                 "place": {
-                                  "node": 108,
+                                  "node": 112,
                                   "ty": 1,
                                   "role": "runtime",
                                   "kind": {
@@ -318,14 +318,14 @@
                 },
                 {
                   "pat": {
-                    "node": 113,
+                    "node": 117,
                     "ty": 0,
                     "kind": {
                       "variant": {
                         "variant": "Rect",
                         "fields": [
                           {
-                            "node": 118,
+                            "node": 122,
                             "ty": 1,
                             "kind": {
                               "bind": {
@@ -336,7 +336,7 @@
                             }
                           },
                           {
-                            "node": 121,
+                            "node": 125,
                             "ty": 1,
                             "kind": {
                               "bind": {
@@ -351,7 +351,7 @@
                     }
                   },
                   "guard": {
-                    "node": 125,
+                    "node": 129,
                     "ty": 2,
                     "role": "runtime",
                     "kind": {
@@ -359,14 +359,14 @@
                         "op": "eq",
                         "args": [
                           {
-                            "node": 126,
+                            "node": 132,
                             "ty": 1,
                             "role": "runtime",
                             "kind": {
                               "use": {
                                 "mode": "copy",
                                 "place": {
-                                  "node": 126,
+                                  "node": 132,
                                   "ty": 1,
                                   "role": "runtime",
                                   "kind": {
@@ -377,14 +377,14 @@
                             }
                           },
                           {
-                            "node": 130,
+                            "node": 138,
                             "ty": 1,
                             "role": "runtime",
                             "kind": {
                               "use": {
                                 "mode": "copy",
                                 "place": {
-                                  "node": 130,
+                                  "node": 138,
                                   "ty": 1,
                                   "role": "runtime",
                                   "kind": {
@@ -399,7 +399,7 @@
                     }
                   },
                   "body": {
-                    "node": 134,
+                    "node": 142,
                     "ty": 1,
                     "role": "runtime",
                     "kind": {
@@ -407,14 +407,14 @@
                         "op": "mul",
                         "args": [
                           {
-                            "node": 135,
+                            "node": 145,
                             "ty": 1,
                             "role": "runtime",
                             "kind": {
                               "use": {
                                 "mode": "copy",
                                 "place": {
-                                  "node": 135,
+                                  "node": 145,
                                   "ty": 1,
                                   "role": "runtime",
                                   "kind": {
@@ -425,14 +425,14 @@
                             }
                           },
                           {
-                            "node": 139,
+                            "node": 151,
                             "ty": 1,
                             "role": "runtime",
                             "kind": {
                               "use": {
                                 "mode": "copy",
                                 "place": {
-                                  "node": 139,
+                                  "node": 151,
                                   "ty": 1,
                                   "role": "runtime",
                                   "kind": {
@@ -449,14 +449,14 @@
                 },
                 {
                   "pat": {
-                    "node": 144,
+                    "node": 156,
                     "ty": 0,
                     "kind": {
                       "variant": {
                         "variant": "Rect",
                         "fields": [
                           {
-                            "node": 149,
+                            "node": 161,
                             "ty": 1,
                             "kind": {
                               "bind": {
@@ -467,7 +467,7 @@
                             }
                           },
                           {
-                            "node": 152,
+                            "node": 164,
                             "ty": 1,
                             "kind": "wild"
                           }
@@ -477,14 +477,14 @@
                   },
                   "guard": null,
                   "body": {
-                    "node": 156,
+                    "node": 170,
                     "ty": 1,
                     "role": "runtime",
                     "kind": {
                       "use": {
                         "mode": "copy",
                         "place": {
-                          "node": 156,
+                          "node": 170,
                           "ty": 1,
                           "role": "runtime",
                           "kind": {
@@ -508,9 +508,9 @@
   "paths": [
     "matching::classify"
   ],
-  "file": 86,
+  "file": 87,
   "module": "matching",
-  "node": 162,
+  "node": 176,
   "tys": [
     {
       "int": "i32"
@@ -558,40 +558,40 @@
           "name": "n",
           "ty": 0,
           "mutable": false,
-          "node": 168
+          "node": 182
         },
         {
           "name": "c",
           "ty": 1,
           "mutable": false,
-          "node": 175
+          "node": 189
         }
       ],
       "body": {
-        "node": 186,
+        "node": 200,
         "ty": 2,
         "stmts": [],
         "tail": {
-          "node": 189,
+          "node": 203,
           "ty": 2,
           "role": "runtime",
           "kind": {
             "match": {
               "scrutinee": {
-                "node": 191,
+                "node": 205,
                 "ty": 3,
                 "role": "runtime",
                 "kind": {
                   "tuple": [
                     {
-                      "node": 193,
+                      "node": 207,
                       "ty": 0,
                       "role": "runtime",
                       "kind": {
                         "use": {
                           "mode": "copy",
                           "place": {
-                            "node": 193,
+                            "node": 207,
                             "ty": 0,
                             "role": "runtime",
                             "kind": {
@@ -602,14 +602,14 @@
                       }
                     },
                     {
-                      "node": 197,
+                      "node": 211,
                       "ty": 1,
                       "role": "runtime",
                       "kind": {
                         "use": {
                           "mode": "copy",
                           "place": {
-                            "node": 197,
+                            "node": 211,
                             "ty": 1,
                             "role": "runtime",
                             "kind": {
@@ -625,12 +625,12 @@
               "arms": [
                 {
                   "pat": {
-                    "node": 203,
+                    "node": 217,
                     "ty": 3,
                     "kind": {
                       "tuple": [
                         {
-                          "node": 205,
+                          "node": 219,
                           "ty": 0,
                           "kind": {
                             "lit": {
@@ -639,7 +639,7 @@
                           }
                         },
                         {
-                          "node": 209,
+                          "node": 223,
                           "ty": 1,
                           "kind": "wild"
                         }
@@ -648,7 +648,7 @@
                   },
                   "guard": null,
                   "body": {
-                    "node": 213,
+                    "node": 227,
                     "ty": 2,
                     "role": "runtime",
                     "kind": {
@@ -660,12 +660,12 @@
                 },
                 {
                   "pat": {
-                    "node": 217,
+                    "node": 231,
                     "ty": 3,
                     "kind": {
                       "tuple": [
                         {
-                          "node": 219,
+                          "node": 233,
                           "ty": 0,
                           "kind": {
                             "lit": {
@@ -674,7 +674,7 @@
                           }
                         },
                         {
-                          "node": 222,
+                          "node": 236,
                           "ty": 1,
                           "kind": {
                             "lit": {
@@ -687,7 +687,7 @@
                   },
                   "guard": null,
                   "body": {
-                    "node": 226,
+                    "node": 240,
                     "ty": 2,
                     "role": "runtime",
                     "kind": {
@@ -699,13 +699,13 @@
                 },
                 {
                   "pat": {
-                    "node": 230,
+                    "node": 244,
                     "ty": 3,
                     "kind": "wild"
                   },
                   "guard": null,
                   "body": {
-                    "node": 233,
+                    "node": 247,
                     "ty": 2,
                     "role": "runtime",
                     "kind": {
@@ -730,9 +730,9 @@
     "matching::Named",
     "matching::Shape"
   ],
-  "file": 86,
+  "file": 87,
   "module": "matching",
-  "node": 238,
+  "node": 252,
   "tys": [
     {
       "adt": {
@@ -779,47 +779,47 @@
           "name": "n",
           "ty": 0,
           "mutable": false,
-          "node": 244
+          "node": 258
         },
         {
           "name": "id",
           "ty": 2,
           "mutable": false,
-          "node": 263
+          "node": 277
         },
         {
           "name": "shape",
           "ty": 1,
           "mutable": false,
-          "node": 266
+          "node": 280
         },
         {
           "name": "again",
           "ty": 0,
           "mutable": false,
-          "node": 276
+          "node": 290
         },
         {
           "name": "r",
           "ty": 2,
           "mutable": false,
-          "node": 311
+          "node": 325
         },
         {
           "name": "other",
           "ty": 1,
           "mutable": false,
-          "node": 337
+          "node": 351
         }
       ],
       "body": {
-        "node": 255,
+        "node": 269,
         "ty": 1,
         "stmts": [
           {
             "let": {
               "pat": {
-                "node": 259,
+                "node": 273,
                 "ty": 0,
                 "kind": {
                   "struct": {
@@ -827,7 +827,7 @@
                       [
                         "id",
                         {
-                          "node": 262,
+                          "node": 276,
                           "ty": 2,
                           "kind": {
                             "bind": {
@@ -841,7 +841,7 @@
                       [
                         "shape",
                         {
-                          "node": 265,
+                          "node": 279,
                           "ty": 1,
                           "kind": {
                             "bind": {
@@ -858,14 +858,14 @@
                 }
               },
               "init": {
-                "node": 269,
+                "node": 283,
                 "ty": 0,
                 "role": "runtime",
                 "kind": {
                   "use": {
                     "mode": "move",
                     "place": {
-                      "node": 269,
+                      "node": 283,
                       "ty": 0,
                       "role": "runtime",
                       "kind": {
@@ -881,7 +881,7 @@
           {
             "let": {
               "pat": {
-                "node": 275,
+                "node": 289,
                 "ty": 0,
                 "kind": {
                   "bind": {
@@ -892,7 +892,7 @@
                 }
               },
               "init": {
-                "node": 278,
+                "node": 292,
                 "ty": 0,
                 "role": "runtime",
                 "kind": {
@@ -901,14 +901,14 @@
                       [
                         "id",
                         {
-                          "node": 284,
+                          "node": 298,
                           "ty": 2,
                           "role": "runtime",
                           "kind": {
                             "use": {
                               "mode": "copy",
                               "place": {
-                                "node": 284,
+                                "node": 298,
                                 "ty": 2,
                                 "role": "runtime",
                                 "kind": {
@@ -922,7 +922,7 @@
                       [
                         "shape",
                         {
-                          "node": 289,
+                          "node": 303,
                           "ty": 1,
                           "role": "runtime",
                           "kind": {
@@ -943,20 +943,20 @@
           }
         ],
         "tail": {
-          "node": 298,
+          "node": 312,
           "ty": 1,
           "role": "runtime",
           "kind": {
             "match": {
               "scrutinee": {
-                "node": 300,
+                "node": 314,
                 "ty": 1,
                 "role": "runtime",
                 "kind": {
                   "use": {
                     "mode": "move",
                     "place": {
-                      "node": 300,
+                      "node": 314,
                       "ty": 1,
                       "role": "runtime",
                       "kind": {
@@ -969,14 +969,14 @@
               "arms": [
                 {
                   "pat": {
-                    "node": 305,
+                    "node": 319,
                     "ty": 1,
                     "kind": {
                       "variant": {
                         "variant": "Circle",
                         "fields": [
                           {
-                            "node": 310,
+                            "node": 324,
                             "ty": 2,
                             "kind": {
                               "bind": {
@@ -992,7 +992,7 @@
                   },
                   "guard": null,
                   "body": {
-                    "node": 314,
+                    "node": 328,
                     "ty": 1,
                     "role": "runtime",
                     "kind": {
@@ -1000,14 +1000,14 @@
                         "variant": "Rect",
                         "fields": [
                           {
-                            "node": 323,
+                            "node": 337,
                             "ty": 2,
                             "role": "runtime",
                             "kind": {
                               "use": {
                                 "mode": "copy",
                                 "place": {
-                                  "node": 323,
+                                  "node": 337,
                                   "ty": 2,
                                   "role": "runtime",
                                   "kind": {
@@ -1018,20 +1018,20 @@
                             }
                           },
                           {
-                            "node": 327,
+                            "node": 341,
                             "ty": 2,
                             "role": "runtime",
                             "kind": {
                               "use": {
                                 "mode": "copy",
                                 "place": {
-                                  "node": 327,
+                                  "node": 341,
                                   "ty": 2,
                                   "role": "runtime",
                                   "kind": {
                                     "field": {
                                       "base": {
-                                        "node": 328,
+                                        "node": 342,
                                         "ty": 0,
                                         "role": "runtime",
                                         "kind": {
@@ -1052,7 +1052,7 @@
                 },
                 {
                   "pat": {
-                    "node": 336,
+                    "node": 350,
                     "ty": 1,
                     "kind": {
                       "bind": {
@@ -1064,14 +1064,14 @@
                   },
                   "guard": null,
                   "body": {
-                    "node": 339,
+                    "node": 353,
                     "ty": 1,
                     "role": "runtime",
                     "kind": {
                       "use": {
                         "mode": "move",
                         "place": {
-                          "node": 339,
+                          "node": 353,
                           "ty": 1,
                           "role": "runtime",
                           "kind": {
@@ -1096,12 +1096,12 @@
     "matching::first",
     "std::ops::Index::index",
     "std::ops::Proved",
-    "std::slice::impl#ea07ec3b0c0449f14d14253082aa8a5dfdc300c84062f07a379a554d0dff7f3b",
-    "std::ops::impl#a0cf6d5d73cf715ffe04d2f59d5dac5719716724ca7963be3b2802ca286e911b"
+    "std::slice::impl#bf3aa04097a33aab3085393ee26debbba69329b919545bf616af09a5bf672211",
+    "std::ops::impl#d23237cc198d58fb2462a5ccacf311faed009a7bbb8955bcf4aaae68dba37b33"
   ],
-  "file": 86,
+  "file": 87,
   "module": "matching",
-  "node": 345,
+  "node": 359,
   "tys": [
     {
       "int": "u32"
@@ -1157,15 +1157,15 @@
           "name": "xs",
           "ty": 1,
           "mutable": false,
-          "node": 351
+          "node": 365
         }
       ],
       "body": {
-        "node": 368,
+        "node": 382,
         "ty": 0,
         "stmts": [],
         "tail": {
-          "node": 371,
+          "node": 385,
           "ty": 0,
           "role": "runtime",
           "kind": {
@@ -1173,20 +1173,20 @@
               "op": "add",
               "args": [
                 {
-                  "node": 372,
+                  "node": 386,
                   "ty": 0,
                   "role": "runtime",
                   "kind": {
                     "use": {
                       "mode": "copy",
                       "place": {
-                        "node": 372,
+                        "node": 386,
                         "ty": 0,
                         "role": "runtime",
                         "kind": {
                           "index": {
                             "base": {
-                              "node": 373,
+                              "node": 387,
                               "ty": 1,
                               "role": "runtime",
                               "kind": {
@@ -1194,7 +1194,7 @@
                               }
                             },
                             "index": {
-                              "node": 377,
+                              "node": 391,
                               "ty": 2,
                               "role": "runtime",
                               "kind": {
@@ -1238,20 +1238,20 @@
                   }
                 },
                 {
-                  "node": 381,
+                  "node": 395,
                   "ty": 0,
                   "role": "runtime",
                   "kind": {
                     "use": {
                       "mode": "copy",
                       "place": {
-                        "node": 381,
+                        "node": 395,
                         "ty": 0,
                         "role": "runtime",
                         "kind": {
                           "index": {
                             "base": {
-                              "node": 382,
+                              "node": 396,
                               "ty": 1,
                               "role": "runtime",
                               "kind": {
@@ -1259,7 +1259,7 @@
                               }
                             },
                             "index": {
-                              "node": 386,
+                              "node": 400,
                               "ty": 2,
                               "role": "runtime",
                               "kind": {

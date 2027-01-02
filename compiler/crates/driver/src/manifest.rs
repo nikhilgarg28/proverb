@@ -6,6 +6,8 @@ mod git_resolution;
 mod lockfile;
 mod patches;
 mod resolution;
+pub mod rust_crates;
+mod rust_toolchain;
 mod script;
 mod sources;
 mod workspace;
@@ -37,6 +39,8 @@ pub struct Selected {
     pub dependencies: Vec<Dependency>,
     pub features: Features,
     pub native: Vec<crate::native::Library>,
+    /// The Rust crates that it may use, by their names in Proverb.
+    pub rust: BTreeSet<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -541,7 +545,7 @@ fn select_inner(
     } else {
         lib.map(|t| (t, "lib", ""))
     };
-    let dependencies = dependencies(
+    let (dependencies, rust) = dependencies(
         &manifest,
         target,
         &configuration,
@@ -574,6 +578,7 @@ fn select_inner(
         own_library,
         dependencies,
         features,
+        rust: rust.iter().map(rust_crates::Entry::name).collect(),
     }))
 }
 
@@ -586,6 +591,9 @@ fn feature_dependency_keys<'a>(
     let mut keys = BTreeMap::new();
     let mut collect = |owner: &Table, kind: &str| -> Result<()> {
         for (key, entry) in table(owner, kind, path)?.into_iter().flatten() {
+            if key == rust_crates::KEY {
+                continue;
+            }
             let entry = entry
                 .as_table()
                 .ok_or_else(|| bad(path, format!("dependency `{key}` needs a source table")))?;
@@ -793,8 +801,9 @@ fn dependencies(
     path: &Path,
     scope: RequirementScope,
     workspace: Option<&Workspace>,
-) -> Result<Vec<Dependency>> {
+) -> Result<(Vec<Dependency>, Vec<rust_crates::Entry>)> {
     let mut entries = Vec::new();
+    let mut crates = Vec::new();
     let empty = Table::new();
     let shared = table(manifest, "dependencies", path)?.unwrap_or(&empty);
     let local = target
@@ -805,7 +814,20 @@ fn dependencies(
         })
         .transpose()?
         .unwrap_or(&empty);
-    if let Some(key) = shared.keys().find(|key| local.contains_key(*key)) {
+    let listed = |table: &Table| -> BTreeSet<String> {
+        let crates = table.get(rust_crates::KEY).and_then(Value::as_table);
+        crates.map_or_else(BTreeSet::new, |crates| crates.keys().cloned().collect())
+    };
+    if let Some(key) = listed(shared).intersection(&listed(local)).next() {
+        return Err(bad(
+            path,
+            format!("Rust crate `{key}` occurs in both unconditional tables"),
+        ));
+    }
+    if let Some(key) = shared
+        .keys()
+        .find(|key| *key != rust_crates::KEY && local.contains_key(*key))
+    {
         return Err(bad(
             path,
             format!("dependency `{key}` occurs in both unconditional tables"),
@@ -814,10 +836,17 @@ fn dependencies(
     if scope.keeps_dev()
         && let Some(dev) = table(manifest, "dev-dependencies", path)?
     {
-        entries.extend(
-            dev.iter()
-                .map(|(k, v)| (k, v, scope.dev_active(), true, "dev-dependencies".into())),
-        );
+        entries.extend(dev.iter().map(|(k, v)| {
+            (
+                k,
+                v,
+                scope.dev_active(),
+                true,
+                "dev-dependencies".into(),
+                "".into(),
+                None,
+            )
+        }));
     }
     let mut target_only = cfg.clone();
     for set in [&mut target_only.declared, &mut target_only.enabled] {
@@ -837,10 +866,17 @@ fn dependencies(
             }
         });
         if let Some(deps) = table(owner, "dependencies", path)? {
-            entries.extend(
-                deps.iter()
-                    .map(|(k, v)| (k, v, true, false, format!("{prefix}dependencies"))),
-            );
+            entries.extend(deps.iter().map(|(k, v)| {
+                (
+                    k,
+                    v,
+                    true,
+                    false,
+                    format!("{prefix}dependencies"),
+                    prefix.clone(),
+                    None,
+                )
+            }));
         }
         if let Some(platforms) = table(owner, "target", path)? {
             for (selector, data) in platforms {
@@ -885,6 +921,8 @@ fn dependencies(
                                 selected,
                                 development,
                                 format!("{prefix}target.{selector:?}.{key}"),
+                                prefix.clone(),
+                                Some(selector.as_str()),
                             )
                         }));
                     }
@@ -897,7 +935,18 @@ fn dependencies(
     let mut families = BTreeMap::new();
     let directory = path.parent().expect("absolute manifest has a parent");
     let mut output = Vec::new();
-    for (key, value, active, development, table) in entries {
+    for (key, value, active, development, table, owner, platform) in entries {
+        if key == rust_crates::KEY {
+            if active {
+                let place = rust_crates::Place {
+                    owner: &owner,
+                    platform,
+                    development,
+                };
+                crates.extend(rust_crates::read(value, &place, workspace, path)?);
+            }
+            continue;
+        }
         let alias = named(key, path)?;
         if aliases
             .insert(alias.clone(), key)
@@ -1043,7 +1092,7 @@ fn dependencies(
             });
         }
     }
-    Ok(output)
+    Ok((output, crates))
 }
 
 fn git_requirement(entry: &Table, path: &Path) -> Result<lockfile::Git> {

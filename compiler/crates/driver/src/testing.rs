@@ -830,17 +830,20 @@ impl Loader<'_> {
             graph,
             root,
         };
-        let key = Key::new(options, &package);
+        // the sizes of generic Rust types may change with each edit, and a live
+        // target keeps those that it has
+        let key = (!package.generic_rust()).then(|| Key::new(options, &package));
+        let live = live.zip(key.as_ref());
         let loaded = pipeline::load_in(
             options,
             timings,
             &mut self.inputs,
             Some(package),
-            live.map(|session| (Some(self.flags), &mut session.target(&key).frontend)),
+            live.map(|(session, key)| (Some(self.flags), &mut session.target(key).frontend)),
             self.instances.as_mut(),
             pipeline::Consumer::TestRunner,
         )?;
-        Ok(Target::new(loaded, Some(key), options.clone()))
+        Ok(Target::new(loaded, key, options.clone()))
     }
 
     /// Load the targets with their tests, each to run in its directory.
@@ -1477,6 +1480,7 @@ fn check(
     )?;
     bridges.unchanged(checked.program())?;
     let policy = options.erasure();
+    let batch = batch.filter(|_| !loaded.generic_rust());
     let library = batch.and_then(|slot| {
         let kernel = input.source.library_kernel.as_ref()?;
         Some(slot.get_or_init(|| LibraryInstances::new(kernel.clone(), options.target, policy)))
@@ -1485,25 +1489,32 @@ fn check(
     let tests: Vec<_> = wanted.iter().map(|&i| &loaded.tests[i]).collect();
     let fail = |e| crate::build::unsupported(e, &input.source, loaded, options.json);
     let roots = bridges.roots(&wanted, &checked).map_err(fail)?;
-    let fresh =
-        |threads| Erasure::new(&checked, options.target, policy)?.collect_roots(&roots, threads);
+    let fresh = |threads| {
+        let erase = |rust: Option<&_>| {
+            Erasure::new(&checked, options.target, policy)?
+                .with_rust(rust)
+                .collect_roots(&roots, threads)
+        };
+        loaded.erase(erase, fail, true)
+    };
     let erased = timings.measure("erase", || match library {
         Some(cache) => {
             let threads = options.threads;
-            cache.collect(&checked, Some(&roots), options.target, policy, threads)
+            let found = cache.collect(&checked, Some(&roots), options.target, policy, threads);
+            found.map_err(fail)
         }
         None => fresh(options.threads).map(|ir| (ir, 0)),
     });
     if options.verify_incremental && library.is_some() {
         let reference = timings.measure("verify-erasure", || fresh(1));
-        if erased.as_ref().map(|(ir, _)| ir) != reference.as_ref() {
+        if erased.as_ref().ok().map(|(ir, _)| ir) != reference.as_ref().ok() {
             return Err(Failure::mismatch("runtime program"));
         }
     }
-    let (mut ir, hits) = erased.map_err(fail)?;
+    let (mut ir, hits) = erased?;
     timings.reuse("erased-instance", hits, ir.functions.len() - hits);
     publish_reports(&mut ir, &tests)?;
-    if options.verify_incremental {
+    if options.verify_incremental && !loaded.generic_rust() {
         verify_projection(&checked, &ir, &tests, &roots, options, timings)?;
     }
     target.functions = Some(checked.functions().clone());
@@ -1542,12 +1553,15 @@ fn check_rest(
     }
     let checked = Checked13::again(&input.store, &input.program, functions);
     let rest = timings.measure("erase-rest", || {
-        Erasure::new(&checked, options.target, options.erasure())?
-            .beside(input.source.library_kernel.as_deref())
-            .collect(options.threads)
-    });
-    let rest =
-        rest.map_err(|e| crate::build::unsupported(e, &input.source, loaded, options.json))?;
+        let erase = |rust: Option<&_>| {
+            Erasure::new(&checked, options.target, options.erasure())?
+                .with_rust(rust)
+                .beside(input.source.library_kernel.as_deref())
+                .collect(options.threads)
+        };
+        let fail = |e| crate::build::unsupported(e, &input.source, loaded, options.json);
+        loaded.erase(erase, fail, false)
+    })?;
     proverb_codegen::VerifiedProgram::new(rest, options.threads).map_err(backend_error)?;
     publish();
     Ok(())
@@ -1783,11 +1797,9 @@ fn build(
     timings: &mut Timings,
     #[cfg(jit)] jitter: Option<&crate::jit::Resources>,
 ) -> Result<Runner> {
-    let artifacts = artifacts::TestArtifacts::new(
-        loaded.cache.as_ref(),
-        options.release,
-        &loaded.link_arguments,
-    );
+    let link_arguments = loaded.link_arguments();
+    let artifacts =
+        artifacts::TestArtifacts::new(loaded.cache.as_ref(), options.release, &link_arguments);
     let native = proverb_backend_cranelift::NativeOptions {
         optimize: options.release,
         retain_ir: false,

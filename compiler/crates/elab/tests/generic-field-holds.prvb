@@ -1,9 +1,9 @@
 struct Parcel<T> { before: u8, item: T, after: u32 }
 struct Row { first: u32, second: u32, third: u32 }
 fn replace<T>(p: &mut Parcel<T>, value: T) {
-    let root = &mut p;
+    let root = &mut *p;
     let item = &mut root.item;
-    item = value;
+    *item = value;
 }
 fn main() -> u32 {
     let mut a = Parcel { before: 1u8, item: Row { first: 1, second: 7, third: 8 }, after: 9u32 };

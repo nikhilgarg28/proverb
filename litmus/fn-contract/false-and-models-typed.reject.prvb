@@ -6,7 +6,7 @@ use std::logical::False as Empty;
 fn only_if_false() -> u32 gives(@Empty) { 42 } //~ error[P0312]: no fact in scope proves what this needs
 fn write(n: &mut u32) -> (r: u32)
     gives(@(final!(n) === 41), @(model!(r) === 42)) {
-    n = 41;
+    *n = 41;
     42
 }
 fn required(n: u32) -> u32 needs(@(model!(n) === 42)) { n }

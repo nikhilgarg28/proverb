@@ -14,12 +14,12 @@ impl Fungible for Marker {
 }
 
 fn compare<T: Fungible>(a: &T, b: &T) -> @(snap!(a) === snap!(b)) {
-    T::same(&a, &b)
+    T::same(a, b)
 }
 
 fn witness(m: &Marker) -> @(snap!(m) === snap!(m)) {
-    let known = <Marker as Fungible>::same(&m, &m);
-    compare<Marker>(&m, &m)
+    let known = <Marker as Fungible>::same(m, m);
+    compare<Marker>(m, m)
 }
 
 fn main() -> u32 { 42 }

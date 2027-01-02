@@ -22,7 +22,7 @@ fn swap<A: ?Discard + Allocator>(v: &mut Vec<u32, A>, i: usize, j: usize)
 }
 
 fn bump(n: &mut u32) {
-    n = n.wrapping_add(1);
+    *n = n.wrapping_add(1);
 }
 
 // The models of a slice and of a vector are lists of the same type, on

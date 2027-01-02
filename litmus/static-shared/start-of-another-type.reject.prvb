@@ -1,0 +1,5 @@
+//~ question: may a static `Atomic` start with a bare number?
+//~ spec: static.shared
+use std::sync::Atomic;
+
+static NEXT: Atomic<u64> = 0; //~ error[P0200]: the value has the type of the static

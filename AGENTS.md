@@ -68,6 +68,32 @@ A feature goes into the model first, with litmus and random tests, then
 into the compiler. When the three disagree, none wins: raise a `decision`
 issue. The usual cause is that the specification was vague or wrong.
 
+### The shared model keeps up
+
+The shared model (`lean/Reference`) states the rules of the specification
+itself, across all stages. Its
+[rule-status.tsv](lean/Reference/rule-status.tsv) has a row for every rule.
+When a rule is added or its meaning changes:
+
+- The design lists the rule in
+  [rule-unbuilt.tsv](lean/Reference/rule-unbuilt.tsv) with the number of
+  its RFC. Its row in `rule-status.tsv` stays true to the model as it is:
+  `outside the fragment` for a new rule.
+- The build removes that line. If the rule is about something the model
+  already covers, the same pull request updates the model at every stage
+  the rule touches, and the row names the Lean definition. Otherwise the
+  row's note says what the model lacks for the rule.
+- A build of only a part of the rule keeps the line and says in its `left`
+  column what remains. Each step of a longer build removes or updates the
+  lines of the rules that it works on.
+
+`applies, not modelled` is not an answer for a new or changed rule. The
+rows that have it are older. A change of words alone, listed in the RFC's
+`Reworded rules`, needs only `--refresh` where a definition is linked. Run
+`python3 lean/rule_inventory.py --base origin/main` from a commit. It finds
+the RFCs that a branch builds in its commits' subjects and, in continuous
+integration, in the pull request's title and under "What authorizes it".
+
 ## Every pull request is one of three kinds
 
 - **Design**: design records, rules, litmus examples, the trust model. No
@@ -265,10 +291,12 @@ cargo xtask bench                 # time the core checker; --record --note "<wha
 cargo xtask bench-backends --record # backend pipeline including C compilation/linking
 cargo xtask bench-gate --base origin/main   # instructions the core checker executes, against a base (needs valgrind)
 cargo xtask tuned-build           # a release `proverb` that compiles faster, built in two passes (needs `rustup component add llvm-tools`)
+cargo xtask rust-bridge           # lets the `proverb` built here use Rust crates (needs `rustup component add rustc-dev llvm-tools`)
 cargo test --workspace
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings
 
 cd lean && lake build && python3 run-tests.py    # Lean 4.36.0, no dependencies: the model and its tests
+python3 lean/rule_inventory.py --base origin/main  # the shared model keeps up with the rules this branch adds, changes or builds
 ```
 
 ## Playbooks

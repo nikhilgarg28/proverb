@@ -75,7 +75,8 @@ From `compiler/`, build the CLI with `cargo build -p proverb-driver`; the
 binary is `target/debug/proverb`. `cargo xtask tuned-build` makes a release
 binary that takes about 10% less time to compile a program than an ordinary
 one, `target/tuned/release/proverb`. Building it takes two to three times as
-long. For the currently supported source fragment:
+long. `cargo xtask rust-bridge` lets the binaries built here use Rust crates (it needs
+`rustup component add rustc-dev llvm-tools`). For the currently supported source fragment:
 
 ```sh
 proverb check path/to/package

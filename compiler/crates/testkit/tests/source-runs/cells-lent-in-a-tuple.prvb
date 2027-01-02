@@ -46,7 +46,7 @@ fn put<T: ?Send, U: ?Send>(t: &(Cell<T>, U), v: T) -> T {
 
 // The same from generic code, where the cells are of a hidden type.
 fn put_first<T: ?Send>(a: &Cell<T>, b: &Cell<T>, v: T) -> T {
-    put((&a, &b), v)
+    put((&*a, &*b), v)
 }
 
 fn main() -> u32 {

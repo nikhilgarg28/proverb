@@ -3,7 +3,7 @@
 use proverb_syntax::{Kind as K, Node};
 
 use super::{Exp, Fcx};
-use crate::constants::NoValue;
+use crate::constants::{NoValue, Within};
 use crate::ty::{Kind, Std, Store, Ty};
 
 impl<'r> Fcx<'_, 'r> {
@@ -28,21 +28,22 @@ impl<'r> Fcx<'_, 'r> {
         if !self.is_closed(target) {
             return None;
         }
-        let found = crate::constants::handle(
-            &self.cx.reader,
-            self.cx.sigs,
-            self.tys.local(),
-            self.f.owner,
-            (self.file, n),
-            target,
-        );
-        match found {
-            Ok(None) | Err(NoValue::NotConstant(..) | NoValue::Unsupported) => return None,
+        // a text is only itself: `"seven"` is no `Static<u32>`
+        if n.child(K::Str).is_some()
+            && !matches!(
+                self.tys.kind(target),
+                Kind::Str | Kind::Slice(_) | Kind::Std(Std::Static, _)
+            )
+        {
+            return None;
+        }
+        match self.within().forms_handle(self.file, n, target) {
+            Ok(true) => {}
             Err(NoValue::NoHandle(_, at)) => {
                 self.report(crate::constants::no_handle(at));
                 return Some(expected);
             }
-            Ok(Some(_)) | Err(NoValue::Stops(..)) => {}
+            _ => return None,
         }
         let reported = self.diags.len();
         // the array that a handle to a slice leads to has a length of its own
@@ -61,12 +62,26 @@ impl<'r> Fcx<'_, 'r> {
                 why: exp.why.clone(),
             }),
         );
-        match found {
-            Err(NoValue::Stops(_, d)) if self.diags.len() == reported => self.report(*d),
-            _ => {}
+        // what a constant that `n` names stops at is reported there
+        if self.diags.len() == reported
+            && let Err(NoValue::Stops(file, d)) = self.within().handle(self.file, n, target)
+            && file == self.file
+            && n.span().start <= d.primary.span.start
+            && d.primary.span.end <= n.span().end
+        {
+            self.report(*d);
         }
         self.handles.push(n.index());
         Some(expected)
+    }
+
+    fn within(&self) -> Within<'_, 'r> {
+        Within {
+            reader: &self.cx.reader,
+            sigs: self.cx.sigs,
+            local: self.tys.local(),
+            owner: (self.f.owner).map(|id| self.cx.sigs.impls[id.0 as usize].place()),
+        }
     }
 
     /// Whether `t` is one type wherever it is written: no parameter and

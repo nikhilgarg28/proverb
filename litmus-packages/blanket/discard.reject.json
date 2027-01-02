@@ -1,0 +1,16 @@
+{
+  "question": "Does plain T still require Discard?",
+  "spec": [
+    "gen.impl.no-blanket"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Count: ?Send { fn count(&self) -> u32; }\nimpl<T> Count for T { fn count(&self) -> u32 { 43u32 } }\n#[derive(!Discard)]\nstruct Lin { a: u32 }\nfn test(x: &Lin) -> u32 { x.count() }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Discard"
+  }
+}

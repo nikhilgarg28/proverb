@@ -584,6 +584,48 @@ def category(source, core, actual):
     return actual["verdict"] if actual["verdict"] == "unavailable" else core["verdict"]
 
 
+# These accepted programs need borrowed pattern semantics. Pin the blocking
+# rule and reason so a different gap or newly supported case needs review.
+BORROW_GAPS = {
+    "borrowed_tail.prvb": ("values.match.move", "match pattern on borrowed place"),
+    "shared_enum_match.prvb": ("values.match.move", "match pattern on borrowed place"),
+    "mut_enum_match.prvb": ("values.match.move", "match pattern on borrowed place"),
+}
+
+
+# Distinguish a move through &, a missing Deref implementation and a non-boolean condition.
+STAR_REJECTIONS = {
+    "star_shared.prvb": "values.modes.meaning",
+    "star_plain.prvb": "ops.deref.star",
+    "star_if_plain.prvb": "ops.deref.star",
+    "star_if_type.prvb": "types.primitive",
+}
+
+
+def check_borrows(rows):
+    missing = (BORROW_GAPS.keys() | STAR_REJECTIONS.keys()) - {row["fixture"] for row in rows}
+    if missing:
+        print("Missing borrow fixtures:", sorted(missing))
+    passed = not missing
+    for row in rows:
+        expected = BORROW_GAPS.get(row["fixture"])
+        rejection = STAR_REJECTIONS.get(row["fixture"])
+        if rejection:
+            matches = (row["result"] == "agree" and row["model"] == "reject"
+                       and row["detail"] == [rejection])
+        elif expected is None:
+            matches = row["result"] == "agree"
+        else:
+            rule, reason = expected
+            matches = (row["result"] == "gap" and row["gapRules"] == [rule]
+                       and row["detail"] == [reason] and row["compiler"]["verdict"] == "accept")
+        if not matches:
+            print(f'{row["fixture"]}: expected {expected or rejection or "agree"}, got {row["result"]} '
+                  f'{row["gapRules"]} {row["detail"]}, compiler {row["compiler"]["verdict"]}')
+            passed = False
+    return passed
+
+
 def recognize_split_breaks(trees, work, rows):
     candidates = {
         row["name"]: row for row in rows if row["result"] == "different"
@@ -652,6 +694,7 @@ def evaluate(args, work, cases):
         rows.append({
             "name": path.name,
             "source": front["verdict"], "model": verdict["verdict"], "detail": verdict["detail"],
+            "gapRules": verdict.get("gapRules", []),
             "compiler": seen, "result": category(front, verdict, seen), "isolated": isolated,
         })
     recognize_split_breaks(trees, work, rows)
@@ -902,7 +945,7 @@ def main():
             summary["first_known_difference"] = min(first.values(), default=None)
             summary["first_known_difference_by_cause"] = first
             failed = any(key not in {"agree", "known-difference", "gap", "unsupported"} for key in counts)
-            failed |= any(row["result"] != "agree" for row in directed)
+            failed |= not check_borrows(directed)
             # A conflict or silent site must fail even if another stage masks it.
             failed |= any(row[phase] in {"conflict", "silent"} for row in rows for phase in ("source", "model"))
             failed |= any(verdict in ("core-refusal", "rewrite-error") for _, verdict in alternates)

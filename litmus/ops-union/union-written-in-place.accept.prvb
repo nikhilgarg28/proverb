@@ -10,8 +10,8 @@ fn bump(s: &mut Slot) -> u32
 {
     match s {
         Slot::Full(v) => {
-            let old = v;
-            v = 4;
+            let old = *v;
+            *v = 4;
             old
         }
         Slot::Empty => unreachable(_),

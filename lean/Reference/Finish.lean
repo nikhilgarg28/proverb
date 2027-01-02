@@ -1075,7 +1075,20 @@ def dropHeader (h : Header) : Build Unit :=
     | [(_, .mut, .record _)], .unit => pure ()
     | _, _ => .blocked (atType "declarations" "core.check.drop-def") "Drop receiver outside fragment"
 
+-- spec: ops.deref.star
+-- A written step on a parameter denotes its existing borrowed place.
+-- A non-reference record needs trait selection, outside this fragment.
+def writtenDeref (h : Header) (x : String) : Build Unit := do
+  let site := atType x "ops.deref.star"
+  match h.params.lookup x with
+  | some (.shr, _) | some (.mut, _) => Build.act site ()
+  | some (.val, .record _) | some (.val, .enumType _) =>
+    .blocked site "ops.deref.trait"
+  | some (.val, _) => .reject site
+  | none => .blocked site "dereference outside parameter fragment"
+
 def typingDeclarations (p : Input) (rules := typingRules) : Build Unit := Build.stage (functionHeader p.header) fun () => do
+  for x in p.header.writtenStars do writtenDeref p.header x
   dropHeader p.header
   if p.header.dropDef then
     match p.body with
@@ -1125,12 +1138,25 @@ private def intactTransfer (p : Input) (candidate : Tree) : Bool :=
     !p.world.copyTy ty && observesThenReturns p.world x ty candidate
   | _ => false
 
+-- Whole linear enums have no record fields to move piecemeal. Keep
+-- non-enum declarations and assignment/loop obligations outside this
+-- extension. Source cleanup checks the payloads and Core checks joins.
+private def linearEnumFragment (w : World) (candidate : Tree) : Bool :=
+  w.linearNames.all (fun name => (w.enums.lookup name).any fun e => !e.drop && !e.copy) &&
+    candidate.fold (fun _ layer => match layer with
+      | .done | .implicitReturn | .ret _ => true
+      | .call _ _ k | .letPlace (.tuple _) _ k | .bind _ (.localVar _) k false => k
+      | .matchEnum _ arms k => k && arms.all Prod.snd
+      | .branch _ l r k => l && r && k
+      | _ => false) "body"
+
 def checkTypedBody (p : Input) (candidate : Tree) : Build Unit :=
   let reach := candidate.fold (reachNode p.world) "body"
   let env := p.header.params.map fun (x,_,t) => (x,t)
   Build.stage (reach.check true) fun () =>
     Build.stage (candidate.fold (typeNode reach.implicit p.world p.header.result) "body" env) fun () =>
-      if p.world.linearNames.isEmpty || intactTransfer p candidate then pure ()
+      if p.world.linearNames.isEmpty || intactTransfer p candidate ||
+          linearEnumFragment p.world candidate then pure ()
       else .blocked (atType "body" "types.class.discard") "linear obligations"
 
 namespace TypingCandidate

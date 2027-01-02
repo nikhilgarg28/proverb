@@ -1,0 +1,13 @@
+//~ question: Does `try_view` read a run of numbers out of bytes that may not be aligned?
+//~ spec: transmute.view.try
+//~ rfc: 0111
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+fn table<k: Lifetime>(b: Ref<k, [u8]>) -> Option<Ref<k, [u32]>>
+    needs(&Alive<k>)
+{
+    b.try_view()
+}
+
+fn main() {}

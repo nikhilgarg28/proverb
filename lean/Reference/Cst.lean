@@ -35,6 +35,14 @@ structure SFile where
   /-- The block of a module with a spec that the file holds (`mod.spec`):
   `spec` or `impl`; none for a plain module's file. -/
   block : Option String := none
+  /-- Start of the suffix added by derive expansion. -/
+  generatedFrom : Option Nat := none
+  /-- Generated range and the start of the derive request that emitted
+  it. Code copied from a field test
+  has the test as its origin instead and has no extra visibility. -/
+  deriveItems : Array ((Nat × Nat) × Nat) := #[]
+  /-- Traits in lexical scope, as resolved before type checking. -/
+  methodScopes : Array ((Nat × Nat) × String) := #[]
   deriving Inhabited
 
 structure SPackage where
@@ -70,6 +78,13 @@ def child (f : SFile) (i : Nat) (k : String) : Option Nat :=
   (f.children i).find? (fun j => f.kind j == k)
 
 def has (f : SFile) (i : Nat) (k : String) : Bool := (f.child i k).isSome
+
+/-- Whether the element `i` is `of` or inside it. -/
+def within (f : SFile) (i of : Nat) : Bool := of ≤ i && i < f.elems[of]!.next
+
+/-- Whether an element of the kind `k` is among those within `i`. -/
+def holds (f : SFile) (i : Nat) (k : String) : Bool :=
+  (List.range' i (f.elems[i]!.next - i)).any (f.kind · == k)
 
 /-- The alignment that a declaration asks for with `#[repr(align(e))]`
 (`layout.repr.align`). -/
@@ -107,6 +122,15 @@ def text (f : SFile) (i : Nat) : String :=
   let e := f.elems[i]!
   String.fromUTF8! (f.bytes.extract e.start e.stop)
 
+/-- Name and source location of a fixed representation after selection. -/
+def fixedRepr (f : SFile) (decl : Nat) : Option (String × Nat) :=
+  ((f.nodes decl).filter (f.kind · == "Attr")).findSome? fun a => do
+    let names := (f.children a).filter (f.kind · == "Ident")
+    guard (names.size >= 2 && f.text names[0]! == "repr")
+    let name := f.text names[1]!
+    guard (name == "C" || name == "transparent")
+    return (name, a)
+
 /-- The type that an enum names for its tag, and whether `C` is before it, in
 `#[repr(u8)]` and `#[repr(C, u8)]` (`layout.repr.tag`). -/
 def declaredTag (f : SFile) (n : Nat) : Option (Bool × Nat) :=
@@ -133,6 +157,16 @@ def dirs (f : SFile) : List String :=
 
 /-- The name of the file. -/
 def base (f : SFile) : String := (f.path.splitOn "/").getLast!
+
+/-- The constants and statics that the blocks of a file declare
+(`const.local`). -/
+def localConstants (f : SFile) : Array Nat :=
+  ((Array.range f.elems.size).filter (f.kind · == "Block")).flatMap fun b =>
+    (f.nodes b).filter (["ConstItem", "StaticItem"].contains <| f.kind ·)
+
+/-- The implementation of the file that the node `n` stands in. -/
+def implAround? (f : SFile) (n : Nat) : Option Nat :=
+  (f.nodes 0).find? fun i => f.kind i == "ImplItem" && i < n && n < f.elems[i]!.next
 
 /-- The item a declaration's `#[attr(Lang { item: ".." })]` names. -/
 def langAttr (f : SFile) (n : Nat) : Option String := Id.run do
@@ -222,7 +256,10 @@ def fileOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Except 
     i := i + 4
   let bytes := text.toUTF8
   let block := (j.getObjValAs? String "block").toOption
-  return { path, bytes, elems, block, lines := lineStarts bytes }
+  let generatedFrom := (j.getObjValAs? Nat "generatedFrom").toOption
+  let deriveItems := (j.getObjValAs? (Array ((Nat × Nat) × Nat)) "deriveItems").toOption.getD #[]
+  let methodScopes := (j.getObjValAs? (Array ((Nat × Nat) × String)) "methodScopes").toOption.getD #[]
+  return { path, bytes, elems, block, generatedFrom, deriveItems, methodScopes, lines := lineStarts bytes }
 
 def packageOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Except String SPackage := do
   let name ← j.getObjValAs? String "name"

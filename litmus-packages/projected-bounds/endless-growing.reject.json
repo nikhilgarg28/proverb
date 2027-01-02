@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "trait Source { type Item; }\ntrait Show {}\n\nstruct Wrap<I> { source: I }\nimpl<I: Source> Show for Wrap<I> where I::Item: Show {}\n\nstruct Grow<T> { value: T }\nimpl<T> Source for Grow<T> { type Item = Wrap<Grow<Grow<T>>>; }\n\nfn need<T: Show>(_t: &T) {}\nfn f(w: &Wrap<Grow<u8>>) {\n    need(&w);\n}\n"
+    "app/src/lib.prvb": "trait Source { type Item; }\ntrait Show {}\n\nstruct Wrap<I> { source: I }\nimpl<I: Source> Show for Wrap<I> where I::Item: Show {}\n\nstruct Grow<T> { value: T }\nimpl<T> Source for Grow<T> { type Item = Wrap<Grow<Grow<T>>>; }\n\nfn need<T: Show>(_t: &T) {}\nfn f(w: &Wrap<Grow<u8>>) {\n    need(w);\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

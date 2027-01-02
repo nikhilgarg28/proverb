@@ -1,7 +1,7 @@
 pub trait Same {
     fn same(&self, other: &Self) -> bool;
     // a default member calls another member of its trait on `Self`
-    fn differs(&self, other: &Self) -> bool { !self.same(&other) }
+    fn differs(&self, other: &Self) -> bool { !self.same(other) }
 }
 
 pub struct P { x: u32 }

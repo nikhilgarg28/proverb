@@ -114,7 +114,7 @@ pub fn state_root(script: &Path) -> Result<PathBuf> {
 
 /// The per-user cache directory: `PROVERB_CACHE_DIR` when set, and
 /// otherwise the platform's user cache directory.
-fn cache_home(script: &Path) -> Result<PathBuf> {
+pub(super) fn cache_home(script: &Path) -> Result<PathBuf> {
     let variable = |name: &str| {
         std::env::var_os(name)
             .filter(|value| !value.is_empty())
@@ -133,10 +133,5 @@ fn cache_home(script: &Path) -> Result<PathBuf> {
             .map(|path| path.join("proverb"))
             .or_else(|| variable("HOME").map(|path| path.join(".cache/proverb")))
     };
-    platform.ok_or_else(|| {
-        bad(
-            script,
-            "no per-user cache directory for this script; set PROVERB_CACHE_DIR",
-        )
-    })
+    platform.ok_or_else(|| bad(script, "no per-user cache directory; set PROVERB_CACHE_DIR"))
 }

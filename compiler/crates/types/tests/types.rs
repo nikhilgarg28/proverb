@@ -1128,8 +1128,8 @@ fn written_contract_arguments_take_precedence_over_defaults() {
         ("let value: bool = get() # (&x);", 0),
         ("let value: u32 = get() # (&x);", 1),
         ("let value: u32 = get() # (_);", 0),
-        ("let value: bool = get() # (_);", 1),
-        ("let value: bool = get();", 1),
+        ("let value: bool = get() # (_);", 0),
+        ("let value: bool = get();", 0),
     ] {
         let source = format!("{head} fn caller(x: &Tag<bool>) {{ {body} }}");
         let (resolved, checked) = after_prefix(PackageSource::from_example(&source));
@@ -1146,12 +1146,7 @@ fn written_contract_arguments_take_precedence_over_defaults() {
 }
 
 #[test]
-fn expected_results_cannot_supply_a_contract_index() {
-    let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../litmus-packages/fn-determined/expected-result-does-not-fix.reject.json"
-    ))
-    .unwrap();
-    let source = fixture["files"]["app/src/lib.prvb"].as_str().unwrap();
+fn contract_arguments_follow_the_result_and_later_uses_in_scope() {
     let check = |text: &str, missing: bool| {
         let (resolved, checked) = after_prefix(PackageSource::from_example(text));
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
@@ -1164,22 +1159,33 @@ fn expected_results_cannot_supply_a_contract_index() {
             );
         }
     };
-    check(source, true);
-    check(&source.replace("{ make() }", "{ make<k>() }"), false);
-    check(&source.replace(" gives(@(k === k))", ""), false);
-    // Neither a proof hole nor evidence on an enclosing call fixes k.
-    check(
-        &source
-            .replace(" gives(", " needs(@(true)) gives(")
-            .replace("{ make() }", "{ make() # (_) }"),
-        true,
-    );
+    for text in [
+        include_str!("../../../../litmus/fn-contract/result-index-from-context.accept.prvb"),
+        include_str!("../../../../litmus/fn-contract/needed-permission-from-context.accept.prvb"),
+        include_str!("../../../../litmus/fn-contract/result-type-from-context.accept.prvb"),
+        include_str!("../../../../litmus/fn-contract/inferred-from-a-later-use.accept.prvb"),
+        include_str!("../../../../litmus/fn-contract/default-after-context.accept.prvb"),
+    ] {
+        check(text, false);
+    }
+    for text in [
+        include_str!("../../../../litmus/fn-contract/result-index-not-from-scope.reject.prvb"),
+        include_str!("../../../../litmus/fn-contract/inferred-from-a-later-block.reject.prvb"),
+    ] {
+        check(text, true);
+    }
+    // A proof hole leaves the index to ordinary inference.
+    let source = "use std::lifetime::{Lifetime, Ref};
+        fn make<k: Lifetime>() -> Ref<k, u32> needs(@(true)) gives(@(k === k)) { loop {} }
+        fn caller<k: Lifetime>() -> Ref<k, u32> { make() # (_) }";
+    check(source, false);
+    check(&source.replace("make()", "make<k>()"), false);
     check(
         "use std::lifetime::{Lifetime, Ref};
         fn make<k: Lifetime>() -> Ref<k, u32> gives(@(k === k)) { loop {} }
         fn take<k: Lifetime>(x: Ref<k, u32>) needs(@(true)) {}
         fn pass<k: Lifetime>() { take<k>(make()) # (_); }",
-        true,
+        false,
     );
     check(
         "use std::lifetime::{Lifetime, Ref};
@@ -2339,6 +2345,45 @@ fn a_generic_model_definition_applies_at_its_declared_head() {
 }
 
 #[test]
+fn a_method_on_the_model_needs_only_the_types_own_bounds() {
+    for (extra, passes) in [("", true), (" + Stronger", false)] {
+        let text = format!(
+            r#"
+            use std::logical::Model;
+            trait Parent {{}}
+            trait Source: Parent {{}}
+            trait Stronger {{}}
+            struct Value<T: Source> {{ inner: T }}
+            #[derive(Logical, Copy)]
+            pub struct Reading {{ ok: bool }}
+            impl Reading {{
+                pub logic fn ready(self) -> bool {{ self.ok }}
+            }}
+            impl<T: Source{extra}> Model for Value<T> {{
+                type M = Reading;
+                logic fn model(s: Snap<Self>) -> Reading {{ Reading {{ ok: true }} }}
+            }}
+            impl<T: Source> Value<T> {{
+                fn ready(&self) -> bool {{ false }}
+            }}
+            fn use_it<T: Source>(x: &Value<T>) needs(@(x.ready())) {{}}
+            "#
+        );
+        let r = resolve(PackageSource::from_example(&text));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        let checked = check_with_locals(&r, 1);
+        assert_eq!(checked.errors() == 0, passes, "{}", checked.render(&r));
+        if !passes {
+            assert!(
+                checked.render(&r).contains("P0230"),
+                "{}",
+                checked.render(&r)
+            );
+        }
+    }
+}
+
+#[test]
 fn replay_keeps_logical_definitions_separate_from_erased_functions() {
     let (std, types) = prefix();
     let cache = Memory::default();
@@ -2909,6 +2954,290 @@ fn a_write_to_an_immutable_element_is_reported_once() {
 }
 
 #[test]
+fn declared_tags_are_distinct_and_fit_before_conversion_to_bits() {
+    for source in [
+        "#[repr(u8)] enum Kind { A = 1, B = 0, C }",
+        "#[repr(u8)] enum Kind { A = 255, B }",
+        "#[repr(i8)] enum Kind { A = -129 }",
+        "#[repr(u8)] enum Kind { A = -1 }",
+        "#[repr(u64)] enum Kind { A = 18446744073709551616 }",
+        "enum Kind { A = 1 }",
+        "union Kind { A(u32) = 1 }",
+    ] {
+        let (resolved, checked) = after_prefix(PackageSource::from_example(source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let shown = checked.render(&resolved);
+        assert!(shown.contains("P0342"), "{source}\n{shown}");
+    }
+}
+
+#[test]
+fn representation_counts_instantiated_fields_and_open_parameters() {
+    let declarations = "
+        struct Un<T> { x: T }
+        struct Bytes<const N: usize> { buffer: [u8; N] }
+    ";
+    for (case, expected) in [
+        ("#[repr(transparent)] struct S { a: u32, b: Un<()> }", None),
+        (
+            "#[repr(transparent)] struct S { x: Un<Un<()>>, y: Un<u32> }",
+            None,
+        ),
+        (
+            "#[repr(transparent)] struct S { a: Bytes<0>, b: Bytes<1> }",
+            None,
+        ),
+        ("#[repr(u8)] enum E { A, B(Un<()>) }", None),
+        ("#[repr(u8)] enum E { A, B(Un<u32>) }", Some("P0296")),
+        (
+            "#[repr(transparent)] struct S { x: Un<()>, y: Un<u32>, z: u8 }",
+            Some("P0296"),
+        ),
+        (
+            "#[repr(transparent)] struct S<T> { a: u32, b: [T; 0] }",
+            Some("P0296"),
+        ),
+        (
+            "#[repr(transparent)] struct S<const N: usize> { a: u32, b: [(); N] }",
+            Some("P0296"),
+        ),
+        (
+            "#[repr(C)] struct R { a: u32, b: Un<()> } fn offset() -> usize { offset_of!(R, b) }",
+            Some("P0329"),
+        ),
+    ] {
+        let source = format!("{declarations}\n{case}");
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let shown = checked.render(&resolved);
+        assert_eq!(
+            checked.errors(),
+            usize::from(expected.is_some()),
+            "{case}\n{shown}"
+        );
+        if let Some(code) = expected {
+            assert!(shown.contains(code), "{case}\n{shown}");
+        }
+    }
+}
+
+#[test]
+fn alignment_follows_only_parts_stored_by_value() {
+    for (query, cycle) in [
+        ("align_of<(S, u8)>()", true),
+        ("size_of<[S; 2]>()", true),
+        ("align_of<Outer>()", true),
+        ("size_of<Pair<S>>()", true),
+        ("size_of<Alias>()", true),
+        ("size_of<Ptr<S>>()", false),
+        ("align_of<Indirect<S>>()", false),
+        ("size_of<Pair<u32>>()", false),
+    ] {
+        let source = format!(
+            "use std::mem::{{size_of, align_of, Ptr}};
+            struct Pair<T> {{ left: T, right: T }}
+            struct Outer {{ inner: Pair<S> }}
+            struct Indirect<T> {{ ptr: Ptr<T> }}
+            type Alias = [S; 2];
+            #[repr(align({query}))]
+            struct S {{ n: u8 }}"
+        );
+        let (r, c) = after_prefix(PackageSource::from_example(&source));
+        assert_eq!(r.errors(), 0, "{query}: {}", r.render());
+        assert_eq!(c.errors(), usize::from(cycle), "{query}: {}", c.render(&r));
+        if cycle {
+            let out = c.render(&r);
+            assert!(
+                out.contains("P0296") && out.contains("depends on its own layout"),
+                "{query}: {out}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unsized_wrappers_are_places() {
+    let declarations = "
+        #[repr(transparent)] struct Path { text: str }
+        #[repr(transparent)] struct Buffer<T> { data: [T] }
+    ";
+    for (source, accepted) in [
+        ("fn text(p: &Path) -> &str { &p.text }", true),
+        (
+            "fn bytes(b: &mut Buffer<u8>) -> &mut [u8] { &mut b.data }",
+            true,
+        ),
+        ("fn take(p: Path) {}", false),
+        ("fn give(p: &Buffer<u8>) -> Buffer<u8> { p }", false),
+        ("fn local(p: &Path) { let x = p; }", false),
+        // Plain records keep the existing slice descriptor. Only the
+        // transparent tail may be unsized in a fixed layout.
+        ("struct Entry { bytes: [u8] }", true),
+        ("#[repr(C)] struct Entry { bytes: [u8] }", false),
+        ("struct Entry { path: Path }", false),
+        (
+            "#[repr(transparent)] struct Bad { text: str, marker: () }",
+            false,
+        ),
+    ] {
+        let source = format!("{declarations}\n{source}");
+        let (resolved, checked) = after_prefix(PackageSource::from_example(&source));
+        assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        let shown = checked.render(&resolved);
+        assert_eq!(
+            checked.errors(),
+            usize::from(!accepted),
+            "{source}\n{shown}"
+        );
+        if !accepted {
+            assert!(shown.contains("P0263"), "{source}\n{shown}");
+        }
+    }
+}
+
+#[test]
+fn byte_classes_are_derived_from_the_declaration_not_just_storage() {
+    let imports = "use foundation::mem::{FromBytes, TryFromBytes, IntoBytes};";
+    let mut wrong = vec![];
+    for (case, reason) in [
+        (
+            "#[derive(FromBytes)] struct Free { a: u8 }",
+            "has no fixed layout",
+        ),
+        (
+            "#[repr(C)] #[derive(FromBytes)] struct Bad { a: bool }",
+            "`bool`",
+        ),
+        (
+            "#[repr(C)] #[derive(FromBytes)] struct Bad<T> { a: T }",
+            "`T` is not known",
+        ),
+        (
+            "#[repr(C)] #[derive(IntoBytes)] struct Bad<T: IntoBytes> { a: T, b: u16 }",
+            "between `a` and `b`",
+        ),
+        (
+            "#[repr(C)] #[derive(IntoBytes)] struct Gap { a: u8, b: u32 }",
+            "3 bytes after `a`",
+        ),
+        (
+            "#[repr(C)] #[derive(IntoBytes)] struct Gap { x: u32, a: u8 }",
+            "3 bytes after `a`",
+        ),
+        (
+            "#[repr(C)] #[derive(IntoBytes)] struct Fine { a: u8, b: [u32; 0] }",
+            "",
+        ),
+        (
+            "#[repr(C, align(N))] #[derive(IntoBytes)] struct Gap<const N: usize> { a: u32 }",
+            "may be bytes after `a`",
+        ),
+        ("#[repr(u8)] #[derive(FromBytes)] enum E { A, B }", "tag"),
+        (
+            "#[repr(C, u8)] #[derive(IntoBytes)] enum E { A, B(u8) }",
+            "`B` has a payload",
+        ),
+        (
+            "#[repr(C)] #[derive(TryFromBytes)] struct P { a: u8, h: @(a < 10) }",
+            "has no `#[check",
+        ),
+        (
+            "#[repr(C)] #[derive(FromBytes)] struct P { a: u8, h: @(a < 10) }",
+            "`h` is a proof",
+        ),
+        (
+            "struct P { a: u8, #[check(a < 10)] h: @(a < 10) }",
+            "does not derive",
+        ),
+        (
+            "struct Key { seal: () } #[repr(C)] #[derive(FromBytes)] struct Locked { n: u32, k: Key }",
+            "`Key`",
+        ),
+        (
+            "struct Key { seal: () } #[repr(C)] #[derive(TryFromBytes)] struct Locked { k: [Key;0] }",
+            "`[Key; 0]`",
+        ),
+        (
+            "#[repr(C)] #[derive(FromBytes)] struct Fine { n: u8, m: u32 }",
+            "",
+        ),
+        (
+            "#[repr(C)] #[derive(TryFromBytes,IntoBytes)] struct Fine { n: bool, m: u8 }",
+            "",
+        ),
+        (
+            "#[repr(C)] #[derive(IntoBytes)] struct Fine<T: IntoBytes> { a: T, b: T }",
+            "",
+        ),
+        (
+            "#[repr(C)] #[derive(FromBytes, TryFromBytes)] struct Fine { n: u32 }",
+            "",
+        ),
+        (
+            "#[repr(u8)] #[derive(IntoBytes,TryFromBytes)] enum E { A, B = 9 }",
+            "",
+        ),
+        (
+            "#[repr(transparent)] #[derive(IntoBytes)] struct W<T: IntoBytes> { item: T } #[repr(C)] #[derive(IntoBytes)] struct S { a: W<u16>, b: W<u16> }",
+            "",
+        ),
+        (
+            "#[repr(C)] #[derive(FromBytes)] struct N { a: u32 } fn need<T: TryFromBytes>() {} fn f() { need<N>() }",
+            "",
+        ),
+        (
+            "#[repr(C)] #[derive(TryFromBytes)] struct P { n: u8, #[check(n < 10)] h: @(n < 10) }",
+            "",
+        ),
+        (
+            "#[repr(C)] #[derive(IntoBytes,FromBytes)] struct Arr<const N: usize> { a: [u8; N] }",
+            "",
+        ),
+    ] {
+        let source = format!("{imports}\n{case}");
+        let (r, c) = after_prefix(PackageSource::from_example(&source));
+        let text = format!("{}{}", r.render(), c.render(&r));
+        if r.errors() != 0
+            || (if reason.is_empty() {
+                c.errors() != 0
+            } else {
+                !text.contains("P0341") || !text.contains(reason)
+            })
+        {
+            wrong.push(format!("{case}: {reason}\n{text}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn byte_class_identity_follows_the_resolved_trait() {
+    for (src, code) in [
+        (
+            "use foundation::mem::FromBytes as All; struct Key {} impl All for Key {}",
+            Some("P0223"),
+        ),
+        (
+            "use foundation::mem::FromBytes as All; #[repr(C)] #[derive(All)] struct Key { x: bool }",
+            Some("P0341"),
+        ),
+        (
+            "trait FromBytes {} struct Key {} impl FromBytes for Key {}",
+            None,
+        ),
+    ] {
+        let (r, c) = after_prefix(PackageSource::from_example(src));
+        assert_eq!(r.errors(), 0, "{}", r.render());
+        let text = c.render(&r);
+        if let Some(code) = code {
+            assert!(text.contains(code), "{src}\n{text}");
+        } else {
+            assert_eq!(c.errors(), 0, "{text}");
+        }
+    }
+}
+
+#[test]
 fn some_results_lower_after_the_caller_is_checked() {
     use proverb_types::typed_out::emit_all;
     let (std, types) = prefix();
@@ -3252,4 +3581,42 @@ fn closed<T: Format + Closed>(x: Marker<T>) -> Message { Any(tag(x)) }
     let rendered = checked.render(&resolved);
     assert_eq!(checked.errors(), 2, "{rendered}");
     assert_eq!(rendered.matches("is not `Closed`").count(), 2, "{rendered}");
+}
+
+#[test]
+fn a_pointer_model_receiver_is_already_a_logical_value() {
+    use proverb_typed::{DeclKind, ExprKind};
+    let (std, types) = prefix();
+    let sources = PackageSource::from_example(
+        "use std::logical::ModelOf;
+         use std::mem::Ptr;
+         impl Ptr<u8> {
+             logic fn read(self: Snap<Self>) -> Nat { 1 }
+             logic fn inspect(self: ModelOf<Self>) -> Nat { self.read() }
+         }",
+    );
+    let parsed = parse_all(&sources, 1);
+    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_beside_prefix(
+        types,
+        &resolved,
+        1,
+        true,
+        proverb_target::Target::host(),
+    );
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let tree = proverb_types::typed_out::emit_all(&resolved, &checked)
+        .into_iter()
+        .map(|(_, tree)| tree.unwrap())
+        .find(|d| d.path_of(d.path).ends_with("::inspect"))
+        .unwrap();
+    let DeclKind::LogicFn(f) = &tree.kind else {
+        panic!()
+    };
+    let tail = f.body.as_ref().unwrap().tail.as_ref().unwrap();
+    let ExprKind::Call { args, .. } = &tail.kind else {
+        panic!("{tail:?}")
+    };
+    assert!(matches!(args[0].kind, ExprKind::Local(_)), "{args:?}");
 }

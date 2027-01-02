@@ -149,6 +149,7 @@ kinds! {
     }
     keywords {
         As "as",
+        Asm "asm",
         Break "break",
         Const "const",
         Continue "continue",
@@ -335,6 +336,11 @@ kinds! {
         ForExpr,
         UsingExpr,
         TryBlockExpr,
+        // `asm name [inputs] { .. }`
+        AsmExpr,
+        AsmInputs,
+        // `rax = e` in the brackets of an `asm` block
+        AsmInput,
         // `<k>` or `<(j, k)>` after `using`: the key's names
         UsingKey,
         ReturnExpr,
@@ -378,6 +384,11 @@ kinds! {
         PermEntry,
         CaptureList,
         Capture,
+        // Append new node kinds here. Their tags enter declaration
+        // identities, including those of existing impls.
+        // `check(e)` of a proof field (`bytes.class.derive`)
+        FieldCheck,
+        OffsetExpr,
     }
     selected {
         // the text of a branch that an `if cfg!(..)` leaves out (`cfg.helpers`)

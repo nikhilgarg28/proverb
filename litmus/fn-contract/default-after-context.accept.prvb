@@ -1,0 +1,33 @@
+//~ question: Does the type a result must have come before the default of a parameter that the contract names?
+//~ spec: fn.contract.determined
+//~ rfc: 0111
+
+use foundation::mem::layout_size;
+
+trait Make {
+    fn make() -> Self;
+}
+
+impl Make for u32 {
+    fn make() -> u32 { 0 }
+}
+
+impl Make for u64 {
+    fn make() -> u64 { 0 }
+}
+
+fn small<T: Make = u32>() -> T
+    needs(@(layout_size<T>() <= 8))
+{
+    T::make()
+}
+
+fn from_result() -> u64 {
+    small()
+}
+
+fn from_default() {
+    let _n = small(); // a u32
+}
+
+fn main() {}
