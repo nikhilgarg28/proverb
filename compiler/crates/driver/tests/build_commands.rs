@@ -17924,6 +17924,34 @@ fn main() -> u32 {
     );
 }
 
+/// Parentheses preserve the unsigned encoding of a negated immediate (`asm.operand`).
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn asm_code_accepts_grouped_negative_immediates() {
+    let w = Workspace::new();
+    for immediate in ["-1", "(-1)", "((-1u64))"] {
+        w.write(
+            "main.prvb",
+            format!(
+                "use foundation::arch::x86_64::add;
+fn main() -> u32 {{
+    asm x86_64 [rax = 43] {{ add(&mut rax, {immediate}); rax.u32() }}
+}}
+"
+            ),
+        );
+        for backend in ["cranelift", "llvm", "c"] {
+            let out = w.run(&["run", "main.prvb", &format!("--backend={backend}")]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{immediate}, {backend}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
 /// An `if` on `cfg!` in asm code: the lines of the branch that is selected
 /// stand in its place, and a name declared in the braces ends with them
 /// (`asm.code`).

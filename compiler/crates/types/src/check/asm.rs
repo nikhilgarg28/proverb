@@ -553,6 +553,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.register_holds(formal).is_some() {
             return None;
         }
+        if let Some(tok) = negative_literal(a) {
+            return self.asm_negative(a, tok, formal);
+        }
         let expected = self.zonk(formal);
         if let Some(value) = self.within().asm_constant(self.file, a, expected) {
             let was_asm = std::mem::replace(&mut self.asm_code, false);
@@ -615,7 +618,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::PathExpr | K::Lit | K::FieldExpr | K::IndexExpr | K::RefExpr | K::LabelExpr => None,
             // logical code, whose value no instruction takes
             K::SnapExpr | K::ModelExpr | K::OperandExpr => None,
-            K::PrefixExpr if let Some(tok) = negated(a) => self.asm_negative(a, tok, formal),
             _ => {
                 self.asm_other(a);
                 let t = self.check(a, None);
@@ -635,7 +637,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if int.signed() || suffix.is_some_and(|s| s != super::Suffix::Int(int)) {
             return None;
         }
-        self.exprs.push((a.index(), formal));
+        // Lowering strips the parentheses and uses the type of `-n` itself.
+        let mut operand = a;
+        self.exprs.push((operand.index(), formal));
+        while operand.kind() == K::ParenExpr {
+            let Some(inner) = first_expr(operand) else {
+                break;
+            };
+            operand = inner;
+            self.exprs.push((operand.index(), formal));
+        }
         // `2^b - n`, for an `n` from 1 to `2^b`
         let most = int.max(self.cx.sigs.target);
         if !n.is_some_and(|n| n != 0 && n - 1 <= most) {
@@ -904,8 +915,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 }
 
-/// The number that a `-` stands before, in `-16`.
-fn negated(e: Node<'_>) -> Option<Node<'_>> {
+/// The number that a `-` stands before, in `-16` or `(-16)`.
+pub(crate) fn negative_literal(e: Node<'_>) -> Option<Node<'_>> {
+    let e = super::unparen(e);
+    if e.kind() != K::PrefixExpr {
+        return None;
+    }
     e.child(K::Minus)?;
     first_expr(e)?.child(K::Int)
 }

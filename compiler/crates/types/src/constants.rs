@@ -453,9 +453,7 @@ impl<'e, 'r> Within<'e, 'r> {
         target: Ty,
     ) -> Option<R<ConstValue>> {
         if matches!(e.kind(), K::PathExpr | K::Lit)
-            || e.kind() == K::PrefixExpr
-                && e.child(K::Minus).is_some()
-                && crate::check::first_expr(e).is_some_and(|n| n.child(K::Int).is_some())
+            || crate::check::asm::negative_literal(e).is_some()
         {
             return None;
         }
