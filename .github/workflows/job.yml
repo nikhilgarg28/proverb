@@ -66,11 +66,15 @@ jobs:
           cache-workspace-crates: 'false'
           save-if: 'false'
       - name: Restore the Lean toolchain and build
-        # Commands such as lake env lean can use imports without rebuilding.
-        # Only make compiled imports available for exactly these sources.
+        # Raw Lean and shell commands may consume build outputs without checking
+        # their traces. Only restore them for Lake commands that check targets.
         if: >-
           inputs.restore-cache && runner.arch == 'X64' && hashFiles('lean/lean-toolchain') != '' &&
-          (contains(inputs.command, 'lake') || startsWith(inputs.directory, 'lean'))
+          (inputs.directory == 'lean' || startsWith(inputs.directory, 'lean/')) &&
+          fromJSON(inputs.command)[0] == 'lake' &&
+          contains(fromJSON('["build","exe","exec","lean"]'), fromJSON(inputs.command)[1]) &&
+          !contains(fromJSON(inputs.command), '--old') &&
+          !contains(fromJSON(inputs.command), '--no-build')
         uses: actions/cache/restore@v4
         with:
           path: |
