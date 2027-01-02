@@ -11964,20 +11964,7 @@ impl Types<'_> {
                 let params: Vec<_> = f.params.iter().map(|q| q.local).collect();
                 let lemma = matches!(self.d.ty(f.ret), t::Ty::Proof(_));
                 let order = if !lemma && measure.is_none() && cycle.is_none() {
-                    structural::order(self.d, b, &params).map_err(|node| {
-                        let name = self.d.path_of(self.d.path);
-                        super::Unsupported {
-                            node, file: None, internal: false,
-                            construct: "a recursive call that is not structural".into(),
-                            diagnostic: Some(super::SourceError {
-                                file: self.d.file,
-                                code: crate::codes::PROOF_NOT_FOUND.0,
-                                message: super::SourceMessage::Text(
-                                    format!("cannot prove that the recursion ends: no single parameter order makes this recursive call to `{name}` and all earlier calls shrink").into()),
-                                help: "Pass a smaller part at the first changed parameter in one fixed order, or give a measure.".into(),
-                            }),
-                        }
-                    })?
+                    structural::order(self.d, b, &params, &f.locals)?
                 } else {
                     vec![]
                 };

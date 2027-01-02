@@ -1,6 +1,7 @@
 //! One lexicographic order for all unmeasured calls (logic.fn.total.nested).
 use super::super::holes::{shift, unshift};
 use super::super::visit::Visit;
+use super::super::{OrderConflict, SourceError, SourceMessage, Unsupported};
 use super::{Eliminator, R, Scope, Types, named_local, t, t_};
 use proverb_core::chapter13::TmTree as Tm;
 use std::sync::Arc;
@@ -10,6 +11,7 @@ use t::ExprKind as K;
 enum Change {
     Same,
     Smaller,
+    Larger,
     Unknown,
 }
 
@@ -80,6 +82,20 @@ impl<'a> Visit<'a> for Calls<'a> {
                     .map(|(i, p)| match args.get(i).and_then(named_local) {
                         Some(x) if x == *p => Change::Same,
                         Some(x) if self.parts.contains(&(x, i)) => Change::Smaller,
+                        // Distinguish a constructor around the parameter
+                        // from other changes only to explain a conflict.
+                        _ if args.get(i).is_some_and(|arg| match &arg.kind {
+                            K::Variant { fields, .. } => {
+                                fields.iter().any(|f| named_local(f) == Some(*p))
+                            }
+                            K::Struct { fields, .. } => {
+                                fields.iter().any(|(_, f)| named_local(f) == Some(*p))
+                            }
+                            _ => false,
+                        }) =>
+                        {
+                            Change::Larger
+                        }
                         _ => Change::Unknown,
                     })
                     .collect();
@@ -97,7 +113,8 @@ pub(super) fn order(
     d: &t::TypedDecl,
     b: &t::Block,
     params: &[t::LocalId],
-) -> Result<Vec<usize>, t::NodeId> {
+    locals: &[t::LocalDecl],
+) -> R<Vec<usize>> {
     let mut calls = Calls {
         d,
         params,
@@ -107,17 +124,87 @@ pub(super) fn order(
     calls.block(b);
     let mut rows = calls.rows;
     let mut order = vec![];
-    while let Some((node, _)) = rows.last() {
+    while !rows.is_empty() {
         let Some(i) = (0..params.len()).find(|&i| {
-            rows.iter().all(|(_, r)| r[i] != Change::Unknown)
+            rows.iter()
+                .all(|(_, r)| matches!(r[i], Change::Same | Change::Smaller))
                 && rows.iter().any(|(_, r)| r[i] == Change::Smaller)
         }) else {
-            return Err(*node);
+            return Err(conflict(d, &rows, |i| &locals[params[i].0 as usize].name));
         };
         order.push(i);
         rows.retain(|(_, r)| r[i] == Change::Same);
     }
     Ok(order)
+}
+
+/// A call with no smaller argument fails on its own. Otherwise the
+/// unresolved calls explain why no remaining parameter can go first.
+fn conflict<'a>(
+    d: &t::TypedDecl,
+    rows: &[(t::NodeId, Vec<Change>)],
+    parameter: impl Fn(usize) -> &'a str,
+) -> Unsupported {
+    let rows = match rows
+        .iter()
+        .rev()
+        .find(|(_, r)| !r.contains(&Change::Smaller))
+    {
+        Some(row) => std::slice::from_ref(row),
+        None => rows,
+    };
+    let mut calls = rows
+        .iter()
+        .map(|(node, row)| {
+            let names = |changes: &[Change]| {
+                row.iter()
+                    .enumerate()
+                    .filter(|(_, c)| changes.contains(c))
+                    .map(|(i, _)| format!("`{}`", parameter(i)))
+                    .collect::<Vec<_>>()
+            };
+            let smaller = names(&[Change::Smaller]);
+            let other = names(&[Change::Unknown, Change::Larger]);
+            let reason = match (&smaller[..], &other[..]) {
+                ([], []) => "this call passes every parameter unchanged".into(),
+                ([], _) => "no argument is a smaller part of its parameter".into(),
+                ([x], [y]) => {
+                    let change = if row.contains(&Change::Larger) {
+                        "grows"
+                    } else {
+                        "changes"
+                    };
+                    format!("shrinks {x} and {change} {y}, so {x} must come before {y}")
+                }
+                _ => format!(
+                    "a smaller argument ({}) must come before the other changes ({})",
+                    smaller.join(", "),
+                    other.join(", ")
+                ),
+            };
+            (*node, reason)
+        })
+        .collect::<Vec<_>>();
+    let name = d.path_of(d.path).rsplit("::").next().unwrap();
+    let (node, primary) = calls
+        .pop()
+        .expect("a conflict has at least one unresolved call");
+    Unsupported {
+        node,
+        file: None,
+        internal: false,
+        construct: "a recursive call that is not structural".into(),
+        diagnostic: Some(SourceError {
+            file: d.file,
+            code: crate::codes::PROOF_NOT_FOUND.0,
+            message: SourceMessage::StructuralOrder(Box::new(OrderConflict {
+                name: name.into(),
+                primary,
+                others: calls,
+            })),
+            help: "Pass a smaller part at the first changed parameter in one fixed order, or give a measure.".into(),
+        }),
+    }
 }
 
 /// A split parameter is accompanied by a function that takes one handler

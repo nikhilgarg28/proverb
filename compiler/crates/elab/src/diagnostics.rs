@@ -85,6 +85,18 @@ fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree, text: &SourceTex
         Some(attribute) => attribute.span(),
         None => place(at),
     };
+    if let SourceMessage::StructuralOrder(conflict) = &error.message {
+        let mut d = Diagnostic::new(
+            Code(error.code),
+            error.message.render(),
+            span,
+            conflict.primary.clone(),
+        );
+        for (node, reason) in &conflict.others {
+            d = d.also(tree.node(node.0).span(), reason.clone());
+        }
+        return d.help(error.help.clone());
+    }
     let mut used = None;
     if let SourceMessage::NoHeldAtExit(by) = error.message {
         used = by;
