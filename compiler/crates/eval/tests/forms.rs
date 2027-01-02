@@ -1476,7 +1476,13 @@ fn scalar_splices_are_typed_literals_and_never_read_caller_handles() {
         assert_eq!(used, exact);
         assert_eq!(
             entry
-                .expand_with(&[(0, value)], Budget { bytes: exact.bytes - 1, ..exact })
+                .expand_with(
+                    &[(0, value)],
+                    Budget {
+                        bytes: exact.bytes - 1,
+                        ..exact
+                    }
+                )
                 .0,
             Err(proverb_eval::Stop::Over(proverb_eval::Bound::Bytes))
         );
@@ -1903,7 +1909,7 @@ fn only_an_error_returned_by_the_entry_rejects_the_use() {
             tag: None,
             variants: ["Fail", "Done"]
                 .map(|name| Variant {
-            never: false,
+                    never: false,
                     name: name.into(),
                     fields: vec![TypeId(1)],
                 })
@@ -1969,19 +1975,19 @@ fn a_loop_builds_quotes_from_the_fields_of_a_declaration() {
     let mut p = program(vec![Type::Enum(0), Type::U32], vec![0, 0, 1, 0, 2], vec![]);
     p.types[0] = Type::Unit;
     p.enums.push(Enum {
-            tag_values: vec![],
+        tag_values: vec![],
         name: "Option".into(),
         linkage: Default::default(),
         untagged: false,
         tag: None,
         variants: vec![
             Variant {
-            never: false,
+                never: false,
                 name: "Some".into(),
                 fields: vec![TypeId(0)],
             },
             Variant {
-            never: false,
+                never: false,
                 name: "None".into(),
                 fields: vec![],
             },

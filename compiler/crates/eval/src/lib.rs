@@ -888,7 +888,15 @@ impl<'p, 'h> Machine<'p, 'h> {
                 (Self::part_in(&self.cells, &self.identities, &r)?, t)
             }
         };
-        if matches!(v, Val::Array(_) | Val::Struct(_) | Val::Enum(..) | Val::Made { .. } | Val::Pack { .. } | Val::Diagnostic { .. }) {
+        if matches!(
+            v,
+            Val::Array(_)
+                | Val::Struct(_)
+                | Val::Enum(..)
+                | Val::Made { .. }
+                | Val::Pack { .. }
+                | Val::Diagnostic { .. }
+        ) {
             self.left.steps = self
                 .left
                 .steps

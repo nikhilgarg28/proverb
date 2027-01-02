@@ -136,7 +136,6 @@ impl Functions {
         self.image.as_ref().map_or(0, |p| p.entries.len())
     }
 
-
     pub(crate) fn locations(&self) -> impl Iterator<Item = (crate::FnId, (FileId, u32))> {
         self.image
             .iter()

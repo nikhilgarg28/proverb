@@ -650,8 +650,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn has_method(&mut self, ty: Ty, name: &str, holds: bool) -> bool {
         let sigs = self.cx.sigs;
         if sigs
-                .blanket_methods(name)
-                .is_some_and(|ms| ms.iter().any(|&m| !holds || self.method_holds(ty, m)))
+            .blanket_methods(name)
+            .is_some_and(|ms| ms.iter().any(|&m| !holds || self.method_holds(ty, m)))
         {
             return true;
         }

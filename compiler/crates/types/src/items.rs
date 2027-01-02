@@ -625,7 +625,6 @@ pub struct ImplSig {
     /// (`Type::NAME`).
     #[serde(default)]
     pub consts: Vec<ConstSig>,
-
 }
 
 /// An associated constant (`items.impl.const`).
@@ -7396,23 +7395,22 @@ impl Sigs {
             Kind::Std(s, _) => Kind::Std(s, List::ANY),
             head => head,
         };
-        let known =
-            matches!(
-                head,
-                Kind::Int(_)
-                    | Kind::Nat
-                    | Kind::LogicInt
-                    | Kind::Bool
-                    | Kind::Char
-                    | Kind::Float(_)
-                    | Kind::Str
-                    | Kind::Never
-                    | Kind::Tuple(_)
-                    | Kind::Array(..)
-                    | Kind::Slice(_)
-                    | Kind::Std(..)
-                    | Kind::Adt(..)
-            ) || (matches!(head, Kind::Param(_)) && imp.interface.is_some());
+        let known = matches!(
+            head,
+            Kind::Int(_)
+                | Kind::Nat
+                | Kind::LogicInt
+                | Kind::Bool
+                | Kind::Char
+                | Kind::Float(_)
+                | Kind::Str
+                | Kind::Never
+                | Kind::Tuple(_)
+                | Kind::Array(..)
+                | Kind::Slice(_)
+                | Kind::Std(..)
+                | Kind::Adt(..)
+        ) || (matches!(head, Kind::Param(_)) && imp.interface.is_some());
         if !known {
             return None;
         }

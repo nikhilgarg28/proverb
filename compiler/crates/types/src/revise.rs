@@ -457,9 +457,7 @@ impl Sigs {
         // A few are done before another thread has started.
         let threads = if changes.files.len() < 8 { 1 } else { threads };
         let part = self.collect_again(&reader, &changes.collect, threads);
-        if part.declaring_templates
-            || !part.diags.is_empty()
-        {
+        if part.declaring_templates || !part.diags.is_empty() {
             return None;
         }
         let known_values = self.interner.written.len();

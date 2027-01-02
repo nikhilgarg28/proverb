@@ -2068,7 +2068,7 @@ mod tests {
         ]);
         for indices in [[0, 2], [1, 3]] {
             p.structs.push(Struct {
-            numbers: vec![],
+                numbers: vec![],
                 foreign: false,
                 name: "Tuple".into(),
                 linkage: Default::default(),
@@ -2229,7 +2229,7 @@ mod tests {
             untagged: false,
             variants: ["Snake", "Camel"]
                 .map(|name| Variant {
-            never: false,
+                    never: false,
                     name: name.into(),
                     fields: vec![],
                 })
@@ -2288,12 +2288,12 @@ mod tests {
             untagged: false,
             variants: vec![
                 Variant {
-            never: false,
+                    never: false,
                     name: "Some".into(),
                     fields: vec![TypeId(1)],
                 },
                 Variant {
-            never: false,
+                    never: false,
                     name: "None".into(),
                     fields: vec![],
                 },
