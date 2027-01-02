@@ -742,8 +742,13 @@ impl<'p> Emit<'p> {
                 let wide = number.is_some_and(|tag| tag.bytes == 16);
                 if wide {
                     self.line(format!("uint64_t pv_hi{tmp}; memcpy(&pv_hi{tmp}, &({source}.payload.pv_tag.pv_high), sizeof pv_hi{tmp});"));
+                    let otherwise = if arms.iter().any(|a| held == Some(a.variant)) {
+                        format!("goto pv_held{tmp}")
+                    } else {
+                        r#"pv_abort("invalid enum tag")"#.into()
+                    };
                     self.line(format!(
-                        "if (pv_hi{tmp} != (UINT64_C(0) - ({variant} >> 63))) goto pv_held{tmp};"
+                        "if (pv_hi{tmp} != (UINT64_C(0) - ({variant} >> 63))) {otherwise};"
                     ));
                 }
                 self.line(format!("switch ({variant}) {{"));
