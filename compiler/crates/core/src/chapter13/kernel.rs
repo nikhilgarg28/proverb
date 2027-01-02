@@ -11592,12 +11592,16 @@ mod graph_tests {
         let x = mk::var(st, "x");
         let read = mk::model(st, x, model);
         let (of_t, of_model) = (LogicalTy::Ty { r#type: t }, LogicalTy::Ty { r#type: model });
-        let own = [("x".to_string(), of_t.clone())];
+        let snap = LogicalTy::Snap {
+            s: mk::scalar(st, t),
+        };
+        let own = [("x".to_string(), snap)];
         let mut all = within.scope_context(st).to_vec();
         all.extend(own.iter().cloned());
         for _ in 0..2 {
             assert!(within.has_type(st, &own, &read, &of_model));
             assert!(k.has_type(st, &all, &x, &of_t));
+            assert!(k.has_type(st, &all, &read, &of_t));
             assert!(!k.has_type(st, &all, &read, &of_model));
         }
     }
