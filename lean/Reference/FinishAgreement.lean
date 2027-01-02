@@ -1,6 +1,7 @@
 import Reference.FinishStraightValidity
 
 namespace Reference.Shared
+variable {L : Type} [Connectives L]
 open Proverb.CoreSpec
 
 /-- Core calls may name an ignored result in their logic context. That
@@ -17,14 +18,14 @@ structure Related (names : Bindings) (source : Context T L) (core : State T L) :
   unpointed : core.ptrs = []
 
 theorem relatedEntry (K : Logic T L) (h : Header) :
-    Related (h.params.map fun (x,_,_) => (x,x)) {flow := initial K h} (initial K h) := by
+    Related (h.params.map fun (x,_,_) => (x,x)) (initialContext K h) (initial K h) := by
   refine ⟨⟨[],?_,by simp⟩,?_,rfl⟩
   · have all : (initial K h).logic.filter (fun _ => true) = (initial K h).logic :=
       List.filter_eq_self.mpr (by simp)
-    simp [hideFacts,all]
+    simp [hideFacts,all,initialContext]
   intro pair mem
   obtain ⟨⟨name,mode,ty⟩,param,rfl⟩ := List.mem_map.mp mem
-  simp only [initial,Header.sig,List.map_map,List.mem_map,Function.comp_apply]
+  simp only [initialContext,initial,Header.sig,List.map_map,List.mem_map,Function.comp_apply]
   exact ⟨(name,mode,ty),param,rfl⟩
 
 theorem coreAtEntry [DecidableEq T] (K : Logic T L) (w : World) (h : Header) (body : Stmt T L)
@@ -46,6 +47,7 @@ theorem coreAtEntry [DecidableEq T] (K : Logic T L) (w : World) (h : Header) (bo
   rw [unnamed] at m
   cases m
 
+omit [Connectives L] in
 theorem Related.addLocal {source : Context T L} {core : State T L} (related : Related names source core) (fresh : core.fresh y)
     (x : String) (entry : Local T L) :
     Related ((x,y)::names) {source with flow := source.flow.addLocal y entry} (core.addLocal y entry) := by
@@ -65,6 +67,7 @@ theorem Related.addLocal {source : Context T L} {core : State T L} (related : Re
     · simp [State.addLocal]
     · simp [State.addLocal,related.bindings pair previous]
 
+omit [Connectives L] in
 private theorem keep_names_set (flow : Flow T L) (x : String) (content : Content T L) :
     (flow.setContent x content).locals.map Prod.fst = flow.locals.map Prod.fst := by
   simp only [State.setContent,List.map_map]
@@ -73,10 +76,12 @@ private theorem keep_names_set (flow : Flow T L) (x : String) (content : Content
   simp only [Function.comp_apply]
   split <;> rfl
 
+omit [Connectives L] in
 private theorem keep_names_take [DecidableEq T] (flow : Flow T L) (x : String) :
     (take flow x).locals.map Prod.fst = flow.locals.map Prod.fst :=
   keep_names_set flow x .moved
 
+omit [Connectives L] in
 theorem Related.moveRoot [DecidableEq T] {source : Context T L} {core : State T L} (related : Related names source core) (x : String) :
     Related names {source with flow := take source.flow x} (take core x) := by
   obtain ⟨hidden,same,visible⟩ := related.state
@@ -93,6 +98,7 @@ theorem Related.moveRoot [DecidableEq T] {source : Context T L} {core : State T 
   · intro pair mem
     exact (keep_names_take source.flow x).symm ▸ related.bindings pair mem
 
+omit [Connectives L] in
 theorem Related.visibleNames {source : Context T L} {core : State T L} (related : Related names source core) :
     source.flow.names ⊆ core.names := by
   obtain ⟨hidden,same,_⟩ := related.state
@@ -105,6 +111,7 @@ theorem Related.visibleNames {source : Context T L} {core : State T L} (related 
   · obtain ⟨fact,member,found⟩ := List.mem_map.mp inLogic
     exact .inr (.inr (List.mem_map.mpr ⟨fact,(List.mem_filter.mp member).1,found⟩))
 
+omit [Connectives L] in
 theorem Related.addHidden {source : Context T L} {core : State T L} (related : Related names source core)
     (fresh : core.fresh x) (fact : L) :
     Related names source (core.addLogic [(x,fact)]) := by
@@ -131,6 +138,7 @@ theorem Related.addHidden {source : Context T L} {core : State T L} (related : R
   · obtain ⟨declared,unused⟩ := old y previous
     exact ⟨by simp [State.addLogic,declared],unused⟩
 
+omit [Connectives L] in
 theorem Related.addVisible {source : Context T L} {core : State T L} (related : Related names source core)
     (fresh : core.fresh x) (fact : L) :
     Related names {source with flow := source.flow.addLogic [(x,fact)]} (core.addLogic [(x,fact)]) := by
@@ -144,6 +152,7 @@ theorem Related.addVisible {source : Context T L} {core : State T L} (related : 
     have distinct : y ≠ x := fun eq => showFact (eq ▸ member)
     exact ⟨by simp [State.addLogic,declared],by simpa [State.names,State.addLogic,distinct] using unused⟩
 
+omit [Connectives L] in
 /-- Extending both logic contexts by the same checked guarantees
 preserves the relation even when the Core context has hidden results.
 The fragment has no conversion whose guarantee opens into a second fact
@@ -163,6 +172,7 @@ theorem Related.addGives {core after : State T L}
     · simpa [fact,State.addLogic,List.append_assoc] using stateEq
     · simpa [fact,State.addLogic,List.append_assoc] using continued
 
+omit [Connectives L] in
 /-- Hole evidence remains usable at the same program point in Core, whose
 context may contain fresh result names that the source cannot mention. -/
 theorem Related.hasType (K : Logic T L) (laws : LogicLaws K)
@@ -190,11 +200,13 @@ theorem Related.selectLocal [JoinOps T L] [DecidableEq T] [DecidableEq L] (K : L
   · exact ⟨core,CoreStage.copyLocal K w core x ty coreLocal copyable coreHolds,related⟩
   · exact ⟨take core x,CoreStage.moveLocal K w core x ty coreLocal noncopy coreHolds writable,related.moveRoot x⟩
 
+omit [Connectives L] in
 private theorem lookupExtended {s : State T L} (entry : Local T L)
     (found : s.lookup x = some old) : (s.addLocal y entry).lookup x = some old := by
   simp only [State.lookup] at found
   simp [State.lookup,State.addLocal,List.lookup_append,found]
 
+omit [Connectives L] in
 private theorem takeExtended [DecidableEq T] (s : State T L) (entry : Local T L)
     (distinct : y ≠ x) : take (s.addLocal y entry) x = (take s x).addLocal y entry := by
   simp [take,State.setContent,State.forget,State.addLocal,distinct]
@@ -235,6 +247,7 @@ theorem Related.framedLocal [JoinOps T L] [DecidableEq T] [DecidableEq L] (K : L
     rw [keep_names_take]
     exact fresh
 
+omit [Connectives L] in
 private theorem operandUse [DecidableEq T] {K : Logic T L} {D : Decls T L}
     {op : Operand T L} (ok : OperandOk K D state op ty value post) :
     ∃ uses, OperandUses K D state op uses ∧ ApartAll K state.logic (uses.map Proverb.CoreSpec.Use.plain) [] := by
@@ -297,6 +310,7 @@ theorem Related.ignoreCallResult [DecidableEq T] (K : Logic T L) (laws : LogicLa
   ⟨_,byValueCall K laws w f param ghost argument result declared evaluated fresh,
     related.addHidden fresh (K.snap result.core)⟩
 
+omit [Connectives L] in
 private theorem lookupAdded {s : State T L} {x : String} (entry : Local T L) (fresh : s.fresh x) :
     (s.addLocal x entry).lookup x = some entry := by
   have none : s.locals.lookup x = none := by
@@ -313,6 +327,7 @@ def BindingTypes (types : Names) (names : Bindings) (flow : Flow T L) : Prop :=
   ∀ x ty, types.lookup x = some ty →
     ∃ entry, flow.lookup (TypingCandidate.name names x) = some entry ∧ entry.ty = ty.core
 
+omit [Connectives L] in
 theorem BindingTypes.bind {flow : Flow T L} (typesOk : BindingTypes types names flow)
     (fresh : flow.fresh y) (entry : Local T L) (entryType : entry.ty = ty.core) :
     BindingTypes ((x,ty)::types) ((x,y)::names) (flow.addLocal y entry) := by
@@ -374,16 +389,18 @@ structure StraightState (types : Names) (names : Bindings) (source : Context T L
 
 theorem StraightState.atEntry (K : Logic T L) (h : Header) (reserved : List String) :
     StraightState (h.params.map fun (x,_,t) => (x,t)) (h.params.map fun (x,_,_) => (x,x))
-      {flow := initial K h} (initial K h) (headerNames h) reserved := by
+      (initialContext K h) (initial K h) (headerNames h) reserved := by
   refine ⟨relatedEntry K h,entryBindingTypes K h,rfl,rfl,rfl,?_⟩
   intro x _ outside
   simpa [State.fresh,State.names,initial,Header.sig,headerNames,List.map_map,Function.comp_def] using outside
 
+omit [Connectives L] in
 theorem StraightState.restrict {source : Context T L}
     (state : StraightState types names source core live reserved)
     (subset : later ⊆ reserved) : StraightState types names source core live later :=
   {state with available := fun x mem => state.available x (subset mem)}
 
+omit [Connectives L] in
 theorem StraightState.addLocal {source : Context T L} {core : State T L}
     (state : StraightState types names source core live reserved)
     (fresh : core.fresh y) (entry : Local T L) (entryType : entry.ty = ty.core) :
@@ -398,6 +415,7 @@ theorem StraightState.addLocal {source : Context T L} {core : State T L}
   have available := state.available z mem (fun inside => outside (.tail _ inside))
   simpa [State.fresh,State.names,State.addLocal,different,or_assoc] using available
 
+omit [Connectives L] in
 theorem StraightState.addHidden {source : Context T L} {core : State T L}
     (state : StraightState types names source core live reserved)
     (fresh : core.fresh x) (outside : x ∉ reserved) (fact : L) :
@@ -407,6 +425,7 @@ theorem StraightState.addHidden {source : Context T L} {core : State T L}
   have distinct : z ≠ x := fun eq => outside (eq ▸ mem)
   simpa [State.fresh,State.names,State.addLogic,distinct,or_assoc] using state.available z mem unused
 
+omit [Connectives L] in
 private theorem lookupChanged (s : State T L) (y x : String) (entry : Local T L)
     (found : s.lookup x = some entry) (value : Content T L) :
     ∃ later, (s.setContent y value).lookup x = some later ∧ later.ty = entry.ty := by
@@ -433,6 +452,7 @@ private theorem lookupChanged (s : State T L) (y x : String) (entry : Local T L)
         simp [List.lookup_cons,different,here]
       · simp [List.lookup_cons,different,changed,here]
 
+omit [Connectives L] in
 theorem StraightState.moveRoot [DecidableEq T] {source : Context T L} {core : State T L}
     (state : StraightState types names source core live reserved) (y : String) :
     StraightState types names {source with flow := take source.flow y} (take core y) live reserved := by
@@ -531,6 +551,7 @@ theorem Related.bindCallStep [DecidableEq T] (K : Logic T L) (laws : LogicLaws K
   exact (related.addVisible rf.1 _).bindStep K laws w x y result (K.var r)
     freshBefore yf noHolds noKnown noPayloads call
 
+omit [Connectives L] in
 theorem Related.removeLocal {source : Context T L} {core : State T L}
     (related : Related names source core) (x : String) :
     Related (names.filter fun pair => pair.2 != x)
@@ -651,6 +672,7 @@ theorem expectedType_accepted (accepted :
       (by simp [typingRules]) rfl rfl (by simp [typesPrimitive])
   exact of_decide_eq_true agrees
 
+omit [Connectives L] in
 private theorem bareListed [DecidableEq T] {K : Logic T L} {D : Decls T L}
     {state : State T L} {places : List (Listed T)}
     (whole : ∀ p ∈ places, p.fields = [] ∧ p.value = none ∧
@@ -672,7 +694,7 @@ parameter whole. The same facts justify returning from the related Core
 state. The represented function has no gives block. -/
 theorem Related.returnStep [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w : World)
     (h : Header) {joins : Joins T L} {source : Context T L} {core before : State T L} {op : Operand T L}
-    (related : Related names source core) (noGives : h.finalEquals = [])
+    (related : Related names source core) (noGives : h.finalEquals = [] ∧ h.gives = [])
     (evaluated : OperandOk K (declarations K w) before op h.result.core value core)
     (whole : ∀ p ∈ mutParams (h.sig K),
       ∃ ty mode value, source.flow.lookup p.place = some ⟨ty,mode,.whole value⟩)
@@ -708,7 +730,7 @@ theorem Related.returnStep [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) 
   · rw [locals]
     exact closed
   · simpa [DropSelf,lookup] using dropSelf
-  · simp [Header.sig,noGives]
+  · simp [Header.sig,noGives.1,noGives.2]
     exact JumpArgsOk.nil
   · intro _ member
     cases member
@@ -750,6 +772,7 @@ theorem Related.writeElement [DecidableEq T] (K : Logic T L) (w : World)
   · intro pair member
     simpa only [keep_names_set] using related.bindings pair member
 
+omit [Connectives L] in
 private theorem lookupSet {state : State T L} (found : state.lookup x = some entry)
     (value : Content T L) :
     (state.setContent x value).lookup x = some {entry with content := value} := by
@@ -769,6 +792,7 @@ private theorem lookupSet {state : State T L} (found : state.lookup x = some ent
       simp [List.lookup_cons,notEq,Ne.symm eq] at found ⊢
       exact ih found
 
+omit [Connectives L] in
 private theorem setContentTwice (state : State T L) (x : String) (v v' : Content T L) :
     (state.setContent x v).setContent x v' = state.setContent x v' := by
   unfold State.setContent
@@ -843,12 +867,14 @@ theorem Related.writeElements [DecidableEq T] (K : Logic T L) (w : World)
   obtain ⟨write',step'⟩ := step.writeElement K w x j b element len midway noKnown noPayloads
   exact ⟨_,.cons write (.cons write' .nil),by simpa only [setContentTwice] using step'⟩
 
-theorem typedReturnStep (accepted :
+theorem typedReturnStep (value : ∀ proof, atom ≠ Atom.absurd proof) (accepted :
     Build.Yields (typeNode implicit w result site (.ret atom) env) ()) :
     Build.Yields (typeAtom w env site atom) result := by
-  simp only [typeNode] at accepted
-  obtain ⟨_,evaluated,agrees⟩ := Build.stage_accept accepted
-  simpa only [Option.some.inj (expectedType_accepted agrees)] using evaluated
+  cases atom <;> try exact (value _ rfl).elim
+  all_goals
+    simp only [typeNode] at accepted
+    obtain ⟨_,evaluated,agrees⟩ := Build.stage_accept accepted
+    simpa only [Option.some.inj (expectedType_accepted agrees)] using evaluated
 
 theorem typedBindStep (accepted :
     Build.Yields (typeNode implicit w result site (.bind x atom next) env) ()) :
@@ -903,8 +929,9 @@ theorem typeValueCall_accepted (accepted : Build.Yields (typeValueCall w site f 
   · cases accepted
   · next noGives =>
     obtain ⟨h,found,needs,args,result⟩ := typeCall_accepted accepted
-    have finals : h.finalEquals = [] := by simpa [found,List.isEmpty_iff] using noGives
-    exact ⟨h,found,needs,finals,args,result⟩
+    have finals : h.finalEquals = [] ∧ h.gives = [] := by
+      simpa [found,List.isEmpty_iff] using noGives
+    exact ⟨h,found,needs,finals.1,args,result⟩
 
 theorem typedValueCallShape {env : Names}
     (accepted : Build.Yields (typeValueCall w site f (env.lookup x)) ty) :
@@ -950,6 +977,7 @@ theorem typedCallStep (accepted :
   have resultUnit : h.result = .unit := resultType ▸ of_decide_eq_true unit
   exact ⟨h,argName,argType,decl,params,lookup,noNeeds,noGives,resultUnit,rest⟩
 
+omit [Connectives L] in
 private theorem removeAdded {s : State T L} {x : String} (fresh : s.fresh x) (entry : Local T L)
     (unpointed : s.ptrs = []) :
     (s.addLocal x entry).removeLocal x = s := by
@@ -1152,6 +1180,7 @@ def ClosedExitRoots (w : World) (flow : Flow T L) : Prop :=
   ∀ x ty access fields obligation,
     (x,Local.mk ty access (.opened fields obligation)) ∈ flow.locals → w.cleanup ty = false
 
+omit [Connectives L] in
 private theorem closedExitTake [DecidableEq T] {flow : Flow T L}
     (closed : ClosedExitRoots w flow) (x : String) :
     ClosedExitRoots w (take flow x) := by
@@ -1206,6 +1235,7 @@ theorem exits_run [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
   cases chosen
   exact ⟨edge.after,clean_exit K w p glueOk xs closed ran⟩
 
+omit [Connectives L] in
 theorem dropPlace_selected [DecidableEq T] (K : Logic T L) (p x : String) (flow : Flow T L)
     (found : flow.lookup x = some ⟨ty,.owned,.whole value⟩)
     (accepted : Build.Yields (dropPlace K p x flow) chosen) : chosen = x := by
@@ -1336,7 +1366,7 @@ theorem indexedPasses [DecidableEq T] (K : Logic T L) (w : World)
   · exact ⟨by simp,by simp⟩
   · intro _ mem; simp [Header.sig,noNeeds] at mem
   · intro impossible
-    cases hxor : h.xorPrimitive <;> simp [Header.sig, hxor] at impossible
+    cases hlt : h.comparison <;> cases hxor : h.xorPrimitive <;> simp [Header.sig, hlt, hxor] at impossible
   · exact fun _ => plain
   · exact arguments
   · simp [Header.sig,noNeeds]
@@ -1349,6 +1379,7 @@ theorem indexedPasses [DecidableEq T] (K : Logic T L) (w : World)
     cases named
   · refine .cons (.proved (fun h => nomatch h.1) (.paths rfl (.elems distinct)) separate .nil) (.cons .nil .nil)
 
+omit [Connectives L] in
 theorem distinctIndices [DecidableEq T] (K : Logic T L) {state : Flow T L}
     (indexed : (LowerInput.mk (.pair i j) state).indices K = some (left,right))
     (accepted : Build.Yields (indexPair K state site i j) (a,b)) : a ≠ b := by
@@ -1417,6 +1448,7 @@ inductive LiteralBindings (w : World) (result : Ty) : Tree → Prop
 private def PlainClosed (w : World) (s : State T L) : Prop :=
   ∀ e ∈ s.locals, w.nonPlain e.2.ty = false ∧ e.2.content.hasAnyOpen = false
 
+omit [Connectives L] in
 private theorem PlainClosed.addWhole {s : State T L} {ty : Ty} (quiet : PlainClosed w s)
     (plain : w.nonPlain (ty.core : CTy T L) = false) (x : String) (value : T) :
     PlainClosed w (s.addLocal x {ty := ty.core,content := .whole value}) := by
@@ -1427,6 +1459,7 @@ private theorem PlainClosed.addWhole {s : State T L} {ty : Ty} (quiet : PlainClo
     subst e
     exact ⟨plain,by simp [Content.hasAnyOpen]⟩
 
+omit [Connectives L] in
 private theorem PlainClosed.addLiteral {s : State T L} (quiet : PlainClosed w s)
     (literal : PrimitiveLiteral a ty c) (x : String) (value : T) :
     PlainClosed w (s.addLocal x {ty := ty.core,content := .whole value}) :=
@@ -1435,6 +1468,7 @@ private theorem PlainClosed.addLiteral {s : State T L} (quiet : PlainClosed w s)
 private def CopyWhole (w : World) (s : State T L) : Prop :=
   ∀ e ∈ s.locals, ∃ value, e.2.content = .whole value ∧ w.copies e.2.ty = true
 
+omit [Connectives L] in
 private theorem CopyWhole.addLiteral {s : State T L} (whole : CopyWhole w s)
     (literal : PrimitiveLiteral a ty c) (x : String) (value : T) :
     CopyWhole w (s.addLocal x {ty := ty.core,content := .whole value}) := by
@@ -1503,7 +1537,7 @@ private theorem quietReturn [DecidableEq T] (K : Logic T L) (laws : LogicLaws K)
   change core.locals = source.flow.locals at locals
   have holds := congrArg State.holds same
   change core.holds = source.flow.holds at holds
-  exact related.returnStep K laws w {params := [],result := ty} rfl evaluated
+  exact related.returnStep K laws w {params := [],result := ty} ⟨rfl,rfl⟩ evaluated
     (by intro _ mem; cases mem) (by rw [← locals]; exact fun e mem _ => .plain (quiet e mem).1)
     (by rw [← locals]; exact fun e mem => (quiet e mem).2)
     (fun never => nomatch never) (holds.symm.trans noHolds)
@@ -1526,7 +1560,9 @@ private theorem typedLocal (accepted : Build.Yields (typeAtom w env p (.localVar
     env.lookup x = some ty := by
   simp only [typeAtom,atomType] at accepted
   cases localType : env.lookup x with
-  | none => simp [localType,Build.Yields,Build.blocked,Work.result,Work.replay] at accepted
+  | none =>
+    simp only [localType,Option.isNone_none,↓reduceIte] at accepted
+    split at accepted <;> simp [Build.Yields,Build.reject,Build.blocked,Work.result,Work.replay,allRules] at accepted
   | some t =>
     simp only [localType,Option.isNone_some,Bool.false_eq_true,↓reduceIte] at accepted
     obtain ⟨_,checked,found⟩ := typeAnswer_accepted accepted
@@ -1585,7 +1621,7 @@ private theorem literalBindingsBody [JoinOps T L] [DecidableEq T] [DecidableEq L
       NoAsmFault (declarations K w) body := by
   induction fragment generalizing p types names plan body core source live with
   | ret literal =>
-    have ok := literal.correct (T := T) (L := L) (typedReturnStep typed)
+    have ok := literal.correct (T := T) (L := L) (typedReturnStep (by cases literal <;> simp) typed)
     cases planned with
     | result => cases literal
     | ret selected clean shape =>
@@ -1618,7 +1654,7 @@ private theorem literalBindingsBody [JoinOps T L] [DecidableEq T] [DecidableEq L
           (by cases literal <;> rfl) (by cases literal <;> rfl)
           state.noHolds state.noKnown state.noPayloads (.const ok),noAsmUse _ _ _ _ (noAsmRet _ _)⟩
   | @retLocal x =>
-    have typedArg := typedLocal (typedReturnStep typed)
+    have typedArg := typedLocal (typedReturnStep (by simp) typed)
     obtain ⟨entry,located,ty⟩ := state.typesAgree x result typedArg
     obtain ⟨_,same,_⟩ := state.related.state
     let name := TypingCandidate.name names x
@@ -1744,7 +1780,7 @@ theorem literalAgreement [JoinOps T L] [DecidableEq T] [DecidableEq L] (K : Logi
 
 section OwnedJoins
 
-variable {T L : Type} [DecidableEq T]
+variable {T : Type} [DecidableEq T]
 
 -- The represented locals either have one partial shape, may be lost under
 -- the plain-local exception, or have only whole and moved-out arrivals.
@@ -1769,7 +1805,7 @@ private theorem mapMSome {α β : Type} (f : α → Option β) (xs : List α)
       | none => simp [tail] at hs
       | some bs => simp [List.mapM_cons, eq, tail]
 
-omit [DecidableEq T] in
+omit [DecidableEq T] [Connectives L] in
 private theorem supportedAtomic (w : World) (s : Flow T L) (edges : At (Flow T L))
     (good : ∀ (x : String) (l : Local T L), (x,l) ∈ s.locals →
       (uniformPartial edges x).isSome = true ∨
@@ -1793,7 +1829,7 @@ private theorem supportedAtomic (w : World) (s : Flow T L) (edges : At (Flow T L
     | none => simp [result] at atomic
     | some _ => simp [result]
 
-omit [DecidableEq T] in
+omit [DecidableEq T] [Connectives L] in
 theorem ownedJoinApplies (s : Context T L) (w : World) (site : JoinState.Site)
     (edges : At (Flow T L)) (supported : OwnedJoinSupport w s.flow edges) :
     (valuesOpenJoin (T:=T) (L:=L)).applies ⟨.join site edges,w,s⟩ = true := by
@@ -1842,7 +1878,7 @@ end OwnedJoins
 
 section OwnedLetPatterns
 
-variable {T L : Type} [DecidableEq T] [DecidableEq L]
+variable {T : Type} [DecidableEq T] [DecidableEq L]
 
 omit [DecidableEq T] [DecidableEq L] in
 theorem ownedLetClaims (K : Logic T L) (s : Context T L) (w : World)
@@ -1880,7 +1916,7 @@ end OwnedLetPatterns
 /-- The enum arm's complete source answer separates whether the arm takes
 payload apart from whether it may do so. Both use only its type and
 written binding shape. -/
-theorem enumArmOutcome {T L : Type} [DecidableEq T] [DecidableEq L]
+theorem enumArmOutcome {T : Type} [DecidableEq T] [DecidableEq L]
     (K : Logic T L) (w : World) (s : Context T L) (ty : CTy T L) (binds moves : Bool) :
     let takes := binds || (moves && w.cleanup ty)
     let answer := RuleSite.resolve ["arm payload","owned payload access"]
@@ -1899,7 +1935,7 @@ theorem enumArmOutcome {T L : Type} [DecidableEq T] [DecidableEq L]
 
 /-- A supported owned-place match leaves every ignored part alone, through
 the same explicit rule site used for enum arm payload selection. -/
-theorem ownedPlaceMatchOutcome {T L : Type} [DecidableEq T] [DecidableEq L]
+theorem ownedPlaceMatchOutcome {T : Type} [DecidableEq T] [DecidableEq L]
     (K : Logic T L) (w : World) (s : Context T L) (pat : LetPlacePattern) (root : String)
     (owned : (s.flow.lookup root).any (fun l => l.access == .owned) = true) :
     RuleSite.resolve ["ignored parts"]

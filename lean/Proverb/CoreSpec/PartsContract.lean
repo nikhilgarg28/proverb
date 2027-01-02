@@ -54,7 +54,9 @@ private def sliceArgs (w i : Nat) : List T :=
   let proj := ap (c "List.rec" [1, 1]) [b (i+1), .lam (list (i+1)) (list (i+1)),
     ap (c "List.Nil" [1]) [b i], .lam (b (i+1)) (.lam (list (i+2)) (.lam (list (i+2)) cons)),
     elements w (i+1)]
-  let descriptor := fn "Layout.make" [maxSize w, n (Nat.log2 (w/8)), n 2]
+  -- an address, which is never null, and a length (`layout.spare`)
+  let descriptor := fn "Layout.spared" [maxSize w, fn "Layout.niche" [n 0, n (w/8), n 1, c "Bool.false"],
+    fn "Layout.make" [maxSize w, n (Nat.log2 (w/8)), n 2]]
   let key := fun k t => fn "ExactType.Apply" [fn "ExactType.Name" [n k], t]
   let a := key 10 (.app (b (i-3)) (b 0))
   [slice w i, list (i-1), .lam (slice w i) proj,

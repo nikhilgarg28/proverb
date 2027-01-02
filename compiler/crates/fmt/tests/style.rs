@@ -435,3 +435,15 @@ fn a_prefix_star_stands_close() {
 ",
     );
 }
+
+#[test]
+fn constant_function_headers() {
+    golden(
+        "pub const fn id(n:u32)->u32{n}",
+        "pub const fn id(n: u32) -> u32 {\n    n\n}\n",
+    );
+    golden(
+        "pub trusted \"layout\" const fn read<T>(n:T)->T needs(&Globals) gives(@(true)) where T:Copy {n}",
+        "pub trusted \"layout\"\nconst fn read<T>(n: T) -> T needs(&Globals) gives(@(true)) where T: Copy {\n    n\n}\n",
+    );
+}

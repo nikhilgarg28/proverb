@@ -8887,7 +8887,9 @@ fn chapter13_jitter_demands_only_the_linked_readers_data() {
         let (out, rows) = failing_reports(&w, &["--jit"]);
         assert!(rows.iter().any(|r| r["code"] == 42), "{rows:?}");
         let log = text(&out);
-        assert!(log.contains("1 of 2 plain initializers ready"), "{log}");
+        // `USED`, and the layout of an enum that shared code is told of, but
+        // not `OTHER`
+        assert!(log.contains("2 of 3 plain initializers ready"), "{log}");
     }
 }
 
@@ -10998,6 +11000,89 @@ fn chapter13_live_edits_of_any_declaration_stay_sparse() {
                 )],
                 Ok(22),
                 Some(2),
+            ),
+        ],
+    );
+}
+
+/// Generic code that is compiled once gets the layouts of the enums in its
+/// signature from its callers (RFC 0212). An edit of a type reaches each layout
+/// that holds it.
+#[test]
+fn chapter13_live_edits_of_types_reach_the_layouts_passed_to_generic_code() {
+    const PROGRAM: &str = r#"
+use foundation::mem::size_of;
+#[derive(Copy)]
+struct Inner { a: u32, b: bool }
+#[derive(Copy)]
+enum Pick<T> { Full(T), Empty }
+#[derive(Copy)]
+struct Kept<T> { x: Option<Pick<T>> }
+fn size<T: ?Discard + ?Send>() -> u32 { u32::truncate(size_of<T>()) }
+fn number<T>(x: &Pick<T>) -> u32 { match &*x { Pick::Full(_) => 1, Pick::Empty => 2 } }
+fn wrap<T: Copy>(x: Pick<T>) -> Option<Pick<T>> { Some(x) }
+fn keep<T: Copy>(x: Pick<T>) -> Kept<T> { Kept { x: wrap(x) } }
+fn of<T: Copy>(x: Kept<T>) -> u32 { match x.x { Some(y) => number(&y), None => 9 } }
+fn full() -> Pick<Inner> { Pick::Full(Inner { a: 7, b: true }) }
+#[test] fn report() -> Result<(), u32> {
+    let Some(x) = keep(full()).x else { return Err(0) };
+    let n = of(keep(x)).wrapping_mul(10).wrapping_add(of(keep<Inner>(Pick::Empty)));
+    Err(n.wrapping_mul(100).wrapping_add(size<Kept<Inner>>()))
+}
+"#;
+    live_edits(
+        PROGRAM,
+        &[
+            (&[][..], Ok(1208), None),
+            // without spare values in the payload
+            (
+                &[("a: u32, b: bool", "a: u32, b: u32"), ("b: true", "b: 5")],
+                Ok(1212),
+                None,
+            ),
+            // more words for each layout of `Pick`
+            (
+                &[
+                    ("Full(T), Empty }", "First(T, u64), Full(T), Empty }"),
+                    (
+                        "Pick::Empty => 2",
+                        "Pick::Empty => 2, Pick::First(_, _) => 3",
+                    ),
+                ],
+                Ok(1224),
+                None,
+            ),
+            // other numbers for the same variants
+            (
+                &[(
+                    "First(T, u64), Full(T), Empty }",
+                    "Empty, Full(T), First(T, u64) }",
+                )],
+                Ok(1224),
+                None,
+            ),
+            (
+                &[("b: u32", "b: bool"), ("b: 5", "b: false")],
+                Ok(1216),
+                None,
+            ),
+            // a declared tag, so that nobody passes a layout of `Pick`
+            (
+                &[(
+                    "#[derive(Copy)]\nenum Pick",
+                    "#[derive(Copy)]\n#[repr(C, u8)]\nenum Pick",
+                )],
+                Ok(1232),
+                None,
+            ),
+            (&[("#[repr(C, u8)]\n", "")], Ok(1216), None),
+            (
+                &[
+                    ("Empty, Full(T), First(T, u64) }", "Full(T), Empty }"),
+                    (", Pick::First(_, _) => 3", ""),
+                ],
+                Ok(1208),
+                None,
             ),
         ],
     );
@@ -20603,4 +20688,45 @@ fn main() -> u32 needs(std::perm::Abort) { if go() != 42 { return 1; } 0 }
         log.contains("needs `<<Sum as Serializer>::Struct as SStruct>::Error` to be `u16`"),
         "{log}"
     );
+}
+
+#[test]
+fn chapter13_live_const_fn_mark_invalidates_the_caller() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"marks\"\n");
+    let (mut child, mut request) = live_session(
+        w.command(&[
+            "test",
+            "--session",
+            "--timings",
+            "--verify-incremental",
+            "report",
+        ]),
+        w.0.join("stderr"),
+    );
+    for mark in ["const ", "", "const "] {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "{mark}fn value() -> u32 {{ 42 }}
+             const fn caller() -> u32 {{ value() }}
+             #[test] fn report() -> Result<(),u32> {{ Err(caller()) }}"
+            ),
+        );
+        let (events, _) = request();
+        if mark.is_empty() {
+            assert!(events.iter().any(|e| e["code"] == "P0299"), "{events:?}");
+            assert!(!events.iter().any(|e| e["event"] == "finished"));
+        } else {
+            assert!(
+                events
+                    .iter()
+                    .any(|e| e["event"] == "finished" && e["code"] == 42),
+                "{events:?}"
+            );
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
 }

@@ -360,7 +360,11 @@ declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
                 Operand::SizeOf(t) => u128::from(layouts[t.0].size),
                 Operand::OffsetOf(t, i) => u128::from(layouts[t.0].fields[*i]),
                 Operand::AlignOf(t) => u128::from(layouts[t.0].align),
-                Operand::IsPointer(t) => u128::from(p.is_pointer(*t)),
+                Operand::SpareOf(t, part) => layouts[t.0].spare(*part).into(),
+                Operand::EnumOf(t, i) => {
+                    let order = p.target.unwrap_or_default().endian;
+                    layouts[t.0].enum_word(*i, order).into()
+                }
                 Operand::Function(f) => {
                     addresses.push((at, format!("@pv_f{f}")));
                     return Ok(());

@@ -6229,9 +6229,15 @@ def layoutCases : List TraitCase :=
   let good := refl (c "Bool") (c "Bool.true")
   let empty := apps (c "Layout.zero") [max]
   let array := apps (c "Layout.array") [max, over, .nat 0]
-  let placed := apps (c "Layout.placed") [.nat 1, .nat 0, c "Bool.false"]
+  let placed := apps (c "Layout.placed") [.nat 1, .nat 0, .nat 0, c "Layout.nothing"]
   let record := apps (c "Layout.whole") [max, apps (c "Layout.field") [max, placed, over]]
-  let tagged := apps (c "Layout.tagged") [max, apps (c "Layout.variant") [max, placed, over]]
+  -- an enum whose only variant holds `placed` and then `over`
+  let tagged :=
+    let p := apps (c "Layout.field") [max, placed, over]
+    let scan := apps (c "Layout.scan") [max, .app (c "Layout.scanned") max, p, .nat 0]
+    apps (c "Layout.enum") [max, c "Bool.true", c "Bool.true", scan,
+      apps (c "Layout.beside") [max, scan, c "Layout.beside_none", p, .nat 0],
+      apps (c "Layout.after") [max, .app (c "Layout.tag") (.nat 0), p, p], .nat 0]
   let low (n : Nat) := apps (c "PSigma.fst" [1, 0]) [c "Nat", c (fitsName 8 false), .app (c "Bytes.octet") (.nat n)]
   let product (n : Nat) := apps (c "Nat.mul") [.nat n, size]
   let law (n : Nat) := apps (c "Layout.array_size") [max, A, .nat n]
@@ -6252,7 +6258,7 @@ def layoutCases : List TraitCase :=
   let contains (w : KTm) := apps (c "And") [valid A, natLe (apps (c "Nat.add") [offset, w]) (bytes whole)]
   -- A repeated record shares its layout with an array. Its second
   -- offset still places the first field before placing the second.
-  let zero := apps (c "Layout.placed") [.nat 0, .nat 0, c "Bool.false"]
+  let zero := apps (c "Layout.placed") [.nat 0, .nat 0, .nat 0, c "Layout.nothing"]
   let one := extend zero A
   let two := extend one A
   let repeated (n : Nat) := apps (c "Layout.array") [max, A, .nat n]
@@ -7096,7 +7102,8 @@ def slotIs (A : KTm) (s : KTm) (want : String) (name : String := "Slot") : KTy :
 /-- `fn main() -> bool { let a = size_of<A>(); let b = size_of<B>();
 equal(a, b) # refl }`, where `equal` needs `@(a === b)`: accepted where the
 two sizes compute to one (`Kernel.layoutTerm`, `mach.value`). -/
-def sizeCase (name : String) (A B : Ty) (expect : String) (typeParams : List TyParam := []) : TraitCase :=
+def sizeCase (name : String) (A B : Ty) (expect : String) (typeParams : List TyParam := [])
+    (more : List StructDecl := []) : TraitCase :=
   let usize : Ty := .int 64 false true
   let sizeOf : Sig :=
     { typeParams := [{ name := "T", maybeLinear := true }], params := [], ret := .owned usize
@@ -7111,7 +7118,7 @@ def sizeCase (name : String) (A B : Ty) (expect : String) (typeParams : List TyP
   -- `struct Link { v: u64, next: Ptr<Link> }`
   let link : StructDecl :=
     { name := "Link", fields := [("v", .int 64 false false), ("next", .ptr (.named "Link" [] [] []))] }
-  { name, expect, structs := [wrapDecl, padded, link]
+  { name, expect, structs := [wrapDecl, padded, link] ++ more
     enums := [slotDecl true, { slotDecl true with name := "Tagged", union := false }]
     fns := [("pair_get", pairGetSig), ("size_of", sizeOf), ("equal", equal)]
     bodies := [("pair_get", pairGetBody), ("equal", retBool true)]
@@ -7160,7 +7167,11 @@ def sizeCases : List TraitCase :=
    sizeCase "a struct around one pointer or nothing is one pointer"
      (tagged (.tuple [.tuple [], wrapOf (.ptr u8), snap u32])) (.ptr u8) "ok",
    sizeCase "an integer as wide as a pointer keeps its enum's tag" (tagged u64) (.ptr u8) rejected,
-   sizeCase "two pointers keep their enum's tag" (tagged (.tuple [.ptr u8, .ptr u8])) (.array u64 (.lit 3)) "ok",
+   sizeCase "two pointers leave null for nothing" (tagged (.tuple [.ptr u8, .ptr u8])) (.array u64 (.lit 2)) "ok",
+   sizeCase "a bool or nothing is one byte" (tagged .bool) (bytes 1) "ok",
+   sizeCase "a bool has spare values for two enums around it" (tagged (tagged .bool)) (bytes 1) "ok",
+   sizeCase "a char or nothing has the size of a char" (tagged .char) .char "ok",
+   sizeCase "a byte has no spare values" (tagged u8) (bytes 2) "ok",
    sizeCase "an enum stored as a pointer has no null left" (tagged (tagged (.ptr u8))) (.array u64 (.lit 2)) "ok",
    sizeCase "a union's pointer keeps the tag of an enum around it" (tagged (slot (.ptr u8))) (.array u64 (.lit 2)) "ok",
    -- a pointer would be stored with no tag, and a `u64` with one
@@ -7173,6 +7184,86 @@ def sizeCases : List TraitCase :=
    sizeCase "a type parameter has one size" T T "ok" params,
    sizeCase "a struct at a type parameter has one size" (wrapOf T) (wrapOf T) "ok" params,
    sizeCase "two type parameters have not one size" T (.param "U") rejected params]
+
+/-- A struct `Number` of an integer `n` and the proof `ok` that it meets each
+comparison of `says`, whose conditions are `conditions`, each proved by the
+part of `ok` at its position. -/
+def numberDecl (w : Nat) (signed : Bool) (says : List (SpareValues.Compare × NumBound))
+    (conditions : List (SpareValues.Compare × NumBound) := says) (typeParams : List TyParam := []) : StructDecl :=
+  let number := if signed then intModel w true "n" else .app (c "Int.ofNat") (intModel w false "n")
+  let prop := fun (o, b) =>
+    (Condition.prop { field := "n", compare := o, bound := b, proof := star } number).getD (c "False")
+  let rec both : List KTm → KTm
+    | [] => c "True"
+    | [p] => p
+    | p :: ps => apps (c "And") [p, both ps]
+  let rec parts : List KTm → KTm → List KTm
+    | [], _ => []
+    | [_], h => [h]
+    | p :: ps, h => apps (c "And.left") [p, both ps, h] :: parts ps (apps (c "And.right") [p, both ps, h])
+  let whole (x : KTm) : KTm := x.subst [("n", .field (v "%s") "n")]
+  let props := says.map prop
+  let proofs := parts (props.map whole) (.field (v "%s") "ok")
+  { name := "Number", typeParams, plain := true, proofs := ["ok"]
+    fields := [("n", .int w signed false), ("ok", .logical (.ty (both props)) .plain)]
+    conditions := (conditions.zip proofs).map fun ((o, b), proof) => { field := "n", compare := o, bound := b, proof } }
+
+/-- A struct's proof leaves numbers over (`core.check.spare`), and the size of
+an enum around the struct says which. -/
+def conditionCases : List TraitCase :=
+  let number (args : List Ty := []) : Ty := .named "Number" args [] []
+  let tagged (T : Ty) : Ty := .named "Tagged" [T] [] []
+  let bytes (n : Nat) : Ty := .array (.int 8 false false) (.lit n)
+  let N : List TyParam := [{ name := "N", const := true }]
+  let given (n : Nat) : Ty := .const (.lit n)
+  let case name d (size : Nat) := sizeCase name (tagged number) (bytes size) "ok" [] [d]
+  let refused name d := sizeCase name (tagged number) (bytes 4) "core.check.spare" [] [d]
+  let below := numberDecl 32 false [(.lt, .lit 1000)]
+  let under := numberDecl 32 false [(.lt, .param "N")] (typeParams := N)
+  -- `struct Number<T> { n: T, ok: @(False) }`, whose proof shows anything at each type
+  let (u32, u64) : Ty × Ty := (.int 32 false false, .int 64 false false)
+  let at_ (T : Ty) : Condition :=
+    let x := (KTm.app (c "Int.ofNat") (intModel 32 false "n")).subst [("n", .field (v "%s") "n")]
+    let goal := (Condition.prop { field := "n", compare := .lt, bound := .lit 5, proof := star } x).getD (c "False")
+    { field := "n", given := some (number [T]), compare := .lt, bound := .lit 5
+      proof := apps (c "False.elim" [0]) [goal, .field (v "%s") "ok"] }
+  let case' name (T : Ty) (conditions : List Condition) (size : Nat) (expect : String) :=
+    sizeCase name (tagged (number [T])) (bytes size) expect [{ name := "T" }]
+      [{ name := "Number", typeParams := [{ name := "T" }], plain := true, proofs := ["ok"], conditions
+         fields := [("n", .param "T"), ("ok", .logical (.ty (c "False")) .plain)] }]
+  [case "a number below a bound has spare values" below 4,
+   case "a number that is not zero has one spare value" (numberDecl 64 false [(.ne, .lit 0)]) 8,
+   case "a proof without a condition leaves nothing over" { below with conditions := [] } 8,
+   case "two bounds of a signed number" (numberDecl 8 true [(.ge, .lit (-5)), (.le, .lit 5)]) 1,
+   case "a bound past the numbers of the type leaves nothing over" (numberDecl 32 false [(.lt, .lit (2 ^ 32))]) 8,
+   case "a bound below the numbers of the type leaves nothing over" (numberDecl 32 false [(.ge, .lit (-1))]) 8,
+   case "a number that cannot exist has no spare values" (numberDecl 32 false [(.lt, .lit 0)]) 8,
+   case "a bound is computed as the proof computes it"
+     (numberDecl 32 false [(.lt, .op .add (.op .shl (.lit 1) (.lit 31)) (.neg (.op .rem (.lit 7) (.lit 4))))]) 4,
+   sizeCase "a bound that is a const parameter" (tagged (number [given 7])) (bytes 4) "ok" [] [under],
+   sizeCase "a const parameter whose bound leaves nothing over"
+     (tagged (number [given (2 ^ 32)])) (bytes 8) "ok" [] [under],
+   sizeCase "a const parameter that is not known leaves the layout unknown"
+     (tagged (number [.const (.param "N")])) (bytes 4) "core.check.call" N [under],
+   refused "a proof of a weaker bound" (numberDecl 32 false [(.lt, .lit 1000)] [(.lt, .lit 999)]),
+   refused "a proof of another comparison" (numberDecl 32 false [(.lt, .lit 1000)] [(.gt, .lit 1000)]),
+   refused "a proof of a bound and not of its number by another" (numberDecl 32 false [(.ge, .lit 0)] [(.ne, .lit 0)]),
+   refused "a proof about another field"
+     { below with fields := ("m", .int 32 false false) :: below.fields
+                  conditions := below.conditions.map fun k => { k with field := "m" } },
+   refused "a condition on a field that is no integer"
+     { below with conditions := below.conditions.map fun k => { k with field := "ok" } },
+   refused "a condition on a field that is not there"
+     { below with conditions := below.conditions.map fun k => { k with field := "k" } },
+   case' "a number of a type parameter has the spare values of its own type" u32 [at_ u32] 4 "ok",
+   case' "a condition at another integer type does not count" u64 [at_ u32] 16 "ok",
+   case' "a number of a type that is not known leaves the layout unknown" (.param "T") [at_ u32] 4 "core.check.call",
+   case' "a condition at a type that is no integer" u32 [at_ .bool] 4 "core.check.spare",
+   case' "a condition at another struct" u32 [{ at_ u32 with given := some (.named "Wrap" [u32] [] []) }] 4
+     "core.check.spare",
+   case' "a condition with evidence that the type's bound doesn't ask for" u32
+     [{ at_ u32 with given := some (.named "Number" [u32] [] [.impl "flag_pair" [] [] []]) }] 4 "core.check.spare",
+   case' "a proof at a type parameter that shows nothing" u32 [{ at_ u32 with proof := star }] 4 "core.check.spare"]
 
 /-- Lengths and sizes in `fn main<const n: usize>(p: [u8; n])`: a length that
 `main`'s type names is `main`'s, and one of a declaration or an implementation
@@ -7336,8 +7427,8 @@ def alignCases : List MachineCase :=
   both "an aligned struct after a byte" (.named "After" [at_ u8 16] [] []) 32 16 ++
   both "three aligned structs" (.array line (.lit 3)) 192 64 ++
   both "an aligned struct in one aligned to less" (at_ line 16) 64 64 ++
-  -- nothing is left of a pointer's bytes for null to be told by
-  both "an enum with a pointer aligned to 64" (tagged (at_ ptr 64)) 128 64 ++
+  -- null is told by the pointer's bytes
+  both "an enum with a pointer aligned to 64" (tagged (at_ ptr 64)) 64 64 ++
   both "an enum with a pointer aligned to 8" (tagged (at_ ptr 8)) 8 8 ++
   both "a u64 aligned to 8 on i686" (at_ (.int 64 false false) 8) 8 8 i686 ++
   [wrong "a byte aligned to 16" (at_ u8 16) .sizeOf 1,
@@ -8174,6 +8265,7 @@ def programs (base : Program) : List (String × Program) :=
   (logicFormCases P).map (fun t => (s!"forms, {t.name}", traitProgram P t)) ++
   (unknownCases P).map (fun t => (s!"unknown types, {t.name}", traitProgram P t)) ++
   sizeCases.map (fun t => (s!"size, {t.name}", traitProgram P t)) ++
+  conditionCases.map (fun t => (s!"conditions, {t.name}", traitProgram P t)) ++
   lengthCases.map (fun t => (s!"size at a length, {t.name}", traitProgram P t)) ++
   machineCases.map (fun t => (s!"layout of a target, {t.name}", machineProgram P t)) ++
   alignCases.map (fun t => (s!"declared alignment, {t.name}", machineProgram P t)) ++

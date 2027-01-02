@@ -1380,6 +1380,57 @@ impl<'a> Emit<'a> {
         Ok(())
     }
 
+    /// The struct `item` at each integer type that meets the bounds of a type
+    /// parameter which is the type of a field, if a proof field may bound it
+    /// (`core.check.spare`).
+    fn at_integers(
+        &mut self,
+        at: Node<'_>,
+        item: ItemId,
+        adt: &crate::items::AdtSig,
+    ) -> R<Vec<(usize, t::TyId)>> {
+        let mut out = vec![];
+        if !adt.fields.iter().any(|f| f.proof) || adt.generics.iter().any(|g| g.logical) {
+            return Ok(out);
+        }
+        let mut params: Vec<u32> = vec![];
+        for f in adt.fields.iter().filter(|f| !f.logical) {
+            if let Kind::Param(j) = self.view.kind(f.ty)
+                && !params.contains(&j)
+            {
+                params.push(j);
+            }
+        }
+        for j in params {
+            let mut store = crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+            let own: Vec<Ty> = (0..adt.generics.len())
+                .map(|i| store.mk(Kind::Param(i as u32)))
+                .collect();
+            let mut met = vec![];
+            for int in crate::ty::IntTy::ALL {
+                let mut args = own.clone();
+                args[j as usize] = store.mk(Kind::Int(int));
+                let found = crate::founded::instance_evidence(
+                    self.sigs,
+                    &mut store,
+                    self.owner,
+                    self.assumed,
+                    item,
+                    &args,
+                );
+                if found.iter().all(Option::is_some) {
+                    let args = store.mk_list(&args);
+                    met.push(store.mk(Kind::Adt(item, args)));
+                }
+            }
+            self.read_more(at, store.into_local())?;
+            for ty in met {
+                out.push((j as usize, self.ty(at, ty)?));
+            }
+        }
+        Ok(out)
+    }
+
     fn opened_bounds(
         &self,
         store: &mut crate::ty::Types<'_>,
@@ -3002,6 +3053,7 @@ impl<'a> Emit<'a> {
                 // marked `#[attr(Erase)]`
                 erased: false,
                 erase: f.erase,
+                const_fn: f.const_fn,
                 c_abi: decl.child(K::Extern).is_some() || crate::objects::imported(decl),
                 instruction: asm::instruction(self.resolved, self.sigs, f),
                 constant: f.logic && decl.kind() == K::ConstItem,
@@ -9750,6 +9802,7 @@ pub fn emit_adt(
                 Some("cell.content") => fields.pop().map(|f| f.ty),
                 _ => None,
             };
+            let at_integers = e.at_integers(decl, item, adt)?;
             e.type_impls(decl)?;
             let locals = std::mem::take(&mut e.locals);
             let align = adt
@@ -9797,6 +9850,7 @@ pub fn emit_adt(
                 type_params,
                 indices,
                 fields,
+                at_integers,
                 tuple: adt.tuple,
                 locals,
                 // A record holding a share needs a place for ownership and

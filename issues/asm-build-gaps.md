@@ -55,7 +55,7 @@ and falls short of a rule or an example.
 8. **Memory behind a borrow** (`asm.mem.address`, `asm.mem.right`, the build of RFC 0149). A block takes
    `p.ptr()` as an input, and an instruction takes `rdi.index(rcx, 8).at(16).mem(&xs[i])`.
    - `x.ptr()` stands in contracts and proofs for a variable, a parameter that is lent, and the fields and
-     elements of these. Refused with P0299 for now: a range, `xs[1..].ptr()`; a static; what a pattern
+     elements of these. Refused with P0292 for now: a range, `xs[1..].ptr()`; a static; what a pattern
      finds in an enum; an element in a signature. A tuple of places lent for a parameter whose pointer the
      signature names is refused where it is called.
    - A contract that names `x.ptr()` has a hidden `needs` entry in the core, the pointer, with the place it

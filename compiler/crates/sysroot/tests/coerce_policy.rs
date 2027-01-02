@@ -45,6 +45,7 @@ fn wrapper(name: &str, payload: Ty, private: bool) -> StructDecl {
         name: name.into(),
         type_params: vec![],
         indices: vec![],
+        conditions: vec![],
         proof_indices: vec![],
         fields: vec![("field".into(), payload)],
         proofs: vec![],

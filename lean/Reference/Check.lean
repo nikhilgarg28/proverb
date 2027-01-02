@@ -3770,7 +3770,7 @@ partial def functionPointer (n last : Nat) (s : FnSig) (ext : Bool) (e : Ty) : B
     return .error
   -- `gen.any.fn-address`
   if s.instruction then
-    report "P0299" last
+    report "P0292" last
     return .error
   functionAddress n
   let f ← file
@@ -4065,7 +4065,7 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
         return .prop
       if let some i := w.fnOf[key]? then
         if w.fns[i]!.instruction then
-          report "P0299" last
+          report "P0292" last
           return .error
         functionAddress n
         return .unknown
@@ -4346,7 +4346,7 @@ partial def letStmt (n : Nat) : B Bool := do
       let named ← match f.kind e, (f.nodes e)[0]? with
         | "RefExpr", some place => namesRegister place
         | _, _ => pure false
-      if !(← asmLogical t) && (f.child n "PermBinds").isNone && !named then report "P0299" e
+      if !(← asmLogical t) && (f.child n "PermBinds").isNone && !named then report "P0292" e
   -- `h: let p = e else { .. };` (`ops.match.named.let`)
   if let some h := f.child n "Ident" then
     modify fun s => { s with locals := s.locals.insert h { ty := .proof, mode := .val, mutable := false } }
@@ -4929,7 +4929,7 @@ partial def asmPointer (e : Nat) : B (Option Ty) := do
   if ← ownPtr t then
     set before
     return none
-  if ← withoutAddress place t then report "P0299" place
+  if ← withoutAddress place t then report "P0292" place
   return some (.int "u64")
 
 /-- Whether `t` has a method `ptr` of its own. -/
@@ -4968,7 +4968,7 @@ asm code, a parameter in the signature of an instruction
 partial def operandForm (n e : Nat) : B Ty := do
   let declared := (← get).declaresAsm
   if !declared && !(← get).asmCode then
-    report "P0299" n
+    report "P0292" n
     return .error
   let t ← resolvedType (← expr e none)
   if t matches .error | .unknown then return .error
@@ -4980,7 +4980,7 @@ partial def operandForm (n e : Nat) : B Ty := do
     else if (← registerHolds t).isSome then pure true
     else pure !((← withoutAddress e t) || (← withoutName e))
   if !operand then
-    report "P0299" e
+    report "P0292" e
     return .error
   let w := (← read).w
   let form := w.adts.toList.find? fun (_, a) =>
@@ -5021,8 +5021,8 @@ partial def memoryOperand (e : Nat) : B (Option (Nat × List Nat × Option Nat))
 partial def addressRegister (e : Nat) : B Unit := do
   let t ← expr e none
   if ← namesRegister e then
-    if (← registerHolds t) != some (.int "u64") then report "P0299" e
-  else if !((← shallow t) matches .error) then report "P0299" e
+    if (← registerHolds t) != some (.int "u64") then report "P0292" e
+  else if !((← shallow t) matches .error) then report "P0292" e
 
 /-- The address of an operand that holds a `holds` (`asm.mem.address`). -/
 partial def addressOf (base : Nat) (steps : List Nat) (holds : Ty) : B Unit := do
@@ -5038,24 +5038,24 @@ partial def addressOf (base : Nat) (steps : List Nat) (holds : Ty) : B Unit := d
     let args := ((f.child call "Args").map f.nodes).getD #[]
     match ← methodName call, args with
     | "index", #[register, by_] =>
-      if i != 0 then report "P0299" (named call)
+      if i != 0 then report "P0292" (named call)
       else
         addressRegister register
         scale ← addressConstant by_
         let scales : List Int := if arm then [1, 2, 4, 8, 16] else [1, 2, 4, 8]
-        if !scale.any scales.contains then report "P0299" by_
+        if !scale.any scales.contains then report "P0292" by_
     | "at", #[by_] =>
-      if i + 1 != steps.length then report "P0299" (named call)
+      if i + 1 != steps.length then report "P0292" (named call)
       else match ← addressConstant by_ with
         | some n =>
           offset := n
-          if !within (-(2 ^ 31)) n (2 ^ 31) then report "P0299" by_
+          if !within (-(2 ^ 31)) n (2 ^ 31) then report "P0292" by_
         | none =>
           read := false
-          report "P0299" by_
-    | _, _ => report "P0299" (named call)
+          report "P0292" by_
+    | _, _ => report "P0292" (named call)
   if !read then return
-  let refuse := report "P0299" ((steps.getLast?.map named).getD base)
+  let refuse := report "P0292" ((steps.getLast?.map named).getD base)
   -- what a riscv64 load or store has room for
   if (← get).asmArch == "riscv64" then
     if scale.isSome || !within (-2048) offset 2048 then refuse
@@ -5079,12 +5079,12 @@ partial def memoryArgument (g : Nat) (m : Mode) (exp : Option Ty)
     (operand : Nat × List Nat × Option Nat) : B Ty := do
   let f ← file
   let (base, steps, lent) := operand
-  if f.kind g == "RefExpr" then report "P0299" g
+  if f.kind g == "RefExpr" then report "P0292" g
   let formal := exp.getD .unknown
   if ← takesAddress formal then
     addressOf base steps formal
     let call := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
-    if (← methodName call) == "mem" then report "P0299" g
+    if (← methodName call) == "mem" then report "P0292" g
     return formal
   let memory ← asmMemory formal
   if m != .val && memory.isNone then
@@ -5094,14 +5094,14 @@ partial def memoryArgument (g : Nat) (m : Mode) (exp : Option Ty)
   addressOf base steps holds
   let call := if f.kind g == "RefExpr" then (f.nodes g)[0]! else g
   if (← methodName call) == "mem" && (((f.child call "Args").map f.nodes).getD #[]).size > 1 then
-    report "P0299" g
+    report "P0292" g
     return formal
   let some lent := lent.filter (f.kind · == "RefExpr") | do
-    report "P0299" g
+    report "P0292" g
     return formal
   let place := (f.nodes lent)[0]!
   let mutable := f.has lent "Mut"
-  if mutable != (m == .mut) then report "P0299" place
+  if mutable != (m == .mut) then report "P0292" place
   if mutable then changesPlace place
   let outside := (← get).asmPlace
   modify fun st => { st with asmPlace := true }
@@ -5260,7 +5260,7 @@ partial def asmFlow (items : Array (Nat × Bool)) : B Bool := do
         if declares != use && !reported.contains d
             && (reached (some (2 * declares + 2)))[here]! then
           reported := reported.push d
-          report "P0299" tok
+          report "P0292" tok
   let sees := fun (j i : Nat) =>
     let here := if all[2 * i + 1]! then 2 * i + 1 else 2 * i
     !(reached (some (2 * j + 2)))[here]!
@@ -5330,7 +5330,7 @@ partial def registerNames (items : Array (Nat × Bool)) (sees : Nat → Nat → 
       (List.range names.size).any fun k =>
         let (j, _, r, mutable) := names[k]!
         by_.all (k > ·) && r == register && j < i && sees j i && (mutable || writes)
-    if let some (at_, _) := held then report "P0299" at_
+    if let some (at_, _) := held then report "P0292" at_
 
 /-- Whether a statement of asm code, or the value at its end, may stand
 there (`asm.code`). -/
@@ -5345,7 +5345,7 @@ partial def asmStatement (n : Nat) : B Unit := do
   match f.kind n with
   | "ParenExpr" | "WithPerms" => if let some e := (f.nodes n)[0]? then asmStatement e
   | "CallExpr" => asmCall n
-  | "MethodCall" => report "P0299" n
+  | "MethodCall" => report "P0292" n
   | _ => asmOther n
 
 /-- A `let` in asm code that names what its value proves takes an instruction
@@ -5369,9 +5369,9 @@ partial def asmCall (n : Nat) : B Unit := do
     if w.kinds[key]? == some "FnItem" then
       if let some i := w.fnOf[key]? then
         let s := w.fns[i]!
-        if !(s.instruction || s.logic || s.erase) then report "P0299" last
-    else report "P0299" last
-  | _ => report "P0299" last
+        if !(s.instruction || s.logic || s.erase) then report "P0292" last
+    else report "P0292" last
+  | _ => report "P0292" last
 
 partial def asmValue (n : Nat) : B Unit := do
   let f ← file
@@ -5400,13 +5400,13 @@ asm code it stands (`asm.code`). `at_` is its name. -/
 partial def runsInAsm (s : FnSig) (at_ : Nat) : B Bool := do
   let st ← get
   if st.asmArch == "" || st.logic || s.instruction || s.logic || s.erase then return false
-  report "P0299" at_
+  report "P0292" at_
   return true
 
 /-- A register's `Set` or `Unset` as a value of code that runs
 (`asm.reg.only`). -/
 partial def registerMade (n : Nat) (a : Adt) : B Unit := do
-  if !(← get).logic && registerType (← read).w a then report "P0299" n
+  if !(← get).logic && registerType (← read).w a then report "P0292" n
 
 /-- What runs in asm code and is no instruction. -/
 partial def asmOther (n : Nat) : B Unit := do
@@ -5419,7 +5419,7 @@ partial def asmOther (n : Nat) : B Unit := do
     if let some (some d) ← placeRoot (f.nodes n)[0]! then
       if let some l := (← get).locals[d]? then
         if ← asmLogical l.ty then return
-  report "P0299" n
+  report "P0292" n
 
 /-- `try { body }`: of the carrier type expected of it, whose output the
 body gives; its `?`s go to it (`ops.try.block`, `ops.try.target`). -/
@@ -6382,7 +6382,7 @@ partial def inFrame (e : Nat) (t : Ty) : B Unit := do
   let some (some d) ← placeRoot e | return
   let some l := (← get).locals[d]? | return
   if l.mode == .val || (← registerHolds l.ty).isSome || (← asmLogical t) then return
-  report "P0299" e
+  report "P0292" e
 
 /-- One argument, or one part of it, for a parameter of mode `m`: a value, or
 a borrow of a place in that mode (`values.modes.call-site`). Its type. -/
@@ -6675,7 +6675,7 @@ partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
   if ← illegalRuntimeCall n s then return .unknown
   -- an instruction is called only in asm code (`asm.instr`)
   if s.instruction && !(← get).asmCode then
-    report "P0299" n
+    report "P0292" n
     uncheckedArgs n
     return .unknown
   let name := match f.kind n with
@@ -7644,7 +7644,7 @@ partial def methodOn (n recv : Nat) (rt : Ty) (name : String) (exp : Option Ty) 
   if (← get).logic && name == "ptr" && ((f.child n "Args").map (fun a => (f.nodes a).isEmpty)).getD false then
     if !(← ownPtr rt) then
       if (← withoutAddress recv rt) || (← withoutName recv) then
-        report "P0299" recv
+        report "P0292" recv
         return .error
       checkBuiltinArgs n
       let result := Ty.ptr (match ← resolvedType rt with
@@ -9093,7 +9093,7 @@ is called at a type that does (`asm.reg.only`). -/
 def registerValues : B Unit := do
   for (d, l) in (← get).locals.toList.mergeSort (·.1 ≤ ·.1) do
     if l.mode == .val && l.origin == .binding && !l.unaddressed then
-      if ← containsRegister l.ty then report "P0299" d
+      if ← containsRegister l.ty then report "P0292" d
   let f ← file
   for (n, callee, arguments) in (← get).requirements do
     if callee.logic || callee.erase || callee.instruction then continue
@@ -9107,7 +9107,7 @@ def registerValues : B Unit := do
       let at_ := match f.kind n with
         | "MethodCall" => (f.child n "Ident").getD n
         | _ => n
-      report "P0299" at_
+      report "P0292" at_
 
 /-- What checking a body does once the body is walked: defaults, numbers
 nothing fixed, comparisons, literals and call requirements. -/
@@ -9699,7 +9699,7 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
   -- an instruction is declared in `foundation::arch` (`asm.instr`)
   let ours := w.files[s.file]!
   if s.instruction && !(ours.standard && ours.src.dirs.head? == some "arch") then
-    return .ok { errors := #[("P0299", f.line ((f.child s.node "Attr").getD s.node))] }
+    return .ok { errors := #[("P0292", f.line ((f.child s.node "Attr").getD s.node))] }
   let places := asmSignature w s
   if runtime.isNone && props.isEmpty &&
       !places.any (fun (_, t) => isLabelType w t || namesRegisterType w [] t) then none
@@ -9709,8 +9709,8 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
   let project := Founded.project w tb sc s
   -- with a register in the signature the body is not checked
   let refused : B Unit := for (at_, t) in places do
-    if isLabelType w t then report "P0299" at_
-    if ← containsRegister t then report "P0299" at_
+    if isLabelType w t then report "P0292" at_
+    if ← containsRegister t then report "P0292" at_
   let ((), faults) := (refused { w, fi := s.file, sig := s, sc, project }).run {}
   if !faults.errors.isEmpty then return .ok { errors := faults.errors }
   let run : B Unit := do
@@ -9980,7 +9980,7 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0331", "P0332", "P0333", "P0335", "P0299", "P0219", "P0220", "P0221", "P0222", "P0223", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0339", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0258", "P0263", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0297", "P0298", "P0327", "P0329", "P0341", "P0342", "P0283", "P0288", "P0289", "P0334", "P0228", "W0002", "W0003", "W0005"]
+   "P0331", "P0332", "P0333", "P0335", "P0292", "P0219", "P0220", "P0221", "P0222", "P0223", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0339", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0258", "P0263", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0297", "P0298", "P0327", "P0329", "P0341", "P0342", "P0283", "P0288", "P0289", "P0334", "P0228", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool

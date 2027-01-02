@@ -180,11 +180,18 @@ def null : M Loc := do
   return l
 
 /-- Reassemble a scalar, also after a write through a differently
-typed view. Only null can be constructed from bytes at a pointer niche. -/
+typed view. Only null can be constructed from bytes at a pointer niche. An
+address read as a number is one that isn't 0: that is how the variant of an
+enum is told in the place of a pointer (`layout.enum.spare`). -/
 def scalarAs (P : IProgram) (t : IType) (img : Image) : M Cell := do
   let some digits := img.toList.mapM (fun b => match b with
     | .start (.int x) 1 => some x
-    | _ => none) | return ← scalarOf img
+    | _ => none) | do
+      match ← scalarOf img, t with
+      | .ptr b off, .int .. =>
+        return .int (if (← get).nullBlock == some b then off else Run.virtualAddress P.word ⟨b, off⟩)
+      | .fn .., .int .. => return .int 1
+      | c, _ => return c
   if digits.isEmpty then stuck "a read of a scalar of no size"
   let number signed := Prim.fromLeBytes (8 * img.size) signed
     (if P.bigEndian then digits.reverse else digits)
@@ -308,7 +315,10 @@ def operand (P : IProgram) (fr : Frame) : IOperand → M (Image × IType)
     let some off := (← lay P t).fields[i]? | stuck "no such record field"
     pure (scalar P (.int off) (ptrBytes P), usize P)
   | .alignOf t => do pure (scalar P (.int (← lay P t).align) (ptrBytes P), usize P)
-  | .isPointer t => pure (scalar P (.bool (isPointer P t)) 1, .bool)
+  | .enumOf t i => do
+    let some n := ((← lay P t).enumWords P.bigEndian)[i]? | stuck "no such word of an enum"
+    pure (scalar P (.int n) 8, .int 64 false)
+  | .spareOf t i => do pure (scalar P (.int ((← lay P t).spares[i]?.getD 0)) 8, .int 64 false)
 
 def cell (P : IProgram) (fr : Frame) (o : IOperand) : M Cell := do
   let (img, t) ← operand P fr o
@@ -348,42 +358,28 @@ def emptyBlock : M Nat := do
 def enumImage (P : IProgram) (n : String) (v : Nat) (parts : List Image) : M Image := do
   let ly ← lay P (.enum n)
   let some offs := ly.variants[v]? | stuck "no such variant"
-  -- The tag is at offset 0 (`CoreSpec.Layout`), and a `u32` unless the enum
-  -- names its type: a shared generic body reads and writes it as one. A union
-  -- stores none, nor does an enum stored as a pointer.
-  -- The stored bit pattern of a declared tag need not be the ordinal.
-  if P.untagged.contains n then return assemble ly.size (parts.zip offs)
-  if let some none_ := ly.null then
-    if v == none_ then
-      let p ← null
-      return scalar P (.ptr p.block p.off) ly.size
-    return assemble ly.size (parts.zip offs)
-  let tag := ((P.tagValues.lookup n).getD [])[v]?.getD v
-  let width ← size P ((P.tags.lookup n).getD .u32)
-  pure (assemble ly.size ((scalar P (.int tag) width, 0) :: parts.zip offs))
+  -- A union stores no number (`types.union`).
+  let parts := parts.zip offs
+  let some tag := ly.tag | return assemble ly.size parts
+  let some n := tag.values[v]?.join | return assemble ly.size parts
+  let number := if tag.bytes == 0 then #[] else scalar P (.int n) tag.bytes
+  pure (assemble ly.size ((number, tag.offset) :: parts))
 
 def isNull (p : Loc) : M Bool := return (← get).nullBlock == some p.block && p.off == 0
 
-/-- The variant that a value of the enum `t` holds: its tag at
-offset 0 (`CoreSpec.Layout`), or whether it is the null pointer. -/
+/-- The variant that a value of the enum `t` is, by its number
+(`CoreSpec.Layout`). -/
 def variantOf (P : IProgram) (t : IType) (img : Image) : M Nat := do
-  match (← lay P t).null with
-  | some none_ =>
-    let .ptr b off ← scalarAs P (.ptr .unit) (img.extract 0 (ptrBytes P)) | stuck "a case on a value with no pointer"
-    pure (if ← isNull ⟨b, off⟩ then none_ else 1 - none_)
-  | none =>
-    -- `tagValues` holds bit patterns, so a signed tag is read by its bits.
-    let ty := match t with
-      | .enum n => match P.tags.lookup n with
-        | some (.int w _) => .int w false
-        | _ => .u32
-      | _ => .u32
-    let .int tag ← scalarAs P ty (img.extract 0 (← size P ty)) | stuck "a case on a value with no tag"
-    if let .enum n := t then
-      if let some values := P.tagValues.lookup n then
-        let some i := values.idxOf? tag.toNat | stuck "invalid stored tag"
-        return i
-    pure tag.toNat
+  let some tag := (← lay P t).tag | stuck "a case on a value with no tag"
+  let held : M Nat := match tag.held with
+    | some v => pure v
+    | none => stuck "invalid stored tag"
+  if tag.bytes == 0 then return ← held
+  let .int number ← scalarAs P (.int (8 * tag.bytes) false) (img.extract tag.offset (tag.offset + tag.bytes))
+    | stuck "a case on a value with no tag"
+  match tag.values.idxOf? (some number.toNat) with
+  | some v => pure v
+  | none => held
 
 /-- Only the requested extent is accessible, even if C rounds up. The
 interpreter models an allocator that declines requests over 8 MiB. -/

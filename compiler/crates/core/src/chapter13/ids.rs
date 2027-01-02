@@ -244,6 +244,7 @@ impl StructDecl {
             indices,
             fields,
             proofs: _,
+            conditions,
             proof_indices: _,
             plain: _,
             linear: _,
@@ -261,6 +262,7 @@ impl StructDecl {
         ty_params(type_params, m);
         logical(indices, m);
         named(fields, m, Ty::ids);
+        conditions.iter_mut().for_each(|k| k.proof = m.tm(k.proof));
         if let Some(t) = cell {
             t.ids(m);
         }

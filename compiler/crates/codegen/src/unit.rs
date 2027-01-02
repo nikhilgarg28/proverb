@@ -273,7 +273,8 @@ enum ImageWord {
     Size(u32),
     Align(u32),
     Offset(u32),
-    IsPointer(bool),
+    Spare(u64),
+    Enum(u64),
     Literal(Operand),
 }
 
@@ -312,7 +313,11 @@ impl ImageData {
                     Operand::SizeOf(t) => ImageWord::Size(layout(*t).size),
                     Operand::OffsetOf(t, i) => ImageWord::Offset(layout(*t).fields[*i]),
                     Operand::AlignOf(t) => ImageWord::Align(layout(*t).align),
-                    Operand::IsPointer(t) => ImageWord::IsPointer(self.program().is_pointer(*t)),
+                    Operand::SpareOf(t, part) => ImageWord::Spare(layout(*t).spare(*part)),
+                    Operand::EnumOf(t, i) => {
+                        let order = self.program().target.unwrap_or_default().endian;
+                        ImageWord::Enum(layout(*t).enum_word(*i, order))
+                    }
                     other => ImageWord::Literal(other.clone()),
                 })
                 .collect(),
@@ -807,9 +812,10 @@ fn eligible_data(
     eligible_type(data.ty, p, layouts)?;
     for word in &data.init {
         match word {
-            Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
-                eligible_type(*t, p, layouts)?
-            }
+            Operand::SizeOf(t)
+            | Operand::AlignOf(t)
+            | Operand::SpareOf(t, _)
+            | Operand::EnumOf(t, _) => eligible_type(*t, p, layouts)?,
             Operand::Function(f) if p.functions[*f].linkage.is_internal() => {}
             // A static without storage has no address in an image.
             Operand::Address(id) => {
@@ -844,7 +850,8 @@ fn eligible_body(
             Operand::SizeOf(t)
             | Operand::AlignOf(t)
             | Operand::OffsetOf(t, _)
-            | Operand::IsPointer(t) => eligible_type(*t, p, layouts)?,
+            | Operand::SpareOf(t, _)
+            | Operand::EnumOf(t, _) => eligible_type(*t, p, layouts)?,
             Operand::Function(id) => p.functions[*id].linkage.is_internal().then_some(())?,
             // C calls it by a symbol of the whole program
             Operand::ForeignFn(_) => return None,
@@ -1005,7 +1012,8 @@ fn implicit(o: &Operand) -> Option<Implicit> {
         | Operand::U32(_)
         | Operand::Char(_)
         | Operand::Bool(_)
-        | Operand::IsPointer(_)
+        | Operand::SpareOf(..)
+        | Operand::EnumOf(..)
         | Operand::Unit => None,
     }
 }
@@ -2160,6 +2168,7 @@ mod tests {
                 foreign: false,
                 align: None,
                 shared_writes: false,
+                numbers: vec![],
                 fields: (0..entries)
                     .map(|i| Field {
                         name: format!("get{i}"),
@@ -2362,6 +2371,7 @@ mod tests {
                 foreign: false,
                 align: None,
                 shared_writes: false,
+                numbers: vec![],
                 fields,
             });
             // Start at the pointer so localization must reuse the nominal

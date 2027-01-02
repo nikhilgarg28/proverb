@@ -636,7 +636,8 @@ partial def item : P Unit := do
         pure "ImplModItem"
       else implementation
     | "Type" => typeItem
-    | "Const" | "Static" => constant
+    | "Const" => if (← nth 1) == "Fn" then function else constant
+    | "Static" => constant
     | "Prop" => proposition
     | "Ident" =>
       if (← atWord 0 "derive") && (← nth 1) == "Impl" then bump; implementation
@@ -827,7 +828,8 @@ partial def function : P String := do
     let m ← openN
     bump
     discard <| close m "OpenMark"
-  if !(← eat "Logic") then discard <| eat "Extern"
+  if !(← eat "Const") then
+    if !(← eat "Logic") then discard <| eat "Extern"
   expect "Fn"
   expect "Ident"
   if ← at_ "Lt" then generics

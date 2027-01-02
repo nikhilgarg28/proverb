@@ -172,6 +172,8 @@ pub const TRY_CARRIER: Code = Code(287);
 pub const SOME_TYPE: Code = Code(297);
 /// A function's `Some` result hidden against `gen.some.result`
 pub const SOME_RESULT: Code = Code(298);
+/// The signature or body of a constant function (const.fn).
+pub const CONST_FN: Code = Code(299);
 /// RFC 0063 `logic.fn.open.privacy`: the body of an `open` logic fn names
 /// something that not all of its callers can
 pub const OPEN_NAMES_HIDDEN: Code = Code(257);
@@ -183,7 +185,7 @@ pub const OPEN_DIFFERS: Code = Code(258);
 pub const OPEN_MISPLACED: Code = Code(283);
 /// What cannot stand in asm code, and an instruction outside it
 /// (`asm.code`, `asm.instr`).
-pub const ASM_CODE: Code = Code(299);
+pub const ASM_CODE: Code = Code(292);
 /// RFC 0050 U2: a parameter nothing uses
 pub const UNUSED_PARAMETER: Code = Code::warning(2);
 /// RFC 0050 U2: a local name nothing uses
@@ -262,6 +264,7 @@ pub const ALL: &[Code] = &[
     TRAIT_VALUE_TYPE,
     SOME_TYPE,
     SOME_RESULT,
+    CONST_FN,
     UNREACHABLE_STATEMENT,
     PHANTOM_FIELD,
     LITERAL_FIELD,
