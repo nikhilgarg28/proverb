@@ -507,19 +507,25 @@ impl proverb_resolve::records::Evaluator for RecordEvaluator<'_> {
     fn evaluate(
         &mut self,
         request: proverb_resolve::records::Invocation,
-    ) -> Result<Vec<proverb_resolve::records::NamedDeclaration>, String> {
+    ) -> Result<Vec<proverb_resolve::records::NamedDeclaration>, proverb_resolve::records::Failure>
+    {
+        use proverb_resolve::records::Failure;
+        let failure = |e: proverb_typed::place::ExpansionFailure| Failure {
+            reason: e.reason,
+            argument: e.argument,
+        };
         let sigs = self.sigs;
         let (path, input) = sigs
             .record_inputs(self.resolved, request)
-            .map_err(|e| e.reason)?;
+            .map_err(failure)?;
         use proverb_resolve::records::{Demand, NamedDeclaration};
         let (selected, effects) = self
             .compiled
             .publication(&path, &input, Budget::default(), 1 << 20)
-            .map_err(|e| e.reason)?;
+            .map_err(failure)?;
         let mut outputs = sigs
             .record_outputs(self.resolved, &selected)
-            .ok_or("expected checked declarations from the macro body")?;
+            .ok_or_else(|| failure("expected checked declarations from the macro body".into()))?;
         outputs.extend(effects.into_iter().map(|(record, requirement)| {
             NamedDeclaration::Require(Demand {
                 request,
@@ -540,6 +546,9 @@ pub fn resolve_records(
     threads: usize,
 ) -> Option<proverb_resolve::Resolved> {
     let stage = proverb_resolve::records::Stage::organized(std, inputs, threads)?;
+    if let Some(error) = stage.function_diagnostic() {
+        return Some(stage.reject(String::new(), Some(error)));
+    }
     let signature = proverb_types::check_selected(
         Some(types),
         stage.written(),

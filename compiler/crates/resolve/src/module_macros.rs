@@ -1004,7 +1004,7 @@ fn prepare(
             } else if let Some(def) = definition(w, names, &f.text, n, result, fallible) {
                 defs.insert(id, def);
             } else {
-                let error = functions::definition_error(w, names, &f.text, n)
+                let error = functions::definition_error(w, names, &f.text, n, false)
                     .unwrap_or_else(|| invalid(
                         n.span(),
                         "expected closed declarations or a field type projected from the subject",

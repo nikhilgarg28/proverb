@@ -345,10 +345,17 @@ impl Invocation {
     }
 }
 
+/// Keep the argument ordinal until the resolver can recover its current span.
+#[derive(Debug)]
+pub struct Failure {
+    pub reason: String,
+    pub argument: Option<u32>,
+}
+
 /// Selection is per written invocation. An empty result still owns the
 /// request. Refusing a request aborts the entire publication.
 pub trait Evaluator {
-    fn evaluate(&mut self, request: Invocation) -> Result<Vec<NamedDeclaration>, String>;
+    fn evaluate(&mut self, request: Invocation) -> Result<Vec<NamedDeclaration>, Failure>;
 }
 
 fn bound_paths<'a>(
@@ -525,9 +532,24 @@ pub(super) fn selected<'a>(
     names: &Uses,
     definition: &Uses,
 ) -> Result<Outputs<'a>, Box<Diagnostic>> {
-    let values = evaluator
-        .evaluate(request)
-        .map_err(|why| invalid(site.span(), &why))?;
+    let values = evaluator.evaluate(request).map_err(|failure| {
+        if let (Some(function), Some(0)) = (request.function, failure.argument)
+            && let Some(arg) = site.child(K::BangExpr).and_then(|call| {
+                call.children()
+                    .filter(|n| !n.is_token())
+                    .nth(1 + function.parameter)
+            })
+        {
+            return Diagnostic::new(
+                codes::UNRESOLVED,
+                failure.reason,
+                arg.span(),
+                format!("rejected by `{}`", world.item(request.entry).name),
+            )
+            .also(site.span(), "the macro was invoked here");
+        }
+        invalid(site.span(), &failure.reason)
+    })?;
     let text = &world.file(request.file).text;
     let mut choices = Vec::new();
     if let Some(group) = crate::macro_code::nested_derives(site, text) {
@@ -783,6 +805,24 @@ impl<'a> Stage<'a> {
 
     pub fn written(&self) -> &crate::Resolved {
         &self.written
+    }
+
+    /// Check the authority of a function handle before evaluating the body.
+    /// These errors belong to the definition even if there is no invocation.
+    pub fn function_diagnostic(&self) -> Option<Box<(u32, Diagnostic)>> {
+        self.original
+            .record_inputs
+            .iter()
+            .filter_map(|&(file, node)| {
+                let source = self.original.file(file);
+                let uses = &self.written.files[file.0 as usize].uses;
+                let decl = source.parsed.tree.node(node);
+                let d =
+                    functions::definition_error(&self.original, uses, &source.text, decl, true)?;
+                Some((file.0, d))
+            })
+            .min_by_key(|(file, d)| (*file, d.primary.span.start))
+            .map(Box::new)
     }
 
     pub fn publish(&self, evaluator: &mut dyn Evaluator) -> crate::Resolved {

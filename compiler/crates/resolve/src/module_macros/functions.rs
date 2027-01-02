@@ -47,6 +47,7 @@ pub(super) fn definition_error(
     uses: &Uses,
     text: &str,
     decl: Node<'_>,
+    evaluated: bool,
 ) -> Option<Diagnostic> {
     let params = decl.child(K::Params)?;
     for p in params.children().filter(|p| p.kind() == K::Param) {
@@ -61,7 +62,8 @@ pub(super) fn definition_error(
     let parameter = Parameter::read(w, uses, params)?;
     let block = decl.child(K::Block)?;
     for expr in block.subtree() {
-        if expr.kind() == K::CallExpr
+        if !evaluated
+            && expr.kind() == K::CallExpr
             && let Some(super::fallible::Outcome::Success(value)) =
                 super::fallible::constructor(w, uses, expr)
             && value.kind() == K::TemplateExpr
