@@ -57,8 +57,6 @@ logic.capture	0227	The build comes in steps, and none has finished this rule.
 logic.final.pending	0227	The build comes in steps, and none has finished this rule.
 logic.hole.fact	0255	
 logic.hole.ruled-out	0255	
-logic.strategy.unroll	0256	
-logic.strategy.unroll.hint	0256	
 logic.unfold.defaults	0229	The build comes in steps, and none has finished this rule.
 logic.version	0227	The build comes in steps, and none has finished this rule.
 mod.check	0243	Track computed values and array lengths across module edits.

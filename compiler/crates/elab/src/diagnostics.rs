@@ -119,7 +119,34 @@ fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree, text: &SourceTex
             "A closure uses only what it lists. Write `needs({mode}{ty}{arguments})` after its parameters, and braces around its body.{key}"
         ));
     }
+    if let SourceMessage::Unroll(range) = &error.message {
+        return d.help(unroll_help(at, tree, text, range));
+    }
     d.help(error.help.clone())
+}
+
+/// Only on a failed automatic proof. Keep the receiver and arguments
+/// of a call, since its proof belongs in the explicit contract list.
+fn unroll_help(at: Node<'_>, tree: &Tree, text: &str, range: &str) -> String {
+    let shadowed = tree.root().children().any(|item| {
+        item.child(Kind::Ident)
+            .is_some_and(|n| n.text(text) == "unroll")
+            || (item.kind() == Kind::UseItem
+                && item
+                    .subtree()
+                    .any(|n| n.kind() == Kind::Ident && n.text(text) == "unroll"))
+    });
+    let name = if shadowed {
+        "std::proof::unroll"
+    } else {
+        "unroll"
+    };
+    let proof = format!("prove!(_) by {name}");
+    let suggestion = match at.kind() {
+        Kind::CallExpr | Kind::MethodCall => format!("{} # ({proof})", at.text(text)),
+        _ => proof,
+    };
+    format!("To prove the goal for each number in `{range}`, write `{suggestion}`.")
 }
 
 /// Whether `at` is in the body of a closure. Its function is in an
@@ -223,7 +250,7 @@ pub fn rejection<'a>(
                 crate::codes::COMPILER_BUG_HELP,
             );
         }
-        Some(Why::Strategy(_)) | None => {}
+        Some(Why::Unroll(_) | Why::Strategy(_)) | None => {}
     }
     let decl = match &e.cause {
         Some(Cause::ErasedCycle(caller)) => caller,
@@ -385,6 +412,9 @@ pub fn rejection<'a>(
         && let Some(d) = stale_proof(tree, text, at)
     {
         return Ok((f.file, d));
+    }
+    if let Some(Why::Unroll(range)) = e.why.as_deref() {
+        failure.help = unroll_help(at, tree, text, range);
     }
     Ok((f.file, failure.at(at, text)))
 }

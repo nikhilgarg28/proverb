@@ -1,0 +1,131 @@
+//! RFC 0256 through source elaboration, proof checking and rendered P0312s.
+#[path = "common/workspace.rs"]
+mod workspace;
+use workspace::Workspace;
+
+fn run(source: &str, accept: bool) -> String {
+    let w = Workspace::new();
+    w.write("range.prvb", source);
+    let out = w.run(&["check", "--threads", "1", "range.prvb"]);
+    let shown = String::from_utf8_lossy(&out.stderr).to_string();
+    assert_eq!(
+        out.status.code(),
+        Some(i32::from(!accept)),
+        "{source}\n{shown}"
+    );
+    shown
+}
+
+fn check(source: &str, accept: bool) -> String {
+    let shown = run(source, accept);
+    if !accept {
+        assert!(shown.contains("error[P0312]"), "{shown}");
+    }
+    shown
+}
+
+macro_rules! litmus {
+    ($file:literal) => {
+        include_str!(concat!("../../../../litmus/logic-unroll/", $file, ".prvb"))
+    };
+}
+
+#[test]
+fn ranges() {
+    for source in [
+        litmus!("facts.accept"),
+        litmus!("lower-bound.accept"),
+        litmus!("empty.accept"),
+        litmus!("nested.accept"),
+        r#"use std::proof::Goal;
+fn tail(t: [u32; 4]) needs(@(t[2] < 100), @(t[3] < 100)) {
+    let both: @(forall |i: usize| 4 > i && i >= 1 + 1 ==> t[i] < 100) = prove!(_) by |g: Goal| g.unroll();
+    let apart: @(forall |i: Nat| i < 2 + 2 ==> 2 <= i ==> t[i] < 100) = prove!(_) by unroll;
+}"#,
+        r#"logic fn signed(p: Int -> Prop, a: @(p(-1)), b: @(p(0)), c: @(p(1))) -> @(forall |i: Int| -1 <= i && i < 2 ==> p(i)) {
+    prove!(_) by unroll
+}"#,
+        r#"logic fn empty(p: Int -> Prop) -> @(forall |i: Int| 0 <= i ==> i < -1 ==> p(i)) {
+    prove!(_) by unroll
+}"#,
+        r#"logic fn extra(p: Nat -> Prop) -> @(forall |i: Nat| 1 <= i ==> i < 3 ==> p(i) ==> p(i)) {
+    prove!(_) by unroll
+}"#,
+        r#"logic fn many(p: Prop, h: @(p)) -> @(forall |i: Nat| i < 1024 ==> i === i && p) {
+    prove!(_) by unroll
+}"#,
+    ] {
+        check(source, true);
+    }
+}
+
+#[test]
+fn first_unproved_case() {
+    let shown = check(litmus!("facts.reject"), false);
+    for phrase in [
+        "`check` could not prove `t[1] < 100`",
+        "t[0] < 100",
+        "t[2] < 100",
+    ] {
+        assert!(shown.contains(phrase), "{shown}");
+    }
+    let shown = check(litmus!("nested.reject"), false);
+    assert!(shown.contains("`check` could not prove `forall"), "{shown}");
+    let shown = check(litmus!("parameter.reject"), false);
+    assert!(
+        shown.contains("`unroll` could not prove `forall"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn suggests_only_on_known_ranges() {
+    let shown = check(litmus!("hole.reject"), false);
+    assert!(shown.contains("write `prove!(_) by unroll`"), "{shown}");
+    let shadow = format!("fn unroll() {{}}\n{}", litmus!("hole.reject"));
+    let shown = check(&shadow, false);
+    assert!(
+        shown.contains("write `prove!(_) by std::proof::unroll`"),
+        "{shown}"
+    );
+    let shown = check(
+        "fn need(t: [u32; 3]) needs(@(forall |i: Nat| i < 3 ==> t[i] < 100)) {}\nfn caller(t: [u32; 3]) { need(t); }",
+        false,
+    );
+    assert!(
+        shown.contains("write `need(t) # (prove!(_) by unroll)`"),
+        "{shown}"
+    );
+    let unknown = litmus!("parameter.reject").replace("prove!(_) by unroll", "_");
+    let shown = check(&unknown, false);
+    assert!(!shown.contains("by unroll"), "{shown}");
+    let wrong = litmus!("hole.reject").replace("i < 3", "i <= 2");
+    let shown = check(&wrong, false);
+    assert!(!shown.contains("by unroll"), "{shown}");
+}
+
+#[test]
+fn unroll_is_explicit_and_bounded() {
+    let ordinary = format!(
+        "use std::proof::Goal;\n{}",
+        litmus!("facts.accept").replace("by unroll", "by |g: Goal| g.check()")
+    );
+    let shown = check(&ordinary, false);
+    assert!(shown.contains("`check` could not prove `forall"), "{shown}");
+    for bounds in ["0 < i && i < 3", "i <= 3"] {
+        let wrong = format!(
+            "logic fn wrong() -> @(forall |i: Nat| {bounds} ==> i === i) {{ prove!(_) by unroll }}"
+        );
+        let shown = check(&wrong, false);
+        assert!(
+            shown.contains("`unroll` could not prove `forall"),
+            "{shown}"
+        );
+    }
+    let huge = "logic fn many() -> @(forall |i: Nat| i < 1000000000000 ==> i === i) { prove!(_) by unroll }";
+    let shown = run(huge, false);
+    assert!(
+        shown.contains("error[P0328]") && shown.contains("stopped after"),
+        "{shown}"
+    );
+}

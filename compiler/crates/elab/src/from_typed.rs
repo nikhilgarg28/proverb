@@ -3293,6 +3293,7 @@ pub enum SourceMessage {
     Text(Box<str>),
     /// What a strategy was left with, or why it stopped.
     Unfound(Box<Unfound>),
+    Unroll(Box<str>),
     ArithmeticBound(Box<str>),
     /// No local of this type, written as the source would, is in scope
     /// for a call's entry of this mode (`fn.contract.find`).
@@ -3362,6 +3363,7 @@ impl SourceMessage {
             Self::Plain(text) => (*text).to_owned(),
             Self::Text(text) => text.to_string(),
             Self::Unfound(e) => e.message.clone(),
+            Self::Unroll(_) => Unproved::MESSAGE.into(),
             Self::NotMut(name) => {
                 format!("`{name}` is not declared `mut`, so it cannot be lent by `&mut`")
             }
@@ -7369,6 +7371,17 @@ fn unfilled(
             construct: String::from(what).into(),
             ..error(node, "", None, true)
         },
+        Some(Why::Unroll(range)) => error(
+            node,
+            "a proof",
+            Some(SourceError {
+                file,
+                code: crate::codes::PROOF_NOT_FOUND.0,
+                message: SourceMessage::Unroll(range),
+                help: String::new(),
+            }),
+            false,
+        ),
         Some(Why::Note(note)) => unproved(Some(note.into())),
         None => unproved(None),
     }

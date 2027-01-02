@@ -381,6 +381,8 @@ pub struct CoreError {
 pub enum Why {
     /// In the program's words (`logic.hole.linear.fail`).
     Note(Box<str>),
+    /// An automatic proof failed on this known numeric range.
+    Unroll(Box<str>),
     /// What a strategy was left with, or why it stopped.
     Strategy(Box<Unfound>),
     /// The compiler broke a rule of its own.
