@@ -15,6 +15,7 @@ use proverb_typed::SizeMember;
 
 mod by;
 pub(crate) mod chain;
+mod const_fn;
 mod decided;
 pub(crate) mod deref;
 mod handles;
@@ -937,7 +938,7 @@ pub(crate) struct Cx<'r> {
     pub locals: bool,
     /// some implementation's bound fixes an associated type,
     /// `impl<I: Tr<N = U>> ..`, which each use of it must meet
-    pub impl_equalities: bool,
+    pub impl_conditions: bool,
     /// `Ref` and `RefMut`, which a `using` head sees through
     pub shared_reference: Option<ItemId>,
     pub mutable_reference: Option<ItemId>,
@@ -1711,6 +1712,7 @@ fn impl_scope(cx: &Cx<'_>, id: ImplId, name: String, node: u32, name_span: Span,
         ret_places: Vec::new(),
         ret_span: None,
         logic: true,
+        const_fn: false,
         erase: false,
         open: false,
         owner: Some(id),
@@ -1837,6 +1839,7 @@ pub(crate) fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         ret_places: Vec::new(),
         ret_span: None,
         logic: false,
+        const_fn: false,
         erase: false,
         open: false,
         owner: None,
@@ -5474,6 +5477,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         for (node, group, span, ty) in std::mem::take(&mut self.comparisons) {
             let op = &self.text[span.start as usize..span.end as usize];
             let ordered = !matches!(op, "==" | "!=");
+            if self.f.const_fn {
+                let actual = self.final_type(ty);
+                match self.kind(actual) {
+                    Kind::Std(Std::Ptr | Std::Static, _) | Kind::FnPtr(..) => {
+                        self.non_const(span, "a comparison of addresses")
+                    }
+                    Kind::Adt(..)
+                    | Kind::Tuple(_)
+                    | Kind::Param(_)
+                    | Kind::Associated(..)
+                    | Kind::Array(..)
+                    | Kind::Slice(_)
+                    | Kind::Str => self.non_const(span, "a comparison through a trait"),
+                    _ => {}
+                }
+            }
             // the member an operator calls on a type with its own
             // implementation (`ops.trait.compare`)
             let (interface, name) = comparison_member(op);
@@ -5771,7 +5790,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.missing_requirement(span, callee, arguments, &required, missing)
                 }
                 Ok(crate::queries::CallEvidence::Satisfied(selected, picked))
-                    if keep_evidence || self.cx.impl_equalities =>
+                    if keep_evidence || self.cx.impl_conditions =>
                 {
                     // whether any implementation has equality bounds
                     crate::record::record(crate::record::Dep::Derived(4));
@@ -5783,9 +5802,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.missing_requirement(span, callee, arguments, &required, missing);
                     }
                     if let Some(found) = &found
-                        && self.cx.impl_equalities
+                        && self.cx.impl_conditions
                     {
-                        self.impl_equalities(span, found);
+                        self.impl_conditions(span, found);
                     }
                     if keep_evidence {
                         retain_implementations(&mut implementations, selected);
@@ -5819,6 +5838,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         {
                             let missing = crate::queries::RequirementFailure::Bound(i);
                             self.missing_requirement(span, callee, arguments, &required, missing);
+                        }
+                        if let Some(found) = &found
+                            && self.cx.impl_conditions
+                        {
+                            self.impl_conditions(span, found);
                         }
                         if let Some(found) = &found {
                             let mut ids = Vec::new();
@@ -5927,6 +5951,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         calls.extend(comparison_calls);
         for d in self.decided() {
+            if self.f.const_fn {
+                self.non_const(
+                    self.cx.reader.node(self.file, d.node).span(),
+                    "a comparison through a trait",
+                );
+            }
             let mut selected = Vec::new();
             d.by.collect_impls(&mut selected);
             retain_implementations(&mut implementations, selected);
@@ -5935,6 +5965,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_contracts.push(Vec::new());
         }
         for (node, proof, arguments) in self.decided_calls(&calls) {
+            if self.f.const_fn {
+                let callee = &self.cx.sigs.fns[proof.0 as usize];
+                if !callee.const_fn && !callee.logic && !callee.erase {
+                    self.const_call(self.cx.reader.node(self.file, node), proof, callee);
+                }
+            }
             if let Some(impls) = self.member_impls(proof, &arguments) {
                 calls.push((node, proof, arguments));
                 call_impls.push(Some(impls));
@@ -6790,20 +6826,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// What the bounds of each implementation a call uses fix,
-    /// `impl<I: Tr<N = U>> ..`, holds at the arguments it is used at.
-    fn impl_equalities(&mut self, span: Span, found: &[CallImpl]) {
+    /// What each implementation a call uses asks beyond its bounds holds at
+    /// the arguments it is used at: what its bounds fix,
+    /// `impl<I: Tr<N = U>> ..`, and that a `Closed` parameter's is closed.
+    fn impl_conditions(&mut self, span: Span, found: &[CallImpl]) {
         for c in found {
             let (id, args, nested) = match c {
                 CallImpl::Bound(_) => continue,
                 CallImpl::Builtin { nested, .. } => {
-                    self.impl_equalities(span, nested);
+                    self.impl_conditions(span, nested);
                     continue;
                 }
                 CallImpl::Impl { id, args, nested } => (id, args, nested),
             };
-            self.impl_equalities(span, nested);
+            self.impl_conditions(span, nested);
             let imp = &self.cx.sigs.impls[id.0 as usize];
+            for (g, &a) in imp.generics.iter().zip(args) {
+                if g.closed {
+                    let implemented = self.tys.subst(imp.self_ty, args);
+                    let requirer = format!("the implementation for `{}`", self.show(implemented));
+                    self.closed_argument(span, &requirer, (imp.file, g), a);
+                }
+            }
             for e in &imp.equalities {
                 let written_projection = self.tys.subst(e.projection, args);
                 let projection = self.resolved_type(written_projection);
@@ -9005,6 +9049,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// An expression against what it is expected to be.
     fn check(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        if self.f.const_fn && !self.logic {
+            self.const_expression(n);
+        }
         let result = self.result;
         // Return evidence wraps the result. Check the enclosed places
         // individually, including each component of a tuple.
@@ -12373,6 +12420,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return f;
         }
+        if self.f.const_fn && !self.logic {
+            self.non_const(at.span(), "a call through a function pointer or closure");
+        }
         if let Kind::FnPtr(params, ret, _) = self.kind(self.shallow(t)) {
             return self.call_pointer(n, at, args, (params, ret));
         }
@@ -12595,6 +12645,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> Ty {
         let sigs = self.cx.sigs;
         let f = &sigs.fns[fid.0 as usize];
+        if self.f.const_fn && !self.logic && !f.logic && !f.erase && !f.const_fn
+            // Brackets on arrays and slices are supplied, even when the
+            // ordinary check uses the Index or IndexMut signature.
+            && !(n.kind() == K::IndexExpr && receiver.is_some_and(|(ty, _)|
+                matches!(self.kind(ty), Kind::Array(..) | Kind::Slice(_))))
+        {
+            self.const_call(at, fid, f);
+        }
         // Once the callee is known, no argument or inferred type can
         // make a runtime call legal here. Avoid misleading mode errors.
         if self.logic
@@ -17488,48 +17546,55 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// compiled for each choice (`foreign.callback.generic`).
     fn closed_arguments(&mut self, span: Span, callee: &FnSig, arguments: &[Ty], address: bool) {
         for (g, &a) in callee.generics.iter().zip(arguments) {
-            if !g.closed && !address {
-                continue;
+            if g.closed || address {
+                let of = if g.closed { "" } else { "the address of " };
+                let requirer = format!("{of}`{}`", callee.name);
+                self.closed_argument(span, &requirer, (callee.file, g), a);
             }
-            let mut open = Vec::new();
-            self.open_names(a, &mut open);
-            let Some(&(p, _)) = open.first() else {
-                continue;
-            };
-            let shown = if open.len() == 1 && p == self.final_type(a) {
-                self.show(p)
-            } else {
-                self.show(a)
-            };
-            let param = self.show(p);
-            let d = Diagnostic::new(
-                codes::GENERIC_REQUIREMENT,
-                format!(
-                    "`{shown}` is not `Closed`, and {}`{}` requires it",
-                    if g.closed { "" } else { "the address of " },
-                    callee.name
-                ),
-                span,
-                format!("`{shown}` is given for `{}`", g.name),
-            )
-            .note(format!(
-                "`{shown}` mentions `{param}`, which names something of this context"
-            ));
-            let d = if g.decl == u32::MAX || !g.closed {
-                d
-            } else {
-                let at = self.cx.reader.node(callee.file, g.decl).span();
-                self.point(
-                    d,
-                    callee.file,
-                    at,
-                    format!("`{}` is bounded `Closed` here", g.name),
-                )
-            };
-            self.report(
-                d.help("give an argument that mentions no parameter or key of this context"),
-            );
         }
+    }
+
+    /// `a`, given for the parameter `g` that `requirer` asks to be closed,
+    /// mentions no open name.
+    pub(super) fn closed_argument(
+        &mut self,
+        span: Span,
+        requirer: &str,
+        (file, g): (FileId, &Generic),
+        a: Ty,
+    ) {
+        let mut open = Vec::new();
+        self.open_names(a, &mut open);
+        let Some(&(p, _)) = open.first() else {
+            return;
+        };
+        let shown = if open.len() == 1 && p == self.final_type(a) {
+            self.show(p)
+        } else {
+            self.show(a)
+        };
+        let param = self.show(p);
+        let d = Diagnostic::new(
+            codes::GENERIC_REQUIREMENT,
+            format!("`{shown}` is not `Closed`, and {requirer} requires it"),
+            span,
+            format!("`{shown}` is given for `{}`", g.name),
+        )
+        .note(format!(
+            "`{shown}` mentions `{param}`, which names something of this context"
+        ));
+        let d = if g.decl == u32::MAX || !g.closed {
+            d
+        } else {
+            let at = self.cx.reader.node(file, g.decl).span();
+            self.point(
+                d,
+                file,
+                at,
+                format!("`{}` is bounded `Closed` here", g.name),
+            )
+        };
+        self.report(d.help("give an argument that mentions no parameter or key of this context"));
     }
 
     /// A witness that does not satisfy its binder's bound.

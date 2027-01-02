@@ -1367,6 +1367,57 @@ impl<'a> Emit<'a> {
         Ok(())
     }
 
+    /// The struct `item` at each integer type that meets the bounds of a type
+    /// parameter which is the type of a field, if a proof field may bound it
+    /// (`core.check.spare`).
+    fn at_integers(
+        &mut self,
+        at: Node<'_>,
+        item: ItemId,
+        adt: &crate::items::AdtSig,
+    ) -> R<Vec<(usize, t::TyId)>> {
+        let mut out = vec![];
+        if !adt.fields.iter().any(|f| f.proof) || adt.generics.iter().any(|g| g.logical) {
+            return Ok(out);
+        }
+        let mut params: Vec<u32> = vec![];
+        for f in adt.fields.iter().filter(|f| !f.logical) {
+            if let Kind::Param(j) = self.view.kind(f.ty)
+                && !params.contains(&j)
+            {
+                params.push(j);
+            }
+        }
+        for j in params {
+            let mut store = crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+            let own: Vec<Ty> = (0..adt.generics.len())
+                .map(|i| store.mk(Kind::Param(i as u32)))
+                .collect();
+            let mut met = vec![];
+            for int in crate::ty::IntTy::ALL {
+                let mut args = own.clone();
+                args[j as usize] = store.mk(Kind::Int(int));
+                let found = crate::founded::instance_evidence(
+                    self.sigs,
+                    &mut store,
+                    self.owner,
+                    self.assumed,
+                    item,
+                    &args,
+                );
+                if found.iter().all(Option::is_some) {
+                    let args = store.mk_list(&args);
+                    met.push(store.mk(Kind::Adt(item, args)));
+                }
+            }
+            self.read_more(at, store.into_local())?;
+            for ty in met {
+                out.push((j as usize, self.ty(at, ty)?));
+            }
+        }
+        Ok(out)
+    }
+
     fn opened_bounds(
         &self,
         store: &mut crate::ty::Types<'_>,
@@ -2719,8 +2770,21 @@ impl<'a> Emit<'a> {
             let local = self.declare(tree.node(g.decl), &g.name, ty, false);
             generic.push((local, None));
         }
+        // the declaration that the trait has of an implementation's method
+        let member = f.owner.and_then(|owner| {
+            let Some((Def::Item(id), _)) = &self.sigs.impls[owner.0 as usize].interface else {
+                return None;
+            };
+            let methods = &self.sigs.traits.get(id)?.methods;
+            let mut methods = methods.iter().map(|id| &self.sigs.fns[id.0 as usize]);
+            Some((owner, methods.find(|m| m.name == f.name)?))
+        });
+        let bounds = match member {
+            Some((owner, m)) => crate::members::bounds_in_order(self.sigs, owner, f, m),
+            None => std::borrow::Cow::Borrowed(&f.bounds[..]),
+        };
         let (mut type_params, mut wheres) =
-            self.type_params(decl, &f.generics, &f.bounds, f.self_ty, true)?;
+            self.type_params(decl, &f.generics, &bounds, f.self_ty, true)?;
         // the implementation's come first, after its own parameters: each
         // of its functions takes the parameters it has
         let of_impl = f.owner.map_or(0, |id| {
@@ -2749,15 +2813,7 @@ impl<'a> Emit<'a> {
         let own = projections.len() - of_impl;
         // Overrides take the same trailing projection arguments as the
         // member. Their source signatures may already use concrete types.
-        if let Some(owner) = f.owner
-            && let Some((Def::Item(id), _)) = &self.sigs.impls[owner.0 as usize].interface
-            && let Some(tr) = self.sigs.traits.get(id)
-            && let Some(member) = tr
-                .methods
-                .iter()
-                .map(|id| &self.sigs.fns[id.0 as usize])
-                .find(|m| m.name == f.name)
-        {
+        if let Some((_, member)) = member {
             for i in own..crate::items::projected(self.sigs, member).len() {
                 type_params.push(t::TyParam {
                     name: format!("$where{i}"),
@@ -2977,6 +3033,7 @@ impl<'a> Emit<'a> {
                 // marked `#[attr(Erase)]`
                 erased: false,
                 erase: f.erase,
+                const_fn: f.const_fn,
                 c_abi: decl.child(K::Extern).is_some() || crate::objects::imported(decl),
                 constant: f.logic && decl.kind() == K::ConstItem,
                 open: f.open,
@@ -9672,6 +9729,7 @@ pub fn emit_adt(
                 Some("cell.content") => fields.pop().map(|f| f.ty),
                 _ => None,
             };
+            let at_integers = e.at_integers(decl, item, adt)?;
             e.type_impls(decl)?;
             let locals = std::mem::take(&mut e.locals);
             let align = adt
@@ -9718,6 +9776,7 @@ pub fn emit_adt(
                 type_params,
                 indices,
                 fields,
+                at_integers,
                 tuple: adt.tuple,
                 locals,
                 // A record holding a share needs a place for ownership and

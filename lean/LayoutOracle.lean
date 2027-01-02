@@ -31,18 +31,19 @@ def main : IO Unit := do
     line := line + 1
 
     -- op, a, b and extra describe the declaration. The last columns
-    -- contain the observed offsets and stored tags, in declaration order.
-    let some (u64 :: word :: i :: op :: a :: b :: extra :: width :: signed :: seed ::
-              size :: align :: nullCode :: observed) :=
+    -- contain the observed spare values, the offsets in declaration order and,
+    -- for an enum, its number: where it is, its bytes, the variant of any other
+    -- number and the number of each variant, these from 1 on.
+    let some (u64 :: u128 :: word :: i :: op :: a :: b :: extra :: width :: signed :: seed ::
+              size :: align :: observed) :=
         (src.trimAscii.toString.splitOn " ").mapM String.toNat? | throw (IO.userError s!"bad row {line}")
-    if i == 6 then
-      types := #[.int 8 false, .int 16 false, .u32, .int 64 false, .ptr .u32, .unit]
-      p := { word, scalarAlign := { u64 }, statics := [], structs := [], enums := [], functions := [] }
+    if i == 8 then
+      types := #[.int 8 false, .int 16 false, .u32, .int 64 false, .ptr .u32, .unit, .bool, .char]
+      p := { word, scalarAlign := { u64, u128 }, statics := [], structs := [], enums := [], functions := [] }
     if i != types.size then throw (IO.userError s!"out of order at {line}")
     let n := toString i
     let t := types[a]!
     let mut ty := IType.unit
-    let mut tags := []
     match op with
     | 0 => ty := .array t b
     | 1 | 2 | 5 | 6 =>
@@ -56,21 +57,26 @@ def main : IO Unit := do
     | _ =>
       ty := .enum n
       let variants := match op with
-        | 7 | 9 => if extra == 0 then [("A", []), ("B", [types[4]!])]
+        | 7 => if extra == 0 then [("A", []), ("B", [t])] else [("A", [t]), ("B", [])]
+        | 9 => if extra == 0 then [("A", []), ("B", [types[4]!])]
           else [("A", [types[4]!]), ("B", [])]
         | 8 => [("A", [t]), ("B", [types[b]!]), ("C", [types[extra]!])]
+        | 4 => [("A", [t]), ("B", [types[b]!])] ++ [("C", []), ("D", [])].take extra
         | _ => [("A", [t]), ("B", [types[b]!])]
       p := { p with enums := (n, variants) :: p.enums }
       if op == 3 then p := { p with untagged := n :: p.untagged }
       if width != 0 then
         let bits := if width == 1 then word else width
         let first := if signed == 1 then 2 ^ bits - seed else seed
-        tags := [first, seed + 17, seed + 34].take variants.length
+        let tags := [first, seed + 17, seed + 34].take variants.length
         p := { p with tags := (n, .int bits (signed == 1)) :: p.tags,
                        tagValues := (n, tags) :: p.tagValues }
     types := types.push ty
     let .ok l := layout p ty | throw (IO.userError s!"invalid type at {line}")
-    let null := (l.null.map Nat.succ).getD 0
-    if l.size != size || l.align != align || null != nullCode ||
-        l.fields ++ l.variants.flatten ++ tags != observed then
+    let from1 (n : Option Nat) := (n.map Nat.succ).getD 0
+    let number := match l.tag with
+      | some tag => [tag.offset, tag.bytes, from1 tag.held] ++ tag.values.map from1
+      | none => []
+    if l.size != size || l.align != align ||
+        l.spares ++ l.fields ++ l.variants.flatten ++ number != observed then
       throw (IO.userError s!"layout mismatch at {line}, input {src}, model {repr l}")

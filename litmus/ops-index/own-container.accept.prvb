@@ -29,7 +29,7 @@ impl Index<usize> for Repeated {
         r.value
     }
 
-    fn index<A: Assurance>(&self, i: usize) -> (r: &Self::Output)
+    fn index<A: ?Send + Assurance>(&self, i: usize) -> (r: &Self::Output)
         needs(&Self::Needs, &A::Token, bound: @(A::bound(Self::in_bounds(self, i))))
         gives(valid: @(Self::in_bounds(self, i)), @(r === Self::index_value(self, i, valid)))
     {

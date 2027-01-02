@@ -1,0 +1,7 @@
+//~ question: Can a hole build a disjunction from one side and deny that side to prove the other?
+//~ spec: logic.hole.fact, logic.hole.ruled-out
+//~ rfc: 0255
+
+logic fn or_left(p: Prop, q: Prop, s: Prop, a: @(p), b: @(!p), m: @((p || q) ==> s)) -> @(q) {
+    _ //~ error[P0312]: no fact in scope proves
+}

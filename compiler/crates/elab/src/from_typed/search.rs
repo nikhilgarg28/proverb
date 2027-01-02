@@ -2503,7 +2503,8 @@ fn is_model(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm, v: Tm, ty: Tm) -> 
             let View::Lam { body, .. } = st.tm_view(f) else {
                 return false;
             };
-            t == c::kernel::list_map(st, elem, to, f, xs) && is_model(k, st, xs, v, ty) && {
+            let (from, to) = (k.elems(st, elem), k.elems(st, to));
+            t == c::kernel::list_map(st, from, to, f, xs) && is_model(k, st, xs, v, ty) && {
                 let element = mk::bound(st, 0);
                 is_model(k, st, body, element, elem)
             }
@@ -2552,10 +2553,10 @@ fn models_of_equations(
     known: &Facts,
     new: &[Tm],
 ) -> Vec<(Tm, Tm)> {
-    let equations: Vec<(Tm, [Tm; 3])> = known
+    let equations: Vec<Along> = known
         .iter()
-        .filter_map(|&(h, t)| Some((h, eq_parts(st, t)?)))
-        .filter(|&(h, [ty, ..])| snapshot_type(st, ty) && new.iter().any(|&x| occurs(st, x, h)))
+        .filter_map(|&(h, t)| Along::of(st, h, t))
+        .filter(|e| snapshot_type(st, e.ty) && new.iter().any(|&x| occurs(st, x, e.h)))
         .collect();
     if equations.is_empty() {
         return vec![];
@@ -2572,13 +2573,14 @@ fn models_of_equations(
         });
     }
     let mut out: Vec<(Tm, Tm)> = vec![];
-    for (h, [ty, x, y]) in equations {
+    for e in equations {
+        let Along { ty, t: x, v: y, .. } = e;
         let mut images = vec![];
         let value = mk::bound(st, 0);
         images.extend(model_at(k, st, ty, value));
         if images.is_empty()
             && matches!(st.tm_view(ty), View::ShapeTy { .. })
-            && let Some([r, ..]) = eq_parts(st, goal)
+            && let Some((_, [r, ..])) = eq_at(st, goal)
             && r != ty
         {
             images.push(st.tm(View::Model { t: value, r }));
@@ -2596,16 +2598,17 @@ fn models_of_equations(
         }
         for image in images {
             let from = instantiate(st, image, x);
-            let Some((r, 1)) = k.type_of(st, l, &from) else {
+            let Some((ty, level @ 1..)) = k.type_of(st, l, &from) else {
                 continue;
             };
+            let at = At { ty, level };
             let to = instantiate(st, image, y);
-            let q = tm!(st, ["Eq" @[1] r from to]);
-            let refl = tm!(st, ["Eq.refl" @[1] r from]);
+            let q = at.eq(st, from, to);
+            let refl = at.refl(st, from);
             let moved = mk::bound(st, 1);
             let moved = instantiate(st, image, moved);
-            let body = tm!(st, ["Eq" @[1] r from moved]);
-            let proof = Along::new(ty, x, y, h).forward(st, body, refl);
+            let body = at.eq(st, from, moved);
+            let proof = e.forward(st, body, refl);
             if has_type(k, st, l, proof, &prop(q)) {
                 out.push((proof, q));
             }
@@ -3551,25 +3554,26 @@ fn case_values(
         if h.starts_with(CASE_VALUE) {
             continue;
         }
-        let Some([ty, x, v]) = prop_of(a).and_then(|eq| args_of(st, eq, "Eq")) else {
+        let h = mk::var(st, h);
+        let Some(e) = prop_of(a).and_then(|eq| Along::of(st, h, eq)) else {
             continue;
         };
+        let Along { t: x, v, .. } = e;
         if !matches!(st.tm_view(v), View::Variant { .. }) {
             continue;
         }
-        let h = mk::var(st, h);
         match st.tm_view(x) {
             // `V(xs) = V(ys)`: each written component of the case's binders
             // `ys` is the other side's
             View::Variant { .. } => {
-                for e in payload_equations(k, st, x, v, h) {
+                for e in payload_equations(k, st, e) {
                     if !leads_to(st, &out, e.v, e.t) && !out.iter().any(|o| o.t == e.t) {
                         out.push(e);
                     }
                 }
             }
             View::Var { .. } if !leads_to(st, &out, v, x) && !out.iter().any(|e| e.t == x) => {
-                out.push(Along::new(ty, x, v, h));
+                out.push(e);
             }
             _ => {}
         }
@@ -3628,11 +3632,12 @@ pub(super) fn lams(st: &mut Store, domains: &[Tm], body: Tm) -> Tm {
         .fold(body, |body, d| mk::lam(st, *d, body))
 }
 
-/// From `h : V(xs) = V(ys)`, written variants of one enum, the equation
+/// From `e`, `V(xs) = V(ys)`, written variants of one enum, the equation
 /// `y = x` for each component `y` of `ys` that is a variable and differs
-/// from its `x`: `Eq.rec` along `h` of `Eq.refl x`, at the motive that
+/// from its `x`: `Eq.rec` along `e` of `Eq.refl x`, at the motive that
 /// states, of a value of variant `V`, that its component is `x`.
-fn payload_equations(k: &c::kernel::Kernel<'_>, st: &mut Store, x: Tm, y: Tm, h: Tm) -> Vec<Along> {
+fn payload_equations(k: &c::kernel::Kernel<'_>, st: &mut Store, e: Along) -> Vec<Along> {
+    let Along { t: x, v: y, .. } = e;
     let (Some((s, v, xs)), Some((_, w, ys))) = (variant(st, x), variant(st, y)) else {
         return vec![];
     };
@@ -3646,18 +3651,22 @@ fn payload_equations(k: &c::kernel::Kernel<'_>, st: &mut Store, x: Tm, y: Tm, h:
     if !same_variant || fields.len() != xs.len() || xs.len() != ys.len() {
         return vec![];
     }
-    let snap = mk::shape_ty(st, s);
+    let snap = e.ty;
     let mut out = vec![];
     for (i, ((&xi, &yi), &u)) in xs.iter().zip(&ys).zip(fields).enumerate() {
         if xi == yi || !matches!(st.tm_view(yi), View::Var { .. }) || has_loose(st, xi) {
             continue;
         }
-        let field = (xs.len() - 1 - i) as u32;
+        let Some(level) = k.type_level(st, u) else {
+            continue;
+        };
+        let at = At { ty: u, level };
+        let field = mk::bound(st, (xs.len() - 1 - i) as u32);
         let arms: Vec<Tm> = variants
             .iter()
             .map(|(w, fs)| {
                 let body = if *w == v {
-                    tm!(st, ["Eq" @[1] u {field} xi])
+                    at.eq(st, field, xi)
                 } else {
                     konst(st, "True")
                 };
@@ -3670,9 +3679,9 @@ fn payload_equations(k: &c::kernel::Kernel<'_>, st: &mut Store, x: Tm, y: Tm, h:
             (mk::bound(st, 1), mk::lam(st, snap, prop))
         };
         let motive = mk::cases(st, s, value, to_prop, 1, &arms);
-        let refl = tm!(st, ["Eq.refl" @[1] u xi]);
-        let h = Along::new(snap, x, y, h).forward(st, motive, refl);
-        out.push(Along::new(u, yi, xi, h));
+        let refl = at.refl(st, xi);
+        let h = e.forward(st, motive, refl);
+        out.push(at.along(yi, xi, h));
     }
     out
 }
@@ -4461,7 +4470,7 @@ fn repeated_field(st: &mut Store, query: FieldQuery, record: Tm, premise: Tm) ->
         }
     }
     let zero = mk::nat(st, 0);
-    let mut parts = tm!(st, ["Layout.placed" zero zero ["Bool.false"]]);
+    let mut parts = tm!(st, ["Layout.placed" zero zero zero ["Layout.nothing"]]);
     let mut step = tm!(st, ["Layout.uniform_start" ["Layout.size" m elem]]);
     let mut previous = parts;
     // Bounds use the prefix ending with this field. An offset
@@ -4558,7 +4567,7 @@ pub(super) fn field_bound(
                 return Some(here);
             }
         }
-        if let Some([n, _, _]) = args_of(st, parts, "Layout.placed") {
+        if let Some([n, _, _, _]) = args_of(st, parts, "Layout.placed") {
             let [fits, end] = args_of(st, goal, "And")?;
             let yes = decided_as(st, true);
             let ok = tm!(st, ["Eq" @[1] ["Bool"] ["Bool.true"] ["Bool.true"]]);
@@ -6600,10 +6609,10 @@ fn excluded_tag(st: &mut Store, s: c::Shape, tags: &[(Sym, Vec<Tm>)], excluded: 
 /// `false`; the prelude's `Bool.eq_false.ne` refutes the two.
 fn variants_differ(k: &c::kernel::Kernel<'_>, st: &mut Store, known: &Facts) -> Option<Tm> {
     for &(h, b) in known {
-        let Some([ty, x, y]) = eq_parts(st, b) else {
+        let Some(e) = Along::of(st, h, b) else {
             continue;
         };
-        if let Some(p) = refute_variants(k, st, Along::new(ty, x, y, h)) {
+        if let Some(p) = refute_variants(k, st, e) {
             return Some(p);
         }
     }
@@ -6612,36 +6621,45 @@ fn variants_differ(k: &c::kernel::Kernel<'_>, st: &mut Store, known: &Facts) -> 
     // comparing it with the tag found when taking the field by value.
     let mut tags = vec![];
     for &(h, fact) in known {
-        if let Some([ty, field, value]) = eq_parts(st, fact)
-            && matches!(st.tm_view(field), View::Field { .. })
-            && let Some((_, tag, _)) = variant(st, value)
+        if let Some(f) = Along::of(st, h, fact)
+            && matches!(st.tm_view(f.t), View::Field { .. })
+            && let Some((_, tag, _)) = variant(st, f.v)
         {
-            tags.push((field, tag, value, ty, h, fact));
+            tags.push((tag, f, fact));
         }
     }
     if tags.len() < 2 {
         return None;
     }
     for &(h, fact) in known {
-        let Some([_, x, y]) = eq_parts(st, fact) else {
+        let Some(equation) = Along::of(st, h, fact) else {
             continue;
         };
-        for e in payload_equations(k, st, x, y, h) {
-            for &(field, tag, value, ty, proof, prop) in &tags {
-                let Some(other) = rewrite_term(st, field, e.t, e.v) else {
+        for e in payload_equations(k, st, equation) {
+            for &(tag, tested, prop) in &tags {
+                let Some(other) = rewrite_term(st, tested.t, e.t, e.v) else {
                     continue;
                 };
-                let Some(&(_, _, right, _, rhs, _)) = tags
+                let Some(&(_, moved, _)) = tags
                     .iter()
-                    .find(|&&(f, v, _, t, _, _)| other == f && v != tag && t == ty)
+                    .find(|&&(v, f, _)| other == f.t && v != tag && f.ty == tested.ty)
                 else {
                     continue;
                 };
                 let body = abstract_term(st, prop, e.t, 1)?;
-                let at_other = e.forward(st, body, proof);
-                let equality = tm!(st, ["Eq" @[1] ty {1} right]);
-                let different = Along::new(ty, other, value, at_other).forward(st, equality, rhs);
-                return refute_variants(k, st, Along::new(ty, value, right, different));
+                let at_other = e.forward(st, body, tested.h);
+                let at = At {
+                    ty: tested.ty,
+                    level: tested.level,
+                };
+                let equality = {
+                    let first = mk::bound(st, 1);
+                    at.eq(st, first, moved.v)
+                };
+                let different = at
+                    .along(other, tested.v, at_other)
+                    .forward(st, equality, moved.h);
+                return refute_variants(k, st, at.along(tested.v, moved.v, different));
             }
         }
     }
@@ -7503,9 +7521,12 @@ fn returned_match(
             return Some(p);
         }
         for &(h, eq) in &known {
-            let Some([ty, left, right]) = eq_parts(st, eq) else {
+            let Some(e) = Along::of(st, h, eq) else {
                 continue;
             };
+            let Along {
+                t: left, v: right, ..
+            } = e;
             let new = beta_head(st, left);
             let Some(result) = modeled(st, new) else {
                 continue;
@@ -7516,7 +7537,7 @@ fn returned_match(
             }
             let moved = rewrite_term(st, fact, model, new)?;
             let body = abstract_term(st, fact, model, 1)?;
-            let p = Along::new(ty, left, right, h).transport(st, body, proof);
+            let p = e.transport(st, body, proof);
             if selector == Some(result)
                 && let Some(q) = tag_certificate(k, st, l, goal, moved, p)
                 && has_type(k, st, l, q, &wanted)
@@ -7679,10 +7700,10 @@ fn written_tags(
 ) -> Vec<(Tm, Tm)> {
     let mut out = vec![];
     for &(h, b) in known {
-        let Some([ty, x, y]) = eq_parts(st, b) else {
+        let Some(e) = Along::of(st, h, b) else {
             continue;
         };
-        let e = Along::new(ty, x, y, h);
+        let Along { t: x, v: y, .. } = e;
         // the equation from the written value to the model
         let e = if modeled(st, y) == Some(selected) {
             e
@@ -8026,7 +8047,7 @@ fn known_snapshots(
     let is_field = |st: &Store, t: Tm| matches!(st.tm_view(t), View::Field { .. });
     let mut known = facts(k, st, l);
     known.retain(|(_, b)| {
-        eq_parts(st, *b).is_some_and(|[_, at, v]| {
+        eq_at(st, *b).is_some_and(|(_, [_, at, v])| {
             matches!(st.tm_view(v), View::Variant { .. } | View::Record { .. })
                 && snapshot_place(st, at).is_some_and(|x| {
                     is_field(st, at)
@@ -8043,7 +8064,7 @@ fn known_snapshots(
             // not the equations themselves, but
             // an equation on a field (`self.slot === Uninit`, an arm's) read
             // through the others on that field (`self.slot === Init(v)`)
-            if !eq_parts(st, fact).is_some_and(|[_, at, _]| is_field(st, at)) {
+            if !eq_at(st, fact).is_some_and(|(_, [_, at, _])| is_field(st, at)) {
                 continue;
             }
             others.extend(known.iter().filter(|(p, _)| *p != h).copied());
@@ -8076,9 +8097,10 @@ fn known_snapshots(
 fn known_values(st: &mut Store, known: &Facts, mut g: Tm, mut f: Tm) -> Option<(Tm, Tm)> {
     let mut changed = false;
     for &(h, b) in known {
-        let Some([ty, at, v]) = eq_parts(st, b) else {
+        let Some(e) = Along::of(st, h, b) else {
             continue;
         };
+        let Along { t: at, v, .. } = e;
         // a variable, or a field of one (`self.slot`, a match's arm on a
         // field of a snapshot)
         if snapshot_place(st, at).is_none()
@@ -8092,7 +8114,7 @@ fn known_values(st: &mut Store, known: &Facts, mut g: Tm, mut f: Tm) -> Option<(
         else {
             continue;
         };
-        g = Along::new(ty, at, v, h).forward(st, body, g);
+        g = e.forward(st, body, g);
         f = here;
         changed = true;
     }

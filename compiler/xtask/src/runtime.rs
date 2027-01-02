@@ -322,6 +322,7 @@ fn aggregate_probe() -> Result<String, String> {
             tag: None,
             tag_values: vec![],
             variants: vec![Variant {
+                never: false,
                 name: "A".into(),
                 fields: vec![TypeId(1)],
             }],
@@ -334,6 +335,7 @@ fn aggregate_probe() -> Result<String, String> {
             has_erased_fields: false,
             foreign: false,
             align: None,
+            numbers: vec![],
             shared_writes: false,
             fields: [2, 3, 4, 5, 0, 6]
                 .into_iter()

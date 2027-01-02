@@ -775,6 +775,7 @@ mod tests {
             indices: vec![],
             fields: vec![("grant".into(), named("Grant"))],
             proofs: vec![],
+            conditions: vec![],
             proof_indices: vec![],
             plain: true,
             linear: false,
@@ -789,6 +790,7 @@ mod tests {
             foreign: false,
             merged: false,
             order: None,
+            closed: vec![],
         };
         for mutate in [
             |d: &mut StructDecl| d.linear = true,
@@ -843,6 +845,7 @@ mod tests {
             indices: vec![],
             fields: vec![("n".into(), word.clone()), ("seal".into(), Ty::unit())],
             proofs: vec![],
+            conditions: vec![],
             proof_indices: vec![],
             fixed_layout: true,
             c_abi: false,
@@ -860,6 +863,7 @@ mod tests {
             foreign: false,
             merged: false,
             order: None,
+            closed: vec![],
         });
         use crate::proof_kernel::{Definition, Level, Term};
         let mut ty = Term::Sort {

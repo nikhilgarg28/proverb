@@ -375,6 +375,17 @@ instance (priority := high) : FromJson OwnModel where
     | .obj kvs => instFromJsonOwnModel.fromJson? (.obj (if kvs.contains "form" then kvs else kvs.insert "form" "plain"))
     | _ => instFromJsonOwnModel.fromJson? j
 
+section
+/-- A number of a bound is written in text, as a constant is. -/
+local instance (priority := high) : ToJson Int where toJson n := toJson (toString n)
+local instance (priority := high) : FromJson Int where
+  fromJson? j := do
+    let text ← j.getStr?
+    let some n := text.toInt? | throw s!"not an integer: {text}"
+    return n
+
+deriving instance ToJson, FromJson for SpareValues.Compare, BoundOp, NumBound, Condition
+end
 deriving instance ToJson, FromJson for StructDecl, TraitDecl, Impl, StaticDecl
 
 /-- `shared` is written only when it holds. -/
@@ -391,12 +402,15 @@ instance (priority := high) : FromJson StaticDecl where
 
 instance (priority := high) : ToJson Impl where
   toJson i := match instToJsonImpl.toJson i with
-    | .obj kvs => .obj (if i.argumentEvidence.isEmpty then kvs.erase "argumentEvidence" else kvs)
+    | .obj kvs =>
+      let kvs := if i.closed.isEmpty then kvs.erase "closed" else kvs
+      .obj (if i.argumentEvidence.isEmpty then kvs.erase "argumentEvidence" else kvs)
     | j => j
 
 instance (priority := high) : FromJson Impl where
   fromJson? j := match j with
     | .obj kvs =>
+      let kvs := if kvs.contains "closed" then kvs else kvs.insert "closed" (.arr #[])
       instFromJsonImpl.fromJson? (.obj (if kvs.contains "argumentEvidence" then kvs else
         kvs.insert "argumentEvidence" (.arr #[])))
     | _ => instFromJsonImpl.fromJson? j
@@ -443,6 +457,7 @@ instance (priority := high) : ToJson StructDecl where
     | .obj kvs =>
       let kvs := if s.fixedLayout then kvs else kvs.erase "fixedLayout"
       let kvs := if s.cAbi then kvs else kvs.erase "cAbi"
+      let kvs := if s.conditions.isEmpty then kvs.erase "conditions" else kvs
       let kvs := if s.proofs.isEmpty then kvs.erase "proofs" else kvs
       let kvs := if s.proofIndices.isEmpty then kvs.erase "proofIndices" else kvs
       let kvs := if s.phantom then kvs else kvs.erase "phantom"
@@ -453,6 +468,7 @@ instance (priority := high) : ToJson StructDecl where
       let kvs := if s.derivedDrop then kvs else kvs.erase "derivedDrop"
       let kvs := if s.order.isSome then kvs else kvs.erase "order"
       let kvs := if s.cell.isSome then kvs else kvs.erase "cell"
+      let kvs := if s.closed.isEmpty then kvs.erase "closed" else kvs
       .obj (if s.sealed.isSome then kvs else kvs.erase "sealed")
     | j => j
 
@@ -463,6 +479,7 @@ instance (priority := high) : FromJson StructDecl where
       let kvs := if kvs.contains "cAbi" then kvs else kvs.insert "cAbi" (.bool false)
       let kvs := if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])
       let kvs := if kvs.contains "proofIndices" then kvs else kvs.insert "proofIndices" (.arr #[])
+      let kvs := if kvs.contains "conditions" then kvs else kvs.insert "conditions" (.arr #[])
       let kvs := if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)
       let kvs := if kvs.contains "foreign" then kvs else kvs.insert "foreign" (.bool false)
       let kvs := if kvs.contains "align" then kvs else kvs.insert "align" .null
@@ -471,6 +488,7 @@ instance (priority := high) : FromJson StructDecl where
       let kvs := if kvs.contains "derivedDrop" then kvs else kvs.insert "derivedDrop" (.bool false)
       let kvs := if kvs.contains "order" then kvs else kvs.insert "order" .null
       let kvs := if kvs.contains "cell" then kvs else kvs.insert "cell" .null
+      let kvs := if kvs.contains "closed" then kvs else kvs.insert "closed" (.arr #[])
       instFromJsonStructDecl.fromJson?
         (.obj (if kvs.contains "sealed" then kvs else kvs.insert "sealed" .null))
     | _ => instFromJsonStructDecl.fromJson? j
@@ -488,7 +506,8 @@ instance : ToJson EnumDecl where
     (d.storage.elim [] fun t => [("storage", toJson t)]) ++
     (d.tag.elim [] fun t => [("tag", toJson t)]) ++
     (if d.tagValues.isEmpty then [] else [("tagValues", toJson d.tagValues)]) ++
-    (if d.phantom then [("phantom", toJson true)] else []))
+    (if d.phantom then [("phantom", toJson true)] else []) ++
+    (if d.closed.isEmpty then [] else [("closed", toJson d.closed)]))
 
 instance : FromJson EnumDecl where
   fromJson? j := do
@@ -510,7 +529,8 @@ instance : FromJson EnumDecl where
              storage := ← opt "storage" none
              tag := ← opt "tag" none
              tagValues := ← opt "tagValues" []
-             phantom := ← opt "phantom" false }
+             phantom := ← opt "phantom" false
+             closed := ← opt "closed" [] }
 deriving instance ToJson, FromJson for BoundDecl
 deriving instance ToJson, FromJson for ScalarAlign
 

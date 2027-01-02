@@ -74,7 +74,7 @@ const.eval	partly	Reference.Shared.JsonInput.lengthDecl	Evaluates the small usiz
 const.eval.order	outside the fragment
 const.eval.supplied	outside the fragment
 const.expr	partly	Reference.Shared.JsonInput.lengthDecl	Handles a decimal literal and a sum of two such literals. Other constant expressions are deferred.
-const.fn	outside the fragment
+const.fn	partly	Reference.Parse.Grammar.item, Reference.Parse.Grammar.function	Parses the mark after visibility and a trust note. Checking calls and drops in the shared type model remains.
 const.fn.bounds	outside the fragment
 const.fn.call	outside the fragment
 const.fn.dependents	outside the fragment
@@ -557,9 +557,9 @@ logic.fn.recursive	outside the fragment		No recursion in logical functions.
 logic.fn.signature	outside the fragment		The shared fragment imports only drop methods. Reference.Types.validLogicReceiver checks logic receiver declarations in the surface reference.
 logic.fn.step.calls	outside the fragment
 logic.fn.step.results	outside the fragment
-logic.fn.total	outside the fragment
+logic.fn.total	partly	Reference.Shared.LogicFunctions.decreases	One fixed parameter decreases through logical enum arms. Measures remain a gap.
 logic.fn.total.group	outside the fragment
-logic.fn.total.nested	outside the fragment
+logic.fn.total.nested	partly	Reference.Shared.LogicFunctions.decreases	Successive matches on direct fields of the same logical enum. Nested patterns remain outside the fragment.
 logic.fn.total.prop	outside the fragment
 logic.forms	outside the fragment
 logic.hole	partly	Reference.Shared.logicHole	Kernel checking of supplied terms. The sample linear solver is absent.
@@ -568,19 +568,19 @@ logic.hole.fact	partly	Reference.Shared.Sample.formProof	Bounded connective clos
 logic.hole.goal	partly	Reference.Shared.Sample.proveForm	Conjunction, disjunction, implication and negation with scoped assumptions.
 logic.hole.laws	outside the fragment
 logic.hole.length	partly	Reference.Shared.Goal.prop	An array-index obligation uses the literal length from the array type. General proof search is deferred.
-logic.hole.linear	applies, not modelled		Represented bounds and inequality reach the named linear assumption, which the sample does not supply.
-logic.hole.linear.certificate	applies, not modelled		Array bounds can need a generated linear certificate. No generator or certificate rule is supplied.
-logic.hole.linear.facts	applies, not modelled		Facts from needs can be relevant to linear. The solver's relevance closure is unmodelled.
+logic.hole.linear	partly	Reference.Shared.LinearEvidence.decideEvidence	One natural comparison at a call, return, addition or assertion. Search completeness and signed arithmetic remain open.
+logic.hole.linear.certificate	partly	Reference.Shared.LinearEvidence.replay	Replays Lin.ok and checks the statement against the goal and reached premises for one application.
+logic.hole.linear.facts	partly	Reference.Shared.LinearEvidence.Problem.reached	Closes over shared atoms. The rules omit snapshot upper bounds and the initial facts for False. See issues/linear-integer-bounds.md.
 logic.hole.linear.fail	applies, not modelled		Represented goals can stop at linear. The spec's diagnostic evidence is unmodelled.
-logic.hole.linear.goal	applies, not modelled		Represented comparisons can reach linear. Its negated-goal semantics are unmodelled.
+logic.hole.linear.goal	partly	Reference.Shared.LinearEvidence.comparison	Natural inequalities and False. Equality goals and case splits remain open.
 logic.hole.linear.method	applies, not modelled		Represented numeric goals can require linear. The integer refutation procedure is unmodelled.
-logic.hole.linear.never	applies, not modelled		Relevant hypotheses can reach the named linear assumption. Its operation restrictions are unmodelled.
+logic.hole.linear.never	partly	Reference.Shared.LinearEvidence.arithmetic	Keeps products of two variables opaque and ignores disjunctions. Calls inside sums remain outside the sample.
 logic.hole.linear.split	applies, not modelled		The element separation fact is a disequality. The solver's splitting is unmodelled.
 logic.hole.narrow	partly	Reference.Shared.fill	Search considers a fact, compute, then linear. The sample solver has no compute or linear backend.
 logic.hole.principle	partly	Reference.Shared.Sample.proveForm	Bounded structural search with checked terms. No completeness claim.
 logic.hole.ruled-out	partly	Reference.Shared.Sample.ruledOut	Disjunctions under fresh refutation with a guard for preexisting contradictions. Conditional propositions are absent.
 logic.hole.store	partly	Reference.Shared.fill	Offers a term and requires it to typecheck before lowering. Separate proof persistence is deferred.
-logic.if	outside the fragment
+logic.if	partly	Reference.Shared.LogicFunctions.infer	Boolean conditions in a pure logic expression. No proposition decider.
 logic.index.list	outside the fragment
 logic.index.list.known	outside the fragment
 logic.index.list.repeated	outside the fragment
@@ -590,7 +590,7 @@ logic.kept.loop	partly	Reference.Shared.carryKept	Passes kept proof arguments on
 logic.level	outside the fragment
 logic.level.arg	outside the fragment
 logic.level.param	outside the fragment
-logic.match.refine	outside the fragment
+logic.match.refine	partly	Reference.Shared.LogicFunctions.infer	Pattern fields and known branches in scalar logic bodies. Dependent proof goals remain outside the fragment.
 logic.match.rest	outside the fragment
 logic.matches	outside the fragment
 logic.matches.use	outside the fragment
@@ -1077,6 +1077,61 @@ rust.types.slices	outside the fragment
 rust.types.wide	outside the fragment
 rust.unsupported	outside the fragment
 rust.waits	outside the fragment
+rustout.abort	outside the fragment
+rustout.agreement	outside the fragment
+rustout.allocator	outside the fragment
+rustout.atomic	outside the fragment
+rustout.callback	outside the fragment
+rustout.case	outside the fragment
+rustout.cleanup	outside the fragment
+rustout.command	outside the fragment
+rustout.construct	outside the fragment
+rustout.copy-allocation	outside the fragment
+rustout.crates	outside the fragment
+rustout.cross	outside the fragment
+rustout.drop	outside the fragment
+rustout.environment	outside the fragment
+rustout.feature	outside the fragment
+rustout.files	outside the fragment
+rustout.forget	outside the fragment
+rustout.generic	outside the fragment
+rustout.harness	outside the fragment
+rustout.hidden	outside the fragment
+rustout.hook	outside the fragment
+rustout.identity	outside the fragment
+rustout.import	outside the fragment
+rustout.inputs	outside the fragment
+rustout.language	outside the fragment
+rustout.layout	outside the fragment
+rustout.library	outside the fragment
+rustout.mapping	outside the fragment
+rustout.modules	outside the fragment
+rustout.moves	outside the fragment
+rustout.native	outside the fragment
+rustout.operation	outside the fragment
+rustout.panic	outside the fragment
+rustout.projection	outside the fragment
+rustout.public	outside the fragment
+rustout.reentry	outside the fragment
+rustout.report	outside the fragment
+rustout.rights	outside the fragment
+rustout.rustabi	outside the fragment
+rustout.safe	outside the fragment
+rustout.self	outside the fragment
+rustout.signature	outside the fragment
+rustout.source	outside the fragment
+rustout.spelling	outside the fragment
+rustout.stable	outside the fragment
+rustout.symbol	outside the fragment
+rustout.test-selection	outside the fragment
+rustout.tests	outside the fragment
+rustout.threads	outside the fragment
+rustout.types	outside the fragment
+rustout.unsafe	outside the fragment
+rustout.unwind	outside the fragment
+rustout.unwind-safety	outside the fragment
+rustout.update	outside the fragment
+rustout.validate	outside the fragment
 select.first	outside the fragment
 select.source	outside the fragment
 select.turns	outside the fragment

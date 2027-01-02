@@ -1,0 +1,13 @@
+{
+  "question": "Does the test inventory account for the selected in-file test?",
+  "spec": [
+    "rustout.tests"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[test]\nfn one() {}\n",
+    "app/inventory.txt": "one\n"
+  }
+}

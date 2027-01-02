@@ -74,6 +74,7 @@ mod found;
 mod logic;
 mod model_params;
 mod no_snapshot;
+mod number_bounds;
 mod open_bodies;
 mod opening;
 mod order;
@@ -195,6 +196,12 @@ pub struct GiveCounts {
     /// What the place an accessor yields wraps, where it states so.
     #[serde(default)]
     wraps: Option<Wraps>,
+}
+
+/// The parameters a declaration bounds `Closed` (`gen.any.closed`).
+fn closed_params(params: &[t::TyParam]) -> Vec<String> {
+    let closed = params.iter().filter(|p| p.closed);
+    closed.map(|p| p.name.clone()).collect()
 }
 
 /// Whether the logical results of `f` are its whole result
@@ -587,7 +594,12 @@ pub struct OwnModel {
 impl c::lower::ResultSorts for Env {
     fn result_sort(&self, name: &str, arity: usize) -> Option<proverb_core::proof_kernel::Level> {
         use proverb_core::proof_kernel::Level;
-        if name != "List" && name != "Asset" && !self.logical_adts.contains_key(name) {
+        let generated = |owner| self.models.contains_key(owner);
+        if name != "List"
+            && name != "Asset"
+            && !self.logical_adts.contains_key(name)
+            && !name.strip_suffix(".model").is_some_and(generated)
+        {
             return None;
         }
         let levels = (0..arity as u32).map(Level::param).collect::<Vec<_>>();
@@ -4309,9 +4321,22 @@ fn elaborate_with_reads(
                 None => None,
             };
             let cell = s.cell.map(|t| tys.ty(st, d.node, t)).transpose()?;
+            let reading = |given| number_bounds::Reading {
+                d,
+                s,
+                fields: &fields,
+                given,
+            };
+            let mut conditions = reading(None).conditions(st);
+            for &(a, ty) in &s.at_integers {
+                let ty = tys.ty(st, d.node, ty)?;
+                let given = Some((&*s.type_params[a].name, ty));
+                conditions.extend(reading(given).conditions(st));
+            }
             let s = c::StructDecl {
                 fixed_layout: s.fixed_layout,
                 coerce_field: s.coerce_field,
+                closed: closed_params(&s.type_params),
                 c_abi: s.c_abi,
                 merged: s.merged,
                 model,
@@ -4327,6 +4352,7 @@ fn elaborate_with_reads(
                     })
                     .collect::<R<_>>()?,
                 foreign: s.foreign_object,
+                conditions,
                 proof_indices: (s.indices.iter())
                     .filter(|x| matches!(tys.d.ty(x.ty), t::Ty::Proof(_)))
                     .map(|x| x.name.clone())
@@ -4367,6 +4393,7 @@ fn elaborate_with_reads(
             let model = (env.models.get(&name)).map(|m| c::tree::id(st, &m.whole(env)));
             Ok(Elaborated::Enum(c::EnumDecl {
                 fixed_layout: e.fixed_layout,
+                closed: closed_params(&e.type_params),
                 model,
                 name,
                 type_params: tys.ty_params(st, d.node, &e.type_params)?,
@@ -4843,6 +4870,7 @@ fn elaborate_with_reads(
                 }
             }
             Ok(Elaborated::Impl(c::Impl {
+                closed: closed_params(&i.type_params),
                 argument_evidence,
                 // evidence names it by its path (`core.check.evidence`)
                 name: name.clone(),
@@ -8695,7 +8723,7 @@ fn assoc_locals(i: &t::ImplDecl, a: &t::AssocValue) -> Vec<t::LocalDecl> {
 #[derive(Clone)]
 struct Element {
     /// the snapshot type of the sequence's elements
-    snapshot: c::TmTree,
+    snapshot: c::tree::Elems,
     /// an array's length; `None` for a slice
     len: Option<c::TmTree>,
     /// the model of the frozen index, its current value numbered 0
@@ -8719,18 +8747,11 @@ impl Element {
         let (xs, h) = match len {
             Some(n) => {
                 let xs = tr::array_list(snapshot.clone(), n.clone(), base.clone());
-                let pf = tr::apps(
-                    tr::c("PSigma.snd", &[1, 0]),
-                    [
-                        tr::list_ty(snapshot.clone()),
-                        tr::array_range(snapshot.clone(), n.clone()),
-                        base,
-                    ],
-                );
+                let pf = tr::array_length(snapshot.clone(), n.clone(), base);
                 let h = hole(tr::nat_lt(i.clone(), n.clone()))?;
                 let h = tr::apps(
-                    tr::c("List.index_lt", &[1]),
-                    [snapshot.clone(), xs.clone(), i.clone(), n, h, pf],
+                    snapshot.of("List.index_lt"),
+                    [snapshot.ty.clone(), xs.clone(), i.clone(), n, h, pf],
                 );
                 (xs, h)
             }
@@ -8740,7 +8761,7 @@ impl Element {
                 (xs.clone(), hole(tr::nat_lt(i.clone(), len))?)
             }
         };
-        Ok(tr::apps(tr::c("List.get", &[1]), [snapshot, xs, i, h]))
+        Ok(tr::apps(snapshot.of("List.get"), [snapshot.ty, xs, i, h]))
     }
 }
 
@@ -8750,7 +8771,7 @@ struct Covering {
     array: c::Place,
     hi: c::Operand,
     /// the snapshot type of the array's elements
-    snapshot: c::TmTree,
+    snapshot: c::tree::Elems,
     len: c::TmTree,
 }
 
@@ -10305,12 +10326,7 @@ impl Types<'_> {
             drop_def: false,
             erased: f.attrs.erased || f.attrs.erase,
             intrinsic,
-            closed: f
-                .type_params
-                .iter()
-                .filter(|p| p.closed)
-                .map(|p| p.name.clone())
-                .collect(),
+            closed: closed_params(&f.type_params),
             module: (!self.d.module.is_empty()).then(|| self.d.module.clone()),
         };
         // A runtime call assigns its owned slot to a place. Logical
@@ -14690,7 +14706,7 @@ impl<'a> Body<'a> {
             t::Ty::Slice(elem) => (*elem, None),
             _ => return Ok(()),
         };
-        let snapshot = self.tys.snapshot_type(e.node, elem)?;
+        let snapshot = self.tys.elements(e.node, elem)?;
         let i = match &**at {
             c::Operand::Copy {
                 p: c::Place::Loc { x },
@@ -14802,7 +14818,7 @@ impl<'a> Body<'a> {
         let covering = Covering {
             array: p.clone(),
             hi: hi.clone(),
-            snapshot: self.tys.snapshot_type(base.node, elem)?,
+            snapshot: self.tys.elements(base.node, elem)?,
             len,
         };
         if !self
@@ -15156,6 +15172,32 @@ impl<'a> Body<'a> {
     /// `drop<T>(move p)` (`core.ctx.drop`): the drop of a type parameter's
     /// class, or of a type's `Drop` implementation.
     fn drop_call(&mut self, p: c::Place, ty: &c::Ty) -> R<()> {
+        // Only here is it known whether this path still owns the value.
+        // A plain value has already been discharged by drop_value.
+        if let t::DeclKind::Fn(f) = &self.tys.d.kind
+            && f.attrs.const_fn
+        {
+            let node = match &p {
+                c::Place::Loc { x } => self
+                    .names
+                    .iter()
+                    .zip(&f.locals)
+                    .find_map(|(name, local)| (name == x).then_some(local.node)),
+                _ => None,
+            };
+            return Err(Unsupported {
+                node: node.unwrap_or(self.at),
+                construct: "a drop in a constant function".into(),
+                diagnostic: Some(SourceError {
+                    file: self.tys.d.file,
+                    code: crate::codes::CONST_DROP.0,
+                    message: SourceMessage::Plain("dropping this value may run code in a `const fn`"),
+                    help: "Return the value, borrow it instead of taking it by value, or remove `const`.".into(),
+                }),
+                internal: false,
+                file: None,
+            });
+        }
         if let Some(drop) = self.drop_of(ty)? {
             return self.drop_with(p, &drop, ty);
         }
@@ -21084,7 +21126,7 @@ impl<'a> Body<'a> {
             t::Ty::Slice(elem) => (*elem, None),
             _ => return proof,
         };
-        let Ok(elem) = self.tys.snapshot_type(base.node, elem) else {
+        let Ok(elem) = self.tys.elements(base.node, elem) else {
             return proof;
         };
         let (Some(at), Some(lo), Some(hi)) = (
@@ -21118,14 +21160,22 @@ impl<'a> Body<'a> {
         self.ranges.push(self.at);
         self.known(bounds.clone(), &goal, &given);
         let taken = tr::apps(
-            tr::c("List.take", &[1]),
-            [elem.clone(), hi.clone(), list.clone()],
+            elem.of("List.take"),
+            [elem.ty.clone(), hi.clone(), list.clone()],
         );
-        let range = tr::apps(tr::c("List.drop", &[1]), [elem.clone(), lo.clone(), taken]);
+        let range = tr::apps(elem.of("List.drop"), [elem.ty.clone(), lo.clone(), taken]);
         let length = tr::nat_op("Nat.add", tr::list_len(elem.clone(), range), lo.clone());
         let by = tr::apps(
-            tr::c("List.length_range", &[1]),
-            [elem, list, lo, hi.clone(), len, tr::var(&bounds), fits],
+            elem.of("List.length_range"),
+            [
+                elem.ty.clone(),
+                list,
+                lo,
+                hi.clone(),
+                len,
+                tr::var(&bounds),
+                fits,
+            ],
         );
         let x = self.fresh("range");
         self.known(x, &tr::eq(nat(), length, hi), &by);
