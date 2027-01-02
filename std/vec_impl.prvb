@@ -3996,7 +3996,7 @@ impl<T: Copy, A: ?Discard + Allocator> Vec<T, A> {
             at,
             len,
             cap,
-            l: k,
+            l: _k,
             counted: old_counted,
             c,
             capped,
