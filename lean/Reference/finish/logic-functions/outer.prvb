@@ -1,0 +1,2 @@
+logic fn id(x: bool) -> bool { x }
+logic fn outer(a: bool) -> @(id(id(a)) === unfold!(id(id(a)))) { _ }

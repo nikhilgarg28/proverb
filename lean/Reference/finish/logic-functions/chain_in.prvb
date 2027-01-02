@@ -1,0 +1,3 @@
+logic fn id(x: bool) -> bool { x }
+logic fn twice(x: bool) -> bool { id(x) }
+logic fn chain_in(a: bool) -> @(id(unfold!(twice(a))) === id(unfold!(id(a)))) { _ }

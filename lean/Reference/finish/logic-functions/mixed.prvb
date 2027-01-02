@@ -1,0 +1,2 @@
+logic fn pick(x: bool, y: bool) -> bool { x }
+logic fn mixed(a: bool, b: bool) -> @(pick(unfold!(pick(a, b)), pick(b, a)) === pick(a, unfold!(pick(b, a)))) { _ }

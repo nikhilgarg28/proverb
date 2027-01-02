@@ -1,0 +1,2 @@
+logic fn id(x: bool) -> bool { x }
+logic fn f(id: bool) -> bool { id }
