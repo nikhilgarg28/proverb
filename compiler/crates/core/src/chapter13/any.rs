@@ -468,6 +468,131 @@ impl Ty {
     }
 }
 
+/// Type parameters and the logical binders of enclosing trait values, with
+/// the innermost count last. Only a type binder supplies derived variables,
+/// and only the ones its bounds put in the kernel's scope.
+pub(super) struct DeclarationScope<'a, 'p> {
+    kernel: &'a Kernel<'p>,
+    types: &'a [TyParam],
+    logicals: Vec<usize>,
+    variables: &'a [(String, LogicalTy)],
+}
+
+impl<'a, 'p> DeclarationScope<'a, 'p> {
+    pub(super) fn new(kernel: &'a Kernel<'p>, types: &'a [TyParam]) -> Self {
+        Self {
+            kernel,
+            types,
+            logicals: vec![],
+            variables: &[],
+        }
+    }
+
+    /// Report ordinary variables to the declaration, which knows their order.
+    /// Check trait value variables here, at their exact depth (`outside`).
+    fn outside(&self, x: &str, var: &dyn Fn(&str)) -> bool {
+        if let Some(rest) = x.strip_prefix("%anyl") {
+            // Parsing alone would accept leading zeroes that substitution misses.
+            !super::level_and_index(rest).is_some_and(|(d, j)| {
+                self.logicals.iter().rev().nth(d).is_some_and(|&n| j < n) && x == any_logical(d, j)
+            })
+        } else if x.starts_with("%any") {
+            !self.variables.iter().any(|(name, _)| name == x)
+        } else {
+            var(x);
+            false
+        }
+    }
+
+    /// Every type parameter is in scope, and the terms name only variables
+    /// of that scope or the surrounding declaration (`tyScoped`).
+    pub(super) fn ty(&self, st: &mut Store, t: &Ty, var: &dyn Fn(&str)) -> bool {
+        let name = |x: &str| self.types.iter().any(|p| p.name == x);
+        let out = |x: &str| self.outside(x, var);
+        let all = |st: &mut Store, ts: &[Ty]| ts.iter().all(|t| self.ty(st, t, var));
+        match t {
+            Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => {
+                self.ty(st, t, var)
+            }
+            Ty::Array { elem, len } => len.param().is_none_or(name) && self.ty(st, elem, var),
+            Ty::Const { arg } => arg.param().is_none_or(name),
+            Ty::Tuple { elems, .. } => all(st, elems),
+            Ty::Named {
+                args,
+                indices,
+                evidence,
+                ..
+            }
+            | Ty::Assoc {
+                args,
+                indices,
+                evidence,
+                ..
+            } => {
+                all(st, args)
+                    && !indices.iter().any(|t| t.any_var(st, &out))
+                    && evidence.0.iter().all(|e| self.ev(st, e, var))
+            }
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
+                all(st, params) && self.ty(st, ret, var)
+            }
+            Ty::Param { name: a } => name(a),
+            Ty::Logical { ty, form } => {
+                !ty.any_var(st, &out) && !form.any(&mut |t| !self.ty(st, t, var))
+            }
+            Ty::Any {
+                binders,
+                logicals,
+                body,
+            } => {
+                let kernel = self.kernel.scoped(in_any(self.types, binders));
+                let variables = kernel.scope_context(st);
+                let mut under = DeclarationScope {
+                    kernel: &kernel,
+                    types: &kernel.scope,
+                    logicals: self.logicals.clone(),
+                    variables: &variables,
+                };
+                let depth = under.logicals.len();
+                under.logicals.push(0);
+                // Each logical binder's type sees only the preceding ones.
+                for a in logicals {
+                    if a.any_var(st, &|x| under.outside(x, var)) {
+                        return false;
+                    }
+                    under.logicals[depth] += 1;
+                }
+                binders
+                    .iter()
+                    .flat_map(|b| &b.0)
+                    .flat_map(|e| e.types())
+                    .all(|t| under.ty(st, t, var))
+                    && under.ty(st, body, var)
+            }
+            _ => true,
+        }
+    }
+
+    /// The same for the evidence in a type (`evScoped`).
+    pub(super) fn ev(&self, st: &mut Store, e: &Ev, var: &dyn Fn(&str)) -> bool {
+        match e {
+            Ev::Impl {
+                types,
+                indices,
+                reqs,
+                ..
+            } => {
+                types.iter().all(|t| self.ty(st, t, var))
+                    && !indices
+                        .iter()
+                        .any(|t| t.any_var(st, &|x| self.outside(x, var)))
+                    && reqs.iter().all(|e| self.ev(st, e, var))
+            }
+            Ev::Bound { recv, .. } => self.ty(st, recv, var),
+        }
+    }
+}
+
 /// The same inline-parameter relation used by Core admission, cached
 /// once per program for consumers that need a fixed runtime layout.
 pub struct InlineParameters(super::founded::Held);

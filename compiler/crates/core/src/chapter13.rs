@@ -583,7 +583,11 @@ pub(crate) fn any_binder_parts(x: &str) -> Option<(usize, usize)> {
     if x.starts_with("%anyl") {
         return None;
     }
-    let (d, i) = x.strip_prefix("%any")?.split_once('.')?;
+    level_and_index(x.strip_prefix("%any")?)
+}
+
+fn level_and_index(x: &str) -> Option<(usize, usize)> {
+    let (d, i) = x.split_once('.')?;
     // the model reads naturals: digits only
     let nat = |t: &str| {
         (!t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))

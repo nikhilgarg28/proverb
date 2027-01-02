@@ -293,6 +293,7 @@ impl SnapDecl {
                 l: &self.params[..i],
                 names: &names[..i],
                 vars: None,
+                readers: names[..i].len(),
             };
             let t = lower_ty_id(st, &scope, &mut Memo::default(), a).map_err(|_| {
                 format!(
@@ -307,6 +308,7 @@ impl SnapDecl {
             l: &self.params,
             names: &names,
             vars: None,
+            readers: names.len(),
         };
         let memo = &mut Memo::default();
         let (mut fields, mut ctors) = (vec![], vec![]);

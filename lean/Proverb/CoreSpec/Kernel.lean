@@ -4460,6 +4460,10 @@ structure TypeDecls where
   structs : List StructDecl := []
   enums : List EnumDecl := []
   snaps : List SnapDecl := []
+  /-- Whether a variable is a type in scope, or an associated type of one: only
+  then is its `a::model_of` the function that reads a value's model. A body may
+  bind a value of that name for another `a`, such as a logical parameter. -/
+  isType : String → Bool := fun _ => true
 
 /-- The declaration of a named shape, with its variants' fields at its
 arguments. -/
@@ -4487,7 +4491,8 @@ def TypeDecls.variantsOf (D : TypeDecls) (s : Shape) (what : String) : Except St
   if d.isStruct then throw what
   return (d, vs)
 
-def Program.types (P : Program) : TypeDecls := { P with }
+def Program.types (P : Program) : TypeDecls :=
+  { P with isType := fun x => P.scope.any fun q => x == q.name || x.startsWith (q.name ++ "::") }
 
 /-- The shape of a term that names a struct or enum value, read from the
 context, or for a variable the term binds, from the binder's domain
@@ -4764,7 +4769,7 @@ partial def modelOfShape (D : TypeDecls) (L : List (String × KTy)) (names : Lis
   | .scalar A => do
     -- a value of a type variable `a` at `a`'s model type is `a::model_of` of it
     if let .var x := A then
-      if names.contains (modelFnName x) then
+      if D.isType x && names.contains (modelFnName x) then
         return .app (here 0 (← lower D L names under (.var (modelFnName x)))) value
     let (.constant "PSigma" [w, 0], [a, b]) := EnumModel.spine type | return value
     let fst := kapps (kc "PSigma.fst" [w, 0]) [a, b, value]
@@ -4989,6 +4994,8 @@ under the binders of the parameters and of the fields before it, with the
 universe each is in. -/
 def SnapDecl.inductiveOf (D : TypeDecls) (d : SnapDecl) :
     Except String (ProofKernel.Inductive × List Entry × List (List (KTerm × ProofKernel.Univ))) := do
+  -- its parameters are those that its declaration's types bring, and indices
+  let D := { D with isType := fun _ => true }
   let (names, es) := telescope D d.params
   unless names.length == d.params.length do
     throw s!"a parameter of the snapshot type of {d.name} has no type in the logic"
@@ -7748,6 +7755,29 @@ def oracle (P : Program) : Oracle KTm KTy where
     | .ty _ => accepted (convertible P L e.2 A)
     | _ => false).map fun e => .var e.1
 
+/-- Every name the statements bind: to values, or with `types` to the types that
+each `open` brings, as it writes them. -/
+partial def stmtNames (s : Stmt KTm KTy) (types := false) : List String :=
+  let go (s : Stmt KTm KTy) := stmtNames s types
+  let values (xs : List String) := if types then [] else xs
+  match s with
+  | .var x _ s | .letE x _ _ s | .bind x _ s | .hold x _ _ _ s => values [x] ++ go s
+  | .assign _ (.call _ _ _ xs _) s => values xs ++ go s
+  | .assign _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
+  | .endE _ s | .clear _ s => go s
+  | .select _ _ _ h s => values [h] ++ go s
+  | .selectVal _ _ _ h xs s => values (h :: xs) ++ go s
+  | .release _ xs s => values xs ++ go s
+  | .holdCall x _ _ _ xs _ s => values (x :: xs) ++ go s
+  | .enter v _ _ _ xs s => values (v :: xs) ++ go s
+  | .case _ h arms => values [h] ++ arms.flatMap fun a => values (a.2.1.getD []) ++ go a.2.2
+  | .casePlace _ _ h arms => values [h] ++ arms.flatMap fun a => go a.2
+  | .join _ xs ps b s => values (xs.map (·.var) ++ ps.map (·.1)) ++ go b ++ go s
+  | .loop _ xs ps _ ys qs b s =>
+    values ((xs ++ ys).map (·.var) ++ (ps ++ qs).map (·.1)) ++ go b ++ go s
+  | .openAny _ _ xs ys b => (if types then xs else ys) ++ go b
+  | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => []
+
 /-- `FnChecks` for a function of the program, decided. The types that the
 body opens are in scope in all of it, so each has a name of its own
 (`core.any.open`): two of one name would share their bounds. -/
@@ -7755,6 +7785,9 @@ def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk Unit
   let P := { P with scope := sig.typeParams ++ body.openedScope (logic P) }
   unless (P.scope.map (·.name)).Nodup do
     throw (err "core.any.open" "two types that a body opens have one name").here
+  -- the logic has variables for each type in scope: `T`, `T::model` and so on
+  if let some x := (stmtNames body).find? fun x => P.scope.any fun q => x == q.name || x.startsWith (q.name ++ "::") then
+    throw (err "core.syntax.functions" s!"the name {x} is a type's").here
   CoreSpec.checkFn (logic P) (decls P) (oracle P) sig body
 
 /-- The erased functions with bodies call each other with no cycle
@@ -8395,7 +8428,9 @@ def Program.implsOk (P : Program) : Chk Unit := do
       unless levelsOk headScope i.indices t.lead head do
         throw (err "core.level.check" "the implementation has an argument of the wrong level")
       for (n, U) in i.assocTys do
-        unless assocLevelOk headScope i.indices t n U do
+        let own := ((i.assocBinders.lookup n).getD []).zip
+          ((headScope.assocIndexTys t n i.ty i.args i.selfEv).map fun A => KTy.ty (modelImage headScope A))
+        unless assocLevelOk headScope (i.indices ++ own) t n U do
           throw (err "core.level.check" "the associated type has the wrong level")
       unless i.typeParams.all fun q =>
           (head.flatMap (if q.const then constParamsOf else tyParamsIn vars)).contains q.name ||
@@ -8645,37 +8680,23 @@ partial def stmtTysWith (argsOf : String → List Ty → List Ty) : Stmt KTm KTy
 /-- The types a body writes. -/
 def stmtTys : Stmt KTm KTy → List Ty := stmtTysWith fun _ Ts => Ts
 
-/-- Every name a statement binds. -/
-partial def stmtNames : Stmt KTm KTy → List String
-  | .var x _ s | .letE x _ _ s | .bind x _ s | .hold x _ _ _ s => x :: stmtNames s
-  | .assign _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
-  | .endE _ s | .clear _ s => stmtNames s
-  | .select _ _ _ h s => h :: stmtNames s
-  | .selectVal _ _ _ h xs s => h :: xs ++ stmtNames s
-  | .release _ xs s => xs ++ stmtNames s
-  | .holdCall x _ _ _ xs _ s => x :: xs ++ stmtNames s
-  | .enter v _ _ _ xs s => v :: xs ++ stmtNames s
-  | .case _ h arms => h :: arms.flatMap fun a => a.2.1.getD [] ++ stmtNames a.2.2
-  | .casePlace _ _ h arms => h :: arms.flatMap fun a => stmtNames a.2
-  | .join _ xs ps b s => xs.map (·.var) ++ ps.map (·.1) ++ stmtNames b ++ stmtNames s
-  | .loop _ xs ps _ ys qs b s =>
-    (xs ++ ys).map (·.var) ++ (ps ++ qs).map (·.1) ++ stmtNames b ++ stmtNames s
-  | .openAny _ _ xs ys b => xs ++ ys ++ stmtNames b
-  | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => []
-
 /-- Every name a signature binds. -/
 def sigNames (sig : FnSig KTm KTy) : List String :=
   sig.typeParams.map (·.name) ++ sig.generic.map (·.1) ++ sig.params.map (·.1)
     ++ sig.needs.map (·.name) ++ [sig.result] ++ sig.gives.map (·.1)
 
-/-- Every name a declaration of the program binds, with the declaration's. -/
-def Program.names (P : Program) : List (String × List String) :=
-  P.sigs.map (fun f => (f.1, sigNames f.2)) ++ P.bodies.map (fun b => (b.1, stmtNames b.2))
-    ++ P.erasedFns.map (fun e => (e.1, (e.2.2.map stmtNames).getD []))
-    ++ P.structs.map (fun d => (d.name, d.typeParams.map (·.name) ++ d.indices.map (·.1)))
+/-- Every name a declaration of the program binds, with the declaration's. Those
+that a body gives to values are apart, last. -/
+def Program.names (P : Program) : List (String × List String × List String) :=
+  let ofBody (b : Stmt KTm KTy) := (stmtNames b (types := true), stmtNames b)
+  P.sigs.map (fun f => (f.1, sigNames f.2, [])) ++ P.bodies.map (fun b => (b.1, ofBody b.2))
+    ++ P.erasedFns.map (fun e => (e.1, (e.2.2.map ofBody).getD ([], [])))
+    ++ List.map (fun (d, xs) => (d, xs, [])) ( P.structs.map (fun d =>
+      (d.name, d.typeParams.map (·.name) ++ d.indices.map (·.1) ++ d.fields.map (·.1)))
     ++ P.enums.map (fun d => (d.name, d.typeParams.map (·.name)))
-    ++ P.traits.map (fun t => (t.name, t.params ++ t.indices.map (·.1) ++ t.members.flatMap (sigNames ·.2)))
-    ++ P.impls.map (fun i => (i.trait, i.typeParams.map (·.name) ++ i.indices.map (·.1)))
+    ++ P.traits.map (fun t => (t.name, t.params ++ t.indices.map (·.1) ++ t.members.flatMap (sigNames ·.2)
+      ++ t.assocParams.flatMap (·.2.map (·.1))))
+    ++ P.impls.map (fun i => (i.trait, i.typeParams.map (·.name) ++ i.indices.map (·.1) ++ i.assocBinders.flatMap (·.2))))
 
 /-- The types a signature's parameters and result have. -/
 def sigTys (sig : FnSig KTm KTy) : List Ty :=
@@ -8857,6 +8878,129 @@ where
     | .const n => lenOk P scope n
     | T => constArgsOk P scope T
 
+/-- The logical binders of enclosing trait values, innermost first. A logical
+binder supplies just its own variable. A type binder supplies the variables
+of its actual bounds, like any other type parameter in `scopeContext`. -/
+private def outside (P : Program) (known : String → Bool) (inside : List Nat) (x : String) : Bool :=
+  if !x.startsWith "%any" then !known x
+  else if x.startsWith "%anyl" then
+    !inside.zipIdx.any fun (n, d) => (List.range n).any fun j => x == anyLogical d j
+  else !(scopeContext P).any (·.1 == x)
+
+mutual
+/-- Type positions name only type parameters. Entering a trait value adds
+its type binders to the scope and shifts enclosing ones one level out. -/
+partial def tyScoped (P : Program) (known : String → Bool) (T : Ty)
+    (inside : List Nat := []) : Bool :=
+  let name (a : String) : Bool := P.scope.any (·.name == a)
+  let out := outside P known inside
+  let all (Ts : List Ty) : Bool := Ts.all (tyScoped P known · inside)
+  let len : Len → Bool
+    | .lit _ => true
+    | .param a => name a
+  let rec form : Form KTm KTy → Bool
+    | .plain => true
+    | .snap T | .model T | .self T => tyScoped P known T inside
+    | .parts fs => fs.all form
+  match T with
+  | .param a => name a
+  | .const n => len n
+  | .array T n => len n && all [T]
+  | .ptr T | .static T | .slice T => all [T]
+  | .tuple Ts .. => all Ts
+  | .named _ Ts is es | .assoc _ _ Ts is es =>
+    all Ts && is.all (fun t => !t.anyVar out) && es.all (evScoped P known · inside)
+  | .fnPtr _ Ts R | .externFn _ Ts R => all (R :: Ts)
+  | .logical A f => !A.anyVar out && form f
+  | .any bs ls body =>
+    let under := P.inAny bs
+    let ok (T : Ty) := tyScoped under known T (ls.length :: inside)
+    (bs.all fun b => b.1.all fun e => (e.2.1 ++ e.2.2.map Prod.snd).all ok) &&
+      -- the type of a logical binder names only the ones before it
+      (ls.zipIdx.all fun (A, j) => !A.anyVar (outside under known (j :: inside))) && ok body
+  | _ => true
+
+/-- The same for the evidence in a type. -/
+partial def evScoped (P : Program) (known : String → Bool) (e : Ev)
+    (inside : List Nat := []) : Bool :=
+  match e with
+  | .impl _ Ts is reqs =>
+    Ts.all (tyScoped P known · inside) && is.all (fun t => !t.anyVar (outside P known inside))
+      && reqs.all (evScoped P known · inside)
+  | .bound T .. => tyScoped P known T inside
+end
+
+/-- A part of a declaration, in the order in which its names are declared. -/
+inductive Part where
+  /-- From here on the variable is declared. -/
+  | name (x : String)
+  /-- From here on these are declared, in place of those of the last `within`. -/
+  | within (xs : List String)
+  | logical (A : KTy)
+  | type (T : Ty)
+  | term (t : KTm)
+  | ev (e : Ev)
+
+/-- The parts name only the type parameters in `P.scope` and their variables,
+and the names declared before them. Any other name would mean one thing in a
+function that binds it, and another in the next function. -/
+def partsScoped (P : Program) (parts : List Part) : Bool := Id.run do
+  let mut known : Std.HashSet String := .ofList ((scopeContext P).map (·.1))
+  let mut inner : List String := []
+  for part in parts do
+    let outer := known
+    let own := inner
+    let declared (x : String) : Bool := outer.contains x || own.contains x
+    let ok := match part with
+      | .name _ | .within _ => true
+      | .logical A => !A.anyVar (!declared ·)
+      | .type T => tyScoped P declared T
+      | .term t => !t.anyVar (!declared ·)
+      | .ev e => evScoped P declared e
+    unless ok do return false
+    match part with
+    | .name x => known := known.insert x
+    | .within xs => inner := xs
+    | _ => pure ()
+  return true
+
+def logicalParts (xs : List (String × KTy)) : List Part := xs.flatMap fun (x, A) => [.logical A, .name x]
+
+def boundParts (bs : List Bound) : List Part := bs.flatMap fun b =>
+  b.args.map .type ++ b.bindings.map (.type ·.2) ++ b.indices.map .term
+
+/-- The logical parameters of a declaration, then the bounds of its type
+parameters, which may name them. -/
+def headParts (scope : List TyParam) (indices : List (String × KTy)) : List Part :=
+  logicalParts indices ++ boundParts (scope.flatMap (·.bounds))
+
+/-- The parts of a signature after its head (`core.syntax.functions`). Each
+`final x` is declared once all the parameters are, and the result's own name
+only after its type. -/
+def signatureParts (sig : FnSig KTm KTy) : List Part :=
+  sig.params.flatMap (fun (x, _, T) => [.type T, .name x]) ++
+  sig.needs.flatMap (fun q => [.logical q.ty, .name q.name]) ++
+  sig.params.filterMap (fun (x, m, _) => if m == .mut then some (.name (finalName x)) else none) ++
+  logicalParts (sig.gives.take sig.results) ++
+  (match sig.ret with
+    | .owned T => [.type T]
+    | .places cs => cs.map (.type ·.2) ++ [.name (finalName sig.result)]) ++
+  [.name sig.result] ++ logicalParts (sig.gives.drop sig.results)
+
+/-- The parts of a trait after its head, other than its members. A bound on an
+associated type may name the type's own logical parameters. -/
+def traitParts (t : TraitDecl) : List Part :=
+  boundParts (t.supers ++ t.superDicts) ++
+  t.assocBounds.flatMap (fun (N, b) => .within (((t.assocParams.lookup N).getD []).map (·.1)) :: boundParts [b]) ++
+  t.assocParams.flatMap fun (_, ps) => ps.zipIdx.flatMap fun ((_, T), i) => [.within ((ps.take i).map (·.1)), .type T]
+
+/-- The parts of an implementation after its head. The definition of an
+associated type may name the logical parameters that it binds. -/
+def implParts (i : Impl) : List Part :=
+  (i.ty :: i.args).map .type ++ i.traitIndices.map .term ++ (i.argumentEvidence ++ i.supers).map .ev ++
+  i.assocTys.flatMap fun (N, T) =>
+    [.within ((i.assocBinders.lookup N).getD []), .type T] ++ ((i.assocEvidence.lookup N).getD []).map .ev
+
 /-- Check constant arguments before admission and logical levels after
 admission. Both passes visit the same declarations and parameter scopes. -/
 def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
@@ -8867,7 +9011,7 @@ def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
        else !args.any (·.isConst))
   let ok (decl : String) (scope : List TyParam) (indices : List (String × KTy)) (tys : List Ty) (args : List Ty := [])
       (signature : Option (FnSig KTm KTy) := none) (inBody := false)
-      (record? : Option StructDecl := none) : Chk Unit := do
+      (record? : Option StructDecl := none) (parts : List Part := []) : Chk Unit := do
     let bad (detail : String) : Chk Unit := throw { decl, rule := "core.check.const", detail }
     let bounds := scope.flatMap fun q => q.bounds.flatMap fun b => b.args ++ b.bindings.map (·.2)
     unless levels do
@@ -8879,6 +9023,10 @@ def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
         bad "a const argument that is not a number that fits usize or a const parameter in scope, or that stands for a type"
       return
     let under := { P with scope }
+    if !inBody then
+      unless partsScoped under (headParts scope indices ++ parts) do
+        throw { decl, rule := if signature.isSome then "core.syntax.functions" else "core.syntax.decls"
+                detail := "a type of the declaration mentions a name that it doesn't declare before it" }
     let fits := match signature with
       | none => match record? with
         | none => tys.all (typeLevelsOk under indices)
@@ -8904,17 +9052,19 @@ def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
           for (n, U) in b.bindings do
             unless assocLevelOk under indices t n U do
               throw { decl, rule := "core.level.check", detail := "a fixed associated type has the wrong level" }
-  for d in P.structs do ok d.name d.typeParams d.indices (d.fields.map (·.2)) (d.align.map .const).toList (record? := some d)
-  for d in P.enums do ok d.name d.typeParams [] (d.variants.flatMap (·.2))
-  for d in P.statics do ok d.name [] [] [d.ty]
+  for d in P.structs do
+    ok d.name d.typeParams d.indices (d.fields.map (·.2)) (d.align.map .const).toList (record? := some d)
+      (parts := d.fields.flatMap fun (x, T) => [.type T, .name x])
+  for d in P.enums do ok d.name d.typeParams [] (d.variants.flatMap (·.2)) (parts := d.variants.flatMap (·.2.map .type))
+  for d in P.statics do ok d.name [] [] [d.ty] (parts := [.type d.ty])
   for t in P.traits do
-    ok t.name t.lead t.indices []
+    ok t.name t.lead t.indices [] (parts := traitParts t)
     for (m, sig) in t.members do
       -- a default body has the member's parameters and types, and its own
       -- levels are checked with every function's
       unless levels && (t.defaults.lookup m).isSome do
         ok s!"{t.name}::{m}" (t.lead ++ sig.typeParams) (t.indices ++ sig.generic) (sigTys sig) []
-          (some { sig with generic := t.indices ++ sig.generic })
+          (some { sig with generic := t.indices ++ sig.generic }) (parts := signatureParts sig)
       -- a member table has one entry for a member, whatever its arguments
       if levels && sig.typeParams.any (·.anyLevel) then
         throw { decl := m, rule := "core.level", detail := "a member cannot introduce a level parameter" }
@@ -8925,7 +9075,8 @@ def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
     if !levels && !traitArgs i.typeParams i.trait i.args then
       throw {decl, rule := "core.check.const", detail := "a trait argument has the wrong kind"}
     ok decl i.typeParams i.indices (i.ty :: i.assocTys.map (·.2)) i.args
-  for (name, sig) in P.sigs do ok name sig.typeParams sig.generic (sigTys sig) [] (some sig)
+      (parts := implParts i)
+  for (name, sig) in P.sigs do ok name sig.typeParams sig.generic (sigTys sig) [] (some sig) (parts := signatureParts sig)
   let bodies := P.bodies ++ P.erasedFns.filterMap fun (name, _, body) => body.map (name, ·)
   for (name, body) in bodies do
     let sig := P.sigs.lookup name
@@ -9073,8 +9224,8 @@ def Program.check (P : Program) : Chk Unit := do
       throw { decl := d.name, rule := "core.syntax.decls", detail := "duplicate static declaration" }
     staticNames := staticNames.insert d.name
   -- `final x` and a field as its siblings call it are no program's names
-  for (decl, xs) in P.names do
-    if let some x := xs.find? reservedName then
+  for (decl, xs, values) in P.names do
+    if let some x := (xs.find? fun x => reservedName x || belongsToType x) <|> values.find? reservedName then
       throw { decl, rule := "core.syntax.functions", detail := s!"the name {x} is reserved" }
   -- A signature's types and entries name what it binds, and a call or an
   -- implementation puts arguments in by name, so each name is bound once:
@@ -9090,6 +9241,14 @@ def Program.check (P : Program) : Chk Unit := do
   for t in P.traits do
     for (m, sig) in t.members do
       once s!"{t.name}::{m}" (t.lead.map (·.name) ++ t.indices.map (·.1)) sig
+  -- The definition of an associated type takes the implementation's arguments
+  -- and its own by name too, and so does a bound on one the trait's.
+  for (decl, outer, own) in
+      P.traits.map (fun t => (t.name, t.lead.map (·.name) ++ t.indices.map (·.1), t.assocParams.map fun e => e.2.map (·.1))) ++
+      P.impls.map (fun i => (i.trait, i.typeParams.map (·.name) ++ i.indices.map (·.1), i.assocBinders.map (·.2))) do
+    for xs in [] :: own do
+      unless (outer ++ xs).Nodup do
+        throw { decl, rule := "core.syntax.decls", detail := "the declaration binds a name twice" }
   -- Reject cycles by name before following bounds whose arguments may grow.
   for t in P.traits do
     for S in t.supers do

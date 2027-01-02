@@ -1,13 +1,14 @@
 //! The names a program binds, none of them one the checker keeps for its
-//! own use (`core.syntax.functions`): `final x` in a `gives` block, and what
-//! a field's type calls an earlier field.
+//! own use (`core.syntax.functions`): `final x` in a `gives` block, what
+//! a field's type calls an earlier field, what belongs to a type parameter, and
+//! the binders of a trait value type.
 
 use super::check::Chk;
 use super::error::{CoreError, Rule};
 use super::functions::Functions;
-use super::kernel::is_reserved;
+use super::kernel::{belongs_to_type, is_reserved};
 use super::{
-    EnumDecl, FnSig, Impl, Listed, LogicalTy, Program, Stmt, StructDecl, TraitDecl, TyParam,
+    EnumDecl, FnSig, Impl, Listed, LogicalTy, Program, RVal, Stmt, StructDecl, TraitDecl, TyParam,
 };
 
 /// `Program.names`: refuses the first declaration that binds a kept name.
@@ -41,13 +42,23 @@ pub(super) fn function(name: &str, sig: &FnSig) -> Chk<()> {
 }
 
 pub(super) fn body(name: &str, body: &Stmt) -> Chk<()> {
-    check(name, |f| statement(body, f))
+    let (mut of_type, mut of_value) = (None, None);
+    statement(body, &mut |x, opened| {
+        if opened && of_type.is_none() && (is_reserved(x) || belongs_to_type(x)) {
+            of_type = Some(x.to_owned());
+        }
+        if !opened && of_value.is_none() && is_reserved(x) {
+            of_value = Some(x.to_owned());
+        }
+    });
+    none(name, of_type.or(of_value))
 }
 
 pub(super) fn structure(d: &StructDecl) -> Chk<()> {
     check(&d.name, |f| {
         type_params(&d.type_params, f);
         typed(&d.indices, f);
+        d.fields.iter().for_each(|(x, _)| f(x));
     })
 }
 
@@ -60,6 +71,7 @@ pub(super) fn interface(t: &TraitDecl) -> Chk<()> {
         t.params.iter().for_each(|x| f(x));
         typed(&t.indices, f);
         t.members.iter().for_each(|m| signature(&m.1, f));
+        (t.assoc_params.iter().flat_map(|e| &e.1)).for_each(|q| f(&q.0));
     })
 }
 
@@ -67,16 +79,21 @@ pub(super) fn implementation(i: &Impl) -> Chk<()> {
     check(&i.r#trait, |f| {
         type_params(&i.type_params, f);
         typed(&i.indices, f);
+        (i.assoc_binders.iter().flat_map(|e| &e.1)).for_each(|x| f(x));
     })
 }
 
 fn check(decl: &str, names: impl FnOnce(&mut dyn FnMut(&str))) -> Chk<()> {
     let mut found = None;
     names(&mut |x| {
-        if found.is_none() && is_reserved(x) {
+        if found.is_none() && (is_reserved(x) || belongs_to_type(x)) {
             found = Some(x.to_owned());
         }
     });
+    none(decl, found)
+}
+
+fn none(decl: &str, found: Option<String>) -> Chk<()> {
     match found {
         None => Ok(()),
         Some(x) => Err(
@@ -108,9 +125,22 @@ fn signature(sig: &FnSig, f: &mut dyn FnMut(&str)) {
     typed(&sig.gives, f);
 }
 
-/// `stmtNames`.
-fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
+/// A name that the body binds to a value and that `is_type` says is one of a
+/// type in scope, if there is one.
+pub(super) fn of_a_type(body: &Stmt, is_type: impl Fn(&str) -> bool) -> Option<String> {
+    let mut found = None;
+    statement(body, &mut |x, opened| {
+        if !opened && found.is_none() && is_type(x) {
+            found = Some(x.to_owned());
+        }
+    });
+    found
+}
+
+/// `stmtNames`, with whether each name is of a type that an `open` brings.
+fn statement(mut s: &Stmt, names: &mut dyn FnMut(&str, bool)) {
     loop {
+        let f = &mut |x: &str| names(x, false);
         s = match s {
             Stmt::Var { x, rest, .. }
             | Stmt::LetE { x, rest, .. }
@@ -119,8 +149,13 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
                 f(x);
                 rest
             }
-            Stmt::Assign { rest, .. }
-            | Stmt::Unpack { rest, .. }
+            Stmt::Assign { r, rest, .. } => {
+                if let RVal::Call { binds, .. } = r {
+                    binds.iter().for_each(|x| f(x));
+                }
+                rest
+            }
+            Stmt::Unpack { rest, .. }
             | Stmt::Destruct { rest, .. }
             | Stmt::Pack { rest, .. }
             | Stmt::EndE { rest, .. }
@@ -151,14 +186,14 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
             Stmt::Case { h, arms, .. } => {
                 f(h);
                 for (_, (binds, arm)) in arms {
-                    binds.iter().flatten().for_each(|x| f(x));
-                    statement(arm, f);
+                    binds.iter().flatten().for_each(|x| names(x, false));
+                    statement(arm, names);
                 }
                 return;
             }
             Stmt::CasePlace { h, arms, .. } => {
                 f(h);
-                arms.iter().for_each(|(_, arm)| statement(arm, f));
+                arms.iter().for_each(|(_, arm)| statement(arm, names));
                 return;
             }
             Stmt::Join {
@@ -170,7 +205,7 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
             } => {
                 listed(places, f);
                 typed(params, f);
-                statement(body, f);
+                statement(body, names);
                 rest
             }
             Stmt::Loop {
@@ -186,7 +221,7 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
                 listed(exit_listed, f);
                 typed(params, f);
                 typed(exit_params, f);
-                statement(body, f);
+                statement(body, names);
                 rest
             }
             Stmt::OpenAny {
@@ -195,7 +230,8 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
                 body,
                 ..
             } => {
-                types.iter().chain(logicals).for_each(|x| f(x));
+                types.iter().for_each(|x| names(x, true));
+                logicals.iter().for_each(|x| names(x, false));
                 body
             }
             Stmt::Jump { .. }

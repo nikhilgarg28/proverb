@@ -676,9 +676,16 @@ pub fn field_name(f: &str) -> String {
     format!("field {f}")
 }
 
-/// A name kept for what [`final_name`] and [`field_name`] name.
+/// A name kept for what [`final_name`] and [`field_name`] name, or for a
+/// binder of a trait value type.
 pub(super) fn is_reserved(x: &str) -> bool {
-    is_final(x) || x.starts_with("field ")
+    is_final(x) || x.starts_with("field ") || x.starts_with("%any")
+}
+
+/// `belongsToType`: a name spelled as what belongs to a type parameter, such
+/// as `T::model`. A body may give one to a value where no type in scope has it.
+pub(super) fn belongs_to_type(x: &str) -> bool {
+    x.contains("::")
 }
 
 pub use super::terms::mk::{app, apps, c};
@@ -2979,6 +2986,8 @@ struct Telescope {
     /// The context, entry by entry: first those that the type parameters
     /// bring.
     full: Followed,
+    /// How many entries the type parameters bring.
+    types: usize,
     /// How many entries of `full` have each name.
     placed: proverb_store::fx::FxMap<String, u32>,
     /// The names of the entries whose types the kernel represents: those
@@ -3033,6 +3042,7 @@ impl Telescope {
             l: self.full.entries(),
             names: &self.names,
             vars: Some(&self.vars),
+            readers: *self.before.get(self.types).unwrap_or(&self.names.len()),
         };
         (scope, ids)
     }
@@ -6035,6 +6045,7 @@ impl<'p> Kernel<'p> {
             l,
             names: &names,
             vars: None,
+            readers: names.len(),
         };
         let id = lower_id(st, &scope, &mut Memo::default(), t)?;
         Ok(stored::unfold(st, id).expect("lowering leaves kernel terms only"))
@@ -8744,8 +8755,14 @@ impl<'p> Kernel<'p> {
         if p == scope.len() {
             p += tele.full.shared(p, l, &marks);
         }
+        // An entry is kept only as what it was, a type parameter's or the
+        // judgement's own: what was lowered under it depends on that.
+        if tele.types != scope.len() {
+            p = p.min(tele.types).min(scope.len());
+        }
         let keep = tele.before.get(p).copied().unwrap_or(tele.names.len());
         tele.cut(p, keep);
+        tele.types = scope.len();
         if p > scope.len() {
             tele.full.mark(scope.len(), &marks);
         }
@@ -10989,6 +11006,7 @@ fn lower_in(st: &mut Store, types: TypeDecls<'_>, names: &[String], t: Tm) -> Re
         l: &[],
         names,
         vars: None,
+        readers: names.len(),
     };
     lower_id(st, &scope, &mut Memo::default(), t)
 }
@@ -11350,6 +11368,7 @@ mod graph_tests {
                 l: &[],
                 names,
                 vars,
+                readers: names.len(),
             };
             let got = interned(&mut Ids::default(), env, &at(Some(&vars)), t);
             let expected = env.take_here(|st| lower_id(st, &at(None), &mut Memo::default(), t));
@@ -11617,6 +11636,32 @@ mod graph_tests {
         }
     }
 
+    /// The entries that a type parameter brings read a model. The same entries
+    /// as a judgement's own do not, whichever of the two is asked about first.
+    #[test]
+    fn a_model_is_read_only_through_a_type_in_scope() {
+        let st = &mut crate::chapter13::new_store();
+        let k = Kernel::new(st, crate::chapter13::prelude());
+        let param: TyParam = serde_json::from_str(r#"{"name": "T", "bounds": []}"#).unwrap();
+        let within = k.scoped(vec![param]);
+        let (t, model) = (mk::var(st, "T"), mk::var(st, &model_name("T")));
+        let x = mk::var(st, "x");
+        let read = mk::model(st, x, model);
+        let (of_t, of_model) = (LogicalTy::Ty { r#type: t }, LogicalTy::Ty { r#type: model });
+        let snap = LogicalTy::Snap {
+            s: mk::scalar(st, t),
+        };
+        let own = [("x".to_string(), snap)];
+        let mut all = within.scope_context(st).to_vec();
+        all.extend(own.iter().cloned());
+        for _ in 0..2 {
+            assert!(within.has_type(st, &own, &read, &of_model));
+            assert!(k.has_type(st, &all, &x, &of_t));
+            assert!(k.has_type(st, &all, &read, &of_t));
+            assert!(!k.has_type(st, &all, &read, &of_model));
+        }
+    }
+
     /// Two bodies each have a store over the library's, so an id one gave a
     /// term can be another term's in the other.
     #[test]
@@ -11722,6 +11767,7 @@ mod graph_tests {
                 l: &[],
                 names: &names,
                 vars: Some(&vars),
+                readers: names.len(),
             };
             let out = interned(&mut Ids::default(), env, &scope, t);
             assert_eq!(out, Ok(expected));
