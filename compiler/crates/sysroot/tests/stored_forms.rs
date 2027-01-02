@@ -97,6 +97,7 @@ fn fields_left_out_of_json_read_back() {
                 name: "Wire".into(),
                 type_params: vec![],
                 indices: vec![],
+                conditions: vec![],
                 proof_indices: vec!["x".into()],
                 fields: vec![("x".into(), u32_ty())],
                 proofs: vec![],

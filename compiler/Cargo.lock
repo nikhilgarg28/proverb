@@ -1159,6 +1159,8 @@ dependencies = [
 name = "proverb-target"
 version = "0.0.0"
 dependencies = [
+ "num-bigint",
+ "num-traits",
  "postcard",
  "serde",
  "serde_json",
@@ -1202,6 +1204,7 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "bytes",
+ "num-bigint",
  "postcard",
  "proverb-intern",
  "proverb-layered",

@@ -3,7 +3,29 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2027-01-02
+
+### Readable Rust output (RFC 0248, accepted)
+
+Proverb previously emitted source only for C. A checked package can now
+request a Cargo workspace with `proverb build --emit rust`. External
+declarations name their language. Write `extern "C"` for the former
+bare `extern`. A Rust entry can use Rust types and must protect proved
+facts against safe callers. A test unwind can expose a partial update.
+Memory safety still holds. See [chapter 248](spec/248-proposed-rust-output.md)
+for the rules. The compiler work and spelling migration follow separately.
+
 ## 2027-01-01
+
+### Blanket implementations by header (RFC 0244, accepted)
+
+An implementation may now use a bare type parameter as its receiver.
+Previously only a derived trait could supply one implementation for
+every type. Compare complete headers for overlap, ignoring bounds.
+Plain trait bounds may only be on the implemented parameter. A
+same-receiver step that needs the new allowance cannot be in a cycle.
+Core checks the chosen implementation and its premises even at an
+abstract receiver. `Lend` and `LendMut` now use blanket implementations.
 
 ### Logic methods on the runtime type come first (RFC 0246, accepted)
 

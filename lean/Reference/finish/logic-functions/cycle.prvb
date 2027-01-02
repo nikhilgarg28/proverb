@@ -1,0 +1,7 @@
+logic fn a(x: bool) -> bool {
+    b(x)
+}
+
+logic fn b(x: bool) -> bool {
+    a(x)
+}

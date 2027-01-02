@@ -61,9 +61,6 @@ pub fn check_trait(catalog: &Catalog, t: &TraitDecl) -> Result<()> {
 /// Check one implementation against its trait, whose declaration and those of
 /// everything the implementation names are checked already.
 pub fn check_implementation(catalog: &Catalog, t: &TraitDecl, d: &ImplDecl) -> Result<()> {
-    if matches!(d.application.receiver, Ty::Param(_)) {
-        return Err("a general blanket implementation is not permitted".into());
-    }
     let scope = Scope {
         parameters: d.parameters.clone(),
         bounds: d.bounds.clone(),

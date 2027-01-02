@@ -132,11 +132,22 @@ pub struct Struct {
     /// (`static.mut.handle`), which is written through its address, and the
     /// content of a cell (`cell.holds`).
     pub shared_writes: bool,
+    /// The fields whose numbers a proof field of the struct bounds
+    /// (`layout.spare.read`), by position, with the first and the last
+    /// number that a value has there, where 0 follows the largest. None where no
+    /// number is left over.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numbers: Vec<(usize, Option<(u128, u128)>)>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Variant {
     pub name: String,
     pub fields: Vec<TypeId>,
+    /// One of its fields has a type without values, which may have nothing at
+    /// run time and then isn't in `fields`. If none of them has bytes, the
+    /// variant takes no part in the layout (`layout.enum.absent`).
+    #[serde(default)]
+    pub never: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct Enum {
@@ -147,8 +158,9 @@ pub struct Enum {
     /// offset 0.
     pub untagged: bool,
     /// The integer type of a declared tag (`layout.repr.tag`): a value is a
-    /// struct of C of the tag and a union of the payloads. The tag of any
-    /// other enum that stores one is a `u32`.
+    /// struct of C of the tag and a union of the payloads. How any other enum
+    /// says which variant it is follows from its variants
+    /// (`proverb_codegen::native_layout`).
     #[serde(default)]
     pub tag: Option<TypeId>,
     /// The stored bit pattern of a declared tag, by variant. Empty when the
@@ -753,9 +765,40 @@ pub enum Operand {
     AlignOf(TypeId),
     /// The byte offset of a concrete struct field, counting retained fields.
     OffsetOf(TypeId, usize),
-    /// Whether a value of a concrete type is one pointer and nothing else
-    /// ([`Program::is_pointer`]), as a `bool`.
-    IsPointer(TypeId),
+    /// What is known of the spare values of a concrete type
+    /// (`layout.spare`).
+    SpareOf(TypeId, Spare),
+    /// A word of what shared code is told of an enum without a declared tag, a
+    /// `u64`. They lie as in the table of `chapter13::body::enum_layout`, where
+    /// each field of a variant has [`ENUM_PART`] words.
+    EnumOf(TypeId, usize),
+}
+
+/// The words in front of the variants in that table ([`Operand::EnumOf`]).
+pub const ENUM_RESULT: usize = 14;
+/// The words in front of the fields of a variant.
+pub const ENUM_HEADER: usize = 7;
+pub const ENUM_PART: usize = 7;
+
+/// A part of the spare values of a type (`layout.spare`), a `u64`: a number in
+/// each value of it is from `First` to `Last`, where 0 follows the largest number.
+/// These four are 0 for a type without spare values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+pub enum Spare {
+    /// The offset of the number.
+    At,
+    /// How many bytes it has.
+    Bytes,
+    /// The lowest 64 bits of the number. One of 16 bytes is near to 0 as a
+    /// signed number, so it is these with the sign.
+    First,
+    Last,
+    /// 1 for a type without values (`layout.enum.absent`), and 0 for others.
+    Never,
+}
+
+impl Spare {
+    pub const ALL: [Self; 5] = [Self::At, Self::Bytes, Self::First, Self::Last, Self::Never];
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Arg {
@@ -1013,7 +1056,7 @@ macro_rules! globals {
                     Operand::ForeignFn(id) => visit(GlobalRef::ForeignFn(id)),
                     Operand::Address(id) => visit(GlobalRef::Static(id)),
                     Operand::Read(p) => place(p, visit),
-                    Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::OffsetOf(t, _) | Operand::IsPointer(t) => {
+                    Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::OffsetOf(t, _) | Operand::SpareOf(t, _) | Operand::EnumOf(t, _) => {
                         visit(GlobalRef::Type(t))
                     }
                     Operand::U32(_) | Operand::Integer { .. } | Operand::Bool(_)
@@ -1308,6 +1351,18 @@ impl Program {
                     path.pop();
                     z
                 }
+                // one variant at most is there, and has nothing to store
+                Type::Enum(e) if p.enums[e].tag.is_none() => {
+                    path.push(t);
+                    let mut there = 0;
+                    let z = p.enums[e].variants.iter().all(|v| {
+                        let z = v.fields.iter().all(|&f| visit(p, f, path));
+                        there += usize::from(!(z && v.never));
+                        z && there < 2
+                    });
+                    path.pop();
+                    z
+                }
                 _ => false,
             }
         }
@@ -1331,14 +1386,16 @@ impl Program {
         }
         Some((path, t))
     }
-    /// The width in bits of the tag of an enum that stores one.
-    pub fn tag_bits(&self, e: usize) -> u32 {
-        match self.enums[e].tag.map(|t| &self.types[t.0]) {
-            Some(Type::Integer { bits, .. }) => *bits,
-            _ => 32,
+    /// The width in bits of the declared tag of an enum.
+    pub fn tag_bits(&self, e: usize) -> Option<u32> {
+        match self.types[self.enums[e].tag?.0] {
+            Type::U32 => Some(32),
+            Type::Integer { bits, .. } => Some(bits),
+            _ => unreachable!("a tag that is no integer"),
         }
     }
 
+    /// The bit pattern of a declared tag for a variant.
     pub fn tag_value(&self, e: usize, variant: usize) -> u64 {
         self.enums[e]
             .tag_values
@@ -1358,12 +1415,9 @@ impl Program {
         let sole = live.next()?;
         live.next().is_none().then_some(sole)
     }
-    /// Whether a value of the type is one pointer and nothing else: a
-    /// pointer or the address of a foreign function, alone or in structs whose other fields have no bytes.
-    pub fn is_pointer(&self, ty: TypeId) -> bool {
-        self.sole_pointer(ty).is_some()
-    }
-    /// The pointer that a value of the type is, with the path to it. It is
+    /// The pointer that a value of the type is: a pointer or the address of a
+    /// foreign function, alone or in structs whose other fields have no bytes,
+    /// with the path to it. It is
     /// none in a struct declared with more than a pointer's alignment, which
     /// has bytes besides the pointer's.
     fn sole_pointer(&self, ty: TypeId) -> Option<(Vec<Proj>, TypeId)> {
@@ -1383,10 +1437,10 @@ impl Program {
         matches!(self.types[pointer.0], Type::Pointer(_) | Type::ForeignFn)
             .then_some((path, pointer))
     }
-    /// How an enum of two variants is stored when one has no runtime
-    /// payload and the other's runtime payload is one pointer: as that
-    /// pointer, which is null for the variant without one. A pointer is
-    /// never null (`types.ptr`), so no tag is needed, and `Option<Ptr<T>>`
+    /// An enum of two variants that C sees as a pointer: one has no runtime
+    /// payload and the other's runtime payload is one pointer. It is stored as that
+    /// pointer, which is null for the variant without one, since null is the
+    /// one spare value of a pointer (`layout.enum.spare`). So `Option<Ptr<T>>`
     /// is a nullable C pointer (`trust.layout`).
     pub fn nullable(&self, e: usize) -> Option<Nullable> {
         let Enum {
@@ -1402,20 +1456,16 @@ impl Program {
             return None;
         };
         let holds_nothing = |v: &Variant| v.fields.iter().all(|&t| self.zero_sized(t));
-        let (null, variant) = match (holds_nothing(a), holds_nothing(b)) {
-            (true, false) => (0, 1),
-            (false, true) => (1, 0),
+        let variant = match (holds_nothing(a), holds_nothing(b)) {
+            (true, false) => 1,
+            (false, true) => 0,
             _ => return None,
         };
         let (field, held) = self.sole_field(variants[variant].fields.iter().copied())?;
         let (rest, pointer) = self.sole_pointer(held)?;
         let mut path = vec![Proj::Payload { variant, field }];
         path.extend(rest);
-        Some(Nullable {
-            null,
-            path,
-            pointer,
-        })
+        Some(Nullable { path, pointer })
     }
     /// The value C sees for a parameter or result of type `ty` of an
     /// imported function, and the path to it (`trust.import.types`): a
@@ -1450,11 +1500,9 @@ impl Program {
     }
 }
 
-/// An enum stored as a pointer (`Program::nullable`).
+/// An enum that C sees as a pointer (`Program::nullable`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Nullable {
-    /// The variant stored as the null pointer.
-    pub null: usize,
     /// From the enum to the pointer, which starts at offset 0.
     pub path: Vec<Proj>,
     pub pointer: TypeId,

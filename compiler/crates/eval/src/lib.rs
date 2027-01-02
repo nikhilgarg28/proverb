@@ -10,7 +10,7 @@
 //! value, and a pointer is the index of a cell and a path into its value
 //! ([`Ref`]). There are no bytes and no addresses, so nothing a program
 //! does here can depend on a layout, apart from the constants `SizeOf`,
-//! `OffsetOf`, `AlignOf` and `IsPointer`. Local storage charges are target independent.
+//! `OffsetOf`, `AlignOf` and `SpareOf`. Local storage charges are target independent.
 //!
 //! Only code erased for its exact types is run
 //! (`Specialization::AlwaysSpecialize`). The forms a shared generic body
@@ -612,7 +612,14 @@ impl<'p, 'h> Machine<'p, 'h> {
                 (Val::Int(offset.into()), usize)
             }
             Operand::AlignOf(t) => (Val::Int(u128::from(self.layouts[t].align)), usize),
-            Operand::IsPointer(t) => (Val::Bool(self.p.is_pointer(*t)), Kind::Bool),
+            Operand::SpareOf(t, part) => (
+                Val::Int(self.layouts[t].spare(*part).into()),
+                Kind::Int {
+                    bits: 64,
+                    signed: false,
+                },
+            ),
+            Operand::EnumOf(..) => return stuck("a form of code shared between types"),
             Operand::Read(_) => unreachable!("a read is not a constant"),
         })
     }

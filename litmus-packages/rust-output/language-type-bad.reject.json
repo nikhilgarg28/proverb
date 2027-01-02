@@ -1,0 +1,19 @@
+{
+  "question": "Is a C representation requested explicitly on the alias?",
+  "spec": [
+    "rustout.language",
+    "syntax.item",
+    "trust.abi.type",
+    "trust.abi.type.export"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub extern type Count = u32;\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "insert \"C\""
+  }
+}

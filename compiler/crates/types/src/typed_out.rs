@@ -394,9 +394,6 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         counts: false,
     }];
     scope.extend(tr.generics.iter().cloned());
-    if tr.generics.iter().any(|g| g.kind == GenericKind::Const) {
-        return unsupported(decl, "a trait with a const parameter");
-    }
     let mut e = Emit::new(resolved, sigs, &empty, &scope, tr.file);
     e.equalities = &tr.equalities;
     let path = e.path(item_path(resolved, sigs, id));
@@ -557,10 +554,9 @@ pub fn emit_impl(
         e.type_params(decl, &imp.generics, &imp.bounds, Some(imp.self_ty), true)?;
     let projections = crate::items::impl_projected(sigs, imp);
     let aliases = e.hide_projections(decl, &projections, &[], &mut type_params, &mut wheres)?;
-    // a derived trait's one implementation: its functions are called
-    // directly, as an inherent implementation's are (`gen.impl.no-blanket`)
+    // A direct method call can bypass a dictionary. Bounds and supertraits
+    // still need the implementation itself, including for a derived trait.
     let r#trait = match &imp.interface {
-        _ if imp.derived => None,
         None => None,
         Some((Def::Item(interface), _)) => {
             let Some(arguments) = imp.interface_args.clone() else {
@@ -1371,6 +1367,57 @@ impl<'a> Emit<'a> {
         Ok(())
     }
 
+    /// The struct `item` at each integer type that meets the bounds of a type
+    /// parameter which is the type of a field, if a proof field may bound it
+    /// (`core.check.spare`).
+    fn at_integers(
+        &mut self,
+        at: Node<'_>,
+        item: ItemId,
+        adt: &crate::items::AdtSig,
+    ) -> R<Vec<(usize, t::TyId)>> {
+        let mut out = vec![];
+        if !adt.fields.iter().any(|f| f.proof) || adt.generics.iter().any(|g| g.logical) {
+            return Ok(out);
+        }
+        let mut params: Vec<u32> = vec![];
+        for f in adt.fields.iter().filter(|f| !f.logical) {
+            if let Kind::Param(j) = self.view.kind(f.ty)
+                && !params.contains(&j)
+            {
+                params.push(j);
+            }
+        }
+        for j in params {
+            let mut store = crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+            let own: Vec<Ty> = (0..adt.generics.len())
+                .map(|i| store.mk(Kind::Param(i as u32)))
+                .collect();
+            let mut met = vec![];
+            for int in crate::ty::IntTy::ALL {
+                let mut args = own.clone();
+                args[j as usize] = store.mk(Kind::Int(int));
+                let found = crate::founded::instance_evidence(
+                    self.sigs,
+                    &mut store,
+                    self.owner,
+                    self.assumed,
+                    item,
+                    &args,
+                );
+                if found.iter().all(Option::is_some) {
+                    let args = store.mk_list(&args);
+                    met.push(store.mk(Kind::Adt(item, args)));
+                }
+            }
+            self.read_more(at, store.into_local())?;
+            for ty in met {
+                out.push((j as usize, self.ty(at, ty)?));
+            }
+        }
+        Ok(out)
+    }
+
     fn opened_bounds(
         &self,
         store: &mut crate::ty::Types<'_>,
@@ -2158,9 +2205,19 @@ impl<'a> Emit<'a> {
         };
         let parts = self.view.list(l).to_vec();
         if projected
-            && parts
-                .first()
-                .is_none_or(|&r| matches!(self.view.kind(r), Kind::Param(_)))
+            && parts.first().is_none_or(|&r| {
+                matches!(self.view.kind(r), Kind::Param(_))
+                    && !self.sigs.impls_of_trait.get(&item).is_some_and(|all| {
+                        all.matching(self.view.kind(r)).any(|i| {
+                            matches!(
+                                self.sigs
+                                    .interner
+                                    .global_kind(self.sigs.impls[i.0 as usize].self_ty),
+                                Kind::Param(_)
+                            )
+                        })
+                    })
+            })
         {
             return;
         }
@@ -9667,6 +9724,7 @@ pub fn emit_adt(
                 Some("cell.content") => fields.pop().map(|f| f.ty),
                 _ => None,
             };
+            let at_integers = e.at_integers(decl, item, adt)?;
             e.type_impls(decl)?;
             let locals = std::mem::take(&mut e.locals);
             let align = adt
@@ -9713,6 +9771,7 @@ pub fn emit_adt(
                 type_params,
                 indices,
                 fields,
+                at_integers,
                 tuple: adt.tuple,
                 locals,
                 // A record holding a share needs a place for ownership and

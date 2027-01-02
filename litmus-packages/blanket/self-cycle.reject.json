@@ -1,0 +1,16 @@
+{
+  "question": "Does a single equal-size self edge fail without a use?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait A {}\nimpl<T: A> A for T {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cycle"
+  }
+}

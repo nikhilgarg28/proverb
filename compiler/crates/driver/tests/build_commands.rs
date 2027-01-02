@@ -8882,7 +8882,9 @@ fn chapter13_jitter_demands_only_the_linked_readers_data() {
         let (out, rows) = failing_reports(&w, &["--jit"]);
         assert!(rows.iter().any(|r| r["code"] == 42), "{rows:?}");
         let log = text(&out);
-        assert!(log.contains("1 of 2 plain initializers ready"), "{log}");
+        // `USED`, and the layout of an enum that shared code is told of, but
+        // not `OTHER`
+        assert!(log.contains("2 of 3 plain initializers ready"), "{log}");
     }
 }
 
@@ -10998,6 +11000,89 @@ fn chapter13_live_edits_of_any_declaration_stay_sparse() {
     );
 }
 
+/// Generic code that is compiled once gets the layouts of the enums in its
+/// signature from its callers (RFC 0212). An edit of a type reaches each layout
+/// that holds it.
+#[test]
+fn chapter13_live_edits_of_types_reach_the_layouts_passed_to_generic_code() {
+    const PROGRAM: &str = r#"
+use foundation::mem::size_of;
+#[derive(Copy)]
+struct Inner { a: u32, b: bool }
+#[derive(Copy)]
+enum Pick<T> { Full(T), Empty }
+#[derive(Copy)]
+struct Kept<T> { x: Option<Pick<T>> }
+fn size<T: ?Discard + ?Send>() -> u32 { u32::truncate(size_of<T>()) }
+fn number<T>(x: &Pick<T>) -> u32 { match &*x { Pick::Full(_) => 1, Pick::Empty => 2 } }
+fn wrap<T: Copy>(x: Pick<T>) -> Option<Pick<T>> { Some(x) }
+fn keep<T: Copy>(x: Pick<T>) -> Kept<T> { Kept { x: wrap(x) } }
+fn of<T: Copy>(x: Kept<T>) -> u32 { match x.x { Some(y) => number(&y), None => 9 } }
+fn full() -> Pick<Inner> { Pick::Full(Inner { a: 7, b: true }) }
+#[test] fn report() -> Result<(), u32> {
+    let Some(x) = keep(full()).x else { return Err(0) };
+    let n = of(keep(x)).wrapping_mul(10).wrapping_add(of(keep<Inner>(Pick::Empty)));
+    Err(n.wrapping_mul(100).wrapping_add(size<Kept<Inner>>()))
+}
+"#;
+    live_edits(
+        PROGRAM,
+        &[
+            (&[][..], Ok(1208), None),
+            // without spare values in the payload
+            (
+                &[("a: u32, b: bool", "a: u32, b: u32"), ("b: true", "b: 5")],
+                Ok(1212),
+                None,
+            ),
+            // more words for each layout of `Pick`
+            (
+                &[
+                    ("Full(T), Empty }", "First(T, u64), Full(T), Empty }"),
+                    (
+                        "Pick::Empty => 2",
+                        "Pick::Empty => 2, Pick::First(_, _) => 3",
+                    ),
+                ],
+                Ok(1224),
+                None,
+            ),
+            // other numbers for the same variants
+            (
+                &[(
+                    "First(T, u64), Full(T), Empty }",
+                    "Empty, Full(T), First(T, u64) }",
+                )],
+                Ok(1224),
+                None,
+            ),
+            (
+                &[("b: u32", "b: bool"), ("b: 5", "b: false")],
+                Ok(1216),
+                None,
+            ),
+            // a declared tag, so that nobody passes a layout of `Pick`
+            (
+                &[(
+                    "#[derive(Copy)]\nenum Pick",
+                    "#[derive(Copy)]\n#[repr(C, u8)]\nenum Pick",
+                )],
+                Ok(1232),
+                None,
+            ),
+            (&[("#[repr(C, u8)]\n", "")], Ok(1216), None),
+            (
+                &[
+                    ("Empty, Full(T), First(T, u64) }", "Full(T), Empty }"),
+                    (", Pick::First(_, _) => 3", ""),
+                ],
+                Ok(1208),
+                None,
+            ),
+        ],
+    );
+}
+
 /// Every use of an implementation names it, also one far away through the
 /// bounds of others: a function made for a type, a table and a struct that
 /// holds a value of it.
@@ -12628,6 +12713,73 @@ fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
             assert!(out.status.success(), "{log}");
         }
     }
+}
+
+/// A cached fallback to the model depends on the absence of a method on Meter.
+#[test]
+fn chapter13_live_logic_method_lookup_rechecks_model_fallback() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"lookup\"\n");
+    w.write(
+        "src/lib.prvb",
+        r#"
+        mod values;
+        use crate::values::Read as _;
+        fn inspect(x: &values::Meter) needs(@(x.read())) {}
+        #[test] fn report() {}
+    "#,
+    );
+    let base = r#"
+        #[derive(Logical)]
+        pub struct View { pub n: Nat }
+        pub struct Meter { pub n: u32 }
+        impl Model for Meter {
+            type M = View;
+            logic fn model(s: Snap<Self>) -> View { View { n: 0 } }
+        }
+        impl View { pub logic fn read(self) -> Prop { true === true } }
+        pub trait Read { logic fn read(self: Snap<Self>) -> Nat; }
+    "#;
+    let direct = "pub logic fn read(self: Snap<Self>) -> Nat { 1 }";
+    let via_trait = "impl Read for Meter { logic fn read(self: Snap<Self>) -> Nat { 1 } }";
+    let command = w.command(&[
+        "test",
+        "--session",
+        "--verify-incremental",
+        "--aot",
+        "report",
+    ]);
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    // Keep the caller untouched. Change a body, add a method to the
+    // existing impl, then supply it through a new impl. Recover after each.
+    for (value, method, extra, rejects) in [
+        (1, "", "", false),
+        (2, "", "", false),
+        (2, direct, "", true),
+        (2, "", "", false),
+        (2, "", via_trait, true),
+        (2, "", "", false),
+    ] {
+        w.write(
+            "src/values.prvb",
+            format!("{base} impl Meter {{ fn other() -> u32 {{ {value} }} {method} }} {extra}"),
+        );
+        let (events, _) = request();
+        assert!(!events.iter().any(|e| e["code"] == "P0906"), "{events:?}");
+        assert_eq!(
+            events.iter().any(|e| e["code"] == "P0200"),
+            rejects,
+            "{events:?}"
+        );
+        assert_eq!(
+            events.iter().any(|e| e["event"] == "finished"),
+            !rejects,
+            "{events:?}"
+        );
+    }
+    drop(request);
+    assert!(child.wait().unwrap().success());
 }
 
 /// Counterpart to lean/ReplayTests.lean. The caller, imports and original

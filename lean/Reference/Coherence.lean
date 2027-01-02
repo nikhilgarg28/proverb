@@ -1,4 +1,5 @@
 import Reference.Types
+import Proverb.Blanket
 import Proverb.GenericHead
 
 /-! Independent G7a frontend head extraction. This does not validate member
@@ -196,8 +197,10 @@ def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) := Id
         if args.size != parameters.size then none else do
           let mut parts := [← headPattern w (readTy w sc tys[1]!)]
           for (g,a) in parameters.toList.zip args.toList do
-            if g.kind == .logical then continue
-            if g.kind matches .const | .other then return ← none
+            -- RFC 0138 checks fresh const parameters separately. Like
+            -- logical indices they cannot distinguish two heads.
+            if g.kind matches .logical | .const then continue
+            if g.kind == .other then return ← none
             parts := parts ++ [← headPattern w (readTy w sc a)]
           return parts
       match found with
@@ -213,12 +216,35 @@ def rivalScopes (w : World) (a b : String) : Bool :=
   let shared := ["during", "during_mut"]
   (among a own && among b shared) || (among a shared && among b own)
 
+/-- The comparison wire format gives resolved names, without manifests.
+Use the referenced packages to order declarations for diagnostics. Keep
+file order within a package, even when the input lists a client first. -/
+def inDependencyOrder {α : Type} (w : World) (xs : Array α) (file : α → Nat) : Array α := Id.run do
+  let pkgs := ((w.files.filter (!·.standard)).map (·.pkg)).toList.eraseDups
+  if pkgs.length ≤ 1 then return xs
+  let mut links : Std.HashSet (String × String) := {}
+  for f in w.files do
+    if f.standard then continue
+    for (_, ref) in f.names do
+      let .item key := ref | continue
+      let some (fi, _) := w.locate key | continue
+      let dep := w.files[fi]!
+      if !dep.standard && dep.pkg != f.pkg then links := links.insert (f.pkg, dep.pkg)
+  let ranks := Proverb.Blanket.ranks (links.toList.map fun (a,b) => ⟨a,b,true⟩)
+  let order := fun x => ranks.getD w.files[file x]!.pkg 0
+  return (xs.toList.mergeSort (fun a b => order a ≤ order b)).toArray
+
 def coherenceErrors (w : World) : Array (Nat × Nat) × Array (Nat × Nat) := Id.run do
   let (heads, skipped) := implementationHeads w
+  let heads := inDependencyOrder w heads (·.file)
   let mut errors := #[]
   for i in [:heads.size] do
     let h := heads[i]!
-    if (heads.toList.take i).any (fun g =>
+    -- An illegal structural replacement is refused before indexing.
+    let illegal := fun (g : ImplHead) => (g.parts.head? matches some (.variable _)) &&
+      structuralTrait w g.traitId
+    if illegal h then continue
+    if (heads.toList.take i).any (fun g => !illegal g &&
         (g.traitId == h.traitId || rivalScopes w g.traitId h.traitId) && shareAType w g.parts h.parts) then
       errors := errors.push (h.file,h.node)
   return (errors,skipped)

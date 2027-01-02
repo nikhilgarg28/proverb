@@ -58,6 +58,7 @@ mod fuel;
 mod holes;
 mod index_bound;
 mod laws;
+mod layouts;
 
 mod linear;
 mod live;
@@ -73,6 +74,7 @@ mod found;
 mod logic;
 mod model_params;
 mod no_snapshot;
+mod number_bounds;
 mod open_bodies;
 mod opening;
 mod order;
@@ -4230,6 +4232,18 @@ fn elaborate_with_reads(
                 None => None,
             };
             let cell = s.cell.map(|t| tys.ty(st, d.node, t)).transpose()?;
+            let reading = |given| number_bounds::Reading {
+                d,
+                s,
+                fields: &fields,
+                given,
+            };
+            let mut conditions = reading(None).conditions(st);
+            for &(a, ty) in &s.at_integers {
+                let ty = tys.ty(st, d.node, ty)?;
+                let given = Some((&*s.type_params[a].name, ty));
+                conditions.extend(reading(given).conditions(st));
+            }
             let s = c::StructDecl {
                 root: d.lang.clone().filter(|lang| lang.starts_with("root.")),
                 fixed_layout: s.fixed_layout,
@@ -4249,6 +4263,7 @@ fn elaborate_with_reads(
                     })
                     .collect::<R<_>>()?,
                 foreign: s.foreign_object,
+                conditions,
                 proof_indices: (s.indices.iter())
                     .filter(|x| matches!(tys.d.ty(x.ty), t::Ty::Proof(_)))
                     .map(|x| x.name.clone())

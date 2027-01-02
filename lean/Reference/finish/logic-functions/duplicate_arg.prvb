@@ -1,0 +1,3 @@
+logic fn f(x: bool, x: bool) -> bool {
+    x
+}

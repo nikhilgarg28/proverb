@@ -35,11 +35,17 @@ fn.closure.second-class	0227	The build comes in steps, and none has finished thi
 fn.closure.type	0227	The build comes in steps, and none has finished this rule.
 fn.contract.final	0227	The build comes in steps, and none has finished this rule.
 fn.pointer	0227	The build comes in steps, and none has finished this rule.
+fn.pointer.extern	0248	Rust publication and validation remain unbuilt.
 fn.pointer.from	0227	The build comes in steps, and none has finished this rule.
 foreign.borrow.result	0227	The build comes in steps, and none has finished this rule.
 foreign.callback	0227	The build comes in steps, and none has finished this rule.
 foreign.callback.type	0227	The build comes in steps, and none has finished this rule.
+foreign.caller	0248	Rust publication and validation remain unbuilt.
+foreign.definition	0248	Rust publication and validation remain unbuilt.
 foreign.roots	0227	The build comes in steps, and none has finished this rule.
+foreign.value	0248	Rust publication and validation remain unbuilt.
+foreign.value.enum	0248	Rust publication and validation remain unbuilt.
+foreign.value.struct	0248	Rust publication and validation remain unbuilt.
 gen.trait.contract	0227	The build comes in steps, and none has finished this rule. RFC 0229 changes it too.
 gen.trait.default.contract	0229	The build comes in steps, and none has finished this rule.
 life.alive-explicit	0227	The build comes in steps, and none has finished this rule.
@@ -53,15 +59,15 @@ life.rules	0227	The build comes in steps, and none has finished this rule.
 life.shared-model	0227	The build comes in steps, and none has finished this rule.
 life.split	0227	The build comes in steps, and none has finished this rule.
 life.types	0227	The build comes in steps, and none has finished this rule.
-logic.capture	0246	Receiver capture. RFC 0227 also remains unbuilt for this rule.
-logic.capture.written	0246	Distinguish dot receivers from ordinary arguments.
+logic.capture	0227	The build comes in steps, and none has finished this rule.
 logic.final.pending	0227	The build comes in steps, and none has finished this rule.
-logic.fn.signature	0246	Require written receivers unless Self is logical.
-logic.method.lookup	0246	Select the receiver before falling back to its model.
+logic.hole.fact	0255	
+logic.hole.ruled-out	0255	
 logic.unfold.defaults	0229	The build comes in steps, and none has finished this rule.
 logic.version	0227	The build comes in steps, and none has finished this rule.
 mod.check	0243	Track computed values and array lengths across module edits.
 mod.signature	0243	Track computed values and array lengths across module edits.
+ops.assert	0248	Rust publication and validation remain unbuilt.
 ops.deref	0229	The build comes in steps, and none has finished this rule.
 ops.deref.auto	0229	A reference kept in a value, which needs RFC 0227. The compiler does the rest, the shared model doesn't yet.
 ops.deref.coerce	0229	The build comes in steps, and none has finished this rule.
@@ -94,12 +100,82 @@ refs.shorter	0227	The build comes in steps, and none has finished this rule.
 refs.type	0227	The build comes in steps, and none has finished this rule.
 refs.use	0227	The build comes in steps, and none has finished this rule.
 refs.value	0227	The build comes in steps, and none has finished this rule.
+rust.toolchain	0248	Rust publication and validation remain unbuilt.
+rustout.abort	0248	Rust publication and validation remain unbuilt.
+rustout.agreement	0248	Rust publication and validation remain unbuilt.
+rustout.allocator	0248	Rust publication and validation remain unbuilt.
+rustout.atomic	0248	Rust publication and validation remain unbuilt.
+rustout.callback	0248	Rust publication and validation remain unbuilt.
+rustout.case	0248	Rust publication and validation remain unbuilt.
+rustout.cleanup	0248	Rust publication and validation remain unbuilt.
+rustout.command	0248	Rust publication and validation remain unbuilt.
+rustout.construct	0248	Rust publication and validation remain unbuilt.
+rustout.copy-allocation	0248	Rust publication and validation remain unbuilt.
+rustout.crates	0248	Rust publication and validation remain unbuilt.
+rustout.cross	0248	Rust publication and validation remain unbuilt.
+rustout.drop	0248	Rust publication and validation remain unbuilt.
+rustout.environment	0248	Rust publication and validation remain unbuilt.
+rustout.feature	0248	Rust publication and validation remain unbuilt.
+rustout.files	0248	Rust publication and validation remain unbuilt.
+rustout.forget	0248	Rust publication and validation remain unbuilt.
+rustout.generic	0248	Rust publication and validation remain unbuilt.
+rustout.harness	0248	Rust publication and validation remain unbuilt.
+rustout.hidden	0248	Rust publication and validation remain unbuilt.
+rustout.hook	0248	Rust publication and validation remain unbuilt.
+rustout.identity	0248	Rust publication and validation remain unbuilt.
+rustout.import	0248	Rust publication and validation remain unbuilt.
+rustout.inputs	0248	Rust publication and validation remain unbuilt.
+rustout.language	0248	Rust publication and validation remain unbuilt.
+rustout.layout	0248	Rust publication and validation remain unbuilt.
+rustout.library	0248	Rust publication and validation remain unbuilt.
+rustout.mapping	0248	Rust publication and validation remain unbuilt.
+rustout.modules	0248	Rust publication and validation remain unbuilt.
+rustout.moves	0248	Rust publication and validation remain unbuilt.
+rustout.native	0248	Rust publication and validation remain unbuilt.
+rustout.operation	0248	Rust publication and validation remain unbuilt.
+rustout.panic	0248	Rust publication and validation remain unbuilt.
+rustout.projection	0248	Rust publication and validation remain unbuilt.
+rustout.public	0248	Rust publication and validation remain unbuilt.
+rustout.reentry	0248	Rust publication and validation remain unbuilt.
+rustout.report	0248	Rust publication and validation remain unbuilt.
+rustout.rights	0248	Rust publication and validation remain unbuilt.
+rustout.rustabi	0248	Rust publication and validation remain unbuilt.
+rustout.safe	0248	Rust publication and validation remain unbuilt.
+rustout.self	0248	Rust publication and validation remain unbuilt.
+rustout.signature	0248	Rust publication and validation remain unbuilt.
+rustout.source	0248	Rust publication and validation remain unbuilt.
+rustout.spelling	0248	Rust publication and validation remain unbuilt.
+rustout.stable	0248	Rust publication and validation remain unbuilt.
+rustout.symbol	0248	Rust publication and validation remain unbuilt.
+rustout.test-selection	0248	Rust publication and validation remain unbuilt.
+rustout.tests	0248	Rust publication and validation remain unbuilt.
+rustout.threads	0248	Rust publication and validation remain unbuilt.
+rustout.types	0248	Rust publication and validation remain unbuilt.
+rustout.unsafe	0248	Rust publication and validation remain unbuilt.
+rustout.unwind	0248	Rust publication and validation remain unbuilt.
+rustout.unwind-safety	0248	Rust publication and validation remain unbuilt.
+rustout.update	0248	Rust publication and validation remain unbuilt.
+rustout.validate	0248	Rust publication and validation remain unbuilt.
 static.made	0243	Thread-local values, empty containers and constructors not yet present in std remain.
 static.mut.init	0243	Complete support for pointers in the result of a run.
+syntax.data	0248	Rust publication and validation remain unbuilt.
 syntax.expr	0229	`.*` goes.
+syntax.fn	0248	Rust publication and validation remain unbuilt.
+syntax.item	0248	Rust publication and validation remain unbuilt.
 syntax.lex.tokens	0229	`.*` goes.
+syntax.type	0248	Rust publication and validation remain unbuilt.
 thread.scoped	0227	The build comes in steps, and none has finished this rule.
+trust.abi	0248	Rust publication and validation remain unbuilt.
+trust.abi.call	0248	Rust publication and validation remain unbuilt.
+trust.abi.callback	0248	Rust publication and validation remain unbuilt.
+trust.abi.checks	0248	Rust publication and validation remain unbuilt.
 trust.abi.definition	0227	The build comes in steps, and none has finished this rule.
+trust.abi.export	0248	Rust publication and validation remain unbuilt.
+trust.abi.foreign	0248	Rust publication and validation remain unbuilt.
+trust.abi.pointer	0248	Rust publication and validation remain unbuilt.
+trust.abi.type	0248	Rust publication and validation remain unbuilt.
+trust.abi.type.export	0248	Rust publication and validation remain unbuilt.
+trust.abi.values	0248	Rust publication and validation remain unbuilt.
 types.array.repeat	0243	Implement constant array blocks and their checked runs.
 types.array.repeat.const	0243	Implement constant array blocks and their checked runs.
 types.param.logical	0227	The build comes in steps, and none has finished this rule.

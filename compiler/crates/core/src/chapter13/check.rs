@@ -15,6 +15,7 @@
 
 mod readers;
 
+use super::conditions::SNAPSHOT;
 use super::context::{
     Access, Content, Hold, HoldKind, JoinSig, Joins, Local, RPlace, RProj, Root, Sep, Shared, State,
 };
@@ -3149,6 +3150,72 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         (d, moved, shaped)
     }
 
+    /// The names in scope at a jump from `s` that were bound after the
+    /// join statement at `base`, including closed variables.
+    fn path_names(s: &State, base: &State) -> Vec<String> {
+        let before: crate::intern::FxSet<&str> = base
+            .open_names()
+            .chain(base.logic.iter().map(|e| e.0.as_str()))
+            .collect();
+        s.open_params
+            .iter()
+            .map(|x| &**x)
+            .chain(s.opened.iter().map(|e| &*e.0))
+            .chain(s.logic.iter().map(|e| e.0.as_str()))
+            .filter(|x| !before.contains(x))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The names that a parameter's or a local's type mentions at a join
+    /// statement, but that are not in scope there. A parameter's type may
+    /// mention the listed variables and the earlier parameters.
+    ///
+    /// Such a name means nothing at the join point. A jump where the name is
+    /// bound is refused (`jumpScoped`), since the body may bind it to something
+    /// else, for example to a fresh variable of a partly moved local. The
+    /// names are found once, so that a jump doesn't read the types again.
+    fn unscoped(
+        &self,
+        base: &State,
+        listed: &[Listed],
+        params: &[(String, LogicalTy)],
+    ) -> Vec<String> {
+        // Most types name nothing, so the scope is gathered at the first name.
+        let scope = std::cell::OnceCell::new();
+        let in_scope = |x: &str| {
+            scope
+                .get_or_init(|| -> crate::intern::FxSet<&str> {
+                    base.open_names()
+                        .chain(base.logic.iter().map(|e| e.0.as_str()))
+                        .collect()
+                })
+                .contains(x)
+        };
+        let found = std::cell::RefCell::new(vec![]);
+        // never satisfied, so that every name is read
+        for (_, l) in &base.locals {
+            l.ty.any_name(self.st, &|x| {
+                if !in_scope(x) {
+                    found.borrow_mut().push(x.to_owned());
+                }
+                false
+            });
+        }
+        for (i, (_, a)) in params.iter().enumerate() {
+            a.any_var(self.st, &|x| {
+                let bound = listed.iter().any(|l| l.var == x)
+                    || params[..i].iter().any(|(y, _)| y == x)
+                    || in_scope(x);
+                if !bound {
+                    found.borrow_mut().push(x.to_owned());
+                }
+                false
+            });
+        }
+        erase_dups(found.into_inner())
+    }
+
     /// `Arrives`, with the unavailable locals computed.
     fn arrives(&mut self, s: &State, j: &str, sig: &JoinSig, args: &[LArg]) -> Chk<()> {
         let inst = self.listed_whole(s, &sig.listed, Inst::default())?;
@@ -3203,6 +3270,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 Some(edge)
             }
         };
+        need!(
+            sig.unscoped.is_empty()
+                || !Self::path_names(s, &sig.base)
+                    .iter()
+                    .any(|x| sig.unscoped.contains(x)),
+            Rule::CheckJoin,
+            "the type of a parameter or a local of the join point mentions a name bound only on the way to it"
+        );
         self.listed_agree(s, &sig.listed, &sig.base)?;
         let d = Self::differing(&sig.listed, s, &sig.base)?;
         let moved: Vec<String> = s
@@ -3237,17 +3312,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 extra_names: if partly.is_empty() {
                     vec![]
                 } else {
-                    s.open_params
-                        .iter()
-                        .map(|x| &**x)
-                        .chain(s.opened.iter().map(|e| &*e.0))
-                        .chain(s.logic.iter().map(|e| e.0.as_str()))
-                        .filter(|x| {
-                            !sig.base.logic.iter().any(|e| e.0 == *x)
-                                && !sig.base.open_names().any(|y| y == *x)
-                        })
-                        .map(str::to_owned)
-                        .collect()
+                    Self::path_names(s, &sig.base)
                 },
                 partly,
                 edge,
@@ -5505,6 +5570,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     listed: listed.clone(),
                     params: params.clone(),
                     base: s.clone(),
+                    unscoped: self.unscoped(&s, listed, params),
                 };
                 self.check_stmt(sig, Joins::Cons(name, &js, &j), s.clone(), rest)
                     .map_err(|e| e.here().child(1))?;
@@ -5541,11 +5607,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     listed: listed.clone(),
                     params: params.clone(),
                     base: s.clone(),
+                    unscoped: self.unscoped(&s, listed, params),
                 };
                 let exit = JoinSig {
                     listed: exit_listed.clone(),
                     params: exit_params.clone(),
                     base: s.clone(),
+                    unscoped: self.unscoped(&s, exit_listed, exit_params),
                 };
                 let outer_head = self.take_jumps(l);
                 let outer_exit = self.take_jumps(&exit_name);
@@ -8958,6 +9026,89 @@ fn proof_indices_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Ch
     Ok(())
 }
 
+/// `core.check.spare`: each condition on a number is proved of every snapshot
+/// of the struct.
+fn conditions_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
+    if d.conditions.is_empty() {
+        return Ok(());
+    }
+    let under = k.scoped(d.type_params.clone());
+    let me = own_type(st, d);
+    let own = under.shape_of_ty(st, &me);
+    for condition in &d.conditions {
+        let fail = |detail: &str| {
+            let detail = format!("{}: {detail}", condition.field);
+            Err(CoreError::new(Rule::CheckSpare, detail).in_decl(&d.name))
+        };
+        let number = d.number_type(condition);
+        let Some(Ty::Int { width, signed, .. }) = number.map(|t| under.norm_ty(st, t)) else {
+            return fail("a condition is on a field that is no integer");
+        };
+        let shape = match &condition.given {
+            None => own,
+            Some(given) if same_but_for(d, &me, given, &condition.field) => {
+                under.shape_of_ty(st, given)
+            }
+            Some(_) => return fail("a condition is at a type that is not the struct"),
+        };
+        let Some(s) = shape else {
+            return fail("the struct has no snapshot type");
+        };
+        let value = mk::var(st, SNAPSHOT);
+        let value = mk::field(st, value, &condition.field);
+        let mut number = super::kernel::int_model_of(st, width, signed, value);
+        if !signed {
+            let f = super::kernel::c(st, "Int.ofNat", &[]);
+            number = super::kernel::apps(st, f, [number]);
+        }
+        let Some(goal) = condition.prop(st, number) else {
+            return fail("the count of a shift in a bound may be negative");
+        };
+        let l = [(SNAPSHOT.to_string(), LogicalTy::Snap { s })];
+        let goal = LogicalTy::Ty { r#type: goal };
+        if under.check(st, &l, &condition.proof, &goal).is_err() {
+            return fail("the proof does not show that the field meets the condition");
+        }
+    }
+    Ok(())
+}
+
+/// Whether `given` is the struct `d` as it is at its own parameters, `me`, but for
+/// the one that is the type of the field `f`.
+fn same_but_for(d: &super::StructDecl, me: &Ty, given: &Ty, f: &str) -> bool {
+    let named = |t: &Ty| match t {
+        Ty::Named {
+            name,
+            args,
+            indices,
+            ..
+        } => Some((*name, args.clone(), indices.clone())),
+        _ => None,
+    };
+    let (Some((n, own, is)), Some((m, args, js))) = (named(me), named(given)) else {
+        return false;
+    };
+    let field = (d.fields.iter().find(|(g, _)| g == f)).map(|(_, t)| t);
+    n == m
+        && *is == *js
+        && own.len() == args.len()
+        && (own.iter().zip(args.iter())).all(|(p, a)| a == p || field == Some(p))
+}
+
+/// A struct at its own parameters.
+fn own_type(st: &mut Store, d: &super::StructDecl) -> Ty {
+    Ty::Named {
+        name: d.name.clone().into(),
+        args: d.type_params.iter().map(TyParam::arg).collect(),
+        indices: d.indices.iter().map(|(x, _)| mk::var(st, x)).collect(),
+        evidence: super::Evidence(
+            (d.type_params.iter())
+                .flat_map(super::kernel::bound_evs)
+                .collect(),
+        ),
+    }
+}
+
 /// `types.class.phantom`: an enum declared `Phantom` has at most one variant
 /// (two need a tag at run time), whose payloads are Phantom under its own
 /// type parameters.
@@ -10469,6 +10620,7 @@ fn declaration_checks(
         proved += usize::from(primitive_ok(k, st, row, stands)?);
     }
     p.structs.iter().try_for_each(|d| own_model_ok(k, st, d))?;
+    p.structs.iter().try_for_each(|d| conditions_ok(k, st, d))?;
     for (name, sig) in k.functions().admission_signatures() {
         check_tuple_signature(k, st, sig).map_err(|e| e.in_decl(name))?;
     }
@@ -10498,16 +10650,7 @@ fn own_model_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()
         return fail("the model type names a model function");
     }
     let under = k.scoped(d.type_params.clone());
-    let me = Ty::Named {
-        name: d.name.clone().into(),
-        args: d.type_params.iter().map(TyParam::arg).collect(),
-        indices: d.indices.iter().map(|(x, _)| mk::var(st, x)).collect(),
-        evidence: super::Evidence(
-            (d.type_params.iter())
-                .flat_map(super::kernel::bound_evs)
-                .collect(),
-        ),
-    };
+    let me = own_type(st, d);
     let Some(shape) = under.shape_of_ty(st, &me) else {
         return fail("the struct has no snapshot type");
     };
@@ -10554,7 +10697,8 @@ fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
     struct_order_ok(d)?;
     struct_cell_ok(d)?;
     proof_indices_ok(k, st, d)?;
-    own_model_ok(k, st, d)
+    own_model_ok(k, st, d)?;
+    conditions_ok(k, st, d)
 }
 
 /// The same for an enum.
@@ -11264,9 +11408,12 @@ impl Session {
             }
         }
         if !retyped.is_empty() {
-            let fresh = |&&(table, _): &&Row| table == Table::Impl;
-            let fresh = retyped.fresh.iter().filter(fresh);
-            super::founded::check_impls(st, fresh.map(|&(_, i)| &p.impls[i])).ok()?;
+            if rows
+                .iter()
+                .any(|(table, _)| matches!(table, Table::Impl | Table::Trait))
+            {
+                library?.founded_ok(st, p).ok()?;
+            }
             super::founded::finite_from(p, rows.iter().copied()).ok()?;
         }
         // a circle leads through a changed static

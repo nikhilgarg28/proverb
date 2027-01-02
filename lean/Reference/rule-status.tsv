@@ -150,7 +150,7 @@ core.check.enter.exclusive	outside the fragment
 core.check.enter.key	outside the fragment
 core.check.enter.pinned	outside the fragment
 core.check.enter.tuple	outside the fragment
-core.check.evidence	outside the fragment
+core.check.evidence	partly	Proverb.CoreSpec.Kernel.checkEvidence	Core checks named evidence and nested premises at abstract receivers. The shared source model searches for witnesses but does not produce explicit Core evidence.
 core.check.float	outside the fragment
 core.check.fn-address	outside the fragment
 core.check.fn-address.lifetime	outside the fragment
@@ -160,8 +160,8 @@ core.check.generic-logic	outside the fragment
 core.check.hold	outside the fragment
 core.check.hold.exit	partly	Reference.Shared.holdExit	Empty holds at returns and arrivals. Aliases are outside this fragment.
 core.check.impl	outside the fragment
-core.check.impl.founded	outside the fragment
-core.check.impl.founded.assoc	outside the fragment
+core.check.impl.founded	partly	Reference.Types.Founded.check	Checks nondecreasing receiver edges and rejects cycles through a blanket step. The source graph omits requirements without represented trait metadata.
+core.check.impl.founded.assoc	partly	Reference.Types.Founded.check	Checks same-receiver forwarding and nested projections. The graph does not include logical witnesses for associated bounds.
 core.check.impl.founded.limit	outside the fragment
 core.check.instance	outside the fragment
 core.check.intrinsic	outside the fragment
@@ -191,8 +191,8 @@ core.check.static-mut	outside the fragment
 core.check.static.made	partly	Proverb.CoreSpec.Kernel.Program.check, Proverb.CoreSpec.Kernel.Made.shape	Checks a made declaration and its data. Erasure of empty and null pointers and projected addresses remains.
 core.check.step	outside the fragment
 core.check.take	outside the fragment
-core.check.trait	outside the fragment
-core.check.trait.acyclic	outside the fragment
+core.check.trait	partly	Reference.Types.Founded.search	Selects a supplied bound or an applicable implementation at an abstract receiver. Core checks member dictionaries and logical indices separately.
+core.check.trait.acyclic	partly	Reference.Types.Founded.requirements	Follows implementations used to meet trait requirements and rejects cycles. The graph lacks proof dependencies from associated bounds in logic.
 core.check.unpack	partly	Proverb.CoreSpec.Checks.unpack	Certified for the covered one-field case.
 core.ctx	outside the fragment
 core.ctx.content	outside the fragment
@@ -241,7 +241,7 @@ core.syntax.static.made	partly	Proverb.CoreSpec.Kernel.Datum	Represents a run an
 core.syntax.steps	outside the fragment
 core.syntax.terms	outside the fragment
 core.syntax.types	outside the fragment
-core.ty.assoc	outside the fragment
+core.ty.assoc	partly	Proverb.CoreSpec.Kernel.Program.evAssoc	Core reduces projections justified by named evidence and preserves opaque bound outputs. The shared source types do not carry explicit projection dictionaries.
 core.type.exact	outside the fragment
 core.type.logical	outside the fragment
 corp.adopt	outside the fragment
@@ -333,14 +333,14 @@ fn.closure.no-consume	outside the fragment
 fn.closure.result	outside the fragment
 fn.closure.second-class	outside the fragment
 fn.closure.type	outside the fragment
-fn.contract	outside the fragment
+fn.contract	partly	Reference.Shared.Header.sig	Named and anonymous proof inputs and outputs on monomorphic functions. Permission modes are outside this fragment.
 fn.contract.ambient	outside the fragment
 fn.contract.determined	outside the fragment
 fn.contract.determined.gives	outside the fragment
-fn.contract.discharge	partly	Reference.Shared.instantiateCall	Borrowed u32 argument equality requirements at call entry.
+fn.contract.discharge	partly	Reference.Shared.instantiateCall	Scalar proof arguments with named evidence or holes and borrowed u32 equalities. Permission lookup is outside this fragment.
 fn.contract.entries	outside the fragment
-fn.contract.explicit	outside the fragment
-fn.contract.explicit.named	outside the fragment
+fn.contract.explicit	partly	Reference.Shared.Contract.align	Checks positional proof argument and result lists, including omitted lists.
+fn.contract.explicit.named	partly	Reference.Shared.Contract.align	Resolves partial lists of proof labels and rejects duplicate or unknown labels.
 fn.contract.final	partly	Reference.Shared.instantiateCall	Borrowed u32 output equalities to input snapshots. Array swaps also instantiate their final equations.
 fn.contract.find	outside the fragment
 fn.contract.find.choice	outside the fragment
@@ -350,11 +350,11 @@ fn.contract.only	outside the fragment
 fn.contract.optional	outside the fragment
 fn.contract.ordinary	outside the fragment
 fn.contract.release	outside the fragment
-fn.contract.return	outside the fragment
-fn.contract.scope	outside the fragment
+fn.contract.return	partly	Reference.Shared.returnProofs	Substitutes scalar results in outgoing proofs and checks explicit or inferred evidence.
+fn.contract.scope	partly	Reference.Shared.resolve	Named inputs in function bodies and fresh call outputs. Dependent entries are outside this fragment.
 fn.contract.sugar	outside the fragment
-fn.contract.tail	outside the fragment
-fn.contract.tail.branches	outside the fragment
+fn.contract.tail	partly	Reference.Shared.sourceNode	Direct scalar proof outputs from single-expression blocks and branch tails.
+fn.contract.tail.branches	partly	Reference.Shared.carryTail	Compares full proof lists after result substitution on arriving edges and passes actual evidence at the join. No branch locals or permission outputs.
 fn.contract.unit	outside the fragment
 fn.decl	outside the fragment
 fn.entry.roots	outside the fragment
@@ -415,7 +415,7 @@ gen.any.held	outside the fragment
 gen.any.keys	outside the fragment
 gen.any.layout	outside the fragment
 gen.any.model	outside the fragment
-gen.any.no-impl	outside the fragment
+gen.any.no-impl	partly	Reference.Types.anyWitnesses	Checks the scope of hidden witnesses separately from obligations on the packed type. The shared model lacks the runtime representation of repacked dictionaries.
 gen.any.scope	outside the fragment
 gen.any.type	outside the fragment
 gen.assoc	outside the fragment
@@ -436,10 +436,10 @@ gen.derive.shape	outside the fragment
 gen.derive.shape.borrowed	outside the fragment
 gen.derive.shape.no-mut	outside the fragment
 gen.impl	outside the fragment
-gen.impl.coherence	outside the fragment
+gen.impl.coherence	partly	Reference.Types.coherenceErrors	Compares represented heads with shared variables across receiver and arguments. Structural head extraction omits projections and generated closure heads.
 gen.impl.conditional	outside the fragment
 gen.impl.const	outside the fragment
-gen.impl.no-blanket	outside the fragment
+gen.impl.no-blanket	partly	Reference.Types.checkAll	Checks the declaring module and excludes structural traits at a bare receiver. The shared model lacks the complete set of compiler-generated implementations.
 gen.impl.no-specialization	outside the fragment
 gen.infer.known	outside the fragment
 gen.member.qualified	outside the fragment
@@ -507,7 +507,7 @@ life.alive-explicit	outside the fragment
 life.block	outside the fragment
 life.final	outside the fragment
 life.final.loops	outside the fragment
-life.lend	outside the fragment
+life.lend	partly	Reference.Types.hasMethod	Recognizes the implicit lending methods. The shared model lacks the implementation of the trusted place operations.
 life.lend.final	outside the fragment
 life.lend.several	outside the fragment
 life.one-lifetime	outside the fragment
@@ -521,9 +521,9 @@ life.types	outside the fragment
 logic.call.infer	outside the fragment
 logic.call.infer.agree	outside the fragment
 logic.call.infer.proposition	outside the fragment
-logic.capture	partly	Reference.Shared.logicVersion	Uses snapshots of the current contents in the represented calls and bounds. Explicit forms and other capture sites are deferred.
+logic.capture	partly	Reference.Shared.logicVersion	Uses snapshots of the current contents in the represented calls and bounds. The shared fragment lacks explicit capture and dot calls. Reference.Types.logicalDot selects the receiver in the surface reference.
 logic.capture.perm	outside the fragment
-logic.capture.written	outside the fragment
+logic.capture.written	outside the fragment		The shared fragment has no explicit model or snapshot expressions or logic method calls. Reference.Types.expect and Reference.Types.logicalDot check the surface forms.
 logic.choice	outside the fragment
 logic.classical	outside the fragment
 logic.classify	partly	Reference.Shared.Sample.oracle	Separates the fragment's snapshot types and proposition types. General logical and permission classes are deferred.
@@ -541,10 +541,10 @@ logic.eq	applies, not modelled		Swap contracts give equality of element contents
 logic.eq.equiv	outside the fragment
 logic.eq.replace	outside the fragment
 logic.eq.use	outside the fragment
-logic.facts.exits	partly	Reference.Shared.reconcile	Carries the represented entry needs through joins and ignores terminal arms. General fact intersection is absent.
-logic.facts.flow	partly	Reference.Shared.logicFactsFlow	Boolean arm facts.
+logic.facts.exits	partly	Reference.Shared.carryExits	Intersects visible guard and pattern evidence on arriving edges. General proposition intersection is absent.
+logic.facts.flow	partly	Reference.Shared.logicFactsFlow	Boolean arm facts, unsigned comparisons and boolean equality on tested snapshots, including negated conditions and comparison locals.
 logic.facts.flow.named	outside the fragment
-logic.facts.loop-exit	outside the fragment
+logic.facts.loop-exit	partly	Reference.Shared.carryExits	Common evidence from breaks including the false exit of a while. No general invariant search.
 logic.final.pending	applies, not modelled		Mutable element calls produce final observations. Restrictions on pending final values are unmodelled.
 logic.fn	outside the fragment
 logic.fn.kinds	outside the fragment
@@ -554,18 +554,18 @@ logic.fn.opaque	outside the fragment
 logic.fn.open	outside the fragment		No logical function declarations or bodies.
 logic.fn.open.privacy	outside the fragment		No logical function bodies or cross-module visibility.
 logic.fn.recursive	outside the fragment		No recursion in logical functions.
-logic.fn.signature	outside the fragment
+logic.fn.signature	outside the fragment		The shared fragment imports only drop methods. Reference.Types.validLogicReceiver checks logic receiver declarations in the surface reference.
 logic.fn.step.calls	outside the fragment
 logic.fn.step.results	outside the fragment
-logic.fn.total	outside the fragment
+logic.fn.total	partly	Reference.Shared.LogicFunctions.decreases	One fixed parameter decreases through logical enum arms. Measures remain a gap.
 logic.fn.total.group	outside the fragment
-logic.fn.total.nested	outside the fragment
+logic.fn.total.nested	partly	Reference.Shared.LogicFunctions.decreases	Successive matches on direct fields of the same logical enum. Nested patterns remain outside the fragment.
 logic.fn.total.prop	outside the fragment
 logic.forms	outside the fragment
 logic.hole	partly	Reference.Shared.logicHole	Kernel checking of supplied terms. The sample linear solver is absent.
-logic.hole.equal	applies, not modelled		Known equalities between terms can occur in scope. The sample search compares terms as they are written.
-logic.hole.fact	partly	Reference.Shared.logicHoleFact	Known index facts and symmetry supplied by the sample search. General fact inference is deferred.
-logic.hole.goal	outside the fragment
+logic.hole.equal	partly	Reference.Shared.Sample.rewriteBound	Transports bounds along checked equality chains for represented snapshots.
+logic.hole.fact	partly	Reference.Shared.Sample.formProof	Bounded connective closure, branch evidence and contradiction checks. General fact inference is deferred.
+logic.hole.goal	partly	Reference.Shared.Sample.proveForm	Conjunction, disjunction, implication and negation with scoped assumptions.
 logic.hole.laws	outside the fragment
 logic.hole.length	partly	Reference.Shared.Goal.prop	An array-index obligation uses the literal length from the array type. General proof search is deferred.
 logic.hole.linear	applies, not modelled		Represented bounds and inequality reach the named linear assumption, which the sample does not supply.
@@ -577,24 +577,24 @@ logic.hole.linear.method	applies, not modelled		Represented numeric goals can re
 logic.hole.linear.never	applies, not modelled		Relevant hypotheses can reach the named linear assumption. Its operation restrictions are unmodelled.
 logic.hole.linear.split	applies, not modelled		The element separation fact is a disequality. The solver's splitting is unmodelled.
 logic.hole.narrow	partly	Reference.Shared.fill	Search considers a fact, compute, then linear. The sample solver has no compute or linear backend.
-logic.hole.principle	outside the fragment
-logic.hole.ruled-out	outside the fragment
+logic.hole.principle	partly	Reference.Shared.Sample.proveForm	Bounded structural search with checked terms. No completeness claim.
+logic.hole.ruled-out	partly	Reference.Shared.Sample.ruledOut	Disjunctions under fresh refutation with a guard for preexisting contradictions. Conditional propositions are absent.
 logic.hole.store	partly	Reference.Shared.fill	Offers a term and requires it to typecheck before lowering. Separate proof persistence is deferred.
-logic.if	outside the fragment
+logic.if	partly	Reference.Shared.LogicFunctions.infer	Boolean conditions in a pure logic expression. No proposition decider.
 logic.index.list	outside the fragment
 logic.index.list.known	outside the fragment
 logic.index.list.repeated	outside the fragment
-logic.kept	outside the fragment
+logic.kept	partly	Reference.Shared.refreshProof	Checks explicit refresh of represented mutable proof templates against current snapshots.
 logic.kept.deed	outside the fragment
-logic.kept.loop	outside the fragment
+logic.kept.loop	partly	Reference.Shared.carryKept	Passes kept proof arguments on loop heads, back edges and exits.
 logic.level	outside the fragment
 logic.level.arg	outside the fragment
 logic.level.param	outside the fragment
-logic.match.refine	outside the fragment
+logic.match.refine	partly	Reference.Shared.LogicFunctions.infer	Pattern fields and known branches in scalar logic bodies. Dependent proof goals remain outside the fragment.
 logic.match.rest	outside the fragment
 logic.matches	outside the fragment
 logic.matches.use	outside the fragment
-logic.method.lookup	outside the fragment
+logic.method.lookup	outside the fragment		The shared fragment has no logic methods, trait lookup or user models. Reference.Types.logicalDot checks dot calls in the surface reference.
 logic.ops.total	outside the fragment
 logic.prop	partly	Reference.Shared.Header.sig	Models needs propositions and proof parameters. First-class proof values are deferred.
 logic.prop.build	outside the fragment
@@ -613,9 +613,9 @@ logic.prop.match.parts	outside the fragment
 logic.prop.match.proof	outside the fragment
 logic.prop.or	outside the fragment
 logic.prop.witness	outside the fragment
-logic.prove	partly	Reference.Shared.sourceNode	Statement proofs of u32 field equalities by reflexivity or a visible fact.
-logic.prove.due	outside the fragment
-logic.prove.procedure	outside the fragment
+logic.prove	partly	Reference.Shared.establish	Named and inferred scalar proof statements establish block-local evidence.
+logic.prove.due	partly	Reference.Shared.JsonInput.proofExpr	Expected propositions for typed proof bindings and kept proof updates with explicit evidence. No rewrite context.
+logic.prove.procedure	partly	Reference.Shared.proofAt	Checks candidate terms for compute and linear. The sample supplies limited literal computation and no linear solver.
 logic.prove.strategy	outside the fragment
 logic.rewrite	outside the fragment
 logic.rewrite.by	outside the fragment
@@ -647,8 +647,8 @@ logic.unfold.open	outside the fragment
 logic.unfold.privacy	outside the fragment
 logic.unfold.scope	outside the fragment
 logic.unfold.signature	outside the fragment
-logic.unreachable	outside the fragment
-logic.unreachable.logic	outside the fragment
+logic.unreachable	partly	Reference.Shared.sourceNode	Runtime empty elimination from checked evidence of False in a return position.
+logic.unreachable.logic	partly	Reference.Shared.Sample.LogicalAbsurd.check	Empty elimination into boolean, natural and proof targets in a single logic function.
 logic.version	partly	Reference.Shared.logicVersion	Versions written by the two-element call.
 mach.assign	outside the fragment
 mach.atomic	outside the fragment
@@ -706,7 +706,7 @@ mem.retype	outside the fragment
 mem.trusted	outside the fragment
 mem.vacate	outside the fragment
 mod.check	outside the fragment
-mod.coherence	outside the fragment
+mod.coherence	partly	Reference.Types.coherenceErrors	Checks overlaps across supplied packages. The model receives the selected modules and does not resolve or deduplicate manifests.
 mod.coherence.orphan	outside the fragment
 mod.cycles	outside the fragment
 mod.declaration.complete	outside the fragment
@@ -719,7 +719,7 @@ mod.dependency.visibility	outside the fragment
 mod.impl.package	outside the fragment
 mod.import	outside the fragment
 mod.import.language	outside the fragment
-mod.method.clash	outside the fragment
+mod.method.clash	partly	Reference.Types.methodOn	Prefers parameter bounds and checks applicability among blanket candidates. The shared model lacks method candidates for unrepresented trait metadata.
 mod.method.outside	outside the fragment
 mod.method.own	outside the fragment
 mod.module	outside the fragment
@@ -1077,6 +1077,61 @@ rust.types.slices	outside the fragment
 rust.types.wide	outside the fragment
 rust.unsupported	outside the fragment
 rust.waits	outside the fragment
+rustout.abort	outside the fragment
+rustout.agreement	outside the fragment
+rustout.allocator	outside the fragment
+rustout.atomic	outside the fragment
+rustout.callback	outside the fragment
+rustout.case	outside the fragment
+rustout.cleanup	outside the fragment
+rustout.command	outside the fragment
+rustout.construct	outside the fragment
+rustout.copy-allocation	outside the fragment
+rustout.crates	outside the fragment
+rustout.cross	outside the fragment
+rustout.drop	outside the fragment
+rustout.environment	outside the fragment
+rustout.feature	outside the fragment
+rustout.files	outside the fragment
+rustout.forget	outside the fragment
+rustout.generic	outside the fragment
+rustout.harness	outside the fragment
+rustout.hidden	outside the fragment
+rustout.hook	outside the fragment
+rustout.identity	outside the fragment
+rustout.import	outside the fragment
+rustout.inputs	outside the fragment
+rustout.language	outside the fragment
+rustout.layout	outside the fragment
+rustout.library	outside the fragment
+rustout.mapping	outside the fragment
+rustout.modules	outside the fragment
+rustout.moves	outside the fragment
+rustout.native	outside the fragment
+rustout.operation	outside the fragment
+rustout.panic	outside the fragment
+rustout.projection	outside the fragment
+rustout.public	outside the fragment
+rustout.reentry	outside the fragment
+rustout.report	outside the fragment
+rustout.rights	outside the fragment
+rustout.rustabi	outside the fragment
+rustout.safe	outside the fragment
+rustout.self	outside the fragment
+rustout.signature	outside the fragment
+rustout.source	outside the fragment
+rustout.spelling	outside the fragment
+rustout.stable	outside the fragment
+rustout.symbol	outside the fragment
+rustout.test-selection	outside the fragment
+rustout.tests	outside the fragment
+rustout.threads	outside the fragment
+rustout.types	outside the fragment
+rustout.unsafe	outside the fragment
+rustout.unwind	outside the fragment
+rustout.unwind-safety	outside the fragment
+rustout.update	outside the fragment
+rustout.validate	outside the fragment
 select.first	outside the fragment
 select.source	outside the fragment
 select.turns	outside the fragment
