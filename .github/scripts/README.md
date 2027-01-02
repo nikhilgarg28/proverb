@@ -72,6 +72,22 @@ ready-for-review event. If dispatch fails, retry with
 `compile_time_policy.py` verifies the matching live ready PR and passes its
 labels, title and body to the same guards used for a regular PR run.
 
+### Agent build caches
+
+`job.yml` can restore the compiler dependency cache from the main
+`repository` job, with the same Rust toolchain, platform and Cargo settings.
+Cargo checks dependency fingerprints and builds the workspace crates from
+the submitted snapshot. The cache excludes workspace artifacts. Lean jobs
+on x86-64 restore the same toolchain and Lake build used by the model jobs.
+The Lean key includes the sources and build configuration. Agent jobs
+restore only an exact match because commands such as `lake env lean` can
+consume compiled imports without checking Lake's build traces.
+
+Agent dispatches have read-only cache tokens, including dispatches on the
+main ref. The automatic compiler and model jobs on main keep the shared
+entries warm. This uses the existing cache keys and storage allowance.
+Set `restore-cache=false` in a manual dispatch to measure a cold run.
+
 The comparisons with the Lean model run in four jobs side by side: `model`
 has the model's own tests, `model-proofs` proof terms and execution, and
 `model-types` name resolution and type checking, once for each pointer width.
