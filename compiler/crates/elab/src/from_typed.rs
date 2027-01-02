@@ -5143,6 +5143,25 @@ fn build_interface(
             .collect(),
         projections: Projections::default(),
     };
+    // A family over Snap<T> needs the snapshot type before the family.
+    // Include these parameters before building any member that uses it.
+    let snapshots = std::iter::once((RECEIVER_SNAPSHOT.into(), "Self".into()))
+        .chain(tr.assocs.iter().map(|n| {
+            let x = c::kernel::assoc_name("Self", &path, n);
+            (format!("{ASSOC_SNAPSHOT}{n}"), x)
+        }))
+        .chain(
+            tr.type_params
+                .iter()
+                .enumerate()
+                .map(|(i, q)| (format!("{ARGUMENT_SNAPSHOT}{i}"), q.name.clone())),
+        )
+        .filter(|(_, x)| iface.families.values().any(|f| f.any_var(&|y| y == x)));
+    let (snapshot_assocs, snapshot_params): (Vec<_>, Vec<_>) = snapshots.unzip();
+    let has_snapshot_kind = !snapshot_assocs.is_empty();
+    let first = 1 + tr.type_params.len();
+    iface.assocs.splice(..0, snapshot_assocs);
+    iface.params.splice(first..first, snapshot_params);
     let built = (|| -> Option<()> {
         for (k, (w, (j, js, field))) in tr.wheres.iter().zip(bounds).enumerate() {
             // the `where` bounds before it, which its types may name
@@ -5242,7 +5261,7 @@ fn build_interface(
     })();
     env.interfaces.remove(&path);
     match built {
-        Some(()) if !iface.members.is_empty() => {
+        Some(()) if !iface.members.is_empty() || has_snapshot_kind => {
             // The interface already binds Self's model. A member naming
             // Snap<Self> also needs the receiver's actual snapshot type.
             // Carry it as a private logical associated type, like the
@@ -5252,8 +5271,7 @@ fn build_interface(
                 .iter()
                 .any(|(_, ty)| ty.any_var(&|x| x == "Self"))
             {
-                iface.assocs.push(RECEIVER_SNAPSHOT.into());
-                iface.params.push("Self".into());
+                iface.hide(tr, RECEIVER_SNAPSHOT.into(), "Self".into());
             }
             let layout = c::kernel::layout_name("Self");
             if iface
@@ -5296,8 +5314,7 @@ fn build_interface(
             for n in &tr.assocs {
                 let x = c::kernel::assoc_name("Self", &path, n);
                 if iface.members.iter().any(|(_, ty)| ty.any_var(&|v| v == x)) {
-                    iface.assocs.push(format!("{ASSOC_SNAPSHOT}{n}"));
-                    iface.params.push(x);
+                    iface.hide(tr, format!("{ASSOC_SNAPSHOT}{n}"), x);
                 }
             }
             // likewise a type parameter's snapshot, `Snap<T>`
@@ -5307,8 +5324,7 @@ fn build_interface(
                     .iter()
                     .any(|(_, ty)| ty.any_var(&|x| x == q.name))
                 {
-                    iface.assocs.push(format!("{ARGUMENT_SNAPSHOT}{i}"));
-                    iface.params.push(q.name.clone());
+                    iface.hide(tr, format!("{ARGUMENT_SNAPSHOT}{i}"), q.name.clone());
                 }
             }
             match iface_supers(env, d, tr, &path, &mut iface) {

@@ -1974,6 +1974,9 @@ structure Program where
   /-- The type parameters of the function being checked, with their
   bounds. -/
   scope : List TyParam := []
+  /-- Only the parameters of the signature contribute logical variables
+  at entry. A body's other types bring their variables at `open`. -/
+  entryParams : Option (List TyParam) := none
   fns : List (String × FnSig KTm KTy) := []
   /-- Erased functions that must have a body (RFC 0023). They call each
   other with no cycle (`fn.erase.body`). -/
@@ -2666,9 +2669,11 @@ def Program.implNamed (P : Program) (m : String) : Option Impl :=
 each binder a type parameter so bounded (`gen.any.class`), the names of
 enclosing binders one level further out. -/
 def Program.inAny (P : Program) (bs : List (List (String × List Ty × List (String × Ty)) × BinderMarks)) : Program :=
-  { P with scope := P.scope.map (fun p => { p with name := anyBinderIn p.name }) ++
-      bs.mapIdx fun i (bounds, marks) =>
-        { name := anyBinder 0 i, bounds := bounds.map fun (I, args, bindings) => { trait := I, args, bindings }, maybeLinear := marks.maybeLinear, maybeLocal := marks.maybeLocal } }
+  let outer : List TyParam → List TyParam := List.map fun p => { p with name := anyBinderIn p.name }
+  let binders : List TyParam := bs.mapIdx fun i (bounds, marks) =>
+    { name := anyBinder 0 i, bounds := bounds.map fun (I, args, bindings) => { trait := I, args, bindings }, maybeLinear := marks.maybeLinear, maybeLocal := marks.maybeLocal }
+  -- only the new binders enter: a type that a body opens stays out
+  { P with scope := outer P.scope ++ binders, entryParams := P.entryParams.map (outer · ++ binders) }
 
 /-- The evidence for the bounds of a type's own `drop`, `sig`: what the type
 holds at `args`, and for a bound `Drop` that only its `drop` has, the built-in
@@ -4444,8 +4449,9 @@ def scopeContextOf (P : Program) (ps : List TyParam) : List (String × KTy) :=
       | none => []
   consts ++ types ++ dicts
 
-/-- The logical variables of the whole scope (`scopeContextOf`). -/
-def scopeContext (P : Program) : List (String × KTy) := scopeContextOf P P.scope
+/-- The variables available before the local logical context. -/
+def scopeContext (P : Program) : List (String × KTy) :=
+  scopeContextOf P (P.entryParams.getD P.scope)
 
 /-! ## Lowering to the kernel -/
 
@@ -5609,13 +5615,9 @@ def baseLogic (P : Program) : Logic KTm KTy where
   occursTm x t := t.anyVar (· == x)
   -- in the scope of the body that opens it: a bound may name the function's
   -- type parameters and the types opened with it
-  typeVarContext v bounds :=
-    let p : TyParam := { name := v, bounds }
-    -- in its own place: the scope's order numbers its level variables
-    let scope := if P.scope.any (·.name == v)
-      then P.scope.map fun q => if q.name == v then p else q
-      else P.scope ++ [p]
-    scopeContextOf { P with scope } [p]
+  typeVarContext binders :=
+    let ps : List TyParam := binders.map fun (v, bounds) => { name := v, bounds }
+    scopeContextOf P ps
   conv L _ A B := accepted (convertible P L A B) = true
   same L a b := accepted (sameIn P L a b) = true
   convTy L _ T U := convTyIn P L T U
@@ -7778,16 +7780,91 @@ partial def stmtNames (s : Stmt KTm KTy) (types := false) : List String :=
   | .openAny _ _ xs ys b => (if types then xs else ys) ++ go b
   | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => []
 
+mutual
+/-- Whether a type writes a type parameter that `closed` names. -/
+partial def namesClosed (closed : String → Bool) : Ty → Bool
+  | .param a => closed a
+  | .ptr T | .static T | .slice T | .array T _ => namesClosed closed T
+  | .tuple Ts _ => Ts.any (namesClosed closed)
+  | .named _ Ts _ es | .assoc _ _ Ts _ es =>
+    Ts.any (namesClosed closed) || es.any (evNamesClosed closed)
+  | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).any (namesClosed closed)
+  | .logical _ form => formNamesClosed closed form
+  | .any bs _ body =>
+    (bs.any fun b => b.1.any fun e => (e.2.1 ++ e.2.2.map Prod.snd).any (namesClosed closed)) ||
+      namesClosed closed body
+  | _ => false
+
+partial def formNamesClosed (closed : String → Bool) : Form KTm KTy → Bool
+  | .plain => false
+  | .snap T | .model T | .self T => namesClosed closed T
+  | .parts fs => fs.any (formNamesClosed closed)
+
+partial def evNamesClosed (closed : String → Bool) : Ev → Bool
+  | .impl _ Ts _ es => Ts.any (namesClosed closed) || es.any (evNamesClosed closed)
+  | .bound recv _ _ => namesClosed closed recv
+end
+
+/-- The types and the evidence that a statement itself writes, and whether
+one of them names a type parameter that `closed` names. -/
+def writesClosed (closed : String → Bool) (stmt : Stmt KTm KTy) : Bool :=
+  let ty := namesClosed closed
+  let ev := evNamesClosed closed
+  let operand : Operand KTm KTy → Bool
+    | .offsetOf T _ => ty T
+    | .fnAddr _ Ts _ es => Ts.any ty || es.any ev
+    | _ => false
+  let args (xs : List (Arg KTm KTy)) := xs.any fun | .val o => operand o | _ => false
+  let target (f : Target KTm KTy) :=
+    (match f.callee with | .member _ Ts _ _ => Ts.any ty | .fn _ => false) ||
+      f.types.any ty || f.evidence.any ev
+  let rval : RVal KTm KTy → Bool
+    | .use o | .replace _ o | .repeated o _ => operand o
+    | .call f xs .. => target f || args xs
+    | .callPtr o xs => operand o || args xs
+    | .struct T fs _ => ty T || fs.any (operand ·.2)
+    | .variant T _ os _ | .array T os => ty T || os.any operand
+    | .tuple os T _ => T.toList.any ty || os.any operand
+    | .anyMk T Cs _ es o => ty T || Cs.any ty || es.any ev || operand o
+    | .transport o T _ => ty T || operand o
+    | .term _ | .len _ => false
+  match stmt with
+  | .var _ T _ | .openAny _ T .. => ty T
+  | .assign _ r _ => rval r
+  | .holdCall _ f xs .. => target f || args xs
+  | .enter _ f _ xs .. => target f || args xs
+  | .ret o _ | .case o .. | .selectVal o .. => operand o
+  | _ => false
+
+/-- Whether a statement writes one of the types in `all`, which the body's
+`open`s bring, outside the `open` that binds it (`core.any.open`). -/
+partial def closedTypeNamed (all opened : List String) (s : Stmt KTm KTy) : Bool :=
+  let go := closedTypeNamed all opened
+  writesClosed (fun a => all.contains a && !opened.contains a) s ||
+  match s with
+  | .var _ _ s | .letE _ _ _ s | .bind _ _ s | .hold _ _ _ _ s | .assign _ _ s
+  | .unpack _ s | .destruct _ s | .pack _ _ s | .endE _ s | .clear _ s
+  | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .release _ _ s
+  | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => go s
+  | .case _ _ arms => arms.any fun a => go a.2.2
+  | .casePlace _ _ _ arms => arms.any fun a => go a.2
+  | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => go b || go s
+  | .openAny _ _ xs _ b => closedTypeNamed all (opened ++ xs) b
+  | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => false
+
 /-- `FnChecks` for a function of the program, decided. The types that the
 body opens are in scope in all of it, so each has a name of its own
 (`core.any.open`): two of one name would share their bounds. -/
 def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk Unit := do
-  let P := { P with scope := sig.typeParams ++ body.openedScope (logic P) }
+  let P := { P with scope := sig.typeParams ++ body.openedScope (logic P), entryParams := some sig.typeParams }
   unless (P.scope.map (·.name)).Nodup do
     throw (err "core.any.open" "two types that a body opens have one name").here
   -- the logic has variables for each type in scope: `T`, `T::model` and so on
   if let some x := (stmtNames body).find? fun x => P.scope.any fun q => x == q.name || x.startsWith (q.name ++ "::") then
     throw (err "core.syntax.functions" s!"the name {x} is a type's").here
+  -- a type that an `open` brings is written only inside that `open`
+  if closedTypeNamed (stmtNames body true) [] body then
+    throw (err "core.any.open" "a statement names a type that is not open there").here
   CoreSpec.checkFn (logic P) (decls P) (oracle P) sig body
 
 /-- The erased functions with bodies call each other with no cycle
@@ -8624,7 +8701,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
 
 /-- Fill in the holes and current values of a body (`elab.hole`). -/
 def fillFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk (List (Nat × KTm)) :=
-  let P := { P with scope := sig.typeParams ++ body.openedScope (logic P) }
+  let P := { P with scope := sig.typeParams ++ body.openedScope (logic P), entryParams := some sig.typeParams }
   CoreSpec.fillFn (logic P) (decls P) (oracle P) sig body
 
 /-- What each hole and current value of each body resolves to, by function
@@ -9058,6 +9135,10 @@ def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
   for d in P.enums do ok d.name d.typeParams [] (d.variants.flatMap (·.2)) (parts := d.variants.flatMap (·.2.map .type))
   for d in P.statics do ok d.name [] [] [d.ty] (parts := [.type d.ty])
   for t in P.traits do
+    -- a use of an interface gives it its arguments in order and replaces no name
+    -- in it, so a name would mean something else in each function
+    if levels && t.interface.anyVar (fun _ => true) then
+      throw { decl := t.name, rule := "core.syntax.decls", detail := "the trait's interface names a variable" }
     ok t.name t.lead t.indices [] (parts := traitParts t)
     for (m, sig) in t.members do
       -- a default body has the member's parameters and types, and its own

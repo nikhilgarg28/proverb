@@ -233,20 +233,41 @@ fn partial_join_types() {
 
 #[test]
 fn the_checker_agrees_with_the_model_on_every_program() {
-    check_corpus(false);
+    check_corpus(false, &[]);
 }
 
 #[test]
 fn parallel_checking_preserves_the_models_verdicts_messages_and_fills() {
-    check_corpus(true);
+    check_corpus(true, &[]);
 }
 
-fn check_corpus(parallel: bool) {
+#[test]
+fn name_scope_agrees_with_the_model() {
+    let prefixes = [
+        "declaration-scope-",
+        "joins-repeated-shape-",
+        "signature-scope-",
+        "trait-members-an-opened-type",
+        "trait-members-two-types-that-a-body-opens",
+        "trait-values-",
+    ];
+    for parallel in [false, true] {
+        check_corpus(parallel, &prefixes);
+    }
+}
+
+fn check_corpus(parallel: bool, prefixes: &[&str]) {
     let prelude = super::prelude();
     let mut paths: Vec<_> = std::fs::read_dir(corpus())
         .expect("the corpus directory")
         .map(|e| e.unwrap().path())
         .filter(|p| is_fixture(p))
+        .filter(|p| {
+            prefixes.is_empty()
+                || p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|name| prefixes.iter().any(|p| name.starts_with(p)))
+        })
         .collect();
     paths.sort();
     let mut disagreements = vec![];
@@ -2269,19 +2290,27 @@ fn growing_supertrait_cycles_are_rejected_by_name() {
 fn bounded_struct(st: &mut Store) -> Program {
     use serde_json::json;
     let mut p = Program::default();
+    // an interface over `n` types
+    let family = |n| {
+        let unit = json!({"const": {"name": "PUnit", "levels": [1]}});
+        (0..n).fold(
+            unit,
+            |body, _| json!({"lam": {"domain": {"sort": {"u": 1}}, "body": body}}),
+        )
+    };
     // A depth limit based on the number of traits still permits a large tree.
     for i in 0..10 {
         p.traits.push(from_json(
             st,
             json!({
-                "name": format!("L{i}"), "interface": var_json("iface")
+                "name": format!("L{i}"), "interface": family(1)
             }),
         ));
     }
     p.traits.push(from_json(
         st,
         json!({
-            "name": "G", "params": ["T"], "interface": var_json("iface")
+            "name": "G", "params": ["T"], "interface": family(2)
         }),
     ));
     p.structs.push(from_json(

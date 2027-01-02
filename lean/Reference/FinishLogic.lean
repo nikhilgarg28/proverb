@@ -771,7 +771,7 @@ def logicFor (w : World) : Logic Term SortOf where
   mentionsFinal _ := false
   occurs _ _ := false
   occursTm x t := decide (t = .var x)
-  typeVarContext _ _ := []
+  typeVarContext _ := []
   conv _ _ A B := A = B
   convTy _ _ A B := A = B
   const := .value

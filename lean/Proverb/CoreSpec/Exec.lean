@@ -1446,6 +1446,7 @@ def enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (Stri
       opened := base.opened
       openParams := base.openParams
       closedVars := base.closedVars
+      typeNames := base.typeNames
       module := base.module }
 
 /-! ## Trait values (chapter 25) -/
@@ -2413,6 +2414,7 @@ def entryState (sig : FnSig Tm LT) : State Tm LT :=
       openParams := (sig.typeParams.map TyParam.name ++ sig.generic.map Prod.fst).filter
         (· ∉ sig.closed)
       closedVars := sig.closed
+      typeNames := sig.typeParams.map TyParam.name
       module := sig.module }
 
 /-- Fill in the holes and current values of a body (`elab.hole`): check

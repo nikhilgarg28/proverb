@@ -364,6 +364,8 @@ pub struct State {
     /// the logical variables declared `Closed` (`core.any.witness`).
     pub open_params: Shared<Name>,
     pub closed_vars: Shared<String>,
+    /// Names bound outside `logic`, including Closed type and const parameters.
+    pub type_names: Shared<Name>,
 }
 
 impl State {
@@ -385,11 +387,12 @@ impl State {
         self
     }
 
-    /// The name is bound in `G`, among the holds, or in `L`.
+    /// The name is bound in `G`, among the holds, in `L`, or by the signature.
     pub fn has_name(&self, x: &str) -> bool {
         self.locals.iter().any(|e| e.0 == x)
             || self.holds.iter().any(|h| h.name == x)
             || self.logic.iter().any(|e| e.0 == x)
+            || self.type_names.iter().any(|n| n.as_str() == x)
     }
 
     pub fn add_logic(mut self, xs: impl IntoIterator<Item = (String, LogicalTy)>) -> State {

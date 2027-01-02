@@ -2663,6 +2663,12 @@ pub struct Kernel<'p> {
     definition_levels: u32,
     /// The type and const parameters this kernel is under.
     pub(super) scope: Vec<TyParam>,
+    /// Only the signature contributes logical variables at entry. The
+    /// remaining declarations introduce theirs locally, at each open.
+    entry_params: usize,
+    /// The last this many of `scope` are binders of trait value types that
+    /// the kernel has gone under. They contribute their variables too.
+    under: usize,
     /// [`Self::scope_context`] of `scope`, once asked for.
     context: RefCell<Option<ScopeContext>>,
 }
@@ -2963,6 +2969,8 @@ impl<'p> Shared<'_, 'p> {
             types: Known::default(),
             context: RefCell::default(),
             definition_levels: 0,
+            entry_params: 0,
+            under: 0,
             scope: vec![],
         }
     }
@@ -2988,6 +2996,8 @@ struct Telescope {
     full: Followed,
     /// How many entries the type parameters bring.
     types: usize,
+    /// Opened names may have readers in the local part of the telescope.
+    opened: Vec<Name>,
     /// How many entries of `full` have each name.
     placed: proverb_store::fx::FxMap<String, u32>,
     /// The names of the entries whose types the kernel represents: those
@@ -3043,6 +3053,7 @@ impl Telescope {
             names: &self.names,
             vars: Some(&self.vars),
             readers: *self.before.get(self.types).unwrap_or(&self.names.len()),
+            opened: &self.opened,
         };
         (scope, ids)
     }
@@ -5641,6 +5652,8 @@ impl<'p> Kernel<'p> {
             types: Known::default(),
             context: RefCell::default(),
             definition_levels: 0,
+            entry_params: 0,
+            under: 0,
             scope: vec![],
         }
     }
@@ -5661,37 +5674,24 @@ impl<'p> Kernel<'p> {
         r
     }
 
-    /// The logical variables a type parameter of that name with those
-    /// bounds brings into `L` (`core.check.trait`): what `open` adds for
-    /// each type it binds (`core.any.kernel`). They are read in the scope of
-    /// the body that opens it: a bound may name the function's type
-    /// parameters and the types opened with it.
-    pub fn type_var_context(
+    /// One open introduces all of its types before their dictionaries.
+    /// A bound can name a later type of this same open.
+    pub(super) fn opened_context(
         &self,
         st: &mut Store,
-        v: &str,
-        bounds: Vec<Bound>,
+        names: &[String],
     ) -> Vec<(String, LogicalTy)> {
-        let opened = TyParam {
-            any_level: false,
-            name: Name::new(v),
-            r#const: false,
-            bounds,
-            maybe_linear: false,
-            maybe_local: false,
-            copy: false,
-            byte_extent: false,
-            phantom: false,
-            maybe_foreign: false,
-        };
-        // in its own place: the scope's order numbers its level variables
-        let mut scope = self.scope.to_vec();
-        match scope.iter_mut().find(|p| p.name == opened.name) {
-            Some(p) => *p = opened.clone(),
-            None => scope.push(opened.clone()),
+        if names.is_empty() {
+            return vec![];
         }
-        self.scoped(scope)
-            .find_scope_context(st, std::slice::from_ref(&opened))
+        // `fn_scope` appends the binders of each open in order. Body
+        // admission has already checked that their names are unique.
+        let first = self
+            .scope
+            .iter()
+            .position(|q| q.name == names[0])
+            .expect("a type of this open");
+        self.find_scope_context(st, &self.scope[first..first + names.len()])
             .0
     }
 
@@ -5882,6 +5882,8 @@ impl<'p> Kernel<'p> {
             types: self.types.rescoped(),
             context: RefCell::default(),
             definition_levels: 0,
+            entry_params: scope.len(),
+            under: 0,
             scope,
         }
     }
@@ -5889,9 +5891,16 @@ impl<'p> Kernel<'p> {
     /// Go on under the type parameters `scope`.
     pub fn rescope(&mut self, scope: Vec<TyParam>) {
         self.definition_levels = 0;
+        self.entry_params = scope.len();
+        self.under = 0;
         self.scope = scope;
         self.types.scoped = RefCell::default();
         self.context.take();
+    }
+
+    pub(super) fn rescope_body(&mut self, st: &mut Store, sig: &super::FnSig, body: &super::Stmt) {
+        self.rescope(super::any::fn_scope(st, sig, body));
+        self.entry_params = sig.type_params.len();
     }
 
     /// While the result lives, judgements in `l` find what they share with the
@@ -6046,6 +6055,7 @@ impl<'p> Kernel<'p> {
             names: &names,
             vars: None,
             readers: names.len(),
+            opened: &[],
         };
         let id = lower_id(st, &scope, &mut Memo::default(), t)?;
         Ok(stored::unfold(st, id).expect("lowering leaves kernel terms only"))
@@ -8308,7 +8318,13 @@ impl<'p> Kernel<'p> {
         {
             return (Rc::clone(&kept.variables), kept.level_params);
         }
-        let (entries, level_params) = self.find_scope_context(st, &self.scope);
+        let (entries, level_params) = if self.under == 0 {
+            self.find_scope_context(st, &self.scope[..self.entry_params])
+        } else {
+            let binders = &self.scope[self.scope.len() - self.under..];
+            let entry = [&self.scope[..self.entry_params], binders].concat();
+            self.find_scope_context(st, &entry)
+        };
         let variables: Rc<[_]> = entries.into();
         *self.context.borrow_mut() = Some(ScopeContext {
             lineage: st.lineage(),
@@ -8364,7 +8380,11 @@ impl<'p> Kernel<'p> {
     }
 
     pub(super) fn under_any(&self, binders: &[super::AnyBinder]) -> Kernel<'p> {
-        self.scoped(super::any::in_any(&self.scope, binders))
+        // only the new binders enter: a type that a body opens stays out
+        let mut under = self.scoped(super::any::in_any(&self.scope, binders));
+        under.entry_params = self.entry_params;
+        under.under = self.under + binders.len();
+        under
     }
 
     pub(super) fn type_level_ok(
@@ -8757,6 +8777,17 @@ impl<'p> Kernel<'p> {
         }
         // An entry is kept only as what it was, a type parameter's or the
         // judgement's own: what was lowered under it depends on that.
+        let opened = &self.scope[self.entry_params..self.scope.len() - self.under];
+        if !tele
+            .opened
+            .iter()
+            .copied()
+            .eq(opened.iter().map(|q| q.name))
+        {
+            p = p.min(scope.len());
+            tele.opened.clear();
+            tele.opened.extend(opened.iter().map(|q| q.name));
+        }
         if tele.types != scope.len() {
             p = p.min(tele.types).min(scope.len());
         }
@@ -11007,6 +11038,7 @@ fn lower_in(st: &mut Store, types: TypeDecls<'_>, names: &[String], t: Tm) -> Re
         names,
         vars: None,
         readers: names.len(),
+        opened: &[],
     };
     lower_id(st, &scope, &mut Memo::default(), t)
 }
@@ -11369,6 +11401,7 @@ mod graph_tests {
                 names,
                 vars,
                 readers: names.len(),
+                opened: &[],
             };
             let got = interned(&mut Ids::default(), env, &at(Some(&vars)), t);
             let expected = env.take_here(|st| lower_id(st, &at(None), &mut Memo::default(), t));
@@ -11768,6 +11801,7 @@ mod graph_tests {
                 names: &names,
                 vars: Some(&vars),
                 readers: names.len(),
+                opened: &[],
             };
             let out = interned(&mut Ids::default(), env, &scope, t);
             assert_eq!(out, Ok(expected));

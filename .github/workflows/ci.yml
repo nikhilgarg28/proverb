@@ -64,6 +64,7 @@ jobs:
       (!github.event.label.name ||
        contains(fromJSON('["expectation-change","landing-step","compile-time-change"]'), github.event.label.name))) ||
       (github.event_name == 'workflow_dispatch' && inputs.restacked-pr != '')
+    cache-mode: read
     uses: ./.github/workflows/validation.yml
     with:
       mode: pr
@@ -94,6 +95,7 @@ jobs:
 
   manual:
     if: github.event_name == 'workflow_dispatch' && inputs.restacked-pr == '' && inputs.group != 'due'
+    cache-mode: read
     uses: ./.github/workflows/validation.yml
     with:
       mode: manual

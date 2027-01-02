@@ -92,11 +92,12 @@ theorem Related.visibleNames {source : Context T L} {core : State T L} (related 
   intro name member
   rw [← same] at member
   simp only [State.names,hideFacts,List.mem_append,or_assoc] at member ⊢
-  rcases member with inLocal | inHold | inLogic
+  rcases member with inLocal | inHold | inLogic | inType
   · exact .inl inLocal
   · exact .inr (.inl inHold)
   · obtain ⟨fact,member,found⟩ := List.mem_map.mp inLogic
-    exact .inr (.inr (List.mem_map.mpr ⟨fact,(List.mem_filter.mp member).1,found⟩))
+    exact .inr (.inr (.inl (List.mem_map.mpr ⟨fact,(List.mem_filter.mp member).1,found⟩)))
+  · exact .inr (.inr (.inr inType))
 
 omit [Connectives L] in
 theorem Related.addHidden {source : Context T L} {core : State T L} (related : Related names source core)

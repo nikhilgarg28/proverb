@@ -501,10 +501,9 @@ structure Logic (Tm LT : Type) where
   (`core.any.witness`, `core.any.exit`). -/
   occurs : String → LT → Bool
   occursTm : String → Tm → Bool
-  /-- The logical variables a type parameter of that name with those
-  bounds brings into `L` (`core.check.trait`): what `open` adds for each
-  type it binds (`core.any.kernel`). -/
-  typeVarContext : String → List (Bound Tm LT) → List (String × LT)
+  /-- The logical variables of one `open` enter together. A bound may
+  refer to a later type of that same `open` (`core.any.kernel`). -/
+  typeVarContext : List (String × List (Bound Tm LT)) → List (String × LT)
   /-- Two logical types are equal given the proofs in scope and the proofs
   written (`core.check.call`). -/
   conv : List (String × LT) → List Tm → LT → LT → Prop
@@ -1005,6 +1004,8 @@ structure State (Tm LT : Type) where
   the logical variables declared `Closed` (`core.any.witness`). -/
   openParams : List String := []
   closedVars : List String := []
+  /-- Names already bound outside `logic`, including `Closed` parameters. -/
+  typeNames : List String := []
   /-- The module of the function being checked (`FnSig.module`), against
   which sealed structs are closed (`perm.struct`). -/
   module : Option String := none
@@ -1041,7 +1042,7 @@ def setContent (S : State Tm LT) (x : String) (c : Content Tm LT) : State Tm LT 
   { S with locals := S.locals.map fun e => if e.1 = x then (e.1, { e.2 with content := c }) else e }
 
 def names (S : State Tm LT) : List String :=
-  S.locals.map Prod.fst ++ S.holds.map Hold.name ++ S.logic.map Prod.fst
+  S.locals.map Prod.fst ++ S.holds.map Hold.name ++ S.logic.map Prod.fst ++ S.typeNames
 
 /-- Choose a name for a whole component at a partial join. An earlier
 join can still bind the preferred path, even if its label is out of scope.
@@ -1075,7 +1076,7 @@ def imageScope (S : State Tm LT) (K : Logic Tm LT) (σ : Inst Tm LT) (A : LT)
     (intro : Option LT) : State Tm LT :=
   match intro.orElse (fun _ => K.imageIntro S.module S.logic σ A) with
   | some fact =>
-    if S.logic.any (·.1 == "#image.intro") then S
+    if S.names.contains "#image.intro" then S
     else S.addLogic [("#image.intro", fact)]
   | none => S
 

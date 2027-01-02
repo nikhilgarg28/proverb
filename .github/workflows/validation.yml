@@ -109,7 +109,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: compiler
-          save-if: ${{ inputs.mode == 'main' }}
+          shared-key: repository
+          cache-workspace-crates: 'false'
+          save-if: ${{ inputs.mode == 'main' && github.ref == 'refs/heads/main' }}
       - name: Check scheduled-run selection and the merge verdict
         run: python3 -B -m unittest discover -s .github/scripts -p 'test_ci_policy.py'
       - name: Check validation scope and restack approvals
