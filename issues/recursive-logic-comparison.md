@@ -98,6 +98,15 @@ P0312 and Lean refuses it at `logic.fn.total`. The shared comparison
 also checks all six match orders on three parameters, with and without
 a cycle in the required order.
 
+An opening can select a known outer constructor even if an inner
+parameter is unknown. For example, in
+[`repeated-match-open`](../litmus/types-logical/repeated-match-open.accept.prvb)
+the `Off` arm returns 5 without inspecting the list. The compiler keeps
+the written recursors whenever they suffice. When descent requires a
+different nesting, opening can still get stuck on an unknown earlier
+parameter in that order. The checker can then miss a proof available
+by the written equations.
+
 ## Log
 
 ### 2027-01-02, PR #1354

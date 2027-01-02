@@ -12026,13 +12026,23 @@ impl Types<'_> {
                         None => self.logic_block(b, s),
                     }
                 };
-                let lowered = self.under_all(&locals, &mut scope, |s| match recursions {
-                    0 if reorder => {
-                        self.structural_body(f, &order, s, &|s| lower_body(expect.as_ref(), s))
-                    }
+                let mut lowered = self.under_all(&locals, &mut scope, |s| match recursions {
                     0 => lower_body(expect.as_ref(), s),
                     n => s.under_each(&vec![None; n], |s| lower_body(expect.as_ref(), s)),
                 });
+                // Preserve reduction on the written scrutinee whenever its
+                // recursors suffice. Only retry a failed structural call,
+                // with fresh holes and refinements for the new binder order.
+                if reorder && lowered.is_err() && scope.not_smaller.is_some() {
+                    let mut retry = new_scope();
+                    retry.this = scope.this.take();
+                    retry.holes = Some(vec![]);
+                    retry.goal_is_type = never;
+                    lowered = self.under_all(&locals, &mut retry, |s| {
+                        self.structural_body(f, &order, s, &|s| lower_body(expect.as_ref(), s))
+                    });
+                    scope = retry;
+                }
                 // A lemma whose recursive call is on nothing smaller among
                 // its values may recurse on a proof it takes
                 // (`logic.fn.total.prop`).
