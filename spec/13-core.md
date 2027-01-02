@@ -273,10 +273,11 @@ Any other name is an error at the signature, whether or not anything calls the
 function. Otherwise the name could mean one thing in the body and another at a
 call.
 
-A name that belongs to a type parameter is never bound again. No signature or
-other declaration binds a name such as `T::Flag`, and neither does a body. A
-body also gives no value the name of a type in scope: a type or const parameter
-of its function, or a type that it opens.
+A name that belongs to a type is never bound again. No signature or other
+declaration binds a name such as `T::Flag`, and a body opens no type by one.
+Nor does a body give a value the name of a type in scope, or one that belongs to
+it: `T` or `T::Flag`, where `T` is a type or const parameter of its function or
+a type that it opens.
 
 A function with no body is a trusted declaration: its contract is assumed,
 and the trust model lists it ([design/TRUST.md](../design/TRUST.md)).

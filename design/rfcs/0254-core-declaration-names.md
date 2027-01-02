@@ -69,8 +69,9 @@ These are refused, at the declaration and whether or not anything uses it:
 - any name that nothing declares, also of a type;
 - a parameter's type that names a later parameter;
 - `final x` of a parameter that isn't passed by `&mut`;
-- a body or a declaration that binds a name such as `T::Flag`;
-- a body that gives a value the name of its type parameter;
+- a declaration that binds a name such as `T::Flag`;
+- a body that gives a value the name of its type parameter `T`, or a name that
+  belongs to it, such as `T::Flag`;
 - an associated type whose own parameter has the name of one of the
   implementation's, as in `impl<k: Nat> Family for Own<k> { type A<k: Nat> = Tag<k>; }`.
   Two meanings of `k` would mix there, and that also proves `false == true`.
