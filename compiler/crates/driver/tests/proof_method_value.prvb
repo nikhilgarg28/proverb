@@ -1,0 +1,29 @@
+use std::logical::{List, length, read_at};
+
+prop Valid(xs: List<Nat>, i: Nat) {
+    InBounds => {
+        i < length(xs)
+    }
+}
+
+logic fn value<xs: List<Nat>, i: Nat>(h: @(Valid(xs, i))) -> Nat {
+    let Valid::InBounds @ bound = h;
+    read_at(xs, i, bound)
+}
+
+logic fn chosen<xs: List<Nat>, i: Nat>(h: @(Valid(xs, i)), end: @(i < length(xs))) -> @(
+    value(h) === read_at(xs, i, end)
+) {
+    let _at = prove!(value(h) === unfold!(value(h)));
+    _
+}
+
+prop Present(x: Nat) {
+    At(i: Nat) => {
+        i <= x
+    }
+}
+
+logic fn limit<x: Nat>(h: @(Present(x))) -> Nat {
+    x
+}

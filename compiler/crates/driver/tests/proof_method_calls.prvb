@@ -1,0 +1,90 @@
+// Reference program for RFC 0182. The client uses ordinary free lemmas.
+// Two comparisons at the cut suffice to prove both quantified regions.
+use std::logical::{List, length, read_at};
+
+pub prop Sorted(xs: List<Nat>) {
+    Pairs => {
+        forall |i: Nat, j: Nat|
+            (i <= j && j < length(xs)) ==>
+                read_at(xs, i, _) <= read_at(xs, j, _)
+    }
+}
+
+pub logic fn at<xs: List<Nat>, i: Nat, j: Nat>(
+    h: @(Sorted(xs)), order: @(i <= j), end: @(j < length(xs)),
+) -> @(read_at(xs, i, _) <= read_at(xs, j, _)) {
+    let Sorted::Pairs @ pairs = h;
+    pairs(i, j, _)
+}
+
+pub logic fn prefix_lt<xs: List<Nat>, i: Nat, key: Nat>(
+    h: @(Sorted(xs)), valid: @(i < length(xs)), small: @(read_at(xs, i, _) < key),
+) -> @(forall |j: Nat| j <= i ==> read_at(xs, j, _) < key) {
+    |j: Nat, le: @(j <= i)| {
+        let ord: @(read_at(xs, j, _) <= read_at(xs, i, _)) = at(h, le, valid);
+        prove!(_) by |g: std::proof::Goal| g.search(names!())
+    }
+}
+
+pub logic fn suffix_ge<xs: List<Nat>, i: Nat, key: Nat>(
+    h: @(Sorted(xs)), valid: @(i < length(xs)), large: @(key <= read_at(xs, i, _)),
+) -> @(forall |j: Nat| (i <= j && j < length(xs)) ==> key <= read_at(xs, j, _)) {
+    |j: Nat, _bounds| {
+        let le: @(i <= j) = _;
+        let end: @(j < length(xs)) = _;
+        let ord: @(read_at(xs, i, _) <= read_at(xs, j, _)) = at(h, le, end);
+        prove!(_) by |g: std::proof::Goal| g.search(names!())
+    }
+}
+
+pub prop LowerBound(xs: List<Nat>, key: Nat, p: Nat) {
+    Split => {
+        p <= length(xs)
+            && (forall |j: Nat| j < p ==> read_at(xs, j, _) < key)
+            && (forall |j: Nat| (p <= j && j < length(xs)) ==> key <= read_at(xs, j, _))
+    }
+}
+
+pub logic fn certify<xs: List<Nat>, key: Nat, i: Nat>(
+    sorted: @(Sorted(xs)),
+    valid: @(i + 1 < length(xs)),
+    small: @(read_at(xs, i, _) < key),
+    large: @(key <= read_at(xs, i + 1, _)),
+) -> @(LowerBound(xs, key, i + 1)) {
+    let here: @(i < length(xs)) = _;
+    let before = prefix_lt(sorted, here, small);
+    let after = suffix_ge(sorted, valid, large);
+    LowerBound::Split @ (_, |j, _lt| before(j, _), after)
+}
+
+pub prop Link(a: Nat, b: Nat) { Step => { a <= b } }
+pub logic fn then_link<a: Nat, b: Nat, c: Nat>(
+    h: @(Link(a, b)), next: @(Link(b, c)),
+) -> @(Link(a, c)) {
+    let Link::Step @ left = h;
+    let Link::Step @ right = next;
+    Link::Step @ _
+}
+pub logic fn chain<a: Nat, b: Nat, c: Nat, d: Nat>(
+    ab: @(Link(a, b)), cd: @(Link(c, d)), same: @(c === b),
+) -> @(Link(a, d)) {
+    then_link(ab, cd)
+}
+
+prop Equal(a: Nat, b: Nat) { Same => { a === b } }
+
+logic fn flip<a: Nat, b: Nat>(h: @(Equal(a, b))) -> @(Equal(b, a)) {
+    let Equal::Same @ e = h;
+    Equal::Same @ (std::logical::sym(e))
+}
+logic fn equal<a: Nat, b: Nat>(h: @(Equal(a, b))) -> @(a === b) {
+    let Equal::Same @ e = h;
+    e
+}
+fn saved_snapshot(mut x: u32, y: u32) needs(h: @(Equal(x, y))) {
+    let before = snap!(x);
+    let saved = flip(h);
+    x = 1;
+    let _prior: @(y === u32::model(before)) = equal(saved);
+    let _now: @(x === 1) = _;
+}
