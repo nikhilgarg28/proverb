@@ -21409,8 +21409,9 @@ impl<'a> Body<'a> {
     fn proof_slot(&mut self, proof: Option<&t::PrimProof>) -> R<c::Tm> {
         let hole = match proof {
             Some(t::PrimProof::Term(p)) => return self.logic_id(p),
+            // Naming a strategy still requests a proof at this operation.
+            _ if self.generated_runtime() => strategy::exact_request(self.next()),
             Some(t::PrimProof::By(node)) => self.hole_at(*node)?,
-            None if self.generated_runtime() => strategy::exact_request(self.next()),
             None => c::TmTree::Hole { id: self.next() },
         };
         Ok(self.id(&hole))

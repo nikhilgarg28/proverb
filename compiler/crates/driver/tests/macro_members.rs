@@ -2939,6 +2939,16 @@ fn generated_arithmetic_cannot_search_for_a_bounds_proof() {
     let run = program_runner();
     run(&src.replace("b + 0u32", "b.wrapping_add(0u32)"), 43, None);
     run(&src, 1, Some(("error[P0312]", "matching fact in scope")));
+    run(
+        "fn plus(b: u32) -> u32 { b + 0u32 by linear } fn main() -> u32 { plus(43) }",
+        43,
+        None,
+    );
+    run(
+        &src.replace("b + 0u32", "b + 0u32 by linear"),
+        1,
+        Some(("error[P0312]", "matching fact in scope")),
+    );
 }
 
 #[test]
