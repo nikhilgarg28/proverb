@@ -1,0 +1,10 @@
+#[derive(Logical)]
+enum Flag { On, Off }
+#[derive(Logical)]
+enum L { Nil, Cons(Nat, L) }
+logic fn ack(m: L, n: L) -> L {
+    match m {
+        L::Nil => L::Cons(0, n),
+        L::Cons(a, p) => match n { L::Nil => ack(p, L::Cons(0, L::Nil)), L::Cons(_, q) => ack(p, ack(L::Cons(a, p), q)), },
+    }
+}

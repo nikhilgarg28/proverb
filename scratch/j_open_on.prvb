@@ -1,0 +1,11 @@
+#[derive(Logical)]
+enum Flag { On, Off }
+#[derive(Logical)]
+enum L { Nil, Cons(Nat, L) }
+logic fn g(flag: Flag, xs: L) -> Nat {
+    match flag {
+        Flag::On => match xs { L::Nil => 0, L::Cons(_, t) => 1 + g(flag, t), },
+        Flag::Off => 5,
+    }
+}
+logic fn on(a: Nat, t: L) -> @(unfold!(g(Flag::On, L::Cons(a, t))) === 1 + g(Flag::On, t)) { _ }

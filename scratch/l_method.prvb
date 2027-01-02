@@ -1,0 +1,7 @@
+#[derive(Logical)]
+enum Flag { On, Off }
+#[derive(Logical)]
+enum L { Nil, Cons(Nat, L) }
+impl L {
+    logic fn len(self) -> Nat { match self { L::Nil => 0, L::Cons(_, t) => 1 + t.len(), } }
+}

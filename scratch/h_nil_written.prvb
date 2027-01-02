@@ -1,0 +1,10 @@
+#[derive(Logical)]
+enum Flag { On, Off }
+#[derive(Logical)]
+enum L { Nil, Cons(Nat, L) }
+logic fn f(x: L, y: L) -> Nat {
+    match x {
+        L::Nil => match y { L::Nil => 0, L::Cons(_, t) => f(L::Nil, t), },
+        L::Cons(a, s) => f(s, L::Cons(a, y)),
+    }
+}

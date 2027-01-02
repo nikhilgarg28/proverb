@@ -1,0 +1,18 @@
+#[derive(Logical)]
+enum L { Nil, Cons(Nat, L) }
+
+// The usual comparison of two lists, the second list matched in each arm.
+logic fn same_length(xs: L, ys: L) -> bool {
+    match xs {
+        L::Nil => match ys {
+            L::Nil => true,
+            L::Cons(_, _) => false,
+        },
+        L::Cons(_, s) => match ys {
+            L::Nil => false,
+            L::Cons(_, t) => same_length(s, t),
+        },
+    }
+}
+
+fn main() {}

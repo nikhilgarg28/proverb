@@ -1,0 +1,18 @@
+#[derive(Logical)]
+enum Flag { On, Off }
+
+#[derive(Logical)]
+enum L { Nil, Cons(Nat, L) }
+
+// The same function with `xs` matched first.
+logic fn g(flag: Flag, xs: L) -> Nat {
+    match xs {
+        L::Nil => 0,
+        L::Cons(_, t) => match flag {
+            Flag::On => 1 + g(Flag::Off, t),
+            Flag::Off => g(Flag::On, t),
+        },
+    }
+}
+
+fn main() {}

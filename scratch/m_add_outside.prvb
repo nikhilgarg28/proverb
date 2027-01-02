@@ -1,0 +1,8 @@
+#[derive(Logical)]
+enum Flag { On, Off }
+#[derive(Logical)]
+enum L { Nil, Cons(Nat, L) }
+logic fn sum(xs: L, ys: L) -> Nat {
+    match ys { L::Nil => 0, L::Cons(b, u) => match xs { L::Nil => b, L::Cons(a, t) => a + b + sum(t, u), }, }
+}
+logic fn nil(xs: L) -> @(unfold!(sum(xs, L::Nil)) === 0) { _ }
