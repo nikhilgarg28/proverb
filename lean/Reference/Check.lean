@@ -55,6 +55,8 @@ structure BCx where
   opening : Option Nat := none
   /-- The call immediately under a written contract and its wrapper. -/
   contractCall : Option (Nat × Nat) := none
+  /-- A call's expected result for inference before following a borrow. -/
+  borrowTarget : Option (Nat × Ty) := none
   w : World
   fi : Nat
   sig : FnSig
@@ -1880,16 +1882,21 @@ partial def copyTy (t : Ty) : B Bool := do
     return g.copyClass || copyBound cx.w (← scope).file g
   | _ => return false
 
+partial def borrowSource (f : SFile) (e : Nat) : Nat :=
+  match f.kind e with
+  | "ParenExpr" | "WithPerms" =>
+    match (f.nodes e)[0]? with
+    | some i => borrowSource f i
+    | none => e
+  | _ => e
+
 /-- The mode of the borrow that `e` is, if it is one: a name bound by `&` or
 `&mut`, or a call that returns by one. What a call returns by is known once
 the call is checked (`refs.value`). -/
 partial def borrowedMode (e : Nat) : B (Option Mode) := do
   let f ← file
+  let e := borrowSource f e
   match f.kind e with
-  | "ParenExpr" | "WithPerms" =>
-    match (f.nodes e)[0]? with
-    | some i => borrowedMode i
-    | none => return none
   | "PathExpr" =>
     let #[tok] := (segments f e).1 | return none
     let .loc d _ ← nameOf tok | return none
@@ -5125,7 +5132,8 @@ partial def borrowExpr (n inner : Nat) (mode : Mode) (exp : Option Ty) : B Ty :=
   if mode == .val || (← get).logic || ((← shallow want) matches .var _ | .unknown | .error) then
     return ← exprR inner exp false
   let some site := coercionSite f n | return ← exprR inner exp false
-  let found ← exprR inner none false
+  let found ← withReader (fun cx : BCx =>
+    { cx with borrowTarget := some (borrowSource f inner, want) }) (exprR inner none false)
   if (n != inner || (← borrowedMode inner).isSome) && found != .never then
     let start ← zonk found
     let (way, ok) ← wayTo {types := #[start]} (fun t => tryUnify t want)
@@ -5695,7 +5703,11 @@ partial def lentPlace (g : Nat) (m : Mode) (exp : Option Ty) : B Ty := do
   -- is (`refs.reborrow`)
   let bare := written == .val && m != .val
   if written == .mut || (bare && m == .mut) then changesPlace inner
-  let t ← borrowExpr g inner m exp
+  let t ← if written == .shr && m == .mut then do
+      let t ← exprR inner none false
+      if let some want := exp then discard (tryUnify t want)
+      pure t
+    else borrowExpr g inner m exp
   let held ← if bare then borrowedMode inner else pure none
   let written := if held.any (fun h => h == m || m == .shr) then m else written
   let fits ← borrowModeFits g written m
@@ -5870,6 +5882,11 @@ partial def measureOf (key : String) (written : Option Ty) (last : Nat) :
     | none => pure (Ty.adt key (← a.generics.toList.mapM fun _ => fresh))
   return some (t, ← measureSignature a t m)
 
+partial def inferenceTarget (n : Nat) (exp : Option Ty) : B (Option Ty) := do
+  if exp.isSome then return exp
+  let some (site, want) := (← read).borrowTarget | return none
+  return if site == n then some want else none
+
 partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
     (application : Array Ty := #[]) : B Ty := do
   rememberCallMode n s.retMode
@@ -5883,7 +5900,7 @@ partial def callSig (n : Nat) (s : FnSig) (receiver : Bool) (exp : Option Ty)
       | some (m, _), some o => #[(m, o.subst vs)] ++ ps
       | _, _ => ps
     else ps
-  if let some want := exp then
+  if let some want ← inferenceTarget n exp then
     if !s.generics.isEmpty && !(← get).logic && ps.any (·.1 != .val) then
       discard (tryUnify (s.ret.subst vs) want)
   args n ps
@@ -6646,7 +6663,7 @@ partial def selectedCall (n recv : Nat) (rt of : Ty) (choice : MethodChoice)
     | _ => let _ ← unify (selfTy.subst vs) owner
   if let some written := sig.writtenReceiver then expect recv rt (some (written.subst vs))
   if let some (.mut, _) := sig.receiver then changedReceiver n recv
-  if let some want := exp then
+  if let some want ← inferenceTarget n exp then
     if !sig.generics.isEmpty && !(← get).logic && sig.params.any (·.mode != .val) then
       discard (tryUnify (sig.ret.subst vs) want)
   args n (sig.params.map fun p => (p.mode,p.ty.subst vs))

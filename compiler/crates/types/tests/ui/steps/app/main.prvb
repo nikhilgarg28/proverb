@@ -119,3 +119,13 @@ fn inferred(b: &Box<u32, Malloc>) -> u32 {
     let j = copy_value<u32>(b);
     after(i, b).wrapping_add(j)
 }
+
+fn give<T>(b: &T) -> &T { b }
+fn read(x: &u32) -> u32 { *x }
+fn nested(x: &Box<u32, Malloc>) -> u32 { read(give(x)) }
+fn target(x: &Box<u32, Malloc>) -> &u32 { give(x) }
+fn via_binding(x: &Box<u32, Malloc>) -> u32 { let y: &u32 = give(x); *y }
+
+fn put(x: &mut u32) { *x = 42; }
+fn wrong_borrow(mut b: Box<u32, Malloc>) { put(&b); let _n = b.into_inner(); }
+fn missing_borrow(x: u32) -> u32 { let y: &u32 = x; *y }

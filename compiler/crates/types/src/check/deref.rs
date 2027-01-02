@@ -194,7 +194,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }) else {
             return self.check_place(inner, exp, mutable);
         };
+        // The call's result constrains its generic arguments before we
+        // check the first argument. Its actual result can still need steps,
+        // so defer the ordinary type comparison until after the search.
+        let call = Self::borrow_source(inner);
+        let saved = self.call_expected;
+        if matches!(call.kind(), K::CallExpr | K::MethodCall) {
+            self.call_expected = Some((call.index(), want));
+        }
         let found = self.check_place(inner, None, mutable);
+        self.call_expected = saved;
         let start = self.shallow(found);
         if start == want {
             return found;
@@ -528,15 +537,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             && first_expr(n).is_some_and(|base| self.borrowed(base).is_some())
     }
 
-    /// The mode of the borrow that `e` is, if it is one: a name bound by `&`
-    /// or `&mut`, or a call that returns by one. A permission is none. What
-    /// a call returns by is known once the call is checked.
-    pub(super) fn borrowed(&self, mut e: Node<'r>) -> Option<Mode> {
+    fn borrow_source(mut e: Node<'r>) -> Node<'r> {
         while matches!(e.kind(), K::ParenExpr | K::WithPerms)
             && let Some(inner) = first_expr(e)
         {
             e = inner;
         }
+        e
+    }
+
+    /// The mode of the borrow that `e` is, if it is one: a name bound by `&`
+    /// or `&mut`, or a call that returns by one. A permission is none. What
+    /// a call returns by is known once the call is checked.
+    pub(super) fn borrowed(&self, e: Node<'r>) -> Option<Mode> {
+        let e = Self::borrow_source(e);
         let mode = match e.kind() {
             K::PathExpr => {
                 let (_, local) = self.root(e)?;

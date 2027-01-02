@@ -18550,6 +18550,70 @@ fn main() -> u32 {
     }
 }
 
+/// The expected result of the inner call fixes T before its argument
+/// selects a target (`ops.deref.coerce`).
+#[test]
+fn nested_reference_coercion_uses_the_expected_result() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+fn read(x: &u32) -> u32 { *x }
+fn give<T>(b: &T) -> &T { b }
+fn f(x: &Box<u32, Malloc>) -> u32 { read(give(x)) }
+fn target(x: &Box<u32, Malloc>) -> &u32 { give(x) }
+fn main() -> u32 needs(Heap, Abort) {
+    let b: Box<u32, Malloc> = Box::new(42u32).or_abort();
+    let a = f(&b);
+    let c = read(target(&b));
+    let d = { let y: &u32 = give(&b); *y };
+    let n = b.into_inner();
+    if a == 42 && c == 42 && d == 42 { n } else { 1 }
+}
+"#,
+    );
+    let run = w.run(&["run", "main.prvb"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+}
+
+#[test]
+fn borrow_mode_diagnostics_identify_the_required_borrow() {
+    let w = Workspace::new();
+    let source = r#"
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+fn put(x: &mut u32) { *x = 42; }
+fn main() -> u32 needs(Heap, Abort) {
+    let mut b: Box<u32, Malloc> = Box::new(1u32).or_abort();
+    put(&b);
+    b.into_inner()
+}
+"#;
+    w.write("main.prvb", source);
+    let out = w.run(&["check", "main.prvb"]);
+    let message = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{message}");
+    assert_eq!(message.matches("error[").count(), 1, "{message}");
+    assert!(
+        message.contains("error[P0202]") && message.contains("put(&mut b)"),
+        "{message}"
+    );
+    w.write("main.prvb", source.replace("put(&b)", "put(&mut b)"));
+    let run = w.run(&["run", "main.prvb"]);
+    assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    w.write("main.prvb", "fn f(x: u32) -> u32 { let y: &u32 = x; *y }");
+    let out = w.run(&["check", "main.prvb"]);
+    let message = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{message}");
+    assert!(
+        message.contains("error[P0202]") && message.contains("let y: &u32 = &x;"),
+        "{message}"
+    );
+    assert!(!message.contains("argument"), "{message}");
+}
+
 /// Coercions are ordinary accessor calls. Check both the proof from a
 /// write and the runtime value, through two boxes and a returned borrow.
 #[test]

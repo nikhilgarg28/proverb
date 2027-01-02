@@ -7829,7 +7829,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 ty,
                 why: self.why(span, Reason::Annotated),
             };
-            let found = self.lent_place(value, "let", ("", mode, span, self.file), Some(&exp));
+            let found =
+                self.lent_place(value, None, ("", mode, form.span(), self.file), Some(&exp));
             (ty, mode, matches!(self.kind(found), Kind::Never))
         } else if let Some(init) = init
             && init.kind() == K::RefExpr
@@ -9159,8 +9160,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.mutable_place = Some(n.index());
         }
         let saved = self.call_expected;
-        if matches!(n.kind(), K::CallExpr | K::MethodCall) {
-            self.call_expected = exp.map(|e| (n.index(), e.ty));
+        if matches!(n.kind(), K::CallExpr | K::MethodCall)
+            && let Some(e) = exp
+        {
+            self.call_expected = Some((n.index(), e.ty));
         }
         let t = match exp.and_then(|exp| self.handle(n, exp)) {
             Some(handle) => handle,
@@ -13714,7 +13717,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> Ty {
         let merged = self.merged_call(a);
         if parameter.1 == Mode::Val || merged.is_none() && !is_place_tuple(a) {
-            return self.lent_place(a, fname, parameter, exp.as_ref());
+            return self.lent_place(a, Some(fname), parameter, exp.as_ref());
         }
         let parts = match merged {
             Some(_) => Self::args_of(a),
@@ -13841,7 +13844,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn lent_place(
         &mut self,
         a: Node<'r>,
-        fname: &str,
+        fname: Option<&str>,
         (pname, mode, span, file): (&'r str, Mode, Span, FileId),
         exp: Option<&Exp<'r>>,
     ) -> Ty {
@@ -13868,6 +13871,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let t = if reborrowed || written == mode || written == Mode::Mut && mode == Mode::Shr {
             self.check_borrow(a, e, mode, exp)
+        } else if written == Mode::Shr && mode == Mode::Mut {
+            // Report the wrong borrow once. The shared place may have a
+            // different type before the suggested exclusive borrow follows it.
+            let ty = self.check_place(e, None, false);
+            if let Some(exp) = exp {
+                self.try_unify(ty, exp.ty);
+            }
+            ty
         } else {
             self.check_place(e, exp, written == Mode::Mut)
         };
@@ -13912,16 +13923,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
         &mut self,
         arg: Node<'r>,
         inner: Option<Node<'r>>,
-        fname: &str,
+        fname: Option<&str>,
         pname: &str,
         mode: Mode,
         written: Mode,
         file: FileId,
         span: Span,
     ) {
-        let mut d = Diagnostic::new(
-            codes::WRONG_MODE,
-            if pname.is_empty() {
+        let mut d = if let Some(fname) = fname {
+            let message = if pname.is_empty() {
                 format!(
                     "`{fname}` takes this argument {}, and it is passed {}",
                     mode.written(),
@@ -13933,12 +13943,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     mode.written(),
                     written.written()
                 )
-            },
-            arg.span(),
-            format!("passed {}", written.written()),
-        );
-        d = self.point(d, file, span, format!("taken {}", mode.written()));
-        d = d.note("an argument is written with the mode of its parameter");
+            };
+            let d = Diagnostic::new(
+                codes::WRONG_MODE,
+                message,
+                arg.span(),
+                format!("passed {}", written.written()),
+            );
+            self.point(d, file, span, format!("taken {}", mode.written()))
+                .note("an argument is written with the mode of its parameter")
+        } else {
+            let needs = if mode == Mode::Mut {
+                "an exclusive borrow"
+            } else {
+                "a shared borrow"
+            };
+            Diagnostic::new(
+                codes::WRONG_MODE,
+                format!("this binding requires {needs}"),
+                arg.span(),
+                format!("initialized {}", written.written()),
+            )
+            .also(span, format!("this type requires {needs}"))
+        };
         let start = arg.span().start;
         let inner_start = inner.map_or(start, |i| i.span().start);
         d = match (mode, written) {
