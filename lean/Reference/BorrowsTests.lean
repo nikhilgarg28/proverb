@@ -87,4 +87,86 @@ private def nest : Nat → Nat → Group → Group
     (check (wrap (.ref "a" .mut (tied "a")))).isNone &&
     (check (wrap (.other journal))).isNone
 
+/-! Lookup with both modes in declaration order. The paths on each
+right-hand side refer to places in the scope on the left. -/
+private def inspectJournal : Group := .ref "a" .shr journal
+private def changeCache : Group := .ref "a" .mut cache
+
+private def call (scope needs : List Group) (unnamed : List Nat := [])
+    (written : List (Nat × List Held) := []) (live : List (Held × Mode) := []) :
+    Option (List Held) :=
+  lookup bounds (scope.map ("a", ·)) (needs.map ("a", ·)) unnamed written live
+
+-- Unit consumes no place. Shared requests can read a mutable permission.
+#guard call [] [.tuple [.other .unit, .merged (.tuple []) (.tuple [])]] == some []
+#guard call [write, read] [.tuple [read, write], read] == some [(1, []), (0, []), (1, [])]
+#guard call [write] [inspectJournal, inspectJournal] == some [(0, []), (0, [])]
+#guard (call [inspectJournal] [write]).isNone
+#guard (call [write] [inspectJournal, write]).isNone
+#guard (call [write] [write, inspectJournal]).isNone
+#guard (call [write] [.tuple [write, write]]).isNone
+#guard (call [write] [.other journal]).isNone
+
+-- No retry after selecting the most recent permission. Prefer an unnamed
+-- one, and reserve an explicit entry even when it comes last.
+#guard (call [write, inspectJournal] [.tuple [inspectJournal, write]]).isNone
+#guard call [write, inspectJournal] [.tuple [inspectJournal, write]] [1] ==
+  some [(1, []), (0, [])]
+#guard call [write, inspectJournal] [inspectJournal, write] [] [(1, [(0, [])])] ==
+  some [(1, []), (0, [])]
+#guard (call [write] [write, inspectJournal] [] [(1, [(0, [])])]).isNone
+#guard (call [read] [read] [] [(0, [(0, [])]), (0, [(0, [])])]).isNone
+#guard (call [write] [write] [] [(0, [])]).isNone
+#guard (call [write, read] [.tuple [read, write]] [] [(0, [(0, []), (1, [])])]).isNone
+#guard call [write, read] [.tuple [read, write]] [] [(0, [(1, []), (0, [])])] ==
+  some [(1, []), (0, [])]
+
+-- An unknown group is an indivisible entry, matched modulo its lifetime.
+#guard lookup bounds [("b", .other (needs "I" [.var "b"]))] [("a", group "I")] ==
+  some [(0, [])]
+#guard (call [group "I"] [group "F"]).isNone
+#guard (call [group "I"] [group "I", group "I"]).isNone
+#guard call [group "F"] [group "F", group "F"] == some [(0, []), (0, [])]
+#guard call [group "I"] [.merged (group "I") (group "I")] == some [(0, []), (0, [])]
+
+-- Reading and writing the same place is forbidden even on opposite
+-- sides. This also holds when two different paths may name that place.
+#guard call [write] [.merged write write] [] [(0, [(0, []), (0, [])])] ==
+  some [(0, []), (0, [])]
+#guard (call [write] [.merged write inspectJournal]).isNone
+#guard (call [write] [.merged inspectJournal write] [] [(0, [(0, []), (0, [])])]).isNone
+#guard (call [.merged write write] [.merged inspectJournal write]).isNone
+#guard call [write, write] [.merged inspectJournal write] == some [(0, []), (1, [])]
+#guard call [.merged read write] [read, write] == some [(0, [0]), (0, [1])]
+#guard call [.merged write changeCache, write] [write, changeCache] ==
+  some [(1, []), (0, [1])]
+#guard (call [.merged write changeCache] [write, changeCache]).isNone
+#guard call [.merged write changeCache] [.merged changeCache write] ==
+  some [(0, [1]), (0, [0])]
+#guard (call [.merged write changeCache] [.merged changeCache write, write]).isNone
+#guard call [.merged write (.tuple [write, changeCache])] [write, changeCache] ==
+  some [(0, [1, 0]), (0, [1, 1])]
+#guard call [.merged (.tuple [write, .merged changeCache write]) write] [changeCache, write] ==
+  some [(0, [0, 1, 0]), (0, [0, 0])]
+
+-- A loan from the first exclusive side blocks the second until it ends,
+-- even if the program explicitly selects the other path.
+private def either := Group.merged write changeCache
+#guard (call [either] [changeCache] (live := [((0, [0]), .mut)])).isNone
+#guard (call [either] [changeCache] [] [(0, [(0, [1])])] [((0, [0]), .shr)]).isNone
+#guard call [either] [changeCache] == some [(0, [1])]
+#guard call [either] [inspectJournal] (live := [((0, [0]), .shr)]) == some [(0, [0])]
+#guard (call [either] [write] (live := [((0, [0]), .shr)])).isNone
+#guard call [.merged read write] [write] (live := [((0, [0]), .shr)]) == some [(0, [1])]
+#guard call [.merged read write] [read] (live := [((0, [1]), .mut)]) == some [(0, [0])]
+
+-- Keep one exclusive leaf among arbitrarily nested shared siblings.
+-- Changing one of two alternating uses to a read must reject the call.
+#guard (List.range 128).all fun seed =>
+  let wrap := nest (1 + seed % 8) seed
+  let scope := [write, read, group "F"]
+  (call scope [wrap (.merged write write)]).isSome &&
+    (call scope [wrap (.merged write inspectJournal)]).isNone &&
+    (call scope [wrap (.tuple [write, write])]).isNone
+
 end Reference.Borrows.Tests

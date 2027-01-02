@@ -51,30 +51,54 @@ private def evidence (bounds : Bounds) (key : Ty) : Option (Evidence × Nat) := 
   let ((_, e), i) ← bounds.zipIdx.find? (fun ((t, _), _) => t == key)
   return (e, i)
 
-/-- The two results are in separate mode spaces. For an unknown family
-its number denotes the corresponding projection in each space. A Copy
-bound fixes the exclusive projection to unit. No group is granted the
-Fungible law on account of its parts. -/
-partial def split (bounds : Bounds) (lifetime : String) : Group → Option Split
-  | .other .unit => some ⟨unit, unit, true⟩
+/-- Keep the original order for lookup as well as the two projections for
+lowering. In particular, an unknown group occupies just one place even
+when both projections are present. -/
+private structure Checked where
+  halves : Split
+  parts : Need
+
+private partial def checkGroup (bounds : Bounds) (lifetime : String) : Group → Option Checked
+  | .other .unit => some ⟨⟨unit, unit, true⟩, unit⟩
   | .ref l mode target => do
     guard (l == lifetime && !(Generics.indexVariables target).contains lifetime)
     let (.fungible send, i) ← evidence bounds target | none
     match mode with
-    | .shr => return ⟨.one i, unit, send⟩
-    | .mut => return ⟨unit, .one i, send⟩
+    | .shr => return ⟨⟨.one i, unit, send⟩, .read i⟩
+    | .mut => return ⟨⟨unit, .one i, send⟩, .one i⟩
     | .val => none
   | .other (.assoc tr receiver args indices name [.var l]) => do
     let family := Ty.assoc tr receiver args indices name []
     guard (l == lifetime && !(Generics.indexVariables family).contains lifetime)
     let (.borrows copy send, i) ← evidence bounds family | none
-    return ⟨.one i, if copy then unit else .one i, send⟩
+    return ⟨⟨.one i, if copy then unit else .one i, send⟩, if copy then .read i else .one i⟩
   | .tuple parts => do
-    return tuple (← parts.mapM (split bounds lifetime))
+    let children ← parts.mapM (checkGroup bounds lifetime)
+    return ⟨tuple (children.map (·.halves)), .tuple (children.map (·.parts))⟩
   | .merged left right => do
-    let a ← split bounds lifetime left
-    let b ← split bounds lifetime right
-    return ⟨.tuple [a.shared, b.shared], .merged a.exclusive b.exclusive, a.send && b.send⟩
+    let a ← checkGroup bounds lifetime left
+    let b ← checkGroup bounds lifetime right
+    let halves := Split.mk (.tuple [a.halves.shared, b.halves.shared])
+      (.merged a.halves.exclusive b.halves.exclusive) (a.halves.send && b.halves.send)
+    return ⟨halves, .merged a.parts b.parts⟩
   | .other _ => none
+
+/-- The two results are in separate mode spaces. For an unknown family
+its number denotes the corresponding projection in each space. A Copy
+bound fixes the exclusive projection to unit. No group is granted the
+Fungible law on account of its parts. -/
+def split (bounds : Bounds) (lifetime : String) (group : Group) : Option Split :=
+  (checkGroup bounds lifetime group).map (·.halves)
+
+/-- One call, after types and explicit argument labels have been resolved.
+Each entry carries its own lifetime. A written slot supplies one place per
+leaf in source order. `live` lists loans of leaves still in use, including
+ordinary arguments. All type numbers come from the same bounds table. -/
+def lookup (bounds : Bounds) (scope needs : List (String × Group))
+    (unnamed : List Nat := []) (written : List (Nat × List Held) := [])
+    (live : List (Held × Mode) := []) :
+    Option (List Held) := do
+  let parts := fun (l, g) => (checkGroup bounds l g).map (·.parts)
+  findParts (← scope.mapM parts) (← needs.mapM parts) unnamed written live
 
 end Reference.Borrows

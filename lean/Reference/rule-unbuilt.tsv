@@ -89,8 +89,8 @@ ops.receiver.only	0227	The build comes in steps, and none has finished this rule
 ops.using.period.only	0227	The build comes in steps, and none has finished this rule.
 perm.borrows	0245	Read group types from source, obtain declaration bounds, check trait implementations and lower the two projections in the compiler.
 perm.borrows.again	0245	Reborrow tuple arguments by part and unknown groups as a whole.
-perm.borrows.entry	0245	Find the parts of a group and limit their loans to the call.
-perm.borrows.merged	0245	Check both sides as one place and reject sharing across modes.
+perm.borrows.entry	0245	Check source entries and written argument shapes, enforce call lifetimes and logical contracts, and implement lookup in the compiler.
+perm.borrows.merged	0245	Check source forms, derive live loans from bodies and lower both sides as one place in the compiler.
 refs.alive	0227	The build comes in steps, and none has finished this rule.
 refs.alive.trait	0227	The build comes in steps, and none has finished this rule.
 refs.closure	0227	The build comes in steps, and none has finished this rule.

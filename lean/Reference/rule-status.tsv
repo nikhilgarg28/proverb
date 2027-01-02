@@ -926,8 +926,8 @@ partial.trait.std	outside the fragment
 perm.asset	outside the fragment
 perm.borrows	partly	Reference.Borrows.split, Reference.Borrows.Split.copy	Checks resolved groups against declared bounds, splits the two modes and determines Copy and Send. Source and trait checking are pending.
 perm.borrows.again	outside the fragment
-perm.borrows.entry	outside the fragment
-perm.borrows.merged	outside the fragment
+perm.borrows.entry	partly	Reference.Borrows.lookup, Reference.ContractLookup.findParts	Lookup by mode and family across a call, including explicit leaves and live loans. Source checking, call extents and contracts are pending.
+perm.borrows.merged	partly	Reference.Borrows.lookup, Reference.ContractLookup.findParts	Selects one compatible side for simultaneous parts and checks nested alternatives, mixed modes and live loans. Source and core translation are pending.
 perm.charter	outside the fragment
 perm.charter.empty	outside the fragment
 perm.deed	outside the fragment
