@@ -1,8 +1,7 @@
 """What the `lean-full` workflow asks of GitHub.
 
-`due` prints `run=true` unless a finished run already checked this commit.
-A run started by hand is always due. `report` keeps one issue open while the
-full run fails on main, listing the commits since the last run that passed.
+Keep one issue open while the full run fails on main, listing the commits
+since the last run that passed.
 """
 import json
 import os
@@ -19,12 +18,6 @@ def gh(*args):
 def runs(*args):
     return json.loads(gh('run', 'list', '--workflow', 'lean-full.yml', '--branch', 'main',
                          '--limit', '40', '--json', 'databaseId,headSha,conclusion', *args))
-
-
-def is_due(event, finished):
-    """`finished` are this commit's earlier runs. A cancelled one checked nothing."""
-    return event == 'workflow_dispatch' or not any(
-        run['conclusion'] in ('success', 'failure') for run in finished)
 
 
 def last_passed(earlier, jobs_of):
@@ -66,11 +59,7 @@ def report():
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['due']:
-        event = os.environ['GITHUB_EVENT_NAME']
-        finished = [] if event == 'workflow_dispatch' else runs('--commit', os.environ['GITHUB_SHA'])
-        print(f"run={'true' if is_due(event, finished) else 'false'}")
-    elif sys.argv[1:] == ['report']:
+    if sys.argv[1:] == ['report']:
         report()
     else:
-        sys.exit('usage: lean_full.py due|report')
+        sys.exit('usage: lean_full.py report')
