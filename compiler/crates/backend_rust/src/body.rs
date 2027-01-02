@@ -60,14 +60,8 @@ impl Body<'_, '_, '_> {
                 Stmt::Let { pat, .. } => pat.node,
             };
             let syntax = self.item.file.parsed.tree.node(node.0);
-            let span = crate::written(
-                self.item.file,
-                syntax
-                    .parent()
-                    .filter(|n| n.kind() == Kind::LetStmt)
-                    .unwrap_or(syntax)
-                    .span(),
-            );
+            let let_stmt = syntax.parent().filter(|n| n.kind() == Kind::LetStmt);
+            let span = crate::written(self.item.file, let_stmt.unwrap_or(syntax).span());
             self.item.comments.before(span.start, &mut out);
             let start = out.len();
             match stmt {
@@ -107,11 +101,13 @@ impl Body<'_, '_, '_> {
                         _ => return Err("a local borrow other than a slice range".into()),
                     };
                     self.loans[local.0 as usize] = loan;
-                    let mut ty = String::new();
-                    let end = self.item.span(pat.node).end as usize;
-                    if self.item.comments.text[end..].trim_start().starts_with(':') {
-                        ty = format!(": {}{}", crate::sigil(loan), self.item.ty(pat.ty)?);
-                    }
+                    // A comment can separate the pattern from its annotation.
+                    // Losing the type can make Rust default the initializer to i32.
+                    let ty = if let_stmt.is_some_and(|n| n.child(Kind::Colon).is_some()) {
+                        format!(": {}{}", crate::sigil(loan), self.item.ty(pat.ty)?)
+                    } else {
+                        String::new()
+                    };
                     out.push_str(&format!(
                         "let {mutable}{}{ty} = {value};",
                         self.local(local)?
@@ -351,7 +347,9 @@ impl Body<'_, '_, '_> {
                     if needs.iter().any(|n| matches!(n, Entry::Perm { .. })) {
                         return Err(format!("permission on call to {path}"));
                     }
-                    let target = match self.item.imports.spelling(self.item.written(e.node), path) {
+                    let file = self.item.file;
+                    let call = file.parsed.tree.node(e.node.0);
+                    let target = match self.item.imports.spelling(call, &file.text, path) {
                         Some(alias) => alias,
                         None => self.item.reference(path)?,
                     };
