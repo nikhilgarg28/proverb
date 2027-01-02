@@ -6,7 +6,7 @@
 use proverb_erase::*;
 use proverb_testkit::{run_ir_c, run_ir_native};
 
-/// `Pair { a: u8, b: u64 }` copied byte by byte, then its `b` read through
+/// A fixed-order `Pair { a: u8, b: u64 }` copied byte by byte, then its `b` read through
 /// a pointer at byte offset 8 (the layout rule's offset of `b`); `main`
 /// returns `b + size_of(Pair) + align_of(Pair)` = 40 + 16 + 8.
 fn program() -> Program {
@@ -39,6 +39,7 @@ fn program() -> Program {
         foreign: false,
         align: None,
         shared_writes: false,
+        fixed: true,
         numbers: vec![],
         fields: vec![
             Field {
@@ -223,6 +224,7 @@ fn a_static_table_of_function_addresses() {
         foreign: false,
         align: None,
         shared_writes: false,
+        fixed: false,
         numbers: vec![],
         fields: vec![
             Field {
@@ -448,6 +450,7 @@ fn readable_c_keeps_nested_loop_targets() {
             ],
             tag: None,
             untagged: false,
+            fixed: false,
         }],
         functions: vec![Function {
             name: "main".into(),
@@ -629,6 +632,7 @@ fn nested_matches_that_all_return_compile_without_a_warning() {
             variants: vec![variant("Left"), variant("Right")],
             tag: None,
             untagged: false,
+            fixed: false,
         }],
         functions: vec![Function {
             name: "main".into(),

@@ -134,7 +134,7 @@ impl<'r> Eval<'_, 'r> {
                 let layout = rule.array(elem, len);
                 fits(elem.count > 0 && len > 0, layout)?
             }
-            Shape::Tuple(parts) => self.product(parts)?,
+            Shape::Tuple(parts) => self.product(&parts)?,
             Shape::Data(id, args) => self.data(id, &args)?,
             Shape::Slice(_) | Shape::Named(_) | Shape::Other => {
                 return Err(NoValue::Unsupported);
@@ -149,10 +149,10 @@ impl<'r> Eval<'_, 'r> {
         }
     }
 
-    /// A struct or a tuple of these fields.
-    fn product(&mut self, fields: Vec<Want<'r>>) -> R<Layout> {
-        let fields = self.fitting(&fields)?;
-        Ok(self.rule().product(fields))
+    /// A tuple, or a variant without a fixed layout, of these fields.
+    fn product(&mut self, fields: &[Want<'r>]) -> R<Layout> {
+        let fields = self.fitting(fields)?;
+        Ok(self.rule().product(&fields, None))
     }
 
     /// The layouts of these fields, which are in range together.
@@ -161,7 +161,7 @@ impl<'r> Eval<'_, 'r> {
             .map(|ty| self.layout(ty))
             .collect::<R<Vec<_>>>()?;
         let bytes = fields.iter().any(|l| l.count > 0);
-        fits(bytes, self.rule().product(fields.iter().copied()))?;
+        fits(bytes, self.rule().product(&fields, None))?;
         Ok(fields)
     }
 
@@ -200,18 +200,19 @@ impl<'r> Eval<'_, 'r> {
         if kind == ItemKind::Struct {
             let mut fields = self.fitting(&self.fields(id, args))?;
             self.bounded(id, args, &mut fields)?;
-            let mut layout = self.rule().product(fields);
+            let align = match self.declared_align(id, args) {
+                None => None,
+                Some(align) => Some(self.length(align)?),
+            };
+            let mut layout = match self.fixed(id) {
+                true => self.rule().fixed(&fields, align),
+                false => self.rule().product(&fields, align),
+            };
             // what lies in a cell gives no spare values (`cell.bytes`)
             if self.reader.unrecorded().world.lang_item("cell.content") == Some(id) {
                 layout = layout.bare();
             }
-            return match self.declared_align(id, args) {
-                None => Ok(layout),
-                Some(align) => {
-                    let align = self.length(align)?;
-                    fits(layout.count > 0, self.rule().aligned(layout, align))
-                }
-            };
+            return fits(fields.iter().any(|l| l.count > 0), layout);
         }
         let variants = self.variants(id, args);
         let union = kind == ItemKind::Union;
@@ -230,7 +231,14 @@ impl<'r> Eval<'_, 'r> {
             return fits(bytes, layout);
         }
         let variants = (variants.into_iter())
-            .map(|payload| self.product(payload))
+            .map(|payload| match declared.is_some() || self.fixed(id) {
+                true => {
+                    let fields = self.fitting(&payload)?;
+                    let bytes = fields.iter().any(|l| l.count > 0);
+                    fits(bytes, self.rule().fixed(&fields, None))
+                }
+                false => self.product(&payload),
+            })
             .collect::<R<Vec<_>>>()?;
         let bytes = variants.iter().any(|l| l.count > 0);
         let payloads = fits(bytes, rule.union(&variants))?;
@@ -239,10 +247,23 @@ impl<'r> Eval<'_, 'r> {
         match declared {
             Some(tag) => {
                 let tag = rule.int(tag.bits(self.cx.target));
-                fits(true, rule.product([tag, payloads]))
+                fits(true, rule.fixed(&[tag, payloads], None))
             }
             None => Ok(payloads),
         }
+    }
+
+    /// Whether the fields lie in the order in which they are declared
+    /// (`layout.repr`).
+    fn fixed(&self, id: ItemId) -> bool {
+        let item = self.reader.item(id);
+        let own = self.reader.node(item.file, item.node);
+        // an open struct of a spec has it there
+        let (file, node) = self.reader.unrecorded().world.attributed(id);
+        let text = self.reader.text(file);
+        own.child(K::Extern).is_some()
+            || crate::objects::imported(own)
+            || proverb_syntax::fixed_repr(self.reader.node(file, node), text).is_some()
     }
 
     /// The type of the tag that an enum is declared with.

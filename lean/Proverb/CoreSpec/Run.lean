@@ -251,8 +251,14 @@ bounds and alignment. -/
 def bytesOf (P : Kernel.Program) (t : Kernel.Ty) : Except Stop (Nat × Nat) :=
   Storage.bytesOf P t |>.mapError Stop.stuck
 
-def bytesTuple (P : Kernel.Program) (ts : List Kernel.Ty) : Except Stop (Nat × Nat) :=
-  Storage.bytesTuple P ts |>.mapError Stop.stuck
+def bytesTuple (P : Kernel.Program) (ts : List Kernel.Ty) (fixed : Bool) : Except Stop (Nat × Nat) :=
+  Storage.bytesTuple P ts fixed |>.mapError Stop.stuck
+
+/-- Where the fields of a struct or a tuple start, and those of a variant of the enum `n`. -/
+def placesOf (P : Kernel.Program) (t : Kernel.Ty) : Except Stop (List Nat) :=
+  Storage.placesOf P t |>.mapError Stop.stuck
+def placesOfVariant (P : Kernel.Program) (n : String) (ts : List Kernel.Ty) : Except Stop (List Nat) :=
+  Storage.placesIn P ts (Storage.payloadFixed P n) |>.mapError Stop.stuck
 
 /-- How a value of an enum without a declared tag says which variant it is. -/
 def enumTag (P : Kernel.Program) (vs : List (String × List Kernel.Ty)) : Except Stop SpareValues.Tag :=
@@ -328,23 +334,23 @@ partial def writeDigits (P : Kernel.Program) (T : Kernel.Ty) (cs : List Cell) :
     Except Stop (List Int × List Cell) := do
   let scalar (w : Nat) (v : Int) (rest : List Cell) :=
     (nativeDigits P (Prim.toLeBytes w v), rest)
-  let fields (ts : List Kernel.Ty) : Except Stop (List Int × List Cell) := do
+  let fields (ts : List Kernel.Ty) (places : List Nat) : Except Stop (List Int × List Cell) := do
     let mut rest := cs
     let mut out := #[]
-    for t in ts do
+    for (t, place) in ts.zip places do
       let (bs, tail) ← writeDigits P t rest
-      out := out ++ bs.toArray
+      if !bs.isEmpty then out := out.push (place, bs)
       rest := tail
-    return (out.toList, rest)
+    return ((out.qsort (·.1 < ·.1)).toList.flatMap (·.2), rest)
   match T, cs with
   | .int w .., .int v :: rest | .float w, .int v :: rest => return scalar w v rest
   | .bool, .bool v :: rest => return ([if v then 1 else 0], rest)
   | .char, .char v :: rest => return scalar 32 v rest
   | .logical .., _ => return ([], cs)
-  | .array t (.lit n), _ => fields (List.replicate n t)
-  | .tuple ts .., _ => fields ts
+  | .array t (.lit n), _ => fields (List.replicate n t) (List.range n)
+  | .tuple ts .., _ => fields ts (← placesOf P T)
   | .named name .., _ =>
-    if let some fs := fieldsOf P T then return ← fields (fs.map (·.2))
+    if let some fs := fieldsOf P T then return ← fields (fs.map (·.2)) (← placesOf P T)
     let some decl := P.enums.find? (·.name == name) | throw (.stuck "no byte writer for the type")
     let some (.int w ..) := decl.tag | throw (.stuck "no declared tag")
     let .tag i :: _ := cs | throw (.stuck "no variant")
@@ -360,14 +366,10 @@ partial def readDigits (P : Kernel.Program) (T : Kernel.Ty) (bs : Array Int) (st
     Except Stop (List Cell) := do
   let number (width : Nat) (signed := false) : Int :=
     Prim.fromLeBytes width signed (nativeDigits P (bs.extract start (start + width / 8)).toList)
-  let fields (ts : List Kernel.Ty) (base : Nat) : Except Stop (List Cell) := do
-    let mut pos := 0
+  let fields (ts : List Kernel.Ty) (places : List Nat) (base : Nat) : Except Stop (List Cell) := do
     let mut out := #[]
-    for t in ts do
-      let (width, align) ← bytesOf P t
-      pos := alignUp pos align
+    for (t, pos) in ts.zip places do
       out := out ++ (← readDigits P t bs (base + pos)).toArray
-      pos := pos + width
     return out.toList
   match T with
   | .int w s _ => return [.int (number w s)]
@@ -382,18 +384,18 @@ partial def readDigits (P : Kernel.Program) (T : Kernel.Ty) (bs : Array Int) (st
       throw (.stuck "invalid character representation")
     return [.char c]
   | .logical .. => return []
-  | .array t (.lit n) => fields (List.replicate n t) start
-  | .tuple ts .. => fields ts start
+  | .array t (.lit n) => fields (List.replicate n t) ((List.range n).map (· * (← bytesOf P t).1)) start
+  | .tuple ts .. => fields ts (← placesOf P T) start
   | .named name .. =>
-    if let some fs := fieldsOf P T then return ← fields (fs.map (·.2)) start
+    if let some fs := fieldsOf P T then return ← fields (fs.map (·.2)) (← placesOf P T) start
     let some decl := P.enums.find? (·.name == name) | throw (.stuck "no byte reader for the type")
     let some (.int w ..) := decl.tag | throw (.stuck "no declared tag")
     let i := decl.tagValues.idxOf (number w).toNat
     let some vs := variantsOf P T | throw (.stuck "no variant layouts")
     let some (_, ts) := vs[i]? | throw (.stuck "invalid tag representation")
-    let layouts ← vs.mapM fun v => bytesTuple P v.2
+    let layouts ← vs.mapM fun v => bytesTuple P v.2 true
     let align := layouts.foldl (fun a l => max a l.2) 1
-    let payload ← fields ts (start + alignUp (w / 8) align)
+    let payload ← fields ts (← placesOfVariant P name ts) (start + alignUp (w / 8) align)
     return .tag i :: (payload ++ List.replicate ((← size P T) - 1 - payload.length) .empty)
   | _ => throw (.stuck "invalid target for transmute")
 
@@ -413,16 +415,13 @@ partial def commonDigit (P : Kernel.Program) (t : Kernel.Ty) (cs : List Cell)
   let missing := Stop.stuck "not a common byte"
   let number (w : Nat) (v : Int) : Except Stop Int :=
     ((nativeDigits P (Prim.toLeBytes w v))[off]?).elim (.error missing) .ok
-  let fields (ts : List Kernel.Ty) (cells : List Cell) : Except Stop Int := do
-    let mut start := 0
+  let fields (ts : List Kernel.Ty) (places : List Nat) (cells : List Cell) : Except Stop Int := do
     let mut rest := cells
-    for ty in ts do
-      let (n, a) ← bytesOf P ty
-      start := alignUp start a
+    for (ty, start) in ts.zip places do
+      let (n, _) ← bytesOf P ty
       if start ≤ off && off < start + n then
         return ← commonDigit P ty rest (off - start) word
       rest := rest.drop (← size P ty)
-      start := start + n
     throw missing
   match t with
   | .array e (.lit _) =>
@@ -434,18 +433,18 @@ partial def commonDigit (P : Kernel.Program) (t : Kernel.Ty) (cs : List Cell)
     if word != some off then throw missing
     number P.usize (virtualAddress P.usize ⟨b, i⟩)
   | .named name .. =>
-    if let some fs := fieldsOf P t then return ← fields (fs.map (·.2)) cs
+    if let some fs := fieldsOf P t then return ← fields (fs.map (·.2)) (← placesOf P t) cs
     let some d := P.enums.find? (·.name == name) | throw missing
     let .tag i :: tail := cs | throw missing
     let some vs := variantsOf P t | throw missing
     let some (_, payload) := vs[i]? | throw missing
-    if d.union then return ← fields payload tail
+    if d.union then return ← fields payload (← placesOfVariant P name payload) tail
     if let some (.int w ..) := d.tag then
       let some v := d.tagValues[i]? | throw missing
       return ← number w v
     if name == "foundation::option::Option" && word == some off then
       if payload.isEmpty then return 0
-      return ← fields payload tail
+      return ← fields payload (← placesOfVariant P name payload) tail
     throw missing
   | _ =>
     let (bs, _) ← writeDigits P t cs
@@ -710,12 +709,8 @@ def viewField (P : Kernel.Program) (v : BytePlace) (T : Kernel.Ty) (f : String)
     let some (_, U) := payload P T | stuck "missing payload"
     return .view v U (some n)
   let some fs := fieldsOf P T | stuck "a field of a non-record view"
-  let mut pos := 0
-  for (name, U) in fs do
-    let (n, align) ← bytesM P U
-    pos := alignUp pos align
+  for ((name, U), pos) in fs.zip (← liftM (placesOf P T)) do
     if name == f then return .view {v with off := v.off + pos} U none
-    pos := pos + n
   stuck s!"no field {f}"
 
 /-- The evaluator stores one cell per scalar. Convert at access time so
@@ -833,7 +828,7 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
       let .named name .. := T | stuck "not an enum view"
       let some decl := P.enums.find? (·.name == name) | stuck "no enum layout"
       let some (.int w ..) := decl.tag | stuck "no tag type"
-      let layouts ← liftM (vs.mapM fun entry => bytesTuple P entry.2)
+      let layouts ← liftM (vs.mapM fun entry => bytesTuple P entry.2 true)
       let align := layouts.foldl (fun a l => max a l.2) 1
       let off := origin.off + alignUp (w / 8) align
       pure (.view {origin with off} (.tuple us) none)
@@ -855,12 +850,8 @@ partial def operand (P : Kernel.Program) (fr : Frame) : Operand KTm KTy → M (L
     let some fs := fieldsOf P t | stuck "an offset outside a record"
     let (size, _) ← bytesM P t
     if size > P.maxSize then stuck "an offset in an oversized record"
-    let mut pos := 0
-    for (name, ty) in fs do
-      let (bytes, align) ← bytesM P ty
-      let start := alignUp pos align
+    for ((name, _), start) in fs.zip (← liftM (placesOf P t)) do
       if name == field then return [.int start]
-      pos := start + bytes
     stuck "no such record field"
   | .fnAddr g ts _ es => pure [.fn g (ts.map (close P fr)) (es.map (closeEv P fr))]
   | .staticAddr p => do

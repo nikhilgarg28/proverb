@@ -105,13 +105,14 @@ def Layout.enumWords (big : Bool) (l : Layout) : List Nat :=
 
 mutual
 
-/-- Fields in order, each at the next multiple of its alignment. -/
-partial def tuple (P : IProgram) (ts : List IType) : Except String Layout := do
-  let all ← ts.mapM fun t => (·.parts) <$> layout P t
-  let (_, offsets) := SpareValues.place 0 all
+/-- Fields in the order of `layout.order`, or as they are declared, each at the next multiple of
+its alignment. -/
+partial def tuple (all : List SpareValues.Layout) (fixed : Bool) (least : Nat := 1) : Except String Layout := do
+  let (_, offsets) := if fixed then SpareValues.asDeclared all least else SpareValues.place all (least := least)
   for off in offsets do
     if off > maxObject then throw "native layout exceeds the supported object size"
-  pure { ← checked (SpareValues.product all) with fields := offsets }
+  let whole := if fixed then SpareValues.fixed all least else SpareValues.product all least
+  pure { ← checked whole with fields := offsets }
 
 partial def layout (P : IProgram) : IType → Except String Layout
   | .u32 => checked (.scalar 4)
@@ -125,7 +126,6 @@ partial def layout (P : IProgram) : IType → Except String Layout
   | .array t n => do checked (SpareValues.array (← layout P t).parts n)
   | .struct n => do
     let some fs := P.structs.lookup n | throw s!"no struct {n}"
-    let l ← tuple P (fs.map (·.2))
     let bounded := (P.numbers.lookup n).getD []
     -- a proof of the struct bounds the number (`layout.spare.read`)
     let all ← fs.zipIdx.mapM fun ((_, t), i) => do
@@ -134,13 +134,13 @@ partial def layout (P : IProgram) : IType → Except String Layout
         | some range => { part with spare := range.map fun (first, last) =>
             { bytes := part.size, first, last } }
         | none => part
-    let parts := if bounded.isEmpty then l.parts else SpareValues.product all
-    let parts := parts.aligned ((P.aligned.lookup n).getD 1)
-    let parts := if P.shared.contains n then parts.bare else parts
-    pure { ← checked parts with fields := l.fields }
+    let l ← tuple all (P.fixed.contains n) ((P.aligned.lookup n).getD 1)
+    pure (if P.shared.contains n then { l with parts := l.parts.bare } else l)
   | .enum n => do
     let some vs := P.enums.lookup n | throw s!"no enum {n}"
-    let payloads ← vs.mapM fun (_, ts) => tuple P ts
+    let fixed := P.fixed.contains n || (P.tags.lookup n).isSome
+    let payloads ← vs.mapM fun (_, ts) => do
+      tuple (← ts.mapM fun t => (·.parts) <$> layout P t) fixed
     let union := SpareValues.over (payloads.map (·.parts))
     -- A union stores no tag (`types.union`): its payloads start at 0.
     if P.untagged.contains n then
@@ -148,7 +148,7 @@ partial def layout (P : IProgram) : IType → Except String Layout
     if let some tag := P.tags.lookup n then
       let tag := (← layout P tag).parts
       let start := SpareValues.upTo tag.size union.align
-      return { ← checked (SpareValues.product [tag, union]) with
+      return { ← checked (SpareValues.fixed [tag, union]) with
                variants := payloads.map fun v => v.fields.map (· + start)
                tag := some { bytes := tag.size, values := ((P.tagValues.lookup n).getD []).map some } }
     let never := (P.never.lookup n).getD []

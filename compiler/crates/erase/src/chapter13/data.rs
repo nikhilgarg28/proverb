@@ -482,12 +482,44 @@ pub(super) fn source(cx: &Cx<'_>, s: &RuntimeStatic<'_>) -> Result<Recipe> {
     Ok(out)
 }
 
-/// The words that a shared body reads of the enum `t`, where `$layout.enum` puts
+/// The words that a shared body reads of the layout of `t`. Those of an enum are where `$layout.enum` puts
 /// them for a type that is known only when the body runs (`Erase.enumWords`).
-fn enum_words(cx: &Cx<'_>, t: &Ty, name: String) -> Result<Recipe> {
+fn layout_words(cx: &Cx<'_>, t: &Ty, name: String) -> Result<Recipe> {
     use crate::{ENUM_HEADER, ENUM_PART, ENUM_RESULT};
-    let (rt, variants) = (cx.rty(t)?, cx.enum_variants(t)?);
+    let rt = cx.rty(t)?;
     let known = rt.is_runtime();
+    let fields = match t {
+        Ty::Tuple { elems, .. } => Some(elems.to_vec()),
+        Ty::Named { name, .. } if super::declared(&cx.p.structs, name).is_some() => {
+            Some(cx.struct_fields(t)?.into_iter().map(|f| f.1).collect())
+        }
+        _ => None,
+    };
+    if let Some(fields) = fields {
+        let mut out = Recipe::new(name, body::product_words(cx, fields.len()));
+        let id = TypeId(1);
+        let mut init = match known {
+            true => vec![Operand::SizeOf(id), Operand::AlignOf(id)],
+            false => vec![cx.usize_const(0), cx.usize_const(1)],
+        };
+        init.extend(crate::Spare::ALL.map(|part| match known {
+            true => Operand::SpareOf(id, part),
+            false => body::u64_const(0),
+        }));
+        let mut next = 0;
+        for u in &fields {
+            let lies = known && cx.rty(u)?.is_runtime();
+            init.push(match lies {
+                true => Operand::OffsetOf(id, next),
+                false => cx.usize_const(0),
+            });
+            next += usize::from(lies);
+        }
+        out.types.extend(known.then_some(rt));
+        out.item.init = init;
+        return Ok(out);
+    }
+    let variants = cx.enum_variants(t)?;
     // where the next words of the type itself are, which has no fields without
     // a runtime form
     let mut at = 0;
@@ -533,7 +565,7 @@ pub(super) fn table(
             out.record(cx, t)?;
             return Ok(out);
         }
-        Table::Enum => return enum_words(cx, t, format!("layout of {at}")),
+        Table::Enum => return layout_words(cx, t, format!("layout of {at}")),
     };
     let family = &bound.r#trait;
     let label = c::print::bound(cx.st, bound);

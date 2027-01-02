@@ -227,6 +227,8 @@ fn random_aggregate_layouts() {
             for i in 8..28 {
                 let n = name(i);
                 let case = Case::generate(i, &mut choose);
+                // C has only fixed layouts
+                let fixed = external || i % 2 == 0;
                 let Case {
                     shape, a, b, extra, ..
                 } = case;
@@ -286,7 +288,7 @@ fn random_aggregate_layouts() {
                         types.push(nominal);
                         structs.push(StructDecl {
                             cell: None,
-                            fixed_layout: false,
+                            fixed_layout: fixed,
                             coerce_field: None,
                             name: n.clone(),
                             c_abi: false,
@@ -335,6 +337,7 @@ fn random_aggregate_layouts() {
                             has_erased_fields: shape == WithEmpty,
                             align,
                             shared_writes: false,
+                            fixed,
                             numbers: vec![],
                             foreign: false,
                             fields: erased,
@@ -383,7 +386,7 @@ fn random_aggregate_layouts() {
                         types.push(nominal);
                         enums.push(EnumDecl {
                             storage: None,
-                            fixed_layout: false,
+                            fixed_layout: fixed,
                             name: n.clone(),
                             union,
                             tag: tag.map(|width| Ty::Int {
@@ -420,6 +423,7 @@ fn random_aggregate_layouts() {
                             name: n,
                             linkage: Linkage::Internal,
                             untagged: union,
+                            fixed,
                             tag,
                             tag_values,
                             variants: parts
@@ -474,7 +478,11 @@ fn random_aggregate_layouts() {
                     Type::Struct(s) => {
                         assert_eq!(l.fields.len(), p.structs[s].fields.len(), "{triple} {n}");
                         for (f, &offset) in p.structs[s].fields.iter().zip(&l.fields) {
-                            let at = layout::offset_of(&mut decls, &types[i], &f.name).unwrap();
+                            offsets.push(offset);
+                            // the kernel knows an offset only in a fixed layout
+                            let at = layout::offset_of(&mut decls, &types[i], &f.name);
+                            assert_eq!(at.is_some(), p.structs[s].fixed);
+                            let Some(at) = at else { continue };
                             assert!(!at.exceeded);
                             assert_eq!(
                                 at.bytes,
@@ -482,7 +490,6 @@ fn random_aggregate_layouts() {
                                 "{triple} {n}.{}",
                                 f.name
                             );
-                            offsets.push(offset);
                             if f.ty.0 == 5 {
                                 assert_eq!(offset, layouts[a].size);
                             } else if external {

@@ -119,12 +119,8 @@ fn declaration(
             // The struct's own alignment, on its first field. C refuses one
             // below the field's, so the field's stands beside it.
             let mut align = d.align;
-            for (i, f) in d
-                .fields
-                .iter()
-                .enumerate()
-                .filter(|(_, f)| !p.zero_sized(f.ty))
-            {
+            for i in in_memory(p, d.fields.iter().map(|f| f.ty), &layouts[ty.0].fields) {
+                let f = &d.fields[i];
                 let ty = foreign::field_type(p, header, &d.name, i, f.ty);
                 if let Some(n) = align.take() {
                     write!(out, "  _Alignas({ty}) _Alignas({n})").unwrap();
@@ -169,13 +165,9 @@ fn declaration(
                     .filter(|(_, v)| v.fields.iter().any(|t| !p.zero_sized(*t)))
                 {
                     out.push_str("    struct {\n");
-                    for (j, t) in v
-                        .fields
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, t)| !p.zero_sized(**t))
-                    {
-                        writeln!(out, "      {} f{j};", c_type(p, *t)).unwrap();
+                    let offsets = &layouts[ty.0].variants[i];
+                    for j in in_memory(p, v.fields.iter().copied(), offsets) {
+                        writeln!(out, "      {} f{j};", c_type(p, v.fields[j])).unwrap();
                     }
                     let member = names::variant(p, id, i);
                     writeln!(out, "    }} {member};").unwrap();
@@ -223,6 +215,18 @@ fn declaration(
     }
     state[ty.0] = 2;
     Ok(())
+}
+
+/// The fields with bytes in the order in which they lie (`layout.order`), which C
+/// gives them if they are declared in it.
+fn in_memory(p: &Program, types: impl Iterator<Item = TypeId>, offsets: &[u32]) -> Vec<usize> {
+    let mut all: Vec<_> = types
+        .enumerate()
+        .filter(|(_, t)| !p.zero_sized(*t))
+        .map(|(i, _)| i)
+        .collect();
+    all.sort_by_key(|i| offsets[*i]);
+    all
 }
 
 /// The number that says which variant an enum is, if C isn't told how it lies

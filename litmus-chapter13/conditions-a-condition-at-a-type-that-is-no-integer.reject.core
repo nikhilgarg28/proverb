@@ -22,6 +22,8 @@ struct Wrap<T> { v: T }
 
 struct Padded { a: u8, b: u32, c: u8 }
 
+struct Declared { a: u8, b: u32, c: u8 }
+
 struct Link { v: u64, next: Ptr<Link> }
 
 #[number(n: Number<bool> < 5)]
@@ -35,6 +37,9 @@ enum Slot<T> { Empty, Full(T) }
 
 #[plain]
 enum Tagged<T> { Empty, Full(T) }
+
+#[plain]
+enum Behind { A(u32, u8), B(u16) }
 
 trait Flag {
     interface := fun _: Sort 1 => fun _: Sort 1 => Bool;

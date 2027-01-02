@@ -2164,6 +2164,7 @@ mod tests {
                 foreign: false,
                 align: None,
                 shared_writes: false,
+                fixed: false,
                 numbers: vec![],
                 fields: (0..entries)
                     .map(|i| Field {
@@ -2367,6 +2368,7 @@ mod tests {
                 foreign: false,
                 align: None,
                 shared_writes: false,
+                fixed: false,
                 numbers: vec![],
                 fields,
             });

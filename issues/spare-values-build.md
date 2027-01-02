@@ -278,3 +278,31 @@ each call: 176 to 204 ns for a call that matches an `Option`, against 18 to 19 n
   needs it.
 - No destructor can leave a bounded field out of its range: a write to a field that a proof depends on is refused (P0313).
 - `Vec`'s bound on its capacity is left for the work on conversions without a copy, which is what it is for.
+
+### 2027-01-02, milestone 4
+
+- The order of the fields is written twice, `SpareValues.place` in Lean and `layout::place` in `proverb_target`. 15,000 random types lie
+  as rustc 1.101.0 lays them out, every field of them, and the two agree on 80,000 random types. The kernel's own terms, which
+  `layout_size` unfolds to, agree with the rule on 699.
+- Struct and enum declarations of the erased program have a new mark, `fixed`: the fields lie as they are declared. It is on types with a
+  `repr(C)`, on what a foreign function gives back, and on the compiler's own type records and trait tables, whose order the generated code
+  writes out.
+- rustc keeps the last part of a tuple at its end. Here a tuple has the layout of a struct with the same fields (`layout.order`).
+- The C backend declares the fields of a struct in the order in which they lie, so that C gives each the same offset.
+- **Shared code:** where the order of the fields is the same for every type argument, as in `Vec`, whose 21 fields depend on its parameters
+  only behind pointers and in proofs, the offsets are constants of one type made for that (`form`). A struct or a tuple
+  whose order depends on a type parameter is passed like an enum: the caller gives its size, alignment, spare values
+  and offsets. Without this, `push` on a `Vec` took 8 µs in a development build and a call that takes a generic struct up to 1.7 µs.
+- On an M-series Mac, development build with Cranelift, before this milestone and after it: 32 million `push` 52 s and 21 s, a call
+  that takes and gives back a generic pair 27 to 30 ns and 20 ns, one that reads a field of a generic struct 20 ns and 13 ns, a
+  step of `for` over a range 23 ns and 30 ns.
+- **Still computed when the function starts**, as for enums: a type that only the body of a shared function names, one in an entry of a
+  member table that serves several types, and the spare values of a generic struct with a fixed layout.
+- The size of a struct may now be smaller than the sum of its parts in the order declared. Of the tests, `layout-sizes` asserted such a size.
+- The short range loop on Linux x86-64 gave the same Cranelift IR and instructions before and after the change.
+  Over twelve paired runs of nine million additions, alternating the first executable, the medians were 21.42 and
+  21.38 ns per item for ranges of three, and 14.10 and 14.39 ns for ranges of 300. The short loop pays for starting
+  and ending a range a hundred times as often. The earlier difference on the Mac remains unexplained.
+- A shared body has to preserve the outer type constructor of an argument such as `Ptr<T>` in `Slot<Ptr<T>>`.
+  Replacing the whole argument by a byte gave the wrong stride. Removing the fix makes the new test fail in C.
+- On the joined tree the two erasers agreed on 1,183 programs for each of the three sharing policies.

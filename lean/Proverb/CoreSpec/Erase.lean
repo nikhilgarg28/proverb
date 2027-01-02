@@ -599,6 +599,9 @@ structure IProgram where
   /-- The structs declared with an alignment (`layout.repr.align`), by name:
   a power of two, in bytes. -/
   aligned : List (String × Nat) := []
+  /-- The structs and enums whose fields lie in the order in which they are declared
+  (`layout.repr`), by name. Those of an enum with a declared tag do too. -/
+  fixed : List String := []
   /-- The structs whose bytes change behind a `&`, by name: the `StaticMut`s
   (`static.mut.handle`). -/
   shared : List String := []
@@ -873,9 +876,9 @@ structure Shared where
   built : List (String × IOperand) := []
   /-- The member-table pointer of each bound: (type parameter, trait, type arguments). -/
   tables : List ((String × String × List Kernel.Ty) × Nat)
-  /-- The enums that the caller told the words of, each with a pointer to
-  them, by `tyKey`. -/
-  enums : List (String × Nat) := []
+  /-- The types that the caller told the layout of, each with a pointer to its
+  words, by `tyKey`. -/
+  given : List (String × Nat) := []
   /-- Where a dynamic result is written. -/
   out : Option (Nat × Kernel.Ty)
   /-- The slot stack's top on entry. -/
@@ -1076,6 +1079,33 @@ def enumVariants (t : Kernel.Ty) : Except String (List (String × List Kernel.Ty
         (v, ts.map fun t => normTy P (P.substTyEv s [] evs d.typeParams t)))
     | none => .error (unsupported "a variant of a value that is not an enum")
   | _ => .error (unsupported "a variant of a value that is not an enum")
+
+/-- A runtime type laid out as `t` is, where that is the same for every type that its
+parameters stand for: none of them lies in it, other than behind a pointer. `isOpen`
+tells the types that depend on one. -/
+partial def form (isOpen : Kernel.Ty → Bool) (t : Kernel.Ty) : Except String (Option RTy) := do
+  if !isOpen t then return some (← rty P t)
+  let byte : RTy := .int 8 false
+  match t with
+  | .static (.slice _) => pure (some (.static (.slice byte)))
+  | .ptr _ | .static _ | .fnPtr .. => pure (some (.ptr byte))
+  | .array e (.lit n) => return (← form isOpen e).map (.array · n)
+  | .tuple ts .. => return (← ts.mapM (form isOpen)).mapM id |>.map .tuple
+  | .named n args _ _ =>
+    if isPhantom P t then return some .erased
+    if namesBoundTypes P n then return none
+    let parts ← if P.structs.any (·.name == n) then (·.map (·.2)) <$> structFields P t
+      else (·.flatMap (·.2)) <$> enumVariants P t
+    for u in parts do
+      if (← form isOpen u).isNone then return none
+    -- A parameter can stand for a byte here, but a compound argument can
+    -- itself be stored inline. Preserve its shape, e.g. Wrap (Ptr T).
+    -- If it has no closed runtime type, use the dynamic layout instead.
+    if args.any (fun a => isOpen a && !(a matches .param _)) then
+      return (rty P t).toOption
+    let args ← args.mapM fun a => if isOpen a then pure byte else rty P a
+    pure (some (.named n args []))
+  | _ => pure none
 
 /-- Whether a type has no values: it is `!`, or has a part that has none
 (`layout.enum.absent`). -/
@@ -1742,6 +1772,8 @@ structure Reg where
   never : List (String × List Nat) := []
   /-- The declared alignments among `structs`. -/
   aligned : List (String × Nat) := []
+  /-- Those among `structs` and `enums` whose fields lie as they are declared. -/
+  fixed : List String := []
   /-- Those among `structs` whose bytes change behind a `&`: each `StaticMut`
   and each content of a cell (`cell.holds`). -/
   shared : List String := []
@@ -1840,6 +1872,8 @@ partial def itype : RTy → RM (Option IType)
           return some (.struct name)
         if let some n := P.declaredAlign ty then
           modify fun r => { r with aligned := r.aligned ++ [(name, n)] }
+        if P.structs.any fun s => s.name == n && s.fixedLayout then
+          modify fun r => { r with fixed := r.fixed ++ [name] }
         if (staticMutOf P ty).isSome || (cellOf P ty).isSome then
           modify fun r => { r with shared := r.shared ++ [name] }
         let fs ← liftM (structFields P ty)
@@ -1859,6 +1893,8 @@ partial def itype : RTy → RM (Option IType)
         modify fun r => { r with enums := r.enums ++ [(name, [])] }
         if P.enums.any (fun d => d.name == n && d.union) then
           modify fun r => { r with untagged := r.untagged ++ [name] }
+        if P.enums.any (fun d => d.name == n && d.fixedLayout) then
+          modify fun r => { r with fixed := r.fixed ++ [name] }
         if let some d := P.enums.find? (·.name == n) then
           if let some t := d.tag then
             let tag ← needed (← itype (← liftM (rty P t)))
@@ -1880,7 +1916,7 @@ partial def itype : RTy → RM (Option IType)
   | t@(.cResult of) => do
     let name := t.show
     if !((← get).structs.any (·.1 == name)) then
-      modify fun r => { r with structs := r.structs ++ [(name, [])] }
+      modify fun r => { r with structs := r.structs ++ [(name, [])], fixed := r.fixed ++ [name] }
       let payload ← if (← liftM (cPayloads P of)).isEmpty then pure [] else
         pure [("payload", ← needed (← itype (.cPayload of)))]
       setStruct name (("tag", .int 8 false) :: payload)
@@ -1898,7 +1934,7 @@ partial def itype : RTy → RM (Option IType)
   | t@(.table I) => do
     let name := t.show
     if !((← get).structs.any (·.1 == name)) then
-      modify fun r => { r with structs := r.structs ++ [(name, [])] }
+      modify fun r => { r with structs := r.structs ++ [(name, [])], fixed := r.fixed ++ [name] }
       let mut fields := []
       for ((_, sig), i) in (← liftM (runtimeMembers P I)).zipIdx do
         fields := fields ++ [(toString i, ← needed (← itype (← liftM (thunkAbi P I sig))))]
@@ -1914,7 +1950,7 @@ partial def itype : RTy → RM (Option IType)
   | t@(.record n) => do
     let name := t.show
     if !((← get).structs.any (·.1 == name)) then
-      modify fun r => { r with structs := r.structs ++ [(name, [])] }
+      modify fun r => { r with structs := r.structs ++ [(name, [])], fixed := r.fixed ++ [name] }
       let drop ← needed (← itype (.fnPtr [(.value, bytePtr), (.value, bytePtr)] (.tuple [])))
       let word := wordIType (← get).word
       let mut fields := [("size", word), ("align", word), ("drop", drop)] ++
@@ -2052,10 +2088,26 @@ def partWords : Nat := 7
 
 /-- The words in front of the fields of a variant: how many there are, its size,
 its alignment, where it starts, and from `numberWord` on its number, in 16 bytes,
-with the number of bytes to store. -/
+with the number of bytes to store. The third word comes with the alignment that a
+struct declares, or 1. -/
 def headerWords : Nat := 7
 def numberWord : Nat := 4
 def numberBytesWord : Nat := 6
+/-- The word of the header that comes with 1 for a struct whose fields lie in the
+order in which they are declared. -/
+def declaredWord : Nat := numberWord
+/-- The word of a field that says whether its type has no values. Afterwards it
+holds where the field lies, plus 1, or 0 while it has no place. -/
+def placeWord : Nat := 6
+
+/-- What the layout of a struct or a tuple goes by: its fields, the positions of
+those with a runtime form, whether they lie as they are declared (`layout.repr`),
+and the alignment that it declares. -/
+structure Product where
+  fields : List Kernel.Ty
+  some_ : List Nat
+  fixed : Bool
+  align : Option Nat
 
 /-- Each word of the result. The first are a part, which is the enum. -/
 def atWord : Nat := 7
@@ -2091,6 +2143,39 @@ def integerWord (t : Kernel.Ty) : FxM IOperand := do
   | .assoc .. => throw (EraseError.of (unsupported "an associated type of a generic type"))
   | _ => pure (u64C (integerOf t))
 
+/-- The struct or the tuple `t`. -/
+def product (t : Kernel.Ty) : FxM Product := do
+  let (fields, fixed) ← match t with
+    | .tuple elems .. => pure (elems, false)
+    | .named n .. => do
+      let fields ← liftM (structFields P t)
+      pure (fields.map (·.2), P.structs.any fun d => d.name == n && d.fixedLayout)
+    | _ => throw (EraseError.of (unsupported "neither a struct nor a tuple"))
+  let some_ ← fields.zipIdx.filterM fun (t, _) => hasForm P t
+  pure { fields, some_ := some_.map (·.2), fixed, align := P.declaredAlign t }
+
+/-- The `form` of a type in the body being lowered. -/
+def formOf (t : Kernel.Ty) : FxM (Option RTy) := do
+  let fx ← get
+  let isOpen (t : Kernel.Ty) := (isDyn t).run' fx matches .ok true
+  liftM (form P isOpen t)
+
+/-- The layout of a struct or a tuple that has this `form`. -/
+def formed (p : Product) (f : RTy) : FxM DynLayout := do
+  let zero ← wordC 0
+  if !f.isRuntime then
+    let fields := p.fields.zipIdx.map fun (_, i) => if p.some_.contains i then some zero else none
+    return { size := zero, align := ← wordC 1, fields }
+  let it ← typeOf P f
+  let mut fields := []
+  let mut next := 0
+  for (t, i) in p.fields.zipIdx do
+    if (← formOf P t).any (·.isRuntime) then
+      fields := fields ++ [some (.offsetOf it next)]
+      next := next + 1
+    else fields := fields ++ [if p.some_.contains i then some zero else none]
+  pure { size := .sizeOf it, align := .alignOf it, fields, spares := (List.range 5).map (.spareOf it) }
+
 mutual
 /-- What `IOperand.spareOf` says of a type. -/
 partial def spares (t : Kernel.Ty) : FxM (List IOperand) := do
@@ -2112,14 +2197,11 @@ partial def spares (t : Kernel.Ty) : FxM (List IOperand) := do
     -- the address comes first
     | .ptr _ | .static _ | .fnPtr .. | .externFn .. => sparesOf P bytePtr
     | .array elem (.lit (_ + 1)) => spares elem
-    | .tuple elems .. => productSpares elems
+    | .tuple .. => productSpares t
     | .named n _ _ _ =>
       match P.structs.find? (·.name == n) with
       | some d => do
-        let fields ← liftM (structFields P t)
-        -- a proof of the struct bounds the number (`layout.spare.read`)
-        let known ← fields.mapM fun (f, ft) => boundedSpares t f ft
-        let all ← productSpares (fields.map (·.2)) known
+        let all ← productSpares t
         -- what lies in a cell gives no spare values (`cell.bytes`)
         pure (if d.cell.isSome then noSpares.take 4 ++ all.drop 4 else all)
       | none => (·.spares) <$> layout t
@@ -2160,23 +2242,40 @@ partial def boundedSpares (t : Kernel.Ty) (f : String) (ft : Kernel.Ty) :
     words := words.take 1 ++ next ++ words.drop 4
   pure (some words)
 
-/-- The same for a struct or a tuple of these fields, where `known` has what
-is known of a field beside its type. -/
-partial def productSpares (ts : List Kernel.Ty) (known : List (Option (List IOperand)) := []) :
-    FxM (List IOperand) := do
-  let all := ts.zipIdx.map fun (t, i) => (t, known[i]?.join)
-  let some_ ← all.filterM fun (t, _) => hasForm P t
-  match some_ with
+/-- The spare values of each field of `t` where its type doesn't say them: a proof
+of the struct bounds the number (`layout.spare.read`). -/
+partial def knownSpares (t : Kernel.Ty) : FxM (List (Option (List IOperand))) := do
+  let .named .. := t | return []
+  (← liftM (structFields P t)).mapM fun (f, ft) => boundedSpares t f ft
+
+/-- The spare values of the fields of a struct or a tuple. -/
+partial def productSpares (t : Kernel.Ty) : FxM (List IOperand) := do
+  if let some f ← formOf P t then
+    return ← if f.isRuntime then sparesOf P f else pure noSpares
+  let p ← product P t
+  match p.some_ with
   | [] => pure noSpares
-  | [(_, some s)] => pure s
-  | [(t, none)] => spares t
-  | _ => (·.spares) <$> computed [some_.map (·.1)] (some_.map (·.2))
+  | [i] => do
+    match (← knownSpares t)[i]?.join with
+    | some s => pure s
+    | none => spares p.fields[i]!
+  | _ => do
+    if !p.fixed then return (← layout t).spares
+    let known ← knownSpares t
+    pure (← ordered p known).spares
+
+/-- The layout of a struct or a tuple, by the same function. -/
+partial def ordered (p : Product) (known : List (Option (List IOperand))) : FxM DynLayout := do
+  let l ← computed [p.fields] known p.fixed (p.align.getD 1)
+  pure { size := l.size, align := l.align, fields := l.variants.head?.getD [], spares := l.spares }
 
 /-- The layout of an enum with these variants, by the one function that
 computes them (`enumLayout`). `known` has the spare values of the fields of
-the first one, where their types don't say them. -/
-partial def computed (variants : List (List Kernel.Ty)) (known : List (Option (List IOperand)) := []) :
-    FxM DynLayout := do
+the first one, where their types don't say them. A struct is its only variant,
+which may have its fields as declared (`fixed`) and an alignment of its own. -/
+partial def computed (variants : List (List Kernel.Ty)) (known : List (Option (List IOperand)) := [])
+    (fixed : Bool := false) (align : Nat := 1) : FxM DynLayout := do
+  let declared := if fixed then 1 else 0
   let mut words := List.replicate resultWords (u64C 0)
   for (ts, v) in variants.zipIdx do
     let mut parts := []
@@ -2185,15 +2284,15 @@ partial def computed (variants : List (List Kernel.Ty)) (known : List (Option (L
         -- as large as a field without bytes, in its own place
         parts := parts ++ [u64C 0, u64C 1] ++ noSpares
         continue
-      let (size, align) ← witness t
+      let (size, own) ← witness t
       let size ← entryConvert P size 64
-      let align ← entryConvert P align 64
+      let own ← entryConvert P own 64
       let given := if v == 0 then known[i]?.join else none
       let spare ← match given with
         | some s => pure s
         | none => spares t
-      parts := parts ++ [size, align] ++ spare
-    words := words ++ [u64C (parts.length / partWords), u64C 0, u64C 1, u64C 0, u64C 0, u64C 0, u64C 0] ++ parts
+      parts := parts ++ [size, own] ++ spare
+    words := words ++ [u64C (parts.length / partWords), u64C 0, u64C align, u64C 0, u64C declared, u64C 0, u64C 0] ++ parts
   let rt : RTy := .array (.int 64 false) words.length
   let table ← temp rt
   entry (.assign ⟨table, []⟩ (.array words))
@@ -2271,6 +2370,29 @@ partial def witness (t : Kernel.Ty) : FxM (IOperand × IOperand) := do
   let it ← typeOf P rt
   pure (.sizeOf it, .alignOf it)
 
+/-- The layout of a struct or a tuple. Only the one function knows the order of
+several fields. -/
+partial def productLayout (t : Kernel.Ty) : FxM DynLayout := do
+  let p ← product P t
+  if let some f ← formOf P t then return ← formed P p f
+  if let some l := (← sh).given.lookup (tyKey t) then
+    let word (i : Nat) : IOperand := .read ⟨l, [.deref, .field i]⟩
+    let fields := p.fields.zipIdx.map fun (_, i) =>
+      if p.some_.contains i then some (IOperand.read ⟨l, [.deref, .field 7, .element (.literal i)]⟩) else none
+    return { size := word 0, align := word 1, fields, spares := [2, 3, 4, 5, 6].map word }
+  if p.some_.length > 1 && !p.fixed then
+    let known ← knownSpares t
+    return ← ordered p known
+  let l ← tupleLayout p.fields
+  match p.align with
+  | none => pure l
+  | some n => do
+    -- A struct without bytes is not aligned (`layout.repr.align`).
+    let empty ← temp .bool
+    entry (.assign ⟨empty, []⟩ (.prim .eq .checked l.size (← wordC 0)))
+    let align ← selectE (.read ⟨empty, []⟩) l.align (← maxE l.align (← wordC n)) (← wordR)
+    pure { l with size := ← alignUp l.size align, align }
+
 /-- Fields in order, each at the next multiple of its alignment. -/
 partial def tupleLayout (ts : List Kernel.Ty) : FxM DynLayout := do
   let mut size ← wordC 0
@@ -2299,19 +2421,9 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
     | .ptr _ | .static _ => do
       let it ← typeOf P bytePtr
       pure { size := .sizeOf it, align := .alignOf it }
-    | .tuple elems .. => tupleLayout elems
+    | .tuple .. => productLayout t
     | .named n _ _ _ =>
-      if P.structs.any (·.name == n) then do
-        let fs ← liftM (structFields P t)
-        let l ← tupleLayout (fs.map (·.2))
-        match P.declaredAlign t with
-        | none => pure l
-        | some n => do
-          -- A struct without bytes is not aligned (`layout.repr.align`).
-          let empty ← temp .bool
-          entry (.assign ⟨empty, []⟩ (.prim .eq .checked l.size (← wordC 0)))
-          let align ← selectE (.read ⟨empty, []⟩) l.align (← maxE l.align (← wordC n)) (← wordR)
-          pure { l with size := ← alignUp l.size align, align }
+      if P.structs.any (·.name == n) then productLayout t
       else if P.enums.any (·.name == n) then do
         let types := (← liftM (enumVariants P t)).map (·.2)
         match P.enums.find? (·.name == n) with
@@ -2320,7 +2432,7 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
           | some (.int w ..) => cUnion types (some (w, d.tagValues))
           | _ =>
             if d.union then cUnion types none else
-            match (← sh).enums.lookup (tyKey t) with
+            match (← sh).given.lookup (tyKey t) with
             | some l => told ⟨l, [.deref]⟩ types
             | none => computed types
         | none => computed types
@@ -3008,32 +3120,56 @@ def laysOut (t : Kernel.Ty) : Bool :=
   | .named n _ _ _ => (P.enums.find? (·.name == n)).any fun d => !d.union && d.tag.isNone
   | _ => false
 
-/-- The enums in `t` that a shared body gets words of, after those in `out`:
-`t` itself, and those in a tuple, in an array and in such an enum. Any other is
-laid out when the body starts. -/
-partial def passedEnums (t : Kernel.Ty) (out : List Kernel.Ty := []) : List Kernel.Ty :=
+/-- Whether the order of the fields of `t`, a tuple or a struct, depends on a type
+parameter. -/
+def orders (t : Kernel.Ty) : Except String Bool := do
+  let fields ← match t with
+    | .tuple ts .. => pure ts
+    | .named n .. =>
+      if P.structs.any fun d => d.name == n && !d.fixedLayout && !d.phantom then
+        (·.map (·.2)) <$> structFields P t
+      else return false
+    | _ => return false
+  let some_ ← fields.filterM fun t => if mentionsParam t then pure true else (·.isRuntime) <$> rty P t
+  return some_.length > 1 && (← form P mentionsParam t).isNone
+
+/-- The types in `t` whose layout a shared body gets, after those in `out`: `t`
+itself, and those in a tuple, in an array and among the arguments of such a type.
+Any other is laid out when the body starts. -/
+partial def passedLayouts (t : Kernel.Ty) (out : List Kernel.Ty := []) : List Kernel.Ty :=
+  if !mentionsParam t then out else
+  let passed := laysOut P t || (orders P t matches .ok true)
+  let out := if passed && !out.any (tyKey · == tyKey t) then out ++ [t] else out
   match t with
-  | .tuple ts .. => ts.foldl (fun out t => passedEnums t out) out
-  | .array t _ | .slice t => passedEnums t out
-  | .named _ args _ _ =>
-    if !(mentionsParam t && laysOut P t) then out else
-    let out := if out.any (tyKey · == tyKey t) then out else out ++ [t]
-    args.foldl (fun out t => passedEnums t out) out
+  | .tuple ts .. => ts.foldl (fun out t => passedLayouts t out) out
+  | .array t _ | .slice t => passedLayouts t out
+  | .named _ args _ _ => if passed then args.foldl (fun out t => passedLayouts t out) out else out
   | _ => out
 
-/-- The enums among the types of the parameters and the result of a shared
-function whose layout depends on a type parameter. The caller passes what it
-knows of each. -/
-def sharedEnums (sig : FnSig KTm KTy) : List Kernel.Ty :=
+/-- The types among those of the parameters and the result of a shared function
+whose layout depends on a type parameter. The caller passes what it knows of
+each. -/
+def sharedLayouts (sig : FnSig KTm KTy) : List Kernel.Ty :=
   let ret := match sig.ret with
     | .owned t => [t]
     | .places cs => cs.map (·.2)
-  (sig.params.map (·.2.2) ++ ret).foldl (fun out t => passedEnums P t out) []
+  (sig.params.map (·.2.2) ++ ret).foldl (fun out t => passedLayouts P t out) []
 
-/-- The type of the words of an enum. -/
-def enumWordsRty (t : Kernel.Ty) : Except String RTy := do
-  let each := (← enumVariants P t).map fun (_, ts) => headerWords + partWords * ts.length
-  pure (.array (.int 64 false) (each.foldl (· + ·) resultWords))
+/-- The layout of a struct or a tuple of so many fields: its size, its alignment, its
+spare values, and the offset of each field. -/
+def productWords (word fields : Nat) : RTy :=
+  let size := .size word false
+  .tuple ([size, size] ++ List.replicate 5 (.int 64 false) ++ [.array size fields])
+
+/-- The type of the words of a layout: those that `enumLayout` writes for an enum, and
+`productWords` for a struct or a tuple. -/
+def wordsRty (word : Nat) (t : Kernel.Ty) : Except String RTy := do
+  if laysOut P t then
+    let each := (← enumVariants P t).map fun (_, ts) => headerWords + partWords * ts.length
+    return .array (.int 64 false) (each.foldl (· + ·) resultWords)
+  match t with
+  | .tuple ts .. => pure (productWords word ts.length)
+  | _ => pure (productWords word (← structFields P t).length)
 
 def bindTypes (params : List Kernel.TyParam) (args : List Kernel.Ty) :
     Except String (List (String × Kernel.Ty)) :=
@@ -4352,15 +4488,26 @@ partial def callRecord (t : Kernel.Ty) : LM IOperand := do
   if !recs.isEmpty then emit (.assign ⟨rec, [.field recordWords]⟩ (.array recs))
   byteAddress P (← addressOf ⟨rec, []⟩ rt)
 
-/-- The address of the words of the enum `t`, for a shared body. -/
-def enumArg (t : Kernel.Ty) : LM IOperand := do
-  let words ← liftE (enumWordsRty P t)
+/-- The words of the layout of a struct or a tuple, in a temporary. -/
+def productTable (l : DynLayout) (words : RTy) : FxM IPlace := do
+  let zero ← wordC 0
+  let table ← temp words
+  for (part, i) in ([l.size, l.align] ++ l.spares).zipIdx do
+    entry (.assign ⟨table, [.field i]⟩ (.use part))
+  entry (.assign ⟨table, [.field 7]⟩ (.array (l.fields.map (·.getD zero))))
+  pure ⟨table, []⟩
+
+/-- The address of the words of the layout of `t`, for a shared body. -/
+def layoutArg (t : Kernel.Ty) : LM IOperand := do
+  let words ← liftE (wordsRty P (← getThe Fx).word t)
   if !mentionsParam t then return ← staticTable P .enum t words
   let fx ← getThe Fx
-  if let some l := fx.shared.bind (·.enums.lookup (tyKey t)) then return .read ⟨l, []⟩
+  if let some l := fx.shared.bind (·.given.lookup (tyKey t)) then return .read ⟨l, []⟩
   let address : FxM IOperand := do
-    let .computed table .. := (← layout P t).tag
-      | throw (EraseError.of (unsupported "an enum with a declared tag"))
+    let l ← layout P t
+    let table ← match l.tag with
+      | .computed table .. => pure table
+      | _ => productTable l words
     let to ← temp (.ptr words)
     entry (.assign ⟨to, []⟩ (.address table))
     pure (.read ⟨to, []⟩)
@@ -4382,8 +4529,8 @@ def sharedFnArgs (sig : FnSig KTm KTy) (types : List Kernel.Ty) (as : List (Arg 
     for b in boundRefs P p do
       let e := broughtEv P p ((byParam.lookup p.name).getD []) b
       out := out.push (← tableOf P (boundAt P b sig.typeParams s byParam scope) t e)
-  for t in sharedEnums P sig do
-    out := out.push (← enumArg P (normTy { P with scope } (P.substTyEv s [] byParam sig.typeParams t)))
+  for t in sharedLayouts P sig do
+    out := out.push (← layoutArg P (normTy { P with scope } (P.substTyEv s [] byParam sig.typeParams t)))
   if params.length != as.length then
     throwE (unsupported "a call with the wrong number of arguments")
   -- The shared body's ABI follows the declared types: a parameter of
@@ -5793,11 +5940,11 @@ def lowerShared (shares : String → List Kernel.Ty → List Kernel.Ev → Bool)
         let l ← newLocal s!"{p.name}.{b.trait}" (.ptr (.table b.trait))
         params := params ++ [(l, IMode.value)]
         tables := tables ++ [((p.name, b.trait, b.args), l)]
-    let mut enums := []
-    for (t, i) in (sharedEnums P sig).zipIdx do
-      let l ← newLocal s!"enum{i}" (.ptr (← liftM (enumWordsRty P t)))
+    let mut given := []
+    for (t, i) in (sharedLayouts P sig).zipIdx do
+      let l ← newLocal s!"layout{i}" (.ptr (← liftM (wordsRty P (← get).word t)))
       params := params ++ [(l, IMode.value)]
-      enums := enums ++ [(tyKey t, l)]
+      given := given ++ [(tyKey t, l)]
     let mut dynParams := []
     for (x, m, t) in sig.params do
       if mentionsParam t then
@@ -5816,7 +5963,7 @@ def lowerShared (shares : String → List Kernel.Ty → List Kernel.Ev → Bool)
       -- An accessor: a pointer per place, a byte pointer where generic.
       | .places cs => do pure (none, ← liftM (sharedPlacesRty P cs))
     let mark ← newLocal "mark" (← wordR)
-    modify fun fx => { fx with shared := some { params := [], records, tables, enums, out, mark, result } }
+    modify fun fx => { fx with shared := some { params := [], records, tables, given, out, mark, result } }
     entry (.assign ⟨mark, []⟩ .slotMark)
     for (name, r) in records do
       loadWitness P name r
@@ -6195,7 +6342,7 @@ One function of the program (`body/enum_layout.rs`), by the rule of
 `Proverb.SpareValues`. It gets the number of variants and a table of `u64` words:
 room for the result, then for each variant its header and `partWords` words for
 each field. It writes the result, the header and, in the first word of a field,
-its offset. -/
+its offset. A struct is its only variant. -/
 namespace EnumLayout
 
 /-- An expression of `u64`, or of `bool` for a comparison. -/
@@ -6303,14 +6450,11 @@ def variants (n : Nat) (body : Nat → Nat → CM Unit) : CM Unit := do
     body v h
     set P h (add (add h (.num headerWords)) (mul (at_ h 0) (.num partWords)))
 
-/-- Place the fields of a variant from `stop` on, which becomes their end.
-`body` gets the position and the offset of each field. -/
-def place (h stop : Nat) (body : Nat → Nat → CM Unit) : CM Unit :=
+/-- `body` for the position of each field of the variant whose header is at `h`. -/
+def fields (h : Nat) (body : Nat → CM Unit) : CM Unit :=
   each P (at_ h 0) fun i => do
     let f ← new P (add (add h (.num headerWords)) (mul i (.num partWords)))
-    let here ← new P (up stop (at_ f 1))
-    set P stop (add here (at_ f 0))
-    body f here
+    body f
 
 def raise (x : Nat) (e : E) : CM Unit := do
   let e ← new P e
@@ -6337,16 +6481,28 @@ def count (s : Spares) : CM Nat := do
   let m ← mask P s.bytes
   new P (and (sub (sub s.first s.last) (.num 1)) m)
 
+/-- How many values are spare, as two words to compare one after the other: a
+number of 16 bytes has more than any other. -/
+def rank (s : Spares) : CM (List Nat) := do
+  let wide ← new P (.num 0)
+  when' P (eq s.bytes (.num 16)) (set P wide (.num 1))
+  pure [wide, ← count P s]
+
+/-- Whether the first of these words that differ is less in `a`, as 1 or 0. -/
+def less (a b : List Nat) : CM Nat := do
+  let less ← new P (.num 0)
+  let same ← new P (.num 1)
+  for (x, y) in a.zip b do
+    when' P (eq same (.num 1)) do
+      when' P (lt x y) (set P less (.num 1))
+      either P (eq x y) (pure ()) (set P same (.num 0))
+  pure less
+
 /-- Whether `a` has more spare values than `b`, as 1 or 0. -/
 def more (a b : Spares) : CM Nat := do
-  let x ← count P a
-  let y ← count P b
-  let more ← new P (.num 0)
-  when' P (lt y x) (set P more (.num 1))
-  -- a number of 16 bytes has more than any other
-  when' P (eq a.bytes (.num 16)) (when' P (lt b.bytes (.num 16)) (set P more (.num 1)))
-  when' P (eq b.bytes (.num 16)) (when' P (lt a.bytes (.num 16)) (set P more (.num 0)))
-  pure more
+  let x ← rank P a
+  let y ← rank P b
+  less P y x
 
 def newSpares (start bytes first last : E) : CM Spares := do
   pure { start := ← new P start, bytes := ← new P bytes, first := ← new P first, last := ← new P last }
@@ -6391,6 +6547,134 @@ def take (s : Spares) (n : Nat) : CM (Nat × Spares) := do
     set P left.last s.last
   pure (number, left)
 
+/-- The spare values of the field at `f`, where `here` is its own place. -/
+def ofField (f : Nat) (here : E) : CM Spares :=
+  newSpares P (add here (at_ f 2)) (at_ f 3) (at_ f 4) (at_ f 5)
+
+/-- The first field of the variant at `h` without a place, in the order with the
+spare values near the end if `last` is 1 and near the start otherwise. -/
+def next (h start declared top some_ : Nat) (big : List Nat) (last : Nat) : CM Nat := do
+  let zero : E := .num 0
+  let one : E := .num 1
+  let next ← new P zero
+  -- what the order goes by, the least first
+  let best ← (List.range 4).mapM fun _ => new P zero
+  fields P h fun f => do
+    when' P (eq (at_ f placeWord) zero) do
+      let of ← ofField P f zero
+      let ranked ← rank P of
+      let (wide, count) := (ranked[0]!, ranked[1]!)
+      -- the largest power of two that divides its size, or its alignment
+      let grain ← new P (and (at_ f 0) (sub zero (at_ f 0)))
+      when' P (eq grain zero) (set P grain (at_ f 1))
+      let side ← new P of.start
+      either P (eq last zero)
+        (when' P (eq some_ one) (when' P (lt top grain) (set P grain top)))
+        (do
+          -- more bytes after them come first
+          when' P (lt zero of.bytes) (set P side (sub (sub (add of.start of.bytes) (at_ f 0)) one))
+          let fewer ← less P ranked big
+          when' P (eq fewer zero) (set P grain (at_ f 1)))
+      -- after a tag the small ones come first
+      either P (eq start zero)
+        (do
+          set P grain (sub zero grain)
+          when' P (eq last zero) do
+            set P wide (sub one wide)
+            set P count (sub (.num (2 ^ 64 - 1)) count))
+        (set P side zero)
+      let key := [grain, wide, count, side]
+      let less ← less P key best
+      when' P (eq declared one) (set P less zero)
+      when' P (eq next zero) (set P less one)
+      when' P (eq less one) do
+        set P next f
+        for (to, src) in best.zip key do
+          set P to src
+  pure next
+
+/-- Where the fields of a variant lie: their end, the alignment, the spare values
+of the field with the most, and the alignment of the first field with bytes, or 0. -/
+structure Arranged where
+  stop : Nat
+  align : Nat
+  most : Spares
+  lead : Nat
+
+/-- Place the fields of the variant at `h` after `start` bytes, which are a tag or
+none (`layout.order`). There are two orders, which put the spare values near the
+start and near the end, and the second one is taken where it leaves more bytes on
+one side of them. Each round takes one order: the first, then the second if it may
+be better, then the first again if it was not. -/
+def arrange (h start declared : Nat) : CM Arranged := do
+  let zero : E := .num 0
+  let one : E := .num 1
+  let align ← new P (at_ h 2)
+  raise P align start
+  -- the largest alignment and the most spare values of a field
+  let top ← new P one
+  let big := [← new P zero, ← new P zero]
+  fields P h fun f => do
+    raise P top (at_ f 1)
+    let of ← ofField P f zero
+    let ranked ← rank P of
+    let more ← less P big ranked
+    when' P (eq more one) do
+      for (to, src) in big.zip ranked do
+        set P to src
+  raise P align top
+  let none_ ← new P zero
+  let some_ ← less P [none_, none_] big
+
+  let stop ← new P zero
+  let most ← newSpares P zero zero zero zero
+  let lead ← new P zero
+  let head ← new P zero
+  let last ← new P zero
+  let again ← new P one
+  each P (.num 3) fun round => do
+    when' P (eq again one) do
+      set P again zero
+      set P stop start
+      set P lead zero
+      set P most.bytes zero
+      let best := [← new P zero, ← new P zero]
+      fields P h fun f => store P (add f (.num placeWord)) zero
+      fields P h fun _ => do
+        let next ← next P h start declared top some_ big last
+        let here ← new P (up stop (at_ next 1))
+        store P (add next (.num placeWord)) (add here one)
+        set P stop (add here (at_ next 0))
+        when' P (eq lead zero) (when' P (lt zero (at_ next 0)) (set P lead (at_ next 1)))
+        -- of several with the most, the first or the last one
+        let of ← ofField P next here
+        let ranked ← rank P of
+        let takes ← less P best ranked
+        when' P (eq last one) do
+          let fewer ← less P ranked best
+          when' P (eq fewer zero) (set P takes one)
+        when' P (eq of.bytes zero) (set P takes zero)
+        when' P (eq takes one) do
+          for (to, src) in best.zip ranked do
+            set P to src
+          copy P most of
+      when' P (eq round one) do
+        when' P (le most.start head) do
+          set P last zero
+          set P again one
+      when' P (eq round zero) do
+        when' P (lt zero most.bytes) do
+          let tail ← new P (sub (up stop align) (add most.start most.bytes))
+          set P head most.start
+          when' P (lt zero head) do
+            when' P (lt zero tail) do
+              raise P head tail
+              set P last one
+              set P again one
+  -- one without bytes has no alignment of its own (`layout.repr.align`)
+  when' P (eq stop zero) (set P align top)
+  pure { stop, align, most, lead }
+
 /-- The whole function (`SpareValues.enum`). `integers` are the sizes of the
 integers that are aligned to them. -/
 def layout (n : Nat) (integers : List Nat) : CM Unit := do
@@ -6401,8 +6685,6 @@ def layout (n : Nat) (integers : List Nat) : CM Unit := do
   let size ← new P zero
   let spare ← newSpares P zero zero zero zero
   let align ← new P one
-  -- the smallest alignment of a variant's first field with bytes
-  let lead ← new P (.num (2 ^ 64 - 1))
   -- the first and the last variant that can have values
   let low ← new P zero
   let high ← new P zero
@@ -6413,111 +6695,119 @@ def layout (n : Nat) (integers : List Nat) : CM Unit := do
   let first2 ← new P zero
   let last1 ← new P zero
   let last2 ← new P zero
-  variants P n fun v h => do
-    let stop ← new P zero
-    let most ← newSpares P zero zero zero zero
-    let al ← new P one
-    let first ← new P zero
-    let lacks ← new P zero
-    place P h stop fun f here => do
-      let of ← newSpares P (add here (at_ f 2)) (at_ f 3) (at_ f 4) (at_ f 5)
-      let more ← more P of most
-      when' P (eq more one) (copy P most of)
-      raise P al (at_ f 1)
-      raise P lacks (at_ f 6)
-      when' P (eq first zero) (when' P (lt zero (at_ f 0)) (set P first (at_ f 1)))
-    let whole ← new P (up stop al)
-    store P (add h one) whole
-    store P (add h (.num 2)) al
-    when' P (le size whole) do
-      set P held v
-      set P size whole
-      copy P spare most
-    raise P align al
-    when' P (lt zero first) (when' P (lt first lead) (set P lead first))
-    let is ← new P one
-    either P (eq lacks zero)
-      (do
-        when' P (eq never one) (set P low v)
-        set P high v
-        set P never zero)
-      (when' P (eq stop zero) (set P is zero))
-    when' P (eq is one) do
-      when' P (eq there zero) (set P first1 v)
-      when' P (eq there one) (set P first2 v)
-      set P last2 last1
-      set P last1 v
-      set P there (add there one)
-
-  -- where no variant starts at its own place
+  -- with a number of its own: its bytes, the end of the variants, and the smallest
+  -- alignment of a variant's first field with bytes
   let start ← new P zero
+  let stop ← new P zero
+  let lead ← new P (.num (2 ^ 64 - 1))
+  -- where no variant starts at its own place
   let inside ← new P zero
   let bytes ← new P zero
   let first ← new P zero
   let src ← new P zero
   let number ← new P zero
   let here ← new P zero
-  let only ← new P first1
-  when' P (lt one there) do
-    -- with a number of its own
-    set P start one
-    when' P (le (.num 256) high) (set P start (.num 2))
-    when' P (le (.num 65536) high) (set P start (.num 4))
-    let stop ← new P zero
-    variants P n fun _ h => do
-      let all ← new P start
-      place P h all fun _ _ => pure ()
-      raise P stop all
-    let al ← new P align
-    raise P al start
-    let wide ← new P start
-    for bytes in integers do
-      when' P (eq lead (.num bytes)) (raise P wide lead)
-    let own ← newSpares P zero wide low high
-    let whole ← new P (up stop al)
+  let only ← new P zero
 
-    -- or in the spare values of the largest variant
-    let of ← new P first1
-    when' P (eq of held) (set P of first2)
-    let to ← new P last1
-    when' P (eq to held) (set P to last2)
-    let others ← new P (add (sub to of) one)
-    let within ← new P (up size align)
-    let free ← count P spare
-    when' P (le others free) do
-      set P inside one
+  -- the fields are placed without a tag, then after one, and then without one
+  -- again if that is the layout
+  let go ← new P one
+  each P (.num 3) fun phase => do
+    when' P (eq go one) do
+      let before ← new P zero
+      when' P (eq phase one) (set P before start)
       variants P n fun v h => do
-        let moved ← new P zero
-        either P (eq v held) (pure ()) do
-          when' P (lt spare.start (at_ h 1)) do
-            set P moved (up (add spare.start spare.bytes) (at_ h 2))
-            when' P (lt within (add moved (at_ h 1))) (set P inside zero)
-        store P (add h (.num 3)) moved
-      let (taken, left) ← take P spare others
-      let more ← more P left own
-      when' P (lt whole within) (set P inside zero)
-      when' P (eq whole within) (when' P (eq more zero) (set P inside zero))
-      when' P (eq inside one) do
-        set P here spare.start
-        set P bytes spare.bytes
-        set P first taken
-        set P src of
-        set P number others
-        set P only held
-        set P size within
-        copy P spare left
-    when' P (eq inside zero) do
-      set P bytes wide
-      set P number n
-      set P only n
-      set P size whole
-      set P align al
-      copy P spare own
+        let lacks ← new P zero
+        let declared ← new P zero
+        when' P (eq phase zero) do
+          fields P h fun f => raise P lacks (at_ f placeWord)
+          set P declared (at_ h declaredWord)
+        let all ← arrange P h before declared
+        when' P (eq phase one) do
+          raise P stop all.stop
+          when' P (lt zero all.lead) (when' P (lt all.lead lead) (set P lead all.lead))
+        when' P (eq phase zero) do
+          let whole ← new P (up all.stop all.align)
+          store P (add h one) whole
+          store P (add h (.num 2)) all.align
+          store P (add h (.num 3)) zero
+          when' P (le size whole) do
+            set P held v
+            set P size whole
+            copy P spare all.most
+          raise P align all.align
+          let is ← new P one
+          either P (eq lacks zero)
+            (do
+              when' P (eq never one) (set P low v)
+              set P high v
+              set P never zero)
+            (when' P (eq all.stop zero) (set P is zero))
+          when' P (eq is one) do
+            when' P (eq there zero) (set P first1 v)
+            when' P (eq there one) (set P first2 v)
+            set P last2 last1
+            set P last1 v
+            set P there (add there one)
+      set P go zero
+      when' P (eq phase zero) do
+        set P only first1
+        when' P (lt one there) do
+          set P go one
+          set P start one
+          when' P (le (.num 256) high) (set P start (.num 2))
+          when' P (le (.num 65536) high) (set P start (.num 4))
+      when' P (eq phase one) do
+        let al ← new P align
+        raise P al start
+        let wide ← new P start
+        for bytes in integers do
+          when' P (eq lead (.num bytes)) (raise P wide lead)
+        let own ← newSpares P zero wide low high
+        let whole ← new P (up stop al)
+
+        -- or in the spare values of the largest variant
+        let of ← new P first1
+        when' P (eq of held) (set P of first2)
+        let to ← new P last1
+        when' P (eq to held) (set P to last2)
+        let others ← new P (add (sub to of) one)
+        let within ← new P (up size align)
+        let free ← count P spare
+        when' P (le others free) do
+          set P inside one
+          variants P n fun v h => do
+            either P (eq v held) (pure ()) do
+              when' P (lt spare.start (at_ h 1)) do
+                let moved ← new P (up (add spare.start spare.bytes) (at_ h 2))
+                store P (add h (.num 3)) moved
+                when' P (lt within (add moved (at_ h 1))) (set P inside zero)
+          let (taken, left) ← take P spare others
+          let more ← more P left own
+          when' P (lt whole within) (set P inside zero)
+          when' P (eq whole within) (when' P (eq more zero) (set P inside zero))
+          when' P (eq inside one) do
+            set P go one
+            set P here spare.start
+            set P bytes spare.bytes
+            set P first taken
+            set P src of
+            set P number others
+            set P only held
+            set P size within
+            copy P spare left
+        when' P (eq inside zero) do
+          set P bytes wide
+          set P number n
+          set P only n
+          set P size whole
+          set P align al
+          copy P spare own
 
   variants P n fun v h => do
-    when' P (eq inside zero) (store P (add h (.num 3)) start)
-    let stop ← new P (at_ h 3)
-    place P h stop fun f here => store P f here
+    let moved ← new P zero
+    when' P (eq inside one) (set P moved (at_ h 3))
+    fields P h fun f => store P f (sub (add (at_ f placeWord) moved) one)
     let x ← new P (sub (add first v) src)
     let sign ← new P (sub zero (.op .shr x (.num 63)))
     for (half, i) in (if P.bigEndian then [sign, x] else [x, sign]).zipIdx do
@@ -6686,6 +6976,24 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
     let conv : RM (IType × IInit × List (String × List String)) := do
       if k == .enum then
         let rt ← liftM (rty P t)
+        if !laysOut P t then
+          let fields ← match t with
+            | .tuple ts .. => pure ts
+            | _ => (·.map (·.2)) <$> liftM (structFields P t)
+          let it ← itype P rt
+          let ty ← needed (← itype P (productWords word fields.length))
+          let head : List IOperand := match it with
+            | some it => [.sizeOf it, .alignOf it] ++ (List.range 5).map (IOperand.spareOf it)
+            | none => [usizeC word 0, usizeC word 1] ++ noSpares
+          let mut offsets : List IOperand := []
+          let mut next := 0
+          for u in fields do
+            match it, (← liftM (rty P u)).isRuntime with
+            | some it, true =>
+              offsets := offsets ++ [.offsetOf it next]
+              next := next + 1
+            | _, _ => offsets := offsets ++ [usizeC word 0]
+          return (ty, .parts (head.map .value ++ [.parts (offsets.map .value)]), [])
         let runtime (u : Kernel.Ty) : RM Bool := do pure (rt.isRuntime && (← liftM (rty P u)).isRuntime)
         let word ← match ← itype P rt with
           | some it => pure (IOperand.enumOf it)
@@ -6737,6 +7045,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
   let byName {α : Type} (xs : List (String × α)) := xs.toArray.qsort (·.1 < ·.1) |>.toList
   pure { word, scalarAlign := P.scalarAlign, bigEndian := P.bigEndian, statics, structs := byName reg.structs, enums := byName reg.enums
          untagged := reg.untagged.toArray.qsort (· < ·) |>.toList, aligned := byName reg.aligned
+         fixed := reg.fixed.toArray.qsort (· < ·) |>.toList
          tags := byName reg.tags, tagValues := byName reg.tagValues, never := byName reg.never
          shared := reg.shared.toArray.qsort (· < ·) |>.toList, numbers := byName reg.numbers
          functions := functions.toArray.qsort (·.name < ·.name) |>.toList }
@@ -6883,6 +7192,7 @@ def IProgram.json (p : IProgram) : Json :=
     ("tags", arr (p.tags.map fun (n, t) => arr [toJson n, t.json])),
     ("never", toJson p.never),
     ("aligned", arr (p.aligned.map fun (n, a) => arr [toJson n, toJson a])),
+    ("fixed", arr (p.fixed.map toJson)),
     ("shared", arr (p.shared.map toJson)),
     ("numbers", arr (p.numbers.map fun (n, fs) => arr [toJson n, arr (fs.map fun (i, range) =>
       arr (toJson i :: match range with

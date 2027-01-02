@@ -361,10 +361,10 @@ def cases : List (String × Ty × Ty × S) := [
 
 /-- The second field starts at 1 for a byte and 8 for a word.
 The same operand travels through specialization and a shared body. -/
-def offsets (base : Program) : Program :=
+def offsets (base : Program) (fixed : Bool := true) : Program :=
   let row : StructDecl :=
     { name := "Row", typeParams := [{ name := "T" }],
-      fields := [("first", u8), ("second", T)], plain := true }
+      fields := [("first", u8), ("second", T)], plain := true, fixedLayout := fixed }
   let sig : Sg := { typeParams := [{ name := "T" }], params := [], ret := .owned usize }
   let body : S := .ret (.offsetOf (.named "Row" [T] [] []) "second") []
   let main := let_ "b" usize (call "second" [u8] []) <|
@@ -511,6 +511,7 @@ def programs (base : Program) : List (String × Program) :=
   ("memory runs, nested views of a zero value", views base) ::
   ("memory runs, transmute through a float", bits base) ::
   ("memory runs, field offset at two layouts", offsets base) ::
+  ("memory runs, field offset without a fixed layout", offsets base false) ::
   cases.map fun (name, E, R, body) => (s!"memory runs, {name}", program base E R body)
 
 end Proverb.CoreSpec.Kernel.MemRunLitmus

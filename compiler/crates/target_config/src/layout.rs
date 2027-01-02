@@ -306,6 +306,105 @@ impl Parts {
     }
 }
 
+/// The positions of the fields in the first or the last of the two orders in
+/// which they are tried (`layout.order`), after a stored tag or without one.
+fn sorted(fields: &[Layout], tag: bool, last: bool) -> Vec<usize> {
+    let log = fields.iter().map(|l| l.log).max().unwrap_or(0);
+    let most = (fields.iter().map(|l| spares(l.spare))).max().unwrap_or(0);
+    let key = |&i: &usize| {
+        let l = fields[i];
+        let count = spares(l.spare);
+        // the largest power of two that divides its size, or its alignment
+        let grain = match l.count {
+            0 => l.log,
+            n => l.log + n.trailing_zeros(),
+        };
+        let grain = i64::from(match last {
+            _ if most == 0 => grain,
+            false => grain.min(log),
+            true if count == most => l.log,
+            true => grain,
+        });
+        // the second part is the count, upwards or downwards
+        match (tag, last) {
+            (true, _) => (grain, count, 0),
+            (_, false) => (-grain, u128::MAX - count, l.spare.map_or(0, |s| s.at)),
+            (_, true) => {
+                let after = |s: Spare| u128::MAX - (l.size() - s.at - u128::from(s.bytes));
+                (-grain, count, l.spare.map_or(0, after))
+            }
+        }
+    };
+    let mut all: Vec<_> = (0..fields.len()).collect();
+    all.sort_by_key(key);
+    all
+}
+
+/// Where fields lie: their parts as a whole, and the offset of each.
+type Placed = (Parts, Vec<u128>);
+
+/// The fields one after another in this order, after `start` bytes.
+fn place_in(
+    order: impl IntoIterator<Item = usize>,
+    fields: &[Layout],
+    start: u32,
+    last: bool,
+) -> Placed {
+    let mut parts = Parts {
+        bytes: start.into(),
+        ..Parts::NONE
+    };
+    let mut at = vec![0; fields.len()];
+    for i in order {
+        let l = fields[i];
+        at[i] = parts.next(l);
+        let before = parts.spare;
+        parts = parts.field(l);
+        // of several fields with the most spare values, the last one
+        if let (true, Some(s)) = (last, l.spare)
+            && s.count() == spares(before)
+        {
+            parts.spare = Some(Spare {
+                at: at[i] + s.at,
+                ..s
+            });
+        }
+    }
+    (parts, at)
+}
+
+/// Where the fields of a struct with a fixed layout lie: as declared.
+pub fn as_declared(fields: &[Layout], least: u32) -> Placed {
+    let order = |last| place_in(0..fields.len(), fields, 0, last);
+    better(fields, 0, least, order)
+}
+
+/// Where the fields of a struct, a tuple or a variant lie (`layout.order`),
+/// after a tag of `tag` bytes or none. `least` is the exponent of the alignment
+/// that the struct declares.
+pub fn place(fields: &[Layout], tag: u32, least: u32) -> Placed {
+    let order = |last| place_in(sorted(fields, tag > 0, last), fields, tag, last);
+    better(fields, tag, least, order)
+}
+
+/// The first of the two orders, or the last one if it leaves more bytes on
+/// one side of the spare values.
+fn better(fields: &[Layout], tag: u32, least: u32, order: impl Fn(bool) -> Placed) -> Placed {
+    let one = order(false);
+    let (parts, _) = &one;
+    let log = parts.log.max(least).max(tag.checked_ilog2().unwrap_or(0));
+    if let (2.., Some(s)) = (fields.len(), parts.spare) {
+        let tail = (units(parts.bytes, log) << log) - s.at - u128::from(s.bytes);
+        if s.at > 0 && tail > 0 {
+            let two = order(true);
+            if two.0.spare.is_some_and(|t| t.at > s.at.max(tail)) {
+                return two;
+            }
+        }
+    }
+    one
+}
+
 /// How many times `2^log` covers `bytes`.
 const fn units(bytes: u128, log: u32) -> u128 {
     bytes.div_ceil(1 << log)
@@ -385,7 +484,7 @@ impl Rule {
 
     /// The address of a slice or a text, and its length.
     pub fn slice(self) -> Layout {
-        self.product([self.pointer(), self.word()])
+        self.fixed(&[self.pointer(), self.word()], None)
     }
 
     pub fn array(self, l: Layout, n: u64) -> Layout {
@@ -396,9 +495,22 @@ impl Rule {
         self.with(whole, l.spare, l.never && n > 0)
     }
 
-    /// A struct or a tuple of these fields.
-    pub fn product(self, fields: impl IntoIterator<Item = Layout>) -> Layout {
-        self.whole(fields.into_iter().fold(Parts::NONE, Parts::field))
+    /// A struct or a tuple of these fields. A struct may declare an alignment
+    /// (`layout.repr.align`).
+    pub fn product(self, fields: &[Layout], align: Option<u64>) -> Layout {
+        let least = align.and_then(crate::alignment).map_or(0, u64::ilog2);
+        self.declared(place(fields, 0, least).0, align)
+    }
+
+    /// A struct with a fixed layout, as `repr(C)` gives it.
+    pub fn fixed(self, fields: &[Layout], align: Option<u64>) -> Layout {
+        let least = align.and_then(crate::alignment).map_or(0, u64::ilog2);
+        self.declared(as_declared(fields, least).0, align)
+    }
+
+    fn declared(self, parts: Parts, align: Option<u64>) -> Layout {
+        let whole = self.whole(parts);
+        align.map_or(whole, |n| self.aligned(whole, n))
     }
 
     /// A struct of the layout `l` declared with the alignment `n`
@@ -422,18 +534,6 @@ impl Rule {
 
     /// An enum whose variants have these fields (`layout.enum`).
     pub fn r#enum(self, variants: &[Vec<Layout>]) -> Enum {
-        let place = |fields: &[Layout], start: u32| {
-            let none = Parts {
-                bytes: start.into(),
-                ..Parts::NONE
-            };
-            let mut at = vec![];
-            let all = fields.iter().fold(none, |p, l| {
-                at.push(p.next(*l));
-                p.field(*l)
-            });
-            (all, at)
-        };
         let absent = |v: &[Layout]| {
             v.iter().any(|l| l.never) && v.iter().all(|l| l.count == 0 && l.log == 0)
         };
@@ -443,7 +543,7 @@ impl Rule {
         // the largest size applies first to each variant by itself
         let whole: Vec<_> = (variants.iter())
             .map(|v| {
-                let (parts, at) = place(v, 0);
+                let (parts, at) = place(v, 0, 0);
                 let l = self.whole(parts);
                 (l, at, l.count == 0 && parts.bytes > 0)
             })
@@ -478,7 +578,7 @@ impl Rule {
             _ => 4,
         };
         let placed: Vec<_> = (0..variants.len())
-            .map(|i| place(fields(i), bytes))
+            .map(|i| place(fields(i), bytes, 0))
             .collect();
         let log = (placed.iter().map(|(p, _)| p.log)).fold(bytes.ilog2(), u32::max);
         let end = placed.iter().map(|(p, _)| p.bytes).max().unwrap_or(0);
@@ -509,7 +609,9 @@ impl Rule {
             let log = whole.iter().map(|(l, ..)| l.log).max()?;
             let count = units(whole[held].0.size(), log);
             let size = count << log;
-            let mut at: Vec<_> = (0..variants.len()).map(|i| place(fields(i), 0).1).collect();
+            let mut at: Vec<_> = (0..variants.len())
+                .map(|i| place(fields(i), 0, 0).1)
+                .collect();
             for (i, (l, ..)) in whole.iter().enumerate() {
                 if i == held || l.size() <= spare.at {
                     continue;

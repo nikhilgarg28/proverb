@@ -587,22 +587,32 @@ fn tag(tag: rule::Tag, variants: &[proverb_erase::Variant], order: Endian) -> Ta
 /// Reuse exactly the AOT layout algorithm for a subset of a verified
 /// program. No layout work for unrelated types is required.
 pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> Result<()> {
-    /// The layouts of fields, and where they go.
-    fn fields(
+    /// The layouts of these types.
+    fn each(
         ts: impl Iterator<Item = TypeId>,
         p: &Program,
         out: &mut impl LayoutCache,
-    ) -> Result<(Vec<rule::Layout>, rule::Parts, Vec<u32>)> {
-        let (mut all, mut parts, mut at) = (vec![], rule::Parts::NONE, vec![]);
-        for t in ts {
+    ) -> Result<Vec<rule::Layout>> {
+        ts.map(|t| {
             layout_for(t, p, out)?;
-            let l = out.lookup(t).unwrap().parts;
-            at.push(bounded(parts.next(l))?);
-            parts = parts.field(l);
-            bounded(parts.bytes)?;
-            all.push(l);
-        }
-        Ok((all, parts, at))
+            Ok(out.lookup(t).unwrap().parts)
+        })
+        .collect()
+    }
+    /// Where fields go: as they are declared, or as `layout.order` has it.
+    fn place(
+        fields: &[rule::Layout],
+        fixed: bool,
+        align: Option<u64>,
+    ) -> Result<(rule::Parts, Vec<u32>)> {
+        let least = align.and_then(proverb_target::alignment);
+        let least = least.map_or(0, u64::ilog2);
+        let (parts, at) = match fixed {
+            true => rule::as_declared(fields, least),
+            false => rule::place(fields, 0, least),
+        };
+        bounded(parts.bytes)?;
+        Ok((parts, at.into_iter().map(bounded).collect::<Result<_>>()?))
     }
 
     if out.lookup(t).is_some() {
@@ -636,14 +646,12 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
         },
         Type::Struct(s) => {
             let s = &p.structs[s];
-            let (mut all, mut parts, at) = fields(s.fields.iter().map(|f| f.ty), p, out)?;
-            if !s.numbers.is_empty() {
-                for &(i, values) in &s.numbers {
-                    let bytes = all[i].size() as u32;
-                    all[i].spare = values.and_then(|(a, b)| rule::Spare::new(bytes, a, b));
-                }
-                parts = (all.iter().copied()).fold(rule::Parts::NONE, rule::Parts::field);
+            let mut all = each(s.fields.iter().map(|f| f.ty), p, out)?;
+            for &(i, values) in &s.numbers {
+                let bytes = all[i].size() as u32;
+                all[i].spare = values.and_then(|(a, b)| rule::Spare::new(bytes, a, b));
             }
+            let (parts, at) = place(&all, s.fixed, s.align)?;
             let mut l = rule.whole(parts);
             if let Some(declared) = s.align {
                 l = rule.aligned(l, declared);
@@ -660,9 +668,12 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
         }
         Type::Enum(e) => {
             let d = &p.enums[e];
+            let fixed = d.fixed || d.tag.is_some();
             let mut variants = vec![];
             for v in &d.variants {
-                variants.push(fields(v.fields.iter().copied(), p, out)?);
+                let all = each(v.fields.iter().copied(), p, out)?;
+                let (parts, at) = place(&all, fixed, None)?;
+                variants.push((all, parts, at));
             }
             let bytes = variants.iter().any(|(_, parts, _)| parts.bytes > 0);
             let payloads = || {
@@ -691,7 +702,7 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
                             .map(|v| Some(p.tag_value(e, v).into()))
                             .collect(),
                     }),
-                    ..Layout::new(over(true, rule.product([tag, payloads]))?)?
+                    ..Layout::new(over(true, rule.fixed(&[tag, payloads], None))?)?
                 }
             } else {
                 let mut all = vec![];
@@ -735,6 +746,7 @@ mod tests {
                 foreign: false,
                 align: None,
                 shared_writes: false,
+                fixed: false,
                 numbers: vec![],
                 fields: vec![
                     Field {
@@ -796,6 +808,7 @@ mod tests {
                 foreign: false,
                 align: None,
                 shared_writes: false,
+                fixed: false,
                 numbers: vec![],
                 fields: [0, 2, 1, 3]
                     .into_iter()
@@ -813,7 +826,8 @@ mod tests {
             assert_eq!((l[id].size, l[id].align), (0, 1));
         }
         assert_eq!((l[4].size, l[4].align), (4, 4));
-        assert_eq!(l[4].fields, [0, 0, 0, 4]);
+        // those without bytes come last (`layout.order`)
+        assert_eq!(l[4].fields, [4, 4, 0, 4]);
     }
 
     #[test]
@@ -829,6 +843,7 @@ mod tests {
             align: None,
             foreign: false,
             shared_writes: false,
+            fixed: false,
             numbers: vec![],
             fields: fields
                 .iter()
@@ -842,6 +857,7 @@ mod tests {
             name: "E".into(),
             linkage: Linkage::Internal,
             untagged,
+            fixed: false,
             tag: None,
             tag_values: vec![],
             variants: variants
@@ -983,6 +999,7 @@ mod tests {
             align: None,
             foreign: false,
             shared_writes: false,
+            fixed: false,
             numbers: vec![],
             fields: fields
                 .iter()
@@ -1015,6 +1032,7 @@ mod tests {
                         })
                         .collect(),
                     untagged,
+                    fixed: false,
                     tag: None,
                     tag_values: vec![],
                 }],
@@ -1032,9 +1050,10 @@ mod tests {
         ] {
             assert_eq!(layout(false, &variants), (word, Some(held)));
         }
-        // Fields beside the pointer make no difference.
+        // A number beside the pointer makes no difference where it is in a struct.
         assert_eq!(layout(false, &[&[], &[PAIR]]), (2 * word, Some(1)));
-        assert_eq!(layout(false, &[&[], &[PTR, WORD]]), (2 * word, Some(1)));
+        // A tag fits in front of it where it is not, and has values left over.
+        assert_eq!(layout(false, &[&[], &[PTR, WORD]]), (2 * word, None));
         // A tag beside the payload: nothing in it says which variant it is.
         assert_eq!(layout(false, &[&[], &[WORD]]), (8, None));
         assert_eq!(layout(false, &[&[PTR], &[PTR]]), (2 * word, None));

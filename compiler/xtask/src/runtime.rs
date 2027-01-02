@@ -319,6 +319,7 @@ fn aggregate_probe() -> Result<String, String> {
             name: "E".into(),
             linkage: Default::default(),
             untagged: false,
+            fixed: false,
             tag: None,
             tag_values: vec![],
             variants: vec![Variant {
@@ -337,6 +338,7 @@ fn aggregate_probe() -> Result<String, String> {
             align: None,
             numbers: vec![],
             shared_writes: false,
+            fixed: false,
             fields: [2, 3, 4, 5, 0, 6]
                 .into_iter()
                 .enumerate()

@@ -189,6 +189,10 @@ pub fn offset_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, field: &str) -> Opt
         return None;
     };
     let decl = walk.d.r#struct(name)?;
+    // the fields of any other lie in an order that this does not find
+    if !decl.fixed_layout {
+        return None;
+    }
     let types: Vec<_> = decl
         .type_params
         .iter()
@@ -460,8 +464,7 @@ impl Rule<'_> {
             let e = self.numbers.r#enum(&variants);
             let over = |l: numbers::Layout, bytes: u128| l.count == 0 && bytes > 0;
             let variant_over = variants.iter().any(|fields| {
-                let parts =
-                    (fields.iter().copied()).fold(numbers::Parts::NONE, numbers::Parts::field);
+                let (parts, _) = numbers::place(fields, 0, 0);
                 over(self.numbers.whole(parts), parts.bytes)
             });
             let bytes = match e.tag {
@@ -477,19 +480,16 @@ impl Rule<'_> {
             }
         }
         let max = || nat(max_size(self.numbers.pointer_bits));
-        let none = |bytes: Tm| {
-            apps(
-                c("Layout.placed", &[]),
-                [bytes, nat(0), nat(0), c("Layout.nothing", &[])],
-            )
-        };
         let variants: Vec<Vec<Tm>> = (variants.into_iter())
             .map(|fields| fields.into_iter().map(|l| self.term(l)).collect())
             .collect();
-        let place = |start: Tm, fields: &[Tm]| {
-            (fields.iter().cloned()).fold(none(start), |p, l| self.call("Layout.field", [p, l]))
+        let place = |start: Tm, tag: Tm, fields: &[Tm]| match fields.len() {
+            ..=1 => self.in_row("Layout.field", start, fields),
+            _ => self.ordered(start, tag, fields),
         };
-        let parts: Vec<Tm> = variants.iter().map(|v| place(nat(0), v)).collect();
+        let parts: Vec<Tm> = (variants.iter())
+            .map(|v| place(nat(0), nat(0), v))
+            .collect();
         let at = |i: usize| nat(i as u128);
         let scan = (parts.iter().cloned().enumerate())
             .fold(self.call("Layout.scanned", []), |scan, (i, p)| {
@@ -509,7 +509,12 @@ impl Rule<'_> {
         };
         let after = parts.into_iter().zip(&variants).fold(
             apps(c("Layout.tag", &[]), [tag.clone()]),
-            |after, (p, v)| self.call("Layout.after", [after, p, place(start.clone(), v)]),
+            |after, (p, v)| {
+                self.call(
+                    "Layout.after",
+                    [after, p, place(start.clone(), tag.clone(), v)],
+                )
+            },
         );
         let whole = |bits: u32| flag(self.numbers.scalars.int(bits) == bits / 8);
         Layout::Open(apps(
@@ -518,9 +523,29 @@ impl Rule<'_> {
         ))
     }
 
+    /// Fields one after another from the byte `start`.
+    fn in_row(self, next: &str, start: Tm, fields: &[Tm]) -> Tm {
+        let none = apps(
+            c("Layout.placed", &[]),
+            [start, nat(0), nat(0), c("Layout.nothing", &[])],
+        );
+        (fields.iter().cloned()).fold(none, |p, l| self.call(next, [p, l]))
+    }
+
+    /// Fields in the order that their layouts decide (`layout.order`). `least`
+    /// is the exponent of an alignment that the whole has at least.
+    fn ordered(self, start: Tm, least: Tm, fields: &[Tm]) -> Tm {
+        let layout = layout_type(self.numbers.pointer_bits);
+        let none = apps(c("List.Nil", &[1]), [layout.clone()]);
+        let list = (fields.iter().rev().cloned()).fold(none, |rest, l| {
+            apps(c("List.Cons", &[1]), [layout.clone(), l, rest])
+        });
+        self.call("Layout.ordered", [start, least, list])
+    }
+
     /// Preserve an open field layout verbatim for a newtype. Multiple identical fields
     /// use the array rule, including its check on the total size.
-    fn record(self, mut fields: Vec<Layout>) -> Layout {
+    fn record(self, mut fields: Vec<Layout>, order: &Order) -> Layout {
         if fields.iter().any(|l| matches!(l, Layout::Open(_))) {
             fields.retain(|l| !matches!(l, Layout::Known(l) if *l == numbers::Layout::ZERO));
             if let [Layout::Open(first), rest @ ..] = &fields[..]
@@ -528,25 +553,93 @@ impl Rule<'_> {
                     .iter()
                     .all(|l| matches!(l, Layout::Open(t) if t == first))
             {
-                let n = fields.len() as u64;
+                let n = fields.len();
                 let field = fields.pop().unwrap();
                 return if n == 1 {
                     field
                 } else {
-                    self.array(field, &Len::Lit { n })
+                    self.repeated(field, n, order)
                 };
             }
         }
-        self.r#struct(fields)
+        self.r#struct(fields, order)
     }
 
-    fn r#struct(self, fields: impl IntoIterator<Item = Layout>) -> Layout {
-        let start = if self.written {
-            Parts::Open(self.parts(Parts::NONE))
-        } else {
-            Parts::NONE
+    /// A struct of `n` fields of the layout `l`, at least two
+    /// (`Layout.repeated`).
+    fn repeated(self, l: Layout, n: usize, order: &Order) -> Layout {
+        if !self.written && matches!((&l, order.least()), (Layout::Known(_), Some(_))) {
+            return self.r#struct(vec![l; n], order);
+        }
+        let args = [order.term(), self.term(l), nat(n as u128)];
+        Layout::Open(self.call("Layout.repeated", args))
+    }
+
+    /// A struct, a tuple or a variant of these fields, without the alignment
+    /// that it is declared with.
+    fn r#struct(self, fields: Vec<Layout>, order: &Order) -> Layout {
+        let known: Option<Vec<_>> = (fields.iter())
+            .map(|l| match l {
+                Layout::Known(l) => Some(*l),
+                Layout::Open(_) => None,
+            })
+            .collect();
+        let parts = match (known, order.least()) {
+            (Some(fields), Some(least)) if !self.written => Parts::Known(
+                match order.fixed {
+                    true => numbers::as_declared(&fields, least),
+                    false => numbers::place(&fields, 0, least),
+                }
+                .0,
+            ),
+            _ => {
+                let fields: Vec<_> = fields.into_iter().map(|l| self.term(l)).collect();
+                let row = |next| self.in_row(next, nat(0), &fields);
+                Parts::Open(match (fields.len(), order.fixed) {
+                    (..=1, _) => row("Layout.field"),
+                    (_, false) => self.ordered(nat(0), order.term(), &fields),
+                    (_, true) => apps(
+                        c("Layout.better", &[]),
+                        [order.term(), row("Layout.field"), row("Layout.field_last")],
+                    ),
+                })
+            }
         };
-        self.whole(fields.into_iter().fold(start, |p, l| self.field(p, l)))
+        self.whole(parts)
+    }
+}
+
+/// How the fields of a struct lie.
+#[derive(Default)]
+struct Order {
+    /// As they are declared (`layout.repr`), and not as `layout.order` has it.
+    fixed: bool,
+    /// The alignment that the struct declares (`layout.repr.align`).
+    align: Option<Len>,
+}
+
+impl Order {
+    const FIXED: Order = Order {
+        fixed: true,
+        align: None,
+    };
+
+    /// The exponent of the alignment, where it is known.
+    fn least(&self) -> Option<u32> {
+        match &self.align {
+            None => Some(0),
+            Some(Len::Lit { n }) => Some(proverb_target::alignment(*n).map_or(0, u64::ilog2)),
+            Some(Len::Param { .. }) => None,
+        }
+    }
+
+    fn term(&self) -> Tm {
+        let n = match &self.align {
+            None => return nat(0),
+            Some(Len::Lit { n }) => nat(u128::from(*n)),
+            Some(Len::Param { name }) => var(name),
+        };
+        apps(c("Layout.exponent", &[]), [n])
     }
 }
 
@@ -692,7 +785,9 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
             let l = of(w, depth, *elem)?;
             rule.array(l, &len)
         }
-        Ty::Tuple { elems, .. } => rule.r#struct(fields(w, depth, &elems, None)?),
+        Ty::Tuple { elems, .. } => {
+            rule.r#struct(fields(w, depth, &elems, None)?, &Order::default())
+        }
         t @ Ty::Named { .. } => {
             let phantom = w.d.phantom(&t);
             let Ty::Named {
@@ -712,6 +807,10 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
                 let at = (&s.type_params[..], &types[..], &evidence.0[..]);
                 let field_types = s.parts();
                 let ls = struct_fields(w, depth, s, at)?;
+                let order = Order {
+                    fixed: s.fixed_layout,
+                    align: s.align.as_ref().map(|n| n.subst(&types)),
+                };
                 let l = if w.written {
                     // Decide whether the fields repeat on the declaration.
                     // Substitution can make two distinct parameters equal.
@@ -720,19 +819,19 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
                         None => Layout::ZERO,
                         Some(_) if ls.len() == 1 => ls[0].clone(),
                         Some(t) if s.conditions.is_empty() && ts.all(|u| u == t) => {
-                            rule.array(ls[0].clone(), &Len::Lit { n: ls.len() as u64 })
+                            rule.repeated(ls[0].clone(), ls.len(), &order)
                         }
-                        _ => rule.r#struct(ls),
+                        _ => rule.r#struct(ls, &order),
                     }
                 } else {
-                    rule.record(ls)
+                    rule.record(ls, &order)
                 };
                 let l = match s.cell {
                     Some(_) => rule.in_cell(l),
                     None => l,
                 };
-                return Some(match &s.align {
-                    Some(n) => rule.aligned(n.subst(&types), l),
+                return Some(match order.align {
+                    Some(n) => rule.aligned(n, l),
                     None => l,
                 });
             }
@@ -754,15 +853,19 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
             } else {
                 Parts::NONE
             };
-            let payloads =
-                (variants.into_iter()).fold(start, |p, ls| rule.variant(p, rule.r#struct(ls)));
+            let order = Order {
+                fixed: e.fixed_layout || e.tag.is_some(),
+                align: None,
+            };
+            let payloads = (variants.into_iter())
+                .fold(start, |p, ls| rule.variant(p, rule.r#struct(ls, &order)));
             let union = rule.whole(payloads);
             match &e.tag {
                 // a struct of C: the tag, then the union of the payloads
                 // (`layout.repr.tag`)
                 Some(tag) if !e.union => {
                     let tag = of(w, depth, tag.clone())?;
-                    rule.r#struct([tag, union])
+                    rule.r#struct(vec![tag, union], &Order::FIXED)
                 }
                 _ => union,
             }

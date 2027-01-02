@@ -1286,6 +1286,7 @@ impl Linker<'_, '_> {
             fields: vec![],
             align: None,
             shared_writes: false,
+            fixed: false,
             numbers: vec![],
         });
         let mut fields = vec![];
@@ -1406,6 +1407,7 @@ impl Linker<'_, '_> {
                     fields: vec![],
                     align: None,
                     shared_writes: false,
+                    fixed: true,
                     numbers: vec![],
                 });
                 let word = self.runtime(&self.cx.usize_rty())?;
@@ -1454,6 +1456,7 @@ impl Linker<'_, '_> {
                     has_erased_fields: false,
                     foreign: false,
                     shared_writes: false,
+                    fixed: true,
                     numbers: vec![],
                     fields: vec![],
                     align: None,
@@ -1479,6 +1482,7 @@ impl Linker<'_, '_> {
                     linkage: crate::Linkage::Internal,
                     variants: vec![],
                     untagged: true,
+                    fixed: false,
                     tag: None,
                     tag_values: vec![],
                 });
@@ -1507,6 +1511,7 @@ impl Linker<'_, '_> {
                     fields: vec![],
                     align: None,
                     shared_writes: false,
+                    fixed: true,
                     numbers: vec![],
                 });
                 let mut fields = vec![];
@@ -1597,6 +1602,7 @@ impl Linker<'_, '_> {
                         fields: vec![],
                         align,
                         shared_writes,
+                        fixed: decl.fixed_layout,
                         numbers: vec![],
                     });
                     if foreign {
@@ -1685,6 +1691,7 @@ impl Linker<'_, '_> {
                     },
                     variants: vec![],
                     untagged: decl.is_some_and(|d| d.union),
+                    fixed: decl.is_some_and(|d| d.fixed_layout),
                     tag: None,
                     tag_values,
                 });

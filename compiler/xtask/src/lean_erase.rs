@@ -426,6 +426,11 @@ impl Canon<'_> {
             .filter_map(|s| Some((s.name.as_str(), s.align?)))
             .collect();
         aligned.sort_unstable();
+        // the structs and the enums with a fixed layout, by name
+        let structs_fixed = self.p.structs.iter().filter(|s| s.fixed).map(|s| &s.name);
+        let enums_fixed = self.p.enums.iter().filter(|e| e.fixed).map(|e| &e.name);
+        let mut fixed: Vec<_> = structs_fixed.chain(enums_fixed).collect();
+        fixed.sort_unstable();
         // the structs whose bytes change behind a `&`, by name
         let mut shared: Vec<&str> = (self.p.structs.iter())
             .filter(|s| s.shared_writes)
@@ -453,6 +458,7 @@ impl Canon<'_> {
             "tagValues": tag_values,
             "never": never,
             "aligned": aligned,
+            "fixed": fixed,
             "shared": shared,
             "numbers": numbers,
             "functions": functions.into_values().collect::<Vec<_>>(),
@@ -744,7 +750,7 @@ mod tests {
             serde_json::to_vec(&empty).unwrap(),
         )
         .unwrap();
-        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[], "tags":[], "tagValues":[], "never":[], "aligned":[], "shared":[], "numbers":[]});
+        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[], "tags":[], "tagValues":[], "never":[], "aligned":[], "fixed":[], "shared":[], "numbers":[]});
         let answer =
             |name: &str| json!({"name":name, "erased":ir, "shared":ir, "threshold":ir}).to_string();
         for name in ["first", "second"] {

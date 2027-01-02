@@ -4433,7 +4433,7 @@ enum FieldQuery {
 }
 
 fn repeated_field(st: &mut Store, query: FieldQuery, record: Tm, premise: Tm) -> Option<Tm> {
-    let [m, elem, n] = args_of(st, record, "Layout.array")?;
+    let [m, elem, n] = super::layouts::array(st, record)?;
     let mut index = 0usize;
     let offset = match query {
         // The first offset may have folded away with the addition.
@@ -4517,7 +4517,7 @@ pub(super) fn field_bound(
                 return None;
             };
             let &[m, parts] = &args[..] else { return None };
-            Some((term, m, parts))
+            Some((term, m, super::layouts::fixed_row(st, parts)))
         }) else {
             continue;
         };

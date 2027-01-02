@@ -24,7 +24,9 @@ use super::{Cx, Instance, InstanceKey, Key, trait_decl, unsupported};
 use crate::ir::*;
 use crate::{IntegerValue, Result};
 use shared::shared_sig;
-pub(crate) use shared::{Constraints, RECORD, byte_ptr, integer, thunk_abi, u64_const};
+pub(crate) use shared::{
+    Constraints, RECORD, byte_ptr, integer, product_words, thunk_abi, u64_const,
+};
 
 // Recognize a checked body by its entire runtime shape, never its name.
 // Keep the erased arguments and gives out of this test. They have already
@@ -3399,9 +3401,9 @@ pub(crate) struct RuntimeSig {
 /// may name its type parameters.
 pub(crate) struct SharedSig {
     pub type_params: Vec<c::TyParam>,
-    /// The enums among the types of the parameters and the result whose layout
-    /// depends on a type parameter. The caller passes what it knows of each.
-    pub enums: Vec<Ty>,
+    /// The types among those of the parameters and the result whose layout depends
+    /// on a type parameter. The caller passes what it knows of each.
+    pub layouts: Vec<Ty>,
     pub params: Vec<(String, (CMode, Ty))>,
     pub ret: FnResult,
     pub intrinsic: Option<c::Intrinsic>,
