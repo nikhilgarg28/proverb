@@ -201,6 +201,7 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
         if ← eat "}" then return .tailIf x yes no
     return .branch x yes no (← block result outer)
   if ← eat "match" then
+    discard (eat "*")
     let root ← pop
     want "{"
     let first ← pop
@@ -284,7 +285,11 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
     let value ← atom result true
     want ";"
     return .assign x value (← block result outer) path
-  | x :: "=" :: _ =>
+  | "*" :: x :: "}" :: rest =>
+    set rest
+    return .ret (.localVar x)
+  | "*" :: x :: "=" :: _ | x :: "=" :: _ =>
+    discard (eat "*")
     want x; want "="
     let v ← atom result true
     want ";"
@@ -395,7 +400,14 @@ def parse (cs : List (String × Nat)) : Parser (List Input) := do
           return (x,y)
       else pure []
       want "{"
-      fs := (name,{params,result,needs,finalEquals},← block result true) :: fs
+      -- As in FinishImport, a written star uses the parameter's place.
+      -- Keep the name for writtenDeref to check against the parameter mode.
+      let before ← get
+      let body ← block result true
+      let tokens := before.take (before.length - (← get).length)
+      let writtenStars := (tokens.zip (tokens.drop 1)).filterMap fun (t,x) =>
+        if t == "*" then some x else none
+      fs := (name,{params,result,needs,finalEquals,writtenStars},body) :: fs
     | t => throw s!"unsupported item {t}"
   if fs.isEmpty then throw "no functions"
   w := {w with functions := (fs.map fun (x,h,_) => (x,h)) ++ w.functions}
@@ -403,7 +415,7 @@ def parse (cs : List (String × Nat)) : Parser (List Input) := do
 
 def read (text : String) : Except String (List Input) := do
   let code := String.intercalate " " ((text.splitOn "\n").map fun s => ((s.splitOn "//").headD "").trimAscii.toString)
-  let spaced := "#{}()[]:;.,@&<>≠=+-".toList.foldl (fun s c =>
+  let spaced := "#{}()[]:;.,@&<>≠=+-*".toList.foldl (fun s c =>
     s.replace (String.singleton c) (" " ++ String.singleton c ++ " ")) (code.replace "!==" "≠")
   let ts := (spaced.splitOn " ").filter (· != "")
   let (body,cs) ← match ts.dropWhile (· != "const") with
