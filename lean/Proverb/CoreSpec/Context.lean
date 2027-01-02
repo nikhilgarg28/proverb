@@ -1519,7 +1519,7 @@ inductive PlaceOk : State Tm LT → Place Tm LT → RPlace Tm → CTy Tm LT → 
 
 /-- `core.check.move`, `core.check.copy`, `core.check.literal`,
 `core.check.fn-address`: `o` has type `T` and value `t`, and leaves `S'`. A
-function whose signature's types name one of its parameters has no address:
+function whose signature's types name the initial or final value of a parameter has no address:
 a pointer type has no names for its parameters, so the name would be taken for
 one of the function that takes the address. A
 C-ABI function that takes a right has no address, since foreign code passes
@@ -1551,7 +1551,8 @@ inductive OperandOk : State Tm LT → Operand Tm LT → CTy Tm LT → Tm → Sta
   | fnAddr {S g types indices es sig R σ} :
       D.sig (.fn g) es = some sig → sig.erased = false → sig.needs = [] → sig.gives = [] →
       sig.ret = .owned R → (sig.cAbi = true → ∀ q ∈ sig.params, ¬ D.lendable q.2.2) →
-      (∀ x ∈ sig.params, ¬ tyMentions K R x.1 ∧ ∀ q ∈ sig.params, ¬ tyMentions K q.2.2 x.1) →
+      (∀ x ∈ sig.params, ∀ y ∈ [x.1, finalName x.1],
+        ¬ tyMentions K R y ∧ ∀ q ∈ sig.params, ¬ tyMentions K q.2.2 y) →
       Instantiates K D S.logic sig.typeParams sig.generic ⟨.fn g, types, indices, es⟩ σ →
       ClosedArgs K D S sig ⟨.fn g, types, indices, es⟩ →
       OperandOk S (.fnAddr g types indices es)

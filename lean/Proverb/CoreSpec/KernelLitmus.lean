@@ -5022,6 +5022,14 @@ def pointerNameCases : List TraitCase :=
     { name := "the address of a function whose result type names its parameter, spelled as one of the caller's"
       structs := [decl], sig := sig, impls := [], fns := [("same", same "b")], bodies := [("same", build "b")]
       body := result "b", expect := "core.check.fn-address" },
+    -- Both signatures have a mutable b. The result of same names its
+    -- own final value, which a pointer cannot bind to the caller's.
+    { name := "the address of a function whose result names the final value of a mutable parameter"
+      structs := [decl], impls := [], bodies := []
+      fns := [("same", { params := [("b", .mut, .bool)], ret := .owned (at_ (finalName "b")) })]
+      sig := { params := [("b", .mut, .bool)]
+               ret := .owned (.fnPtr [.mut] [.bool] (at_ (finalName "b"))) }
+      body := .ret (.fnAddr "same" [] []) [], expect := "core.check.fn-address" },
     { name := "the address of a function whose parameter's type names another parameter"
       structs := [decl], sig := { params := [("b", .val, .bool)], ret := .owned .bool }
       impls := [], fns := [("take", take)], bodies := [("take", .ret (.copy (loc "b")) [])]

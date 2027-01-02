@@ -2190,11 +2190,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let FnResult::Owned { ty: r } = &sig.ret else {
                     fail!(Rule::CheckFnAddress, "the function yields places")
                 };
-                // A pointer type has no names for its parameters: one in it
-                // would be taken for a name of this function.
-                let own = |t: &Ty| sig.params.iter().any(|q| t.mentions(self.st, &q.0));
+                // A pointer type binds neither the initial nor the final
+                // value of a parameter. Check before substituting caller names.
+                let names = |x: &str| {
+                    r.mentions(self.st, x) || sig.params.iter().any(|q| q.1.1.mentions(self.st, x))
+                };
                 need!(
-                    !own(r) && !sig.params.iter().any(|q| own(&q.1.1)),
+                    !sig.params
+                        .iter()
+                        .any(|q| names(&q.0) || names(&final_name(&q.0))),
                     Rule::CheckFnAddress,
                     "a type in the function's signature names a parameter"
                 );
