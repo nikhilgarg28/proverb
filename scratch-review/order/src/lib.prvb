@@ -1,0 +1,17 @@
+fn bump(s: &mut [u8]) -> usize {
+    if s.len() == 0 { return 0; }
+    let old = s[0];
+    s[0] = old.wrapping_add(1);
+    if old < 4 { old as usize } else { 0 }
+}
+pub extern fn place(d: &mut [u8], s: &mut [u8]) {
+    if d.len() < 8 { return; }
+    let i = bump(&mut s);
+    if i < d.len() {
+        d[i] = u8::truncate(bump(&mut s));
+    }
+}
+pub extern fn both(d: &mut [u8], s: &mut [u8]) {
+    if d.len() < 8 { return; }
+    d[bump(&mut s) & 7] = u8::truncate(bump(&mut s));
+}

@@ -1,0 +1,4 @@
+pub extern fn id(x: u32) -> u32 { x }
+
+/// About a proposition at the end.
+prop Last(n: Int) = n >= 0;

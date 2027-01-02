@@ -1,0 +1,5 @@
+pub extern fn wide() -> bool {
+    let big: u64 = 1u64 << 40;
+    big > 1 << 39
+}
+pub extern fn neg(x: i32) -> i32 needs() { if x > -100 { x } else { -100 } }

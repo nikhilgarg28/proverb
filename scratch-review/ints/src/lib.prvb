@@ -1,0 +1,12 @@
+pub extern fn a() -> u64 {
+    let x = 1 << 40;
+    x
+}
+pub extern fn b() -> u32 {
+    let x = -5;
+    (x as i64) as u32
+}
+pub extern fn c() -> bool {
+    let x = 7;
+    x / 2 == 3
+}

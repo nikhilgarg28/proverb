@@ -1,0 +1,7 @@
+pub mod a { pub fn two(x: u32) -> u32 { x & 2 } }
+pub mod b {
+    use super::a::two;
+    use super::a::two as deux;
+    pub extern fn calls(x: u32) -> u32 { two(x) | deux(x) }
+}
+pub extern fn words(gen: u32, r#async: u32) -> u32 { gen }

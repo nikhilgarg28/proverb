@@ -1,0 +1,21 @@
+//! Crate text.
+
+/// What a good index is.
+prop Good(n: Int) = n >= 0;
+
+/// Adds one, wrapping.
+pub extern fn next(x: u32) -> u32 {
+    let one = 1u32; // the step
+    let y = x.wrapping_add(one); // may wrap
+
+    // A paragraph after a blank line.
+    let z = y.wrapping_mul(
+        3u32, // three, not two
+    );
+    z // the result
+}
+
+pub extern fn same(x: u32) -> u32 {
+    /* a block comment */
+    x
+}

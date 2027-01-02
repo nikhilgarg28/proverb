@@ -1,0 +1,1 @@
+pub extern fn words(gen: u32, dyn: u32) -> u32 { gen & dyn }
