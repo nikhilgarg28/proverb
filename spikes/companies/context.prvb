@@ -1,0 +1,10 @@
+use std::logical::Nat;
+
+// A probe for source support. No constructor, trusted rule, or bodyless fn.
+pub perm LockContext(highest: Nat);
+
+fn may_wait<low: Nat, high: Nat>()
+    needs(&LockContext(low), @(low < high))
+{}
+
+fn main() {}
