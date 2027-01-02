@@ -36,6 +36,7 @@ pub mod atomic;
 // Changing the type of stored values (`corp.convert`).
 #[path = "convert.prvb"]
 pub mod convert;
+
 pub use foundation::corp::convert::{convert_at, related, relabels};
 
 // A Corp's view of memory: its own blocks and their records, nothing of
