@@ -60,6 +60,35 @@ fn tail(t: [u32; 4]) needs(@(t[2] < 100), @(t[3] < 100)) {
 }
 
 #[test]
+fn failed_slot_test_shows_the_missing_element() {
+    let source = r#"use std::heap::Slot;
+fn need(a: [Slot<u32>; 3])
+    needs(@(forall |i: Nat| i < 3 ==> matches!(snap!(a)[i], Slot::Init(_)))) {}
+fn test(a: [Slot<u32>; 3])
+    needs(@(matches!(snap!(a)[0], Slot::Init(_))), @(matches!(snap!(a)[2], Slot::Init(_)))) {
+    need(a) # (prove!(_) by unroll);
+}"#;
+    let shown = check(source, false);
+    assert!(
+        shown.contains("`check` could not prove `matches!(a[1], Slot::Init(_))`"),
+        "{shown}"
+    );
+    let empty = source.replacen("Slot::Init(_)", "Slot::Uninit", 1);
+    let shown = check(&empty, false);
+    assert!(
+        shown.contains("`check` could not prove `matches!(a[0], Slot::Uninit)`"),
+        "{shown}"
+    );
+    // Knowing that slot 0 is filled says nothing about its payload.
+    let guarded = source.replacen("Slot::Init(_)", "Slot::Init(v) if v === 7", 1);
+    let shown = check(&guarded, false);
+    assert!(
+        shown.contains("`check` could not prove `match a[0] { .. }`"),
+        "{shown}"
+    );
+}
+
+#[test]
 fn first_unproved_case() {
     let shown = check(litmus!("facts.reject"), false);
     for phrase in [

@@ -352,6 +352,19 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
             }
             View::Model { t, .. } => return self.written(t),
             View::Record { s, values } => return self.record(s, values),
+            View::Cases { s, t, arms, .. } => {
+                if let Some(pattern) = self.variant_pattern(s, arms) {
+                    return (
+                        format!("matches!({}, {pattern})", self.term(t)),
+                        Tight::Whole,
+                    );
+                }
+                self.cut = true;
+                return (
+                    format!("match {} {{ .. }}", self.term(t)),
+                    Tight::Quantifier,
+                );
+            }
             _ => {}
         }
         // a number of the machine is its value and that it fits
@@ -384,6 +397,42 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
             return (format!("({text})({})", to.join(", ")), Tight::Whole);
         }
         self.unwritten()
+    }
+
+    /// A snapshot pattern test has one true arm and all other arms false.
+    /// A guard using the payload is not a wildcard pattern.
+    fn variant_pattern(&self, s: ShapeId, arms: Tms) -> Option<String> {
+        let st = &*self.logic.st;
+        let ShapeView::Named { name, .. } = st.shape_view(s) else {
+            return None;
+        };
+        let decl = self.logic.k.types().snap(st.name(name))?;
+        let arms = st.tms_items(arms);
+        if decl.is_struct || decl.variants.len() != arms.len() {
+            return None;
+        }
+        let mut found = None;
+        for (i, mut arm) in arms.into_iter().enumerate() {
+            let arity = decl.fields_at(st, i).len();
+            for _ in 0..arity {
+                let View::Lam { body, .. } = st.tm_view(arm) else {
+                    return None;
+                };
+                arm = body;
+            }
+            if is_const(st, arm, "False") {
+                continue;
+            }
+            if found.is_some() || !is_const(st, arm, "True") {
+                return None;
+            }
+            let mut pattern = format!("{}::{}", source_name(&decl.name), decl.variants[i].0);
+            if arity != 0 {
+                pattern.push_str(&format!("({})", vec!["_"; arity].join(", ")));
+            }
+            found = Some(pattern);
+        }
+        found
     }
 
     /// A struct or a tuple that is written out.
