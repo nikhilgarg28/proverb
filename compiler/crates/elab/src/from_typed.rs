@@ -32,7 +32,7 @@ use std::mem;
 use std::sync::{Arc, OnceLock};
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::error::{Unfound, Why};
+use proverb_core::chapter13::error::{Unfound, UnrollHint, Why};
 use proverb_core::chapter13::snaps::Eliminator;
 use proverb_core::proof_kernel::Level;
 use proverb_store::terms::Store;
@@ -3299,7 +3299,7 @@ pub enum SourceMessage {
     Text(Box<str>),
     /// What a strategy was left with, or why it stopped.
     Unfound(Box<Unfound>),
-    Unroll(Box<str>),
+    Unroll(Box<UnrollHint>),
     ArithmeticBound(Box<str>),
     /// No local of this type, written as the source would, is in scope
     /// for a call's entry of this mode (`fn.contract.find`).
@@ -7380,17 +7380,29 @@ fn unfilled(
             construct: String::from(what).into(),
             ..error(node, "", None, true)
         },
-        Some(Why::Unroll(range)) => error(
-            node,
-            "a proof",
-            Some(SourceError {
-                file,
-                code: crate::codes::PROOF_NOT_FOUND.0,
-                message: SourceMessage::Unroll(range),
-                help: String::new(),
-            }),
-            false,
-        ),
+        Some(Why::Unroll(mut hint)) => {
+            // Logic calls leave one hole per omitted proof at the call node.
+            if let Some(h) = hole.filter(|h| !h.callee.is_empty()) {
+                for other in holes
+                    .iter()
+                    .filter(|q| q.node == node && q.callee == h.callee && q.below.is_none())
+                {
+                    hint.before += usize::from(other.id < id);
+                    hint.after += usize::from(other.id > id);
+                }
+            }
+            error(
+                node,
+                "a proof",
+                Some(SourceError {
+                    file,
+                    code: crate::codes::PROOF_NOT_FOUND.0,
+                    message: SourceMessage::Unroll(hint),
+                    help: String::new(),
+                }),
+                false,
+            )
+        }
         Some(Why::Note(note)) => unproved(Some(note.into())),
         None => unproved(None),
     }

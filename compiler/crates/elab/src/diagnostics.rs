@@ -1,7 +1,7 @@
 //! Map failed source obligations back to the syntax that introduced them.
 //! The driver and corpus tools supply their own source files and rendering.
 use crate::from_typed::{FnOrigins, SourceError, SourceMessage};
-use proverb_core::chapter13::error::{Cause, CoreError, Rule, Unfound, Why};
+use proverb_core::chapter13::error::{Cause, CoreError, Rule, Unfound, UnrollHint, Why};
 use proverb_syntax::{Code, Diagnostic, Kind, Node, SourceText, Span, Tree};
 use proverb_typed::Mode;
 
@@ -119,16 +119,17 @@ fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree, text: &SourceTex
             "A closure uses only what it lists. Write `needs({mode}{ty}{arguments})` after its parameters, and braces around its body.{key}"
         ));
     }
-    if let SourceMessage::Unroll(range) = &error.message {
-        return d.help(unroll_help(at, tree, text, range));
+    if let SourceMessage::Unroll(hint) = &error.message {
+        return d.help(unroll_help(at, text, hint, false));
     }
     d.help(error.help.clone())
 }
 
 /// Only on a failed automatic proof. Keep the receiver and arguments
 /// of a call, since its proof belongs in the explicit contract list.
-fn unroll_help(at: Node<'_>, tree: &Tree, text: &str, range: &str) -> String {
-    let shadowed = tree.root().children().any(|item| {
+fn unroll_help(at: Node<'_>, text: &str, hint: &UnrollHint, guarantee: bool) -> String {
+    // Resolution gives an inline module its own file and item list.
+    let shadowed = at.file().children().any(|item| {
         item.child(Kind::Ident)
             .is_some_and(|n| n.text(text) == "unroll")
             || (item.kind() == Kind::UseItem
@@ -142,8 +143,33 @@ fn unroll_help(at: Node<'_>, tree: &Tree, text: &str, range: &str) -> String {
         "unroll"
     };
     let proof = format!("prove!(_) by {name}");
+    let range = &hint.range;
+    let entries = || {
+        format!(
+            "# ({}{proof}{})",
+            "_, ".repeat(hint.before),
+            ", _".repeat(hint.after)
+        )
+    };
+    if guarantee {
+        // A list directly after a call supplies its needs. Parentheses
+        // make the list belong to the enclosing function's result.
+        let entries = entries();
+        if matches!(
+            at.kind(),
+            Kind::CallExpr | Kind::MethodCall | Kind::DerefExpr
+        ) {
+            let value = at.text(text);
+            return format!(
+                "To prove the guarantee for each number in `{range}`, return `({value}) {entries}`."
+            );
+        }
+        return format!(
+            "To prove the guarantee for each number in `{range}`, write `{entries}` after the returned value."
+        );
+    }
     let suggestion = match at.kind() {
-        Kind::CallExpr | Kind::MethodCall => format!("{} # ({proof})", at.text(text)),
+        Kind::CallExpr | Kind::MethodCall => format!("{} {}", at.text(text), entries()),
         _ => proof,
     };
     format!("To prove the goal for each number in `{range}`, write `{suggestion}`.")
@@ -381,7 +407,10 @@ pub fn rejection<'a>(
             return Ok((f.file, d));
         }
         failure.message = GUARANTEE.into();
-        failure.help = GUARANTEE_HELP.into();
+        failure.help = match e.why.as_deref() {
+            Some(Why::Unroll(hint)) => unroll_help(at, text, hint, true),
+            _ => GUARANTEE_HELP.into(),
+        };
         if let Some(gives) = tree.node(f.decl.0).child(Kind::Gives) {
             failure
                 .notes
@@ -413,8 +442,8 @@ pub fn rejection<'a>(
     {
         return Ok((f.file, d));
     }
-    if let Some(Why::Unroll(range)) = e.why.as_deref() {
-        failure.help = unroll_help(at, tree, text, range);
+    if let Some(Why::Unroll(hint)) = e.why.as_deref() {
+        failure.help = unroll_help(at, text, hint, false);
     }
     Ok((f.file, failure.at(at, text)))
 }

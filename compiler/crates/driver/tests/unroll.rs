@@ -134,3 +134,67 @@ fn unroll_is_explicit_and_bounded() {
         "{shown}"
     );
 }
+
+#[test]
+fn contract_position() {
+    let source = r#"fn need(n: u32, t: [u32; 3]) needs(@(n < 5), @(forall |i: Nat| i < 3 ==> t[i] < 100)) {}
+
+fn caller(n: u32, t: [u32; 3]) needs(@(n < 5), @(t[0] < 100), @(t[1] < 100), @(t[2] < 100)) {
+    need(n, t);
+}"#;
+    let shown = check(source, false);
+    let suggestion = "need(n, t) # (_, prove!(_) by unroll)";
+    assert!(shown.contains(&format!("write `{suggestion}`")), "{shown}");
+    check(&source.replace("need(n, t)", suggestion), true);
+    let first = source
+        .replace("@(n < 5), @(forall", "@(forall")
+        .replace("t[i] < 100))", "t[i] < 100), @(n < 5))");
+    let suggestion = "need(n, t) # (prove!(_) by unroll, _)";
+    let shown = check(&first, false);
+    assert!(shown.contains(&format!("write `{suggestion}`")), "{shown}");
+    check(&first.replace("need(n, t)", suggestion), true);
+}
+
+#[test]
+fn inline_module_shadow() {
+    let source = r#"mod inner {
+    fn unroll() {}
+
+    fn small(t: [u32; 3])
+        needs(@(t[0] < 100), @(t[1] < 100), @(t[2] < 100))
+    {
+        let each: @(forall |i: Nat| i < 3 ==> t[i] < 100) = _;
+    }
+}"#;
+    let shown = check(source, false);
+    let proof = "prove!(_) by std::proof::unroll";
+    assert!(shown.contains(&format!("write `{proof}`")), "{shown}");
+    check(&source.replace("= _;", &format!("= {proof};")), true);
+}
+
+#[test]
+fn guarantee_at_return() {
+    let source = r#"fn seven() -> u32 { 7 }
+
+fn keep(t: [u32; 3]) -> (r: u32)
+    needs(@(t[0] < 100), @(t[1] < 100), @(t[2] < 100))
+    gives(@(forall |i: Nat| i < 3 ==> t[i] < 100))
+{
+    seven()
+}"#;
+    for (value, result) in [("7", "7"), ("seven()", "(seven())")] {
+        let source = source.replace("    seven()", &format!("    {value}"));
+        let shown = check(&source, false);
+        let entries = "# (prove!(_) by unroll)";
+        let hint = if value == result {
+            format!("write `{entries}` after the returned value")
+        } else {
+            format!("return `{result} {entries}`")
+        };
+        assert!(shown.contains(&hint), "{shown}");
+        check(
+            &source.replace(&format!("    {value}"), &format!("    {result} {entries}")),
+            true,
+        );
+    }
+}
