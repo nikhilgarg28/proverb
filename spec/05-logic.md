@@ -129,8 +129,9 @@ logic fn lt_trans(a: Int, b: Int, c: Int, ab: @(a < b), bc: @(b < c)) -> @(a < c
 ```
 
 r[logic.fn.total]
-Every recursive call of a logic fn is on a structurally smaller part of a
-parameter, exposed by a `match`, or it decreases a measure declared with
+For a logic fn that calls itself, one fixed order of its parameters must give
+structural descent at every recursive call ([logic.fn.total.nested](33-proposed-recursive-logical-types.md)),
+or every recursive call must decrease a measure declared with
 `#[decreases(e)]`, where `e` is a `Nat` or an `Int`. At each recursive call
 the measure must be smaller, and for an `Int` non-negative; both are proof
 obligations. There is no mutual recursion for now. Recursion on a proof of a

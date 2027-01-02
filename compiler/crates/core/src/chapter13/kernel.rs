@@ -347,6 +347,7 @@ pub fn tuple_scope_impl(
         None => t.interface,
     };
     Some(super::Impl {
+        closed: vec![],
         name: name.to_string(),
         type_params: (0..n)
             .map(|j| TyParam {
@@ -432,6 +433,7 @@ pub fn discard_impl(p: &super::Program, name: &str, st: Option<&mut Store>) -> O
     let assocs = t.assocs.iter().map(|a| (*a, Ty::tuple(vec![])));
     let members = (t.members.iter()).map(|(m, _)| (*m, DISCARD_DROP.into()));
     Some(super::Impl {
+        closed: vec![],
         name: name.to_string(),
         ty: param.arg(),
         type_params: vec![param],
@@ -7508,7 +7510,7 @@ impl<'p> Kernel<'p> {
 
     /// The level of a model argument while building the logical context.
     /// Calling kernel inference here would ask for that same context.
-    fn type_level(&self, st: &mut Store, t: Tm) -> Option<u32> {
+    pub fn type_level(&self, st: &mut Store, t: Tm) -> Option<u32> {
         let (head, _) = mk::spine(st, t);
         match st.tm_view(head) {
             View::Var { x } => {
@@ -7887,7 +7889,8 @@ impl<'p> Kernel<'p> {
                     let motive = mk::lam(st, here, result);
                     let s = super::terms::shift_shape(st, s, 1);
                     let value = mk::bound(st, 0);
-                    mk::cases(st, s, value, motive, 1, &arms)
+                    let level = self.type_level(st, model)?;
+                    mk::cases(st, s, value, motive, level, &arms)
                 } else {
                     let d = declared(&self.program.structs, name)?;
                     let model = self.model_at_args(st, at, &d.type_params, d.model?, args)?;
@@ -9799,7 +9802,10 @@ impl<'p> Kernel<'p> {
                 let r = mk::shape_ty(st, s);
                 let body = super::terms::shift(st, r, 1);
                 let family = mk::lam(st, r, body);
-                mk::cases(st, s, *t, family, 1, &arms)
+                let Some(level) = self.type_level(st, r) else {
+                    return mk::unrepresented(st, "a payload of a type of no known universe");
+                };
+                mk::cases(st, s, *t, family, level, &arms)
             }
             RProj::Fixed(width, _) => {
                 let Ty::Slice { elem } = ty else {
@@ -10048,9 +10054,13 @@ impl<'p> Kernel<'p> {
         match e.shape {
             Some(s) => {
                 let a = mk::shape_ty(st, s);
+                let Some(level) = self.type_level(st, a) else {
+                    return LogicalTy::None;
+                };
                 let w = mk::variant(st, s, v, &ys);
+                let equal = mk::c(st, "Eq", &[level]);
                 LogicalTy::Ty {
-                    r#type: eq(st, a, *t, w),
+                    r#type: mk::apps(st, equal, [a, *t, w]),
                 }
             }
             None => LogicalTy::None,
