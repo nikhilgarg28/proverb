@@ -33,6 +33,18 @@ def takeBody : Input.Src :=
     (.call {callee := .fn (Shared.glue "Guard")} [.val (.move (.loc "g"))] [] [] [])
     (.endE "u" (.ret (.const .unit) [])))
 
+-- Only the body of an introduction sees its proof binder.
+example : ScopedTerm [] [] (.intro true "h" (.numeral 0)
+    (.contradiction (.clash (.guardFact (.var "h") (.var "h"))
+      (.compared .lt (.var "h") (.var "h"))))) := by
+  simp [ScopedTerm]
+
+example : ¬ ScopedTerm [] [] (.intro false "h" (.var "h") (.var "h")) := by
+  simp [ScopedTerm]
+
+example : ¬ ScopedSort [] [] (.imp .falseProp (.neg (.lt (.numeral 0) (.var "free")))) := by
+  simp [ScopedSort, ScopedTerm]
+
 -- A declared record alone does not bring a logical index into scope.
 example : ¬ TypesInScope [("Tag",{fields := []})] []
     (.var "r" (.named "Tag" [] [.var "q"] []) (.ret (.const .unit) [])) := by
