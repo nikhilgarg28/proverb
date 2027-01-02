@@ -1,0 +1,5 @@
+trait Fact<const N: usize> { logic fn fact() -> @(N === N); }
+struct B { b: bool }
+impl<const N: usize> Fact<N> for B { logic fn fact() -> @(N === N) { _ } }
+logic fn good<const N: usize, X: Fact<N>>() -> @(N === N) { X::fact() }
+fn main() {}

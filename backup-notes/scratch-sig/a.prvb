@@ -1,0 +1,8 @@
+use std::marker::Phantom;
+use std::perm::Fungible;
+#[derive(Phantom, !Discard)]
+pub struct Pass<k: Nat> { _s: () }
+impl<k: Nat> Fungible for Pass<k> { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }
+fn eat<k: Nat>(x: u32) -> u32 needs(p: Pass<k>) { let Pass { _s } = p; x }
+fn a(x: u32) -> (r: u32) gives(Pass<{r}>) { x # (Pass { _s: () }) }
+fn main() -> u32 { let r = a(3u32); eat<{r}>(r) }

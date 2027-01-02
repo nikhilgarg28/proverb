@@ -1,0 +1,2 @@
+trait Fam { type Of<v: Snap<Self>>; fn go(&self) -> bool; }
+fn main() {}

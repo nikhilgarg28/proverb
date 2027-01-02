@@ -1,0 +1,3 @@
+trait Fam { type Out; type At<v: Snap<Self::Out>>; fn go(&self) -> bool; }
+fn good<X: Fam>(x: &X) -> bool { x.go() }
+fn main() {}

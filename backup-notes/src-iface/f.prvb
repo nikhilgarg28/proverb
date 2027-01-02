@@ -1,0 +1,5 @@
+trait Fam<T> { type At<n: Nat, h: @(n === 1)>; fn go(&self) -> bool; }
+struct B { b: bool }
+impl Fam<u8> for B { type At<n: Nat, h: @(n === 1)> = bool; fn go(&self) -> bool { self.b } }
+fn good<T, X: Fam<T>>(x: &X) -> bool { x.go() }
+fn main() {}

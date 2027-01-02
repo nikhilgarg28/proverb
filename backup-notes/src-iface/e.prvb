@@ -1,0 +1,5 @@
+trait Fam { type Of<v: Snap<Self>>; fn go(&self) -> bool; }
+struct B { b: bool }
+impl Fam for B { type Of<v: Snap<B>> = bool; fn go(&self) -> bool { self.b } }
+fn good<X: Fam>(x: &X) -> bool { x.go() }
+fn main() {}
