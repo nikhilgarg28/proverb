@@ -310,6 +310,8 @@ pub struct Used {
     called: BTreeSet<String>,
     tokio: BTreeSet<String>,
     runtime: String,
+    /// What the names of the C functions end with.
+    pub names: String,
     show: Option<Vec<String>>,
     pub count: Vec<String>,
     /// With `show`: the modules inside too, each item once.
@@ -328,6 +330,7 @@ impl Used {
                 "show" => used.show = Some(name.split("::").map(String::from).collect()),
                 "count" => used.count.push(name.into()),
                 "runtime" => used.runtime = name.into(),
+                "names" => used.names = name.into(),
                 "tokio" => drop(used.tokio.insert(name.into())),
                 _ => {}
             }

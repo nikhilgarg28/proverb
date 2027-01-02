@@ -3,7 +3,7 @@ use crate::facts::{
     Arg, Call, Callback, Facts, Function, Handle, Method, Param, Trait, TypeParam, output,
 };
 use crate::form::{Element, Form, Lang, Room, Wire, applied, fresh, helper, lent, slice, viewed};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write;
 
 #[derive(Default)]
@@ -225,6 +225,41 @@ pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
         }
     }
     (out.rust, files)
+}
+
+const FUNCTION: &str = "extern \"C\" fn ";
+
+/// Puts `end` behind the name of each C function. Two Proverb libraries in one
+/// C program each have functions of their own, which the linker would take for
+/// the same ones.
+pub fn only_here(shim: &str, files: &mut BTreeMap<String, String>, end: &str) -> String {
+    let names: HashSet<&str> = (shim.split(FUNCTION).skip(1))
+        .filter_map(|rest| Some(rest.split_once('(')?.0))
+        .collect();
+    for (path, text) in files {
+        // Elsewhere a function of a Rust crate may have such a name.
+        let declared = ["src/raw.prvb", "src/shim.h"].contains(&path.as_str());
+        *text = ended(text, &names, end, |before| {
+            before.ends_with("raw::") || declared && before.ends_with([' ', '*'])
+        });
+    }
+    ended(shim, &names, end, |before| before.ends_with(FUNCTION))
+}
+
+fn ended(text: &str, names: &HashSet<&str>, end: &str, is: impl Fn(&str) -> bool) -> String {
+    let word = |c: char| c == '_' || c.is_ascii_alphanumeric();
+    let (mut out, mut at) = (String::with_capacity(text.len()), 0);
+    while let Some(start) = text[at..].find(word).map(|i| at + i) {
+        let stop = text[start..].find(|c| !word(c));
+        let stop = stop.map_or(text.len(), |i| start + i);
+        out += &text[at..stop];
+        if names.contains(&text[start..stop]) && is(&text[..start]) {
+            out.push('_');
+            out += end;
+        }
+        at = stop;
+    }
+    out + &text[at..]
 }
 
 /// Whether a type is this type parameter, or belongs to it.
@@ -1866,6 +1901,9 @@ const RUST: &str = "//! Printed by the Proverb compiler. Do not edit.
 #![allow(dead_code, unused_unsafe, unused_variables, unreachable_code, unreachable_patterns, unused_parens, unused_braces, non_camel_case_types, clippy::all)]
 use std::ffi::c_void;
 use std::mem::{ManuallyDrop, MaybeUninit};
+
+#[cfg(not(panic = \"abort\"))]
+compile_error!(\"a panic of Rust has to end a Proverb program, so RUSTFLAGS can't set `panic`\");
 
 /// A value and its bytes are the same. What is padding in it stays unknown.
 fn to_bytes<T, B>(x: T) -> B {
