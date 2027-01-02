@@ -251,10 +251,25 @@ pub(crate) fn made_expression(
     let eval = Eval::new(ConstCx::of_body(reader, sigs));
     let spot = Spot::Item(id);
     let (file, decl) = spot.declaration(reader);
-    let mut todo = vec![(
-        initializer(decl).ok_or(NoValue::Unsupported)?,
-        eval.declared_ty(file, decl, spot.owner(reader)),
-    )];
+    let element = initializer(decl).ok_or(NoValue::Unsupported)?;
+    let want = eval.declared_ty(file, decl, spot.owner(reader));
+    constant_parts(&eval, file, element, want, false, |i| {
+        body.calls
+            .get(&i)
+            .is_some_and(|call| sigs.fns[call.function.0 as usize].const_fn)
+    })
+}
+
+fn constant_parts<'r>(
+    eval: &Eval<'_, 'r>,
+    file: FileId,
+    element: Node<'r>,
+    want: Want<'r>,
+    parameters: bool,
+    callable: impl Fn(u32) -> bool,
+) -> R<()> {
+    let reader = eval.reader;
+    let mut todo = vec![(element, want)];
     while let Some((e, want)) = todo.pop() {
         if let Shape::Static(target) = eval.shape(&want) {
             match eval.forms(file, e, &target)? {
@@ -266,10 +281,7 @@ pub(crate) fn made_expression(
                 Formed::Own => {}
             }
         }
-        if matches!(e.kind(), K::CallExpr | K::MethodCall)
-            && let Some(call) = body.calls.get(&e.index())
-            && sigs.fns[call.function.0 as usize].const_fn
-        {
+        if matches!(e.kind(), K::CallExpr | K::MethodCall) && callable(e.index()) {
             if e.kind() == K::MethodCall {
                 let recv = e
                     .children()
@@ -289,6 +301,14 @@ pub(crate) fn made_expression(
             && let Some(name) = name_of(e)
             && let Some(Def::Item(item)) = reader.def(file, name.index())
             && reader.item(item).kind == ItemKind::Fn
+        {
+            continue;
+        }
+        if parameters
+            && e.kind() == K::PathExpr
+            && let Some(tok) = name_of(e)
+            && let Some(Def::Local(l)) = reader.def(file, tok.index())
+            && l.kind == LocalKind::Generic
         {
             continue;
         }
@@ -479,6 +499,20 @@ impl<'e, 'r> Within<'e, 'r> {
             owner: self.owner,
             ..Eval::new(ConstCx::of_body(self.reader, self.sigs))
         }
+    }
+
+    pub(crate) fn array_expression(
+        self,
+        file: FileId,
+        element: Node<'r>,
+        ty: Ty,
+        callable: impl Fn(u32) -> bool,
+    ) -> R<()> {
+        constant_parts(&self.eval(), file, element, Want::Type(ty), true, callable)
+    }
+
+    pub(crate) fn literal_element(self, file: FileId, element: Node<'r>, ty: Ty) -> R<ConstValue> {
+        self.eval().expr(file, element, &Want::Type(ty))
     }
 
     /// Whether `e` forms a handle where a `Static<target>` is expected

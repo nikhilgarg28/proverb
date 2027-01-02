@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "use std::sync::Mutex;\n\nstatic SLOTS: [Mutex<u64>; 64] = [const { Mutex::new(0) }; 64];\nfn bump(i: usize) needs(&Globals, &mut Suspend, @(i < 64)) {\n    using SLOTS[i].lock() as mut n { *n = n.wrapping_add(1); }\n}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
   }
 }

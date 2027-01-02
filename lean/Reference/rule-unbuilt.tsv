@@ -2,13 +2,13 @@ rule	rfc	left
 const.eval.order	0243	Order initializers using transitive body dependencies.
 const.expr	0243	Made initializers admit calls. Plain constants and lengths remain.
 const.fn	0243	The reference parser recognizes the mark. The shared type model still lacks checks of calls and implicit drops in const bodies.
-const.fn.bounds	0243	Static runs use the evaluator limits. Apply them to plain constants, lengths and array blocks.
+const.fn.bounds	0243	Statics and array blocks use the evaluator limits. Apply them to plain constants and lengths.
 const.fn.call	0243	Made initializers admit calls. Plain constants and lengths remain.
 const.fn.dependents	0243	Made initializers reuse identical projections. Track plain constant values and lengths across edits.
 const.fn.order	0243	Order initializers using transitive body dependencies.
 const.fn.value	0243	Evaluate plain constants and expose only their values to proofs.
 core.check.alias	0227	The build comes in steps, and none has finished this rule.
-core.check.array.made	0243	Erasure of the two checked array values remains.
+core.check.array.made	0243	Finish support for projected addresses in array data.
 core.check.call-pointer	0227	The build comes in steps, and none has finished this rule.
 core.check.fn-address	0227	The build comes in steps, and none has finished this rule.
 core.check.fn-address.lifetime	0227	The build comes in steps, and none has finished this rule.
@@ -96,8 +96,8 @@ syntax.expr	0229	`.*` goes.
 syntax.lex.tokens	0229	`.*` goes.
 thread.scoped	0227	The build comes in steps, and none has finished this rule.
 trust.abi.definition	0227	The build comes in steps, and none has finished this rule.
-types.array.repeat	0243	Implement the source checks for constant array blocks.
-types.array.repeat.const	0243	Implement the source checks for constant array blocks.
+types.array.repeat	0243	The reference parser recognizes array blocks. The shared type model still needs their checks.
+types.array.repeat.const	0243	The reference parser recognizes array blocks. The shared type model still needs their checks.
 types.param.logical	0227	The build comes in steps, and none has finished this rule.
 types.tuple.dependent	0227	The build comes in steps, and none has finished this rule.
 values.alias	0227	The build comes in steps, and none has finished this rule.

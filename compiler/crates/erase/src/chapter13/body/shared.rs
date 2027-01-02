@@ -299,7 +299,7 @@ impl Fx<'_, '_> {
                 };
                 let dst = self.temp(rt);
                 let start = self.stmts.len();
-                let block = self.array_loop(number(len)?, |fx, i| {
+                let block = self.array_loop(0, number(len)?, |fx, i| {
                     let inner = fx.stmts.len();
                     let src = Operand::Read(path.element(Index::Local(i)));
                     let part = fx.package_body(elem, src)?;
@@ -466,7 +466,7 @@ impl Fx<'_, '_> {
                 return Err(unsupported("a drop of a place that is not whole"));
             };
             let start = self.stmts.len();
-            let block = self.array_loop(number(len)?, |fx, i| {
+            let block = self.array_loop(0, number(len)?, |fx, i| {
                 // Lend the current element to the ordinary destructor path.
                 // Its address calculation belongs inside the loop.
                 let inner = fx.stmts.len();
@@ -3941,7 +3941,7 @@ impl Fx<'_, '_> {
         // stride and drop entry, including for zero-sized elements.
         if let Ty::Array { elem, len } = t {
             let (stride, _) = self.witness(elem)?;
-            return self.array_loop(number(len)?, |fx, i| {
+            return self.array_loop(0, number(len)?, |fx, i| {
                 let off = fx.temp(fx.cx.usize_rty());
                 let step = fx.emit(Stmt::Assign(
                     Place::local(off),

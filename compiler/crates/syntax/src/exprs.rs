@@ -771,7 +771,14 @@ impl P<'_> {
                 self.bump();
                 let no_struct = self.enter_brackets();
                 let mut kind = ArrayExpr;
-                if !self.at(RBracket) {
+                if self.eat(Const) {
+                    self.expect(LBrace, "`{`");
+                    self.expr();
+                    self.expect(RBrace, "`}`");
+                    self.expect(Semi, "`;`");
+                    self.expr();
+                    kind = RepeatExpr;
+                } else if !self.at(RBracket) {
                     self.expr();
                     if self.eat(Semi) {
                         self.expr();

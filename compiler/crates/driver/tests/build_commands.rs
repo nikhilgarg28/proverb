@@ -19027,3 +19027,56 @@ fn other() -> u32 {{ {other} }}
     drop(request);
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
+
+#[test]
+fn chapter13_live_array_block_follows_only_its_callees() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"made\"\n");
+    let (mut child, mut request) = live_session(
+        w.command(&[
+            "test",
+            "--session",
+            "--timings",
+            "--verify-incremental",
+            "report",
+        ]),
+        w.0.join("stderr"),
+    );
+    for (n, other, runs) in [(40, 0, 1), (40, 1, 0), (42, 1, 1), (43, 1, 1), (44, 1, 1)] {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "use std::ops::abort;
+
+const fn seed() -> u32 needs(&Abort) {{ if {n}u32 == 43 {{ abort() }} {n} }}
+fn table() -> [u32; 2] {{ [const {{ seed() }}; 2] }}
+fn other() -> u32 {{ {other} }}
+#[test] fn report() -> Result<(),u32> {{ let a=table(); Err(a[1].wrapping_add(other())) }}"
+            ),
+        );
+        let (events, done) = request();
+        if n == 43 {
+            assert!(events.iter().any(|e| e["code"] == "P0330"), "{events:?}");
+            continue;
+        }
+        assert!(
+            events
+                .iter()
+                .any(|e| e["event"] == "finished" && e["code"] == n + other),
+            "{events:?}"
+        );
+        let stages = done["stages"].as_array().unwrap();
+        let counts: Vec<_> = stages
+            .iter()
+            .filter(|s| s["stage"] == "elaboration-ready")
+            .map(|s| &s["static_runs"])
+            .collect();
+        assert!(
+            !counts.is_empty() && counts.iter().all(|v| **v == runs),
+            "{counts:?}"
+        );
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}

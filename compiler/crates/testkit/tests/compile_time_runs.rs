@@ -212,3 +212,80 @@ fn a_generic_caller_supplies_a_blanket_implementation() {
     let source = case["files"]["app/src/lib.prvb"].as_str().unwrap();
     assert_eq!(result(source, "main"), Ok(Val::Int(42)));
 }
+
+#[test]
+fn array_block_literals() {
+    assert_eq!(
+        numbers(
+            "fn table() -> [f32; 2] { [const { -0.0 }; 2] }
+fn main() { let _ = table(); }",
+            "table"
+        ),
+        vec![1 << 31; 2]
+    );
+    for (element, answer) in [("40 + 2", 42), ("N", 3)] {
+        let source = format!(
+            "fn fill<const N: usize>() -> [usize; N] {{ [const {{ {element} }}; N] }}
+fn table() -> [usize; 3] {{ fill<3>() }}
+fn main() {{ let _ = table(); }}"
+        );
+        assert_eq!(numbers(&source, "table"), vec![answer; 3]);
+    }
+}
+
+#[test]
+fn array_block_values() {
+    assert_eq!(
+        numbers(
+            "struct Entry { n:u32 }
+const fn make() -> Entry { Entry { n: 7 } }
+fn fill<const N: usize>() -> [Entry; N] { [const { make() }; N] }
+fn table() -> [Entry; 3] { fill<3>() }
+fn main() { let _ = table(); }",
+            "table"
+        ),
+        vec![7, 7, 7]
+    );
+}
+
+#[test]
+fn array_block_inside_another_run() {
+    assert_eq!(
+        numbers(
+            "const fn seed() -> u32 { 21 }
+const fn row() -> [u32; 2] { [const { seed() }; 2] }
+fn table() -> [[u32; 2]; 2] { [const { row() }; 2] }
+fn main() { let _ = table(); }",
+            "table"
+        ),
+        vec![21; 4]
+    );
+}
+
+#[test]
+fn array_block_inside_an_initializer() {
+    let source = "use std::sync::Atomic;
+struct Counters<const N: usize> { each: [Atomic<u32>; N] }
+impl<const N: usize> Counters<N> {
+    const fn new() -> Counters<N> { Counters { each: [const { Atomic::new(7) }; N] } }
+}
+static FOUR: Counters<4> = Counters::new();
+fn main() {}";
+    checked::with_program(source, Target::host(), |checked, _| {
+        let ir = erase_with(
+            &checked,
+            Target::host(),
+            Specialization::AlwaysSpecialize,
+            1,
+        )
+        .unwrap();
+        let words = &ir
+            .statics
+            .iter()
+            .find(|s| s.name.ends_with("::FOUR"))
+            .unwrap()
+            .init;
+        assert_eq!(words, &vec![proverb_erase::Operand::U32(7); 4]);
+    })
+    .unwrap();
+}

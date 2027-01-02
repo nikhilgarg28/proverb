@@ -84,6 +84,21 @@ impl Readers {
         self.reads.get(body)
     }
 
+    pub fn runs(&self) -> impl Iterator<Item = (&str, &str, &[String])> {
+        self.arrays
+            .values()
+            .flatten()
+            .copied()
+            .collect::<FxSet<_>>()
+            .into_iter()
+            .flat_map(|body| {
+                let r = &self.reads[body.as_str()];
+                r.runs
+                    .iter()
+                    .map(move |(f, range)| (body.as_str(), f.as_str(), &r.array[range.clone()]))
+            })
+    }
+
     pub fn array_users<'a>(
         &self,
         all: bool,

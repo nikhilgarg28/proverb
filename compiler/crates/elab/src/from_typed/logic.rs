@@ -5844,7 +5844,7 @@ impl Types<'_> {
             // where a `Snap<Grant<..>>` is due): the snapshot's record, its
             // fields the logical values given, in declaration order
             // (`types.logical.snapshot`)
-            K::Repeat { value, len } => Ok(t_::array_repeated(
+            K::Repeat { value, len, .. } => Ok(t_::array_repeated(
                 self.logical_type(value.node, value.ty)?,
                 len_tm(len),
                 self.term(value, s)?,
@@ -8613,6 +8613,16 @@ impl Types<'_> {
     /// logic reads a static as that starts with it, since a static never
     /// changes.
     pub(super) fn static_value(&self, e: &t::Expr) -> R<c::TmTree> {
+        if let t::ExprKind::Cast { value, proof: None } = &e.kind
+            && matches!(self.d.ty(e.ty), t::Ty::Float { .. })
+        {
+            // A float literal was lowered to its unsigned bit pattern.
+            return self.static_value(value);
+        }
+        if let t::ExprKind::ConstParam(n) = &e.kind {
+            let [number, fits] = const_vars(n).map(|x| t_::var(&x));
+            return Ok(t_::usize_snap(self.env.pointer_width, number, fits));
+        }
         self.value(e, &mut |part, _| self.static_value(part))
     }
 
@@ -8675,7 +8685,7 @@ impl Types<'_> {
                 self.snapshot_type(e.node, *elem)?,
                 es.iter().map(|x| part(x, None)).collect::<R<_>>()?,
             ),
-            K::Repeat { value, len } => t_::array_repeated(
+            K::Repeat { value, len, .. } => t_::array_repeated(
                 self.snapshot_type(e.node, value.ty)?,
                 len_tm(len),
                 part(value, None)?,
