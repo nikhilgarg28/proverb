@@ -200,14 +200,16 @@ impl Bridge {
 
     /// The crate that rustc is asked about, and the workspace with the library.
     fn name(&self, used: &Used) -> Result<()> {
-        // Name std explicitly, just like any other crate that rustc inspects.
-        let mut text = String::from("#![no_std]\n");
         let target = self
             .target
             .unwrap_or_else(|| proverb_target::Platform::host().triple());
-        if crate::manifest::rust_toolchain::supports_std(target) {
-            text.push_str("pub extern crate std;\n");
-        }
+        // Keep Rust's normal prelude so rustc prints the public std paths
+        // (e.g. std::io::Error) in the signatures used to build the shim.
+        let mut text = if crate::manifest::rust_toolchain::supports_std(target) {
+            String::from("pub use ::std;\n")
+        } else {
+            String::from("#![no_std]\n")
+        };
         for name in self.crates.listed.keys() {
             writeln!(text, "pub extern crate {name};").unwrap();
         }
