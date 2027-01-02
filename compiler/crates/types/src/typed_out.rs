@@ -3028,6 +3028,7 @@ impl<'a> Emit<'a> {
                 // marked `#[attr(Erase)]`
                 erased: false,
                 erase: f.erase,
+                const_fn: f.const_fn,
                 c_abi: decl.child(K::Extern).is_some() || crate::objects::imported(decl),
                 constant: f.logic && decl.kind() == K::ConstItem,
                 open: f.open,

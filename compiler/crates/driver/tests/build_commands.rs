@@ -19023,3 +19023,44 @@ fn main() -> u32 needs(std::perm::Abort) { if go() != 42 { return 1; } 0 }
         "{log}"
     );
 }
+
+#[test]
+fn chapter13_live_const_fn_mark_invalidates_the_caller() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"marks\"\n");
+    let (mut child, mut request) = live_session(
+        w.command(&[
+            "test",
+            "--session",
+            "--timings",
+            "--verify-incremental",
+            "report",
+        ]),
+        w.0.join("stderr"),
+    );
+    for mark in ["const ", "", "const "] {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "{mark}fn value() -> u32 {{ 42 }}
+             const fn caller() -> u32 {{ value() }}
+             #[test] fn report() -> Result<(),u32> {{ Err(caller()) }}"
+            ),
+        );
+        let (events, _) = request();
+        if mark.is_empty() {
+            assert!(events.iter().any(|e| e["code"] == "P0299"), "{events:?}");
+            assert!(!events.iter().any(|e| e["event"] == "finished"));
+        } else {
+            assert!(
+                events
+                    .iter()
+                    .any(|e| e["event"] == "finished" && e["code"] == 42),
+                "{events:?}"
+            );
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
