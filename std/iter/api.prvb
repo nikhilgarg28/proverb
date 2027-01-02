@@ -44,7 +44,7 @@ pub trait Iterator {
         count_items(self)
     }
 
-    fn count(self) -> usize where Self: Discard needs(&Self::Needs, &Abort) {
+    fn count(self) -> usize where Self: Discard needs(&Self::Needs, Abort) {
         match count_items(self) {
             Some(n) => n,
             None => abort(),
@@ -136,7 +136,7 @@ pub trait Iterator {
 
     fn step_by(self, step: usize) -> Iter<StepBy<Self, Self::Item>, Self::Item>
     where Self: Discard
-        needs(&Abort)
+        needs(Abort)
     {
         let it: Iter<Self, Self::Item> = Iter { source: self };
         it.step_by(step)
@@ -314,7 +314,7 @@ pub trait Iterator {
         }
     }
 
-    fn position(&mut self, f: |&Self::Item| -> bool) -> Option<usize> needs(&Self::Needs, &Abort) {
+    fn position(&mut self, f: |&Self::Item| -> bool) -> Option<usize> needs(&Self::Needs, Abort) {
         let mut n = 0usize;
         loop {
             match self.next() {
@@ -347,7 +347,7 @@ pub trait Iterator {
         }
     }
 
-    fn sum<S: SumItem<Self::Item>>(self) -> S where Self: Discard needs(&Self::Needs, &Abort) {
+    fn sum<S: SumItem<Self::Item>>(self) -> S where Self: Discard needs(&Self::Needs, Abort) {
         match self.checked_sum<S>() {
             Some(x) => x,
             None => abort(),
@@ -363,7 +363,7 @@ pub trait Iterator {
 
     fn product<S: ProductItem<Self::Item>>(self) -> S
     where Self: Discard
-        needs(&Self::Needs, &Abort)
+        needs(&Self::Needs, Abort)
     {
         match self.checked_product<S>() {
             Some(x) => x,
@@ -658,7 +658,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
 
     pub fn fold<B = A>(self, initial: B, f: |B, A| -> B) -> B needs(&I::Needs);
 
-    pub fn sum<S: SumItem<A>>(self) -> S needs(&I::Needs, &Abort);
+    pub fn sum<S: SumItem<A>>(self) -> S needs(&I::Needs, Abort);
 
     pub fn checked_sum(self) -> Option<A> where A: SumItem needs(&I::Needs);
 
@@ -672,7 +672,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
 
     pub fn inspect<F: Visit<A>>(self, f: F) -> Iter<Inspect<I, A, F>, A>;
 
-    pub fn step_by(self, step: usize) -> Iter<StepBy<I, A>, A> needs(&Abort);
+    pub fn step_by(self, step: usize) -> Iter<StepBy<I, A>, A> needs(Abort);
 
     pub fn size_hint(&self) -> (usize, Option<usize>);
 
@@ -696,7 +696,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
 
     pub fn find_map<B>(&mut self, f: |A| -> Option<B>) -> Option<B> needs(&I::Needs);
 
-    pub fn position(&mut self, f: |&A| -> bool) -> Option<usize> needs(&I::Needs, &Abort);
+    pub fn position(&mut self, f: |&A| -> bool) -> Option<usize> needs(&I::Needs, Abort);
 
     pub fn min_by<R>(self, f: |&A, &A| -> R) -> Option<A> where R: Comparison needs(&I::Needs);
 
@@ -704,7 +704,7 @@ impl<A, I: Iterator<Item = A>> Iter<I, A> {
 
     pub fn is_sorted_by<R>(self, f: |&A, &A| -> R) -> bool where R: Comparison needs(&I::Needs);
 
-    pub fn product<S: ProductItem<A>>(self) -> S needs(&I::Needs, &Abort);
+    pub fn product<S: ProductItem<A>>(self) -> S needs(&I::Needs, Abort);
 
     pub fn checked_product(self) -> Option<A> where A: ProductItem needs(&I::Needs);
 

@@ -115,7 +115,7 @@ fn granting(
         .iter()
         .filter_map(|(_, (_, ty))| roots.iter().position(|root| root == ty))
         .map(|i| c::Arg::Val {
-            o: c::Operand::Move {
+            o: c::Operand::Copy {
                 p: c::Place::Field {
                     p: Box::new(granted.clone()),
                     f: i.to_string(),

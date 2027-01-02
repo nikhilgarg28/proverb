@@ -302,6 +302,16 @@ fn checked_source(
     // Reuse the same signatures as a client. A cold sysroot must still
     // type-check every library body before it can be stored.
     let checked = proverb_types::check_with_prefix(&prefix.types, &resolved, 0, true, target);
+    if std::env::var_os("PROVERB_TRIAL_SHOW_STD").is_some() {
+        for (f, t) in resolved.world.files.iter().zip(&checked.files) {
+            for d in t.diags.iter().filter(|d| !d.is_warning()) {
+                let at = d.primary.span.start as usize;
+                let line = f.text[..at].matches('\n').count() + 1;
+                let src = f.text.lines().nth(line - 1).unwrap_or("").trim();
+                eprintln!("STD {}:{line} {} || {src}", f.path, d.message);
+            }
+        }
+    }
     if resolved.errors() > 0 || checked.errors() > 0 {
         return Err("the standard library does not resolve and type check".into());
     }

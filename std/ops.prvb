@@ -29,11 +29,11 @@ pub fn unreachable(p: @False) -> ! {
 // other than returning from its entry.
 #[attr(Lang { item: "abort" })]
 pub trusted "Abort ends the run"
-fn abort() -> ! needs(&Abort);
+fn abort() -> ! needs(Abort);
 
 // Aborts when `c` is false: a run-time test turned into a fact
-// (`ops.assert`). It calls `abort`, so it needs `&Abort`.
-pub fn assert(c: bool) needs(&Abort) gives(@c) {
+// (`ops.assert`). It calls `abort`, so it needs `Abort`.
+pub fn assert(c: bool) needs(Abort) gives(@c) {
     if !c {
         abort()
     }

@@ -962,6 +962,25 @@ pub(crate) fn contract_requirement(
     })
 }
 
+/// TRIAL: whether a type is known to be `Fungible` in the body `scope`.
+pub(crate) fn known_fungible(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    scope: &crate::items::FnSig,
+    goal: &TraitApplication,
+) -> bool {
+    let mut solver = Solver {
+        sigs,
+        own: scope.owner,
+        assumed: Vec::new(),
+    };
+    solver.assume(store, &scope.bounds);
+    solver.requirement(reader, store, goal, &|store, root| {
+        crate::queries::contract_classes(reader, sigs, store, scope, root)
+    })
+}
+
 /// Logical relations can have structural models as receivers. Resolve
 /// those by the same rules as the trait's model requirements.
 pub(crate) fn relation_evidence(

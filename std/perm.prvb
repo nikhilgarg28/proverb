@@ -7,19 +7,19 @@ use std::logical::{Nat, Snap};
 // heap, and to use globals. Each is `Phantom` and sealed: only this module
 // builds one, and `start` builds them once for the entry (RFC 0080 D7).
 #[attr(Lang { item: "root.abort" })]
-#[derive(Phantom)]
+#[derive(Phantom, Copy)]
 pub struct Abort {
     _seal: (),
 }
 
 #[attr(Lang { item: "root.heap" })]
-#[derive(Phantom)]
+#[derive(Phantom, Copy)]
 pub struct Heap {
     _seal: (),
 }
 
 #[attr(Lang { item: "root.globals" })]
-#[derive(Phantom)]
+#[derive(Phantom, Copy)]
 pub struct Globals {
     _seal: (),
 }

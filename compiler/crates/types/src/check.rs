@@ -705,6 +705,7 @@ struct Fcx<'c, 'r> {
     /// Only this call receives the written evidence. Calls nested in
     /// its arguments still have to determine their own contract indices.
     contract_call: Option<(u32, Node<'r>)>,
+    trial_written: std::collections::HashSet<u32>,
     /// The call whose outputs the `let` being checked names, kept for
     /// [`Self::bind_given_outputs`].
     named_call: Option<u32>,
@@ -1080,6 +1081,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             calls: Vec::new(),
             call_values: FastMap::default(),
             contract_call: None,
+            trial_written: Default::default(),
             named_call: None,
             for_iterator: None,
             mutable_place: None,
@@ -4050,6 +4052,83 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 call_impls.push(Some(Vec::new()));
             } else {
                 call_impls.push(None);
+            }
+            if std::env::var_os("PROVERB_TRIAL_COUNT").is_some() && !callee.needs.is_empty() {
+                let proofs = callee.needs.iter().filter(|q| q.proof).count();
+                let mut unit = 0;
+                let mut other = Vec::new();
+                for need in callee.needs.iter().filter_map(|q| q.permission.map(|i| &callee.contract_tys[i])) {
+                    let ty = self.tys.subst(need.ty, arguments);
+                    let ty = self.resolved_type(ty);
+                    let shown = self.show(ty);
+                    if shown == "()" { unit += 1 } else { other.push(shown) }
+                }
+                let site = self.cx.reader.node(self.file, *node);
+                eprintln!(
+                    "COUNT\t{}\t{}\t{:?}\t{proofs}\t{unit}\t{}\t{}\t{}",
+                    if self.trial_written.contains(node) { "written" } else { "omitted" },
+                    if callee.logic { "logic" } else { "run" },
+                    site.kind(), other.len(), callee.name, other.join(";")
+                );
+            }
+            // TRIAL: a call may leave out only what is known to be `Fungible`.
+            if std::env::var_os("PROVERB_TRIAL_CALL_RULE").is_some()
+                && let Some(interface) = self.cx.reader.unrecorded().world.lang_item("fungible")
+            {
+                let site = self.cx.reader.node(self.file, *node);
+                let written = self.trial_written.contains(node);
+                for need in callee
+                    .needs
+                    .iter()
+                    .filter_map(|q| q.permission.map(|i| &callee.contract_tys[i]))
+                {
+                    if written {
+                        break;
+                    }
+                    let ty = self.tys.subst(need.ty, arguments);
+                    let ty = self.resolved_type(ty);
+                    if matches!(self.tys.kind(ty), Kind::Unknown | Kind::Error | Kind::Proof) {
+                        continue;
+                    }
+                    if let Kind::Associated(owner, token, ..) = self.tys.kind(ty)
+                        && let Some(member) = self
+                            .cx
+                            .sigs
+                            .traits
+                            .get(&owner)
+                            .and_then(|tr| tr.associated.iter().find(|a| a.token == token))
+                        && crate::queries::fungible_projection(
+                            &self.cx.reader,
+                            self.cx.sigs,
+                            owner,
+                            member,
+                        )
+                    {
+                        continue;
+                    }
+                    let goal = TraitApplication {
+                        interface,
+                        receiver: ty,
+                        arguments: vec![],
+                    };
+                    if !crate::founded::known_fungible(
+                        &self.cx.reader,
+                        self.cx.sigs,
+                        &mut self.tys,
+                        &self.f,
+                        &goal,
+                    ) {
+                        let shown = self.show(ty);
+                        let d = Diagnostic::new(
+                            codes::NOT_FUNGIBLE,
+                            format!("`{}` needs a `{shown}`, which this call leaves out", callee.name),
+                            site.span(),
+                            format!("`{shown}` is not known to be `Fungible` here"),
+                        )
+                        .help("write it after `#`");
+                        self.report(d);
+                    }
+                }
             }
             if callee.generics.is_empty()
                 || self.diags.iter().any(|(file, d)| {
@@ -7288,6 +7367,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::WithPerms => {
                 // the runtime part is the first expression; the rest is logic
                 if let Some(e) = first_expr(n) {
+                    self.trial_written.insert(e.index());
                     let was = self.contract_call.replace((e.index(), n));
                     let t = self.check(e, None);
                     self.contract_call = was;

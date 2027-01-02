@@ -1276,6 +1276,10 @@ fn contract_permissions(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagno
         if f.contract_tys.is_empty() || sigs.done(f.file) {
             continue;
         }
+        // TRIAL: any type may stand in `needs`/`gives`.
+        if std::env::var_os("PROVERB_TRIAL_ANY_NEEDS").is_some() {
+            continue;
+        }
         for entry in &f.contract_tys {
             if !matches!(
                 sigs.interner.global_kind(entry.ty),
