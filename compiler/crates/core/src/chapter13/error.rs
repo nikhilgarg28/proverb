@@ -117,6 +117,8 @@ pub enum Rule {
     CheckSelect,
     #[serde(rename = "core.check.foreign")]
     CheckForeign,
+    #[serde(rename = "core.check.spare")]
+    CheckSpare,
     #[serde(rename = "core.check.static")]
     CheckStatic,
     #[serde(rename = "core.check.static-mut")]
@@ -238,6 +240,7 @@ impl Rule {
             Rule::CheckReturn => "core.check.return",
             Rule::CheckSelect => "core.check.select",
             Rule::CheckForeign => "core.check.foreign",
+            Rule::CheckSpare => "core.check.spare",
             Rule::CheckStatic => "core.check.static",
             Rule::CheckStaticMut => "core.check.static-mut",
             Rule::StaticAlign => "static.align",

@@ -4,7 +4,9 @@
 //! A type is *dynamic* when it mentions a type parameter of the shared body.
 //! The shared ABI of a generic function takes, before its own parameters, a
 //! size and an alignment (`u64`) per type parameter and a member-table
-//! pointer per bound, in declaration order; a parameter of dynamic type, by
+//! pointer per bound, in declaration order, then a pointer to the words of each
+//! enum in its signature whose layout depends on a type parameter
+//! ([`super::enum_layout`]); a parameter of dynamic type, by
 //! value or by reference, comes as a byte pointer, and a dynamic result goes
 //! through a byte pointer passed last, the function returning `()`.
 //!
@@ -19,8 +21,8 @@
 use super::super::data;
 use super::super::ty::number;
 use super::super::{
-    RECORD_DROP_NONE, Table, bound_at, bound_refs, bound_tables, own_bound, runtime_members,
-    trait_decl,
+    ENUM_LAYOUT, RECORD_DROP_NONE, Table, bound_at, bound_refs, bound_tables, own_bound,
+    runtime_members, trait_decl,
 };
 use super::*;
 use proverb_core::chapter13::{List, layout};
@@ -57,12 +59,57 @@ pub(super) fn shared_sig(
         }
     }
     let closed = close_sig_in(cx, &sig, &Subst::new(), &type_params);
+    let mut enums = vec![];
+    for (_, (_, t)) in &closed.params {
+        passed_enums(cx, t, &mut enums);
+    }
+    match &closed.ret {
+        FnResult::Owned { ty } => passed_enums(cx, ty, &mut enums),
+        FnResult::Places { components } => {
+            for (_, t) in components {
+                passed_enums(cx, t, &mut enums);
+            }
+        }
+    }
     Ok(SharedSig {
         type_params,
+        enums,
         params: closed.params,
         ret: closed.ret,
         intrinsic: closed.intrinsic,
     })
+}
+
+/// Whether the layout of this type is that of an enum without a declared tag.
+fn lays_out(cx: &Cx<'_>, t: &Ty) -> bool {
+    matches!(t, Ty::Named { name, .. }
+        if declared(&cx.p.enums, name).is_some_and(|d| !d.union && d.tag.is_none()))
+}
+
+/// The enums in `t` that a shared body gets words of: `t` itself, and those in
+/// a tuple, in an array and in such an enum. Any other is laid out when the body
+/// starts.
+fn passed_enums(cx: &Cx<'_>, t: &Ty, out: &mut Vec<Ty>) {
+    match t {
+        Ty::Tuple { elems, .. } => elems.iter().for_each(|t| passed_enums(cx, t, out)),
+        Ty::Array { elem, .. } | Ty::Slice { elem } => passed_enums(cx, elem, out),
+        Ty::Named { args, .. } if mentions_param(t) && lays_out(cx, t) => {
+            if !out.contains(t) {
+                out.push(t.clone());
+            }
+            args.iter().for_each(|t| passed_enums(cx, t, out));
+        }
+        _ => {}
+    }
+}
+
+/// The type of the words of an enum.
+fn enum_words_rty(cx: &Cx<'_>, t: &Ty) -> Result<RTy> {
+    use super::enum_layout::{HEADER, PART, result};
+    let variants = cx.enum_variants(t)?;
+    let each = variants.iter().map(|(_, ts)| HEADER + PART * ts.len());
+    let words = result::WORDS + each.sum::<usize>();
+    Ok(RTy::array(RTy::int(64, false), words as u64))
 }
 
 /// What a call of the shared ABI passes.
@@ -662,6 +709,8 @@ pub(super) struct Shared {
     /// parameter, as byte pointers.
     built: Vec<(Ty, Operand)>,
     tables: Vec<TableSlot>,
+    /// The enums that the caller told the words of, each with a pointer to them.
+    enums: Vec<(Ty, LocalId)>,
     /// Where a dynamic result is written.
     out: Option<(LocalId, Ty)>,
     /// The slot stack's top on entry.
@@ -672,8 +721,8 @@ pub(super) struct Shared {
     pub(super) prologue_ids: HashSet<usize>,
     /// The layouts computed so far (a core type is not hashable).
     layouts: Vec<(Ty, Rc<Layout>)>,
-    /// Whether each dynamic type asked about so far is one pointer.
-    pointers: Vec<(Ty, Flag)>,
+    /// The spare values of the dynamic types asked about so far.
+    spares: Vec<(Ty, [Operand; 5])>,
     /// The runtime result of a body whose result is concrete.
     result: RTy,
 }
@@ -686,38 +735,99 @@ struct Layout {
     fields: Vec<Option<Operand>>,
     /// The offsets of each variant's payload fields, for an enum.
     variants: Vec<Vec<Option<Operand>>>,
-    /// When and how an enum has no tag ([`crate::Program::nullable`]).
-    nullable: Option<Nullable>,
-    tag_bits: u32,
-    tag_values: Vec<u64>,
+    /// What an enum around one knows of an enum ([`Fx::spares`]).
+    spares: [Operand; 5],
+    tag: Tag,
+}
+
+/// How an enum says which variant it is.
+enum Tag {
+    /// A type that isn't an enum, or a union.
+    None,
+    /// By a declared tag at offset 0, of this many bits and these values.
+    Declared { bits: u32, values: Vec<u64> },
+    /// As the words at this place say ([`super::enum_layout`]). `starts` are
+    /// those of the variants' headers.
+    Computed {
+        table: Place,
+        at: Operand,
+        bytes: Operand,
+        starts: Vec<usize>,
+    },
 }
 
 impl Layout {
+    fn of(size: Operand, align: Operand) -> Self {
+        Self {
+            size,
+            align,
+            fields: vec![],
+            variants: vec![],
+            spares: NO_SPARES,
+            tag: Tag::None,
+        }
+    }
     fn tag_value(&self, v: usize) -> Operand {
-        let n = self.tag_values.get(v).copied().unwrap_or(v as u64);
-        match self.tag_bits {
-            32 => Operand::U32(n as u32),
-            bits => Operand::Integer {
-                bits,
-                signed: false,
-                value: crate::IntegerValue::Unsigned(u128::from(n)),
+        match &self.tag {
+            Tag::Declared { bits, values } => match (*bits, values[v]) {
+                (32, n) => Operand::U32(n as u32),
+                (bits, n) => Operand::Integer {
+                    bits,
+                    signed: false,
+                    value: crate::IntegerValue::Unsigned(n.into()),
+                },
             },
+            _ => u64_const(v as u64),
         }
     }
 }
 
-/// A `bool` known when a body runs; none for one that is false whatever the
-/// type arguments are.
-type Flag = Option<Operand>;
+/// Of a type without spare values that has values.
+const NO_SPARES: [Operand; 5] = [const { u64_const(0) }; 5];
 
-/// An enum that is one pointer and has no tag at some type arguments.
-#[derive(Clone)]
-struct Nullable {
-    /// Whether it is, at this body's.
-    holds: Operand,
-    /// If so, the variant stored as the null pointer, and the other.
-    null: Operand,
-    other: Operand,
+pub(crate) const fn u64_const(n: u64) -> Operand {
+    Operand::Integer {
+        bits: 64,
+        signed: false,
+        value: crate::IntegerValue::Unsigned(n as u128),
+    }
+}
+
+/// How many words a record has in front of the records of type arguments: the
+/// size, the alignment, the drop entry, [`Spare::ALL`] and [`integer`].
+pub(crate) const RECORD: usize = 9;
+/// Where [`integer`] is among them.
+const INTEGER: usize = 8;
+
+/// Which integer type `t` is, from 1 to 12, or 0 for any other type: a struct may
+/// bound a number whose type is a type parameter (`core.check.spare`).
+pub(crate) fn integer(t: &Ty) -> u64 {
+    let Ty::Int {
+        width,
+        signed,
+        size,
+    } = t
+    else {
+        return 0;
+    };
+    let Some(i) = (INTEGERS.iter()).position(|w| *w == (!size).then_some(*width)) else {
+        return 0;
+    };
+    i as u64 + if *signed { 1 } else { 7 }
+}
+
+/// The widths of the integer types, in the order of their numbers, none for that
+/// of a pointer. The signed ones come first.
+const INTEGERS: [Option<u32>; 6] = [Some(8), Some(16), Some(32), Some(64), Some(128), None];
+
+/// The integer type with this number, where a pointer has `word` bits.
+fn integer_at(n: u64, word: u32) -> Ty {
+    let width = INTEGERS[(n - 1) as usize % 6];
+    Ty::Int {
+        width: width.unwrap_or(word),
+        signed: n <= 6,
+        size: width.is_none(),
+    }
 }
 
 pub(crate) fn byte_ptr() -> RTy {
@@ -916,51 +1026,29 @@ impl Fx<'_, '_> {
         self.select(c.clone(), yes, no, self.cx.usize_rty())
     }
 
-    /// `a` where `size` is `n`, and false elsewhere.
-    fn when_size(&mut self, size: Operand, n: Operand, a: Operand) -> Operand {
-        let is = self.temp(RTy::bool());
-        self.entry(Stmt::Assign(
-            Place::local(is),
-            Value::Prim(Op::Eq, Overflow::Checked, size, n),
-        ));
-        self.select(
-            Operand::Read(Place::local(is)),
-            a,
-            Operand::Bool(false),
-            RTy::bool(),
-        )
-    }
-
-    /// `a` or `b`.
-    fn either(&mut self, a: Flag, b: Flag) -> Flag {
-        match (a, b) {
-            (Some(a), Some(b)) => Some(self.select(a, Operand::Bool(true), b, RTy::bool())),
-            (a, b) => a.or(b),
-        }
-    }
-
-    /// Whether a value of the type is one pointer and nothing else
-    /// ([`crate::Program::is_pointer`]).
-    fn pointer(&mut self, t: &Ty) -> Result<Flag> {
+    /// What [`Spare::ALL`] says of a type.
+    fn spares(&mut self, t: &Ty) -> Result<[Operand; 5]> {
         if !self.is_dyn(t) {
             let rt = self.rty(t)?;
-            return Ok(rt
-                .is_runtime()
-                .then(|| Operand::IsPointer(self.type_id(rt))));
+            return Ok(match rt.is_runtime() {
+                true => self.spares_of(rt),
+                false => NO_SPARES,
+            });
         }
-        if let Some((_, f)) = self
+        if let Some((_, s)) = self
             .shared
             .as_ref()
             .filter(|_| self.opened.is_empty())
-            .and_then(|s| s.pointers.iter().find(|(u, _)| u == t))
+            .and_then(|s| s.spares.iter().find(|(u, _)| u == t))
         {
-            return Ok(f.clone());
+            return Ok(s.clone());
         }
-        let f = match t {
+        let u64t = RTy::int(64, false);
+        let s = match t {
             Ty::Param { .. } => {
                 let r = self.record(t)?;
-                let at = self.entry_record(r).field(3);
-                Some(self.entry_read(at, RTy::bool()))
+                let r = self.entry_record(r);
+                [3, 4, 5, 6, 7].map(|i| self.entry_read(r.clone().field(i), u64t))
             }
             Ty::Assoc {
                 r#trait,
@@ -972,103 +1060,277 @@ impl Fx<'_, '_> {
                     return Err(unsupported("an associated type of a generic type"));
                 };
                 let (table, at) = self.assoc_entry(p, r#trait, &args[1..], name)?;
-                Some(self.entry_read(Place::local(table).deref().field(at + 3), RTy::bool()))
+                let table = Place::local(table).deref();
+                [3, 4, 5, 6, 7].map(|i| self.entry_read(table.clone().field(at + i), u64t))
             }
-            Ty::Static { target } if matches!(**target, Ty::Slice { .. }) => None,
-            Ty::Ptr { .. } | Ty::ExternFn { .. } | Ty::Static { .. } => Some(Operand::Bool(true)),
-            Ty::Tuple { elems, .. } => self.sole_pointer(elems, |fx| fx.size(t))?,
-            // what lies in a cell gives no spare values (`cell.bytes`)
-            Ty::Named { name, .. }
-                if declared(&self.cx.p.structs, name).is_some_and(|d| d.cell.is_none()) =>
-            {
-                let word = u64::from(self.cx.target.pointer_width.bits() / 8);
-                if self.cx.declared_align(t).is_some_and(|n| n > word) {
-                    None
-                } else {
-                    let fields = self.cx.struct_fields(t)?;
-                    let fields: Vec<Ty> = fields.into_iter().map(|f| f.1).collect();
-                    self.sole_pointer(&fields, |fx| fx.size(t))?
+            // the address comes first
+            Ty::Ptr { .. } | Ty::Static { .. } | Ty::FnPtr { .. } | Ty::ExternFn { .. } => {
+                self.spares_of(byte_ptr())
+            }
+            Ty::Array { elem, len } if number(len)? > 0 => self.spares(elem)?,
+            Ty::Tuple { elems, .. } => self.product_spares(elems, &[])?,
+            Ty::Named { name, .. } if let Some(d) = declared(&self.cx.p.structs, name) => {
+                let fields = self.cx.struct_fields(t)?;
+                let mut numbers = vec![];
+                for (f, ft) in &fields {
+                    numbers.push(self.bounded_spares(t, d, f, ft)?);
+                }
+                let fields: Vec<Ty> = fields.into_iter().map(|f| f.1).collect();
+                let all = self.product_spares(&fields, &numbers)?;
+                match (&d.cell, all) {
+                    (None, all) => all,
+                    // what lies in a cell gives no spare values (`cell.bytes`)
+                    (Some(_), [.., never]) => {
+                        let [at, bytes, first, last, _] = NO_SPARES;
+                        [at, bytes, first, last, never]
+                    }
                 }
             }
-            _ => None,
+            Ty::Named { .. } => self.layout(t)?.spares.clone(),
+            _ => NO_SPARES,
         };
         if self.opened.is_empty() {
-            self.sh().pointers.push((t.clone(), f.clone()));
+            self.sh().spares.push((t.clone(), s.clone()));
         }
-        Ok(f)
+        Ok(s)
     }
 
-    fn size(&mut self, t: &Ty) -> Result<Operand> {
-        Ok(self.witness(t)?.0)
+    /// The spare values that the proofs of the struct `t` leave its field `f` of
+    /// type `ft` (`layout.spare.read`), or `None` where its type says them. Where
+    /// the type is known only at run time, the record says which integer it is.
+    fn bounded_spares(
+        &mut self,
+        t: &Ty,
+        d: &c::StructDecl,
+        f: &str,
+        ft: &Ty,
+    ) -> Result<Option<[Operand; 5]>> {
+        use c::conditions::Read;
+        let words = |s: proverb_target::layout::Spare| [s.first as u64, s.last as u64];
+        match self.cx.bounded_number(d, t, f, ft) {
+            Read::Nothing => return Ok(None),
+            Read::Spare(None) => return Ok(Some(NO_SPARES)),
+            Read::Spare(Some(s)) => {
+                let [first, last] = words(s).map(u64_const);
+                let bytes = u64_const(s.bytes.into());
+                return Ok(Some([u64_const(0), bytes, first, last, u64_const(0)]));
+            }
+            Read::Open => {}
+        }
+        // an integer has no spare values of its own
+        let [at, mut bytes, mut first, mut last, never] = self.spares(ft)?;
+        let word = self.cx.target.pointer_width.bits();
+        let mut rows = vec![];
+        for n in 1..=12 {
+            match self.cx.bounded_number(d, t, f, &integer_at(n, word)) {
+                Read::Open => return Err(unsupported("an unsubstituted const parameter")),
+                Read::Spare(Some(s)) => rows.push((n, words(s))),
+                _ => {}
+            }
+        }
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        let (size, _) = self.witness(ft)?;
+        let size = self.wide(size);
+        let integer = self.integer(ft)?;
+        // most often they are the same for each
+        let tests = match rows.len() == 12 && rows.iter().all(|r| r.1 == rows[0].1) {
+            true => vec![(Op::Ne, 0, rows[0].1)],
+            false => rows.into_iter().map(|(n, s)| (Op::Eq, n, s)).collect(),
+        };
+        for (op, n, words) in tests {
+            let c = self.temp(RTy::bool());
+            let test = Value::Prim(op, Overflow::Checked, integer.clone(), u64_const(n));
+            self.entry(Stmt::Assign(Place::local(c), test));
+            let c = Operand::Read(Place::local(c));
+            let u64t = RTy::int(64, false);
+            let [a, b] = words.map(u64_const);
+            bytes = self.select(c.clone(), size.clone(), bytes, u64t);
+            first = self.select(c.clone(), a, first, u64t);
+            last = self.select(c, b, last, u64t);
+        }
+        Ok(Some([at, bytes, first, last, never]))
     }
 
-    /// Whether fields of these types, of this size together, are one
-    /// pointer and nothing else: one of them is, and the others have no
-    /// bytes.
-    fn sole_pointer(
+    /// Which integer type `t` is ([`integer`]).
+    fn integer(&mut self, t: &Ty) -> Result<Operand> {
+        let u64t = RTy::int(64, false);
+        Ok(match t {
+            Ty::Param { .. } if self.is_dyn(t) => {
+                let r = self.record(t)?;
+                let r = self.entry_record(r);
+                self.entry_read(r.field(INTEGER), u64t)
+            }
+            Ty::Assoc {
+                r#trait,
+                name,
+                args,
+                ..
+            } if self.is_dyn(t) => {
+                let Some(Ty::Param { name: p }) = args.first() else {
+                    return Err(unsupported("an associated type of a generic type"));
+                };
+                let (table, at) = self.assoc_entry(p, r#trait, &args[1..], name)?;
+                let table = Place::local(table).deref();
+                self.entry_read(table.field(at + INTEGER), u64t)
+            }
+            Ty::Param { .. } | Ty::Assoc { .. } if self.shared.is_some() => {
+                return Err(unsupported("which integer type a type parameter is"));
+            }
+            _ => u64_const(integer(t)),
+        })
+    }
+
+    fn spares_of(&mut self, rt: RTy) -> [Operand; 5] {
+        let id = self.type_id(rt);
+        Spare::ALL.map(|part| Operand::SpareOf(id, part))
+    }
+
+    /// The same for a struct or a tuple of these fields, where `known` has what
+    /// is known of a field beside its type.
+    fn product_spares(
         &mut self,
         ts: &[Ty],
-        size: impl FnOnce(&mut Self) -> Result<Operand>,
-    ) -> Result<Flag> {
-        let mut any = None;
-        let mut runtime = 0;
-        for t in ts {
+        known: &[Option<[Operand; 5]>],
+    ) -> Result<[Operand; 5]> {
+        let (mut some, mut given) = (vec![], vec![]);
+        for (i, t) in ts.iter().enumerate() {
             if self.has_form(t)? {
-                runtime += 1;
-                let f = self.pointer(t)?;
-                any = self.either(any, f);
+                some.push(t.clone());
+                given.push(known.get(i).cloned().flatten());
             }
         }
-        match any {
-            Some(any) if runtime > 1 => {
-                let size = size(self)?;
-                let word = self.type_id(byte_ptr());
-                Ok(Some(self.when_size(size, Operand::SizeOf(word), any)))
+        Ok(match (&some[..], &given[..]) {
+            ([], _) => NO_SPARES,
+            ([_], [Some(s)]) => s.clone(),
+            ([t], _) => self.spares(t)?,
+            _ => self.computed(&[some], &given)?.spares,
+        })
+    }
+
+    /// The layout of an enum with these variants, by the one function that
+    /// computes them ([`super::enum_layout`]). `known` has the spare values of the
+    /// fields of the first one, where their types don't say them.
+    fn computed(&mut self, variants: &[Vec<Ty>], known: &[Option<[Operand; 5]>]) -> Result<Layout> {
+        use super::enum_layout::{HEADER, PART, result as r};
+        let (zero, one) = (u64_const(0), u64_const(1));
+        let mut words = vec![zero.clone(); r::WORDS];
+        for (v, ts) in variants.iter().enumerate() {
+            let h = words.len();
+            words.extend(vec![zero.clone(); HEADER]);
+            for (i, t) in ts.iter().enumerate() {
+                if !self.has_form(t)? {
+                    // as large as a field without bytes, in its own place
+                    words.extend([zero.clone(), one.clone()]);
+                    words.extend(NO_SPARES);
+                    continue;
+                }
+                let (size, align) = self.witness(t)?;
+                words.extend([self.wide(size), self.wide(align)]);
+                words.extend(match known.get(i).filter(|_| v == 0) {
+                    Some(Some(s)) => s.clone(),
+                    _ => self.spares(t)?,
+                });
             }
-            any => Ok(any),
+            words[h] = u64_const(((words.len() - h - HEADER) / PART) as u64);
+            words[h + 2] = one.clone();
         }
+        let array = RTy::array(RTy::int(64, false), words.len() as u64);
+        let table = self.temp(array);
+        self.entry(Stmt::Assign(Place::local(table), Value::Array(words)));
+        let address = self.entry_byte_cast(Value::Address(Place::local(table)), array);
+        let key = InstanceKey::EnumLayout;
+        let callee = self.callee_id(ENUM_LAYOUT, vec![], vec![], key);
+        let unit = self.temp(RTy::unit());
+        let n = u64_const(variants.len() as u64);
+        let args = vec![Arg::Value(n), Arg::Value(address)];
+        self.entry(Stmt::Assign(Place::local(unit), Value::Call(callee, args)));
+        self.told(Place::local(table), variants)
+    }
+
+    /// The layout of an enum with these variants, whose words are at `table`.
+    fn told(&mut self, table: Place, variants: &[Vec<Ty>]) -> Result<Layout> {
+        use super::enum_layout::{HEADER, PART, result as r};
+        let word = |i: usize| Operand::Read(table.clone().element(Index::Literal(i as u64)));
+        let (mut starts, mut all, mut next) = (vec![], vec![], r::WORDS);
+        for ts in variants {
+            starts.push(next);
+            next += HEADER;
+            let mut at = vec![];
+            for t in ts {
+                at.push(match self.has_form(t)? {
+                    true => Some(self.narrow(word(next))),
+                    false => None,
+                });
+                next += PART;
+            }
+            all.push(at);
+        }
+        Ok(Layout {
+            size: self.narrow(word(0)),
+            align: self.narrow(word(1)),
+            fields: vec![],
+            variants: all,
+            spares: [2, 3, 4, 5, 6].map(word),
+            tag: Tag::Computed {
+                at: self.narrow(word(r::AT)),
+                bytes: self.narrow(word(r::BYTES)),
+                table,
+                starts,
+            },
+        })
+    }
+
+    /// The address of the words of each of these enums of a callee, at its type
+    /// arguments.
+    fn enum_args(&mut self, sig: &SharedSig, s: &Subst, es: &EvSubst) -> Result<Vec<Operand>> {
+        let scope = self.scope.clone();
+        let close = |cx: &Cx<'_>, t| cx.close_ev(t, s, es, &sig.type_params, &scope);
+        let types: Vec<Ty> = sig.enums.iter().map(|t| close(self.cx, t)).collect();
+        let address = |t: &Ty| {
+            let words = enum_words_rty(self.cx, t)?;
+            if !mentions_param(t) {
+                return Ok(self.static_table(Table::Enum, t, words, None).0);
+            }
+            let given = self.shared.as_ref().map_or(&[][..], |s| &s.enums);
+            if let Some((_, l)) = given.iter().find(|(u, _)| u == t) {
+                return Ok(Operand::Read(Place::local(*l)));
+            }
+            let layout = self.layout(t)?;
+            let Tag::Computed { table, .. } = &layout.tag else {
+                unreachable!("an enum without a declared tag")
+            };
+            let to = self.temp(RTy::ptr(words));
+            self.entry(Stmt::Assign(
+                Place::local(to),
+                Value::Address(table.clone()),
+            ));
+            Ok(Operand::Read(Place::local(to)))
+        };
+        types.iter().map(address).collect()
+    }
+
+    /// A `usize` as a `u64`, and the other way, on entry.
+    fn wide(&mut self, o: Operand) -> Operand {
+        self.entry_convert(o, RTy::int(64, false))
+    }
+    fn narrow(&mut self, o: Operand) -> Operand {
+        self.entry_convert(o, self.cx.usize_rty())
+    }
+    fn entry_convert(&mut self, o: Operand, to: RTy) -> Operand {
+        let v = match self.cx.target.pointer_width.bits() {
+            64 => Value::Use(o),
+            _ => Value::Convert(Overflow::Checked, o, self.type_id(to)),
+        };
+        let t = self.temp(to);
+        self.entry(Stmt::Assign(Place::local(t), v));
+        Operand::Read(Place::local(t))
     }
 
     /// Whether a value of the type has a runtime form, whatever its size.
     fn has_form(&self, t: &Ty) -> Result<bool> {
         Ok(self.is_dyn(t) || self.rty(t)?.is_runtime())
-    }
-
-    /// When an enum with these payloads, of these sizes, has no tag.
-    fn nullable(&mut self, variants: &[Vec<Ty>], sizes: &[Operand]) -> Result<Option<Nullable>> {
-        let ([a, b], [a_size, b_size]) = (variants, sizes) else {
-            return Ok(None);
-        };
-        // one payload has no bytes and the other is one pointer
-        type Payload<'a> = (&'a [Ty], &'a Operand);
-        let empty_beside = |fx: &mut Self, empty: Payload, other: Payload| -> Result<Flag> {
-            let (ts, size) = empty;
-            let Some(pointer) = fx.sole_pointer(other.0, |_| Ok(other.1.clone()))? else {
-                return Ok(None);
-            };
-            for t in ts {
-                if fx.has_form(t)? {
-                    let zero = fx.cx.usize_const(0);
-                    return Ok(Some(fx.when_size(size.clone(), zero, pointer)));
-                }
-            }
-            Ok(Some(pointer))
-        };
-        let first = empty_beside(self, (a, a_size), (b, b_size))?;
-        let second = empty_beside(self, (b, b_size), (a, a_size))?;
-        let u32t = RTy::int(32, false);
-        let (zero, one) = (Operand::U32(0), Operand::U32(1));
-        let (null, other) = match (&first, &second) {
-            (None, None) => return Ok(None),
-            (Some(_), None) => (zero, one),
-            (None, Some(_)) => (one, zero),
-            (Some(f), Some(_)) => (
-                self.select(f.clone(), zero.clone(), one.clone(), u32t),
-                self.select(f.clone(), one, zero, u32t),
-            ),
-        };
-        let holds = self.either(first, second).expect("one of them");
-        Ok(Some(Nullable { holds, null, other }))
     }
 
     /// The size and alignment of a type: constants for a concrete one.
@@ -1106,15 +1368,7 @@ impl Fx<'_, '_> {
             let entry = Place::local(table).deref();
             let size = self.entry_u64(Value::Use(Operand::Read(entry.clone().field(at))));
             let align = self.entry_u64(Value::Use(Operand::Read(entry.field(at + 1))));
-            let l = Layout {
-                size: size.clone(),
-                align: align.clone(),
-                fields: vec![],
-                variants: vec![],
-                nullable: None,
-                tag_bits: 32,
-                tag_values: vec![],
-            };
+            let l = Layout::of(size.clone(), align.clone());
             if self.opened.is_empty() {
                 self.sh().layouts.push((t.clone(), Rc::new(l)));
             }
@@ -1134,8 +1388,7 @@ impl Fx<'_, '_> {
 
     /// The member table of the bound `trait` of the type parameter `p`, and
     /// the position in it of the entries of its associated type `name`: its
-    /// size, its alignment, the drop entry of its record and whether it is
-    /// one pointer.
+    /// size, its alignment, the drop entry of its record and its spare values.
     fn assoc_entry(
         &self,
         p: &str,
@@ -1147,11 +1400,12 @@ impl Fx<'_, '_> {
             .bound_table(p, r#trait, args)
             .ok_or_else(|| unsupported("an associated type through a bound not declared"))?;
         let at = runtime_members(self.cx, r#trait)?.len()
-            + 4 * trait_decl(self.cx, r#trait)?
-                .assocs
-                .iter()
-                .position(|a| a == name)
-                .ok_or_else(|| unsupported("an associated type its trait does not declare"))?;
+            + RECORD
+                * trait_decl(self.cx, r#trait)?
+                    .assocs
+                    .iter()
+                    .position(|a| a == name)
+                    .ok_or_else(|| unsupported("an associated type its trait does not declare"))?;
         Ok((table, at))
     }
 
@@ -1173,13 +1427,8 @@ impl Fx<'_, '_> {
         }
         let size = self.align_up(size, align.clone());
         Ok(Layout {
-            size,
-            align,
             fields,
-            variants: vec![],
-            nullable: None,
-            tag_bits: 32,
-            tag_values: vec![],
+            ..Layout::of(size, align)
         })
     }
 
@@ -1205,10 +1454,45 @@ impl Fx<'_, '_> {
         }
     }
 
-    /// A union type (`types.union`): an enum that stores no tag.
-    pub(super) fn is_union(&self, t: &Ty) -> bool {
-        matches!(t, Ty::Named { name, .. }
-            if declared(&self.cx.p.enums, name).is_some_and(|d| d.union))
+    /// The layout of a union (`types.union`), or of an enum with a declared
+    /// tag of these bits and values: a struct of C of the tag and a union.
+    fn c_union(&mut self, types: &[Vec<Ty>], tag: Option<(u32, Vec<u64>)>) -> Result<Layout> {
+        let mut payloads = vec![];
+        for ts in types {
+            payloads.push(self.tuple_layout(ts)?);
+        }
+        let mut size = self.cx.usize_const(0);
+        let mut align = self.cx.usize_const(1);
+        for p in &payloads {
+            size = self.max(size, p.size.clone());
+            align = self.max(align, p.align.clone());
+        }
+        let Some((bits, values)) = tag else {
+            // A union stores no tag: its payloads start at 0.
+            return Ok(Layout {
+                variants: payloads.into_iter().map(|p| p.fields).collect(),
+                ..Layout::of(self.align_up(size, align.clone()), align)
+            });
+        };
+        let bytes = self.cx.usize_const(u64::from(bits / 8));
+        let own = self.cx.p.scalar_align.int(bits);
+        let start = self.align_up(bytes, align.clone());
+        let align = self.max(self.cx.usize_const(own.into()), align);
+        let end = self.add(start.clone(), size);
+        let size = self.align_up(end, align.clone());
+        let mut variants = vec![];
+        for p in payloads {
+            let at = p.fields.into_iter();
+            variants.push(
+                at.map(|f| f.map(|at| self.add(at, start.clone())))
+                    .collect(),
+            );
+        }
+        Ok(Layout {
+            variants,
+            tag: Tag::Declared { bits, values },
+            ..Layout::of(size, align)
+        })
     }
 
     /// The layout of a dynamic pointer, struct, tuple or enum, computed on entry once.
@@ -1225,29 +1509,16 @@ impl Fx<'_, '_> {
             // The address and the length of a slice.
             Ty::Static { target } if matches!(**target, Ty::Slice { .. }) => {
                 let id = self.type_id(byte_ptr());
-                Layout {
-                    size: self.add(Operand::SizeOf(id), Operand::SizeOf(id)),
-                    align: Operand::AlignOf(id),
-                    fields: vec![],
-                    variants: vec![],
-                    nullable: None,
-                    tag_bits: 32,
-                    tag_values: vec![],
-                }
+                Layout::of(
+                    self.add(Operand::SizeOf(id), Operand::SizeOf(id)),
+                    Operand::AlignOf(id),
+                )
             }
             // The pointee or the signature varies, but a pointer always occupies
             // a word.
             Ty::Ptr { .. } | Ty::Static { .. } | Ty::FnPtr { .. } => {
                 let id = self.type_id(byte_ptr());
-                Layout {
-                    size: Operand::SizeOf(id),
-                    align: Operand::AlignOf(id),
-                    fields: vec![],
-                    variants: vec![],
-                    nullable: None,
-                    tag_bits: 32,
-                    tag_values: vec![],
-                }
+                Layout::of(Operand::SizeOf(id), Operand::AlignOf(id))
             }
             // A shared body receives the element witness. Array elements
             // have no intervening padding. The empty array has alignment
@@ -1268,30 +1539,14 @@ impl Fx<'_, '_> {
                     ));
                     (bytes, align)
                 };
-                Layout {
-                    size,
-                    align,
-                    fields: vec![],
-                    variants: vec![],
-                    nullable: None,
-                    tag_bits: 32,
-                    tag_values: vec![],
-                }
+                Layout::of(size, align)
             }
             Ty::Tuple { elems, .. } => self.tuple_layout(elems)?,
             Ty::Array { elem, len } => {
                 let (stride, align) = self.witness(elem)?;
                 let count = self.cx.usize_const(number(len)?);
                 let size = self.entry_u64(Value::Prim(Op::Mul, Overflow::Checked, stride, count));
-                Layout {
-                    size,
-                    align,
-                    fields: vec![],
-                    variants: vec![],
-                    nullable: None,
-                    tag_bits: 32,
-                    tag_values: vec![],
-                }
+                Layout::of(size, align)
             }
             Ty::Named { name, .. } if declared(&self.cx.p.structs, name).is_some() => {
                 let fields: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
@@ -1304,103 +1559,21 @@ impl Fx<'_, '_> {
             Ty::Named { name, .. } if declared(&self.cx.p.enums, name).is_some() => {
                 let types: Vec<Vec<Ty>> =
                     self.cx.enum_variants(t)?.into_iter().map(|v| v.1).collect();
-                let mut payloads = vec![];
-                for ts in &types {
-                    payloads.push(self.tuple_layout(ts)?);
-                }
-                let mut union_size = self.cx.usize_const(0);
-                let mut union_align = self.cx.usize_const(1);
-                for p in &payloads {
-                    union_size = self.max(union_size, p.size.clone());
-                    union_align = self.max(union_align, p.align.clone());
-                }
-                if self.is_union(t) {
-                    // A union stores no tag (`types.union`): its payloads
-                    // start at 0.
-                    let size = self.align_up(union_size, union_align.clone());
-                    let l = Rc::new(Layout {
-                        size,
-                        align: union_align,
-                        fields: vec![],
-                        variants: payloads.into_iter().map(|p| p.fields).collect(),
-                        nullable: None,
-                        tag_bits: 32,
-                        tag_values: vec![],
-                    });
-                    if self.opened.is_empty() {
-                        self.sh().layouts.push((t.clone(), l.clone()));
-                    }
-                    return Ok(l);
-                }
                 let decl = declared(&self.cx.p.enums, name).expect("enum");
-                let tag_bits = match decl.tag {
-                    Some(Ty::Int { width, .. }) => width,
-                    _ => 32,
+                let bits = match decl.tag {
+                    Some(Ty::Int { width, .. }) => Some(width),
+                    Some(_) => return Err(unsupported("a tag that is not an integer")),
+                    None => None,
                 };
-                let tag_values = decl.tag_values.clone();
-                let tag_bytes = self.cx.usize_const(u64::from(tag_bits / 8));
-                let tag_alignment = self
-                    .cx
-                    .usize_const(u64::from(self.cx.p.scalar_align.int(tag_bits)));
-                let start = self.align_up(tag_bytes.clone(), union_align.clone());
-                let align = self.max(tag_alignment.clone(), union_align);
-                let end = self.add(start.clone(), union_size.clone());
-                let filled = self.align_up(end, align.clone());
-                // With no payload bytes the enum is its tag.
-                let empty = self.temp(RTy::bool());
-                self.entry(Stmt::Assign(
-                    Place::local(empty),
-                    Value::Prim(
-                        Op::Eq,
-                        Overflow::Checked,
-                        union_size,
-                        self.cx.usize_const(0),
-                    ),
-                ));
-                let size = self.temp(self.cx.usize_rty());
-                let al = self.temp(self.cx.usize_rty());
-                let tag_size =
-                    self.entry_child(Stmt::Assign(Place::local(size), Value::Use(tag_bytes)));
-                let tag_align =
-                    self.entry_child(Stmt::Assign(Place::local(al), Value::Use(tag_alignment)));
-                let yes = self.entry_child(Stmt::Block(vec![tag_size, tag_align]));
-                let full_size =
-                    self.entry_child(Stmt::Assign(Place::local(size), Value::Use(filled)));
-                let full_align =
-                    self.entry_child(Stmt::Assign(Place::local(al), Value::Use(align)));
-                let no = self.entry_child(Stmt::Block(vec![full_size, full_align]));
-                self.entry(Stmt::If(Operand::Read(Place::local(empty)), yes, no));
-                let mut size = Operand::Read(Place::local(size));
-                let mut align = Operand::Read(Place::local(al));
-                let mut start = start;
-                let sizes: Vec<_> = payloads.iter().map(|p| p.size.clone()).collect();
-                let nullable = if tag_values.is_empty() {
-                    self.nullable(&types, &sizes)?
+                if decl.union || bits.is_some() {
+                    let values = decl.tag_values.clone();
+                    self.c_union(&types, bits.map(|bits| (bits, values)))?
                 } else {
-                    None
-                };
-                if let Some(n) = &nullable {
-                    let id = self.type_id(byte_ptr());
-                    size = self.select_word(&n.holds, Operand::SizeOf(id), size);
-                    align = self.select_word(&n.holds, Operand::AlignOf(id), align);
-                    start = self.select_word(&n.holds, self.cx.usize_const(0), start);
-                }
-                let mut variants = vec![];
-                for p in payloads {
-                    let mut offs = vec![];
-                    for f in p.fields {
-                        offs.push(f.map(|off| self.add(off, start.clone())));
+                    let given = self.shared.as_ref().map_or(&[][..], |s| &s.enums);
+                    match given.iter().find(|(u, _)| u == t) {
+                        Some((_, l)) => self.told(Place::local(*l).deref(), &types)?,
+                        None => self.computed(&types, &[])?,
                     }
-                    variants.push(offs);
-                }
-                Layout {
-                    size,
-                    align,
-                    fields: vec![],
-                    variants,
-                    nullable,
-                    tag_bits,
-                    tag_values,
                 }
             }
             _ => return Err(unsupported("a value of this generic type in a shared body")),
@@ -2226,10 +2399,7 @@ impl Fx<'_, '_> {
                     .position(|(n, _)| n == v)
                     .ok_or_else(|| unsupported("a variant its enum does not declare"))?;
                 let layout = self.layout(t)?;
-                // a union stores no tag (`types.union`)
-                if !self.is_union(t) {
-                    self.write_tag(l, &layout, vi as u32);
-                }
+                self.write_tag(l, &layout, vi);
                 // the operands are the run-time components' (`core.syntax.rvalues`)
                 let runtime = (variants[vi].1.iter().enumerate()).filter(|(_, t)| !t.is_logical());
                 for ((j, ft), o) in runtime.zip(fields) {
@@ -2511,7 +2681,7 @@ impl Fx<'_, '_> {
                 Place::local(rp),
                 Value::PointerCast(record, pid),
             ));
-            for i in 0..4 {
+            for i in 0..RECORD {
                 push(self, Operand::Read(Place::local(rp).deref().field(i)));
             }
         }
@@ -2992,6 +3162,9 @@ impl Fx<'_, '_> {
                 out.push(table);
             }
         }
+        for words in self.enum_args(sig, &s, &es)? {
+            out.push(words);
+        }
         if closed.params.len() != args.len() {
             return Err(unsupported("a call with the wrong number of arguments"));
         }
@@ -3326,18 +3499,6 @@ impl Fx<'_, '_> {
         self.tag_chain(&layout, tag, lowered)
     }
 
-    /// The start of the dynamic enum at the address in `l`, where its tag is.
-    fn tag_place(&mut self, l: LocalId, bits: u32) -> Place {
-        let tag = self.offset(l, self.cx.usize_const(0), RTy::int(bits, false));
-        Place::local(tag).deref()
-    }
-
-    /// The same as the pointer that the enum is where it has no tag.
-    fn pointer_place(&mut self, l: LocalId) -> Place {
-        let pointer = self.offset(l, self.cx.usize_const(0), byte_ptr());
-        Place::local(pointer).deref()
-    }
-
     /// `if c { yes } else { no }`, neither of them in the block around it.
     fn branch(&mut self, c: Operand, yes: Stmt, no: Stmt) -> StmtId {
         let (yes, no) = (self.emit(yes), self.emit(no));
@@ -3345,53 +3506,122 @@ impl Fx<'_, '_> {
         self.emit(Stmt::If(c, yes, no))
     }
 
-    /// The variant of the dynamic enum whose address is in `l`, read into a
-    /// temporary: its tag or, where it has none, whether it is the null
-    /// pointer.
+    /// Which variant the dynamic enum whose address is in `l` is, read into a
+    /// temporary: its declared tag, or the position of the variant.
     fn dyn_tag(&mut self, l: LocalId, layout: &Layout) -> LocalId {
-        let tag = self.tag_place(l, layout.tag_bits);
-        let v = self.temp(RTy::int(layout.tag_bits, false));
-        let set = |o| Stmt::Assign(Place::local(v), Value::Use(o));
-        let Some(n) = &layout.nullable else {
-            self.emit(set(Operand::Read(tag)));
-            return v;
+        use super::enum_layout::result as r;
+        let u64t = RTy::int(64, false);
+        let (table, at, bytes) = match &layout.tag {
+            Tag::Computed {
+                table, at, bytes, ..
+            } => (table, at, bytes),
+            tag => {
+                let Tag::Declared { bits, .. } = tag else {
+                    unreachable!("a case of an enum")
+                };
+                let rt = RTy::int(*bits, false);
+                let tag = self.offset(l, self.cx.usize_const(0), rt);
+                let v = self.temp(rt);
+                let read = Value::Use(Operand::Read(Place::local(tag).deref()));
+                self.emit(Stmt::Assign(Place::local(v), read));
+                return v;
+            }
         };
-        let pointer = self.pointer_place(l);
-        let is_null = self.temp(RTy::bool());
-        let test = self.emit(Stmt::Assign(
-            Place::local(is_null),
-            Value::IsNull(Operand::Read(pointer)),
-        ));
-        let which = self.branch(
-            Operand::Read(Place::local(is_null)),
-            set(n.null.clone()),
-            set(n.other.clone()),
-        );
-        self.branch_arms.extend([test.0, which.0]);
+        let word = |i: usize| Operand::Read(table.clone().element(Index::Literal(i as u64)));
+        let big = self.big_endian();
+        let pair = RTy::array(u64t, 2);
+        let n = self.temp(pair);
+        let zero = Value::Array(vec![u64_const(0), u64_const(0)]);
+        self.emit(Stmt::Assign(Place::local(n), zero));
+        let to = self.address_of(Place::local(n), pair);
+        let to = self.byte_address(to);
+        let from = self.offset(l, at.clone(), RTy::int(8, false));
+        let from = Operand::Read(Place::local(from));
+        let to = match big {
+            true => self.last_bytes(to, bytes.clone()),
+            false => to,
+        };
+        self.emit(Stmt::CopyBytes(to, from, bytes.clone()));
+        let prim = |fx: &mut Self, op, mode, a, b, rt| {
+            let t = fx.temp(rt);
+            let id = fx.emit(Stmt::Assign(Place::local(t), Value::Prim(op, mode, a, b)));
+            (Operand::Read(Place::local(t)), id)
+        };
+        // the lowest 8 bytes of the 16
+        let n = Operand::Read(Place::local(n).element(Index::Literal(big.into())));
+        let wraps = Overflow::Wrapping;
+        let (n, _) = prim(self, Op::Sub, wraps, n, word(r::FIRST), u64t);
+        let (n, _) = prim(self, Op::BitAnd, Overflow::Checked, n, word(r::MASK), u64t);
+        let less = Overflow::Checked;
+        let (is, _) = prim(self, Op::Lt, less, n.clone(), word(r::COUNT), RTy::bool());
+        let v = self.temp(u64t);
+        let (sum, id) = prim(self, Op::Add, wraps, n, word(r::FROM), u64t);
+        let set = self.emit(Stmt::Assign(Place::local(v), Value::Use(sum)));
+        self.branch_arms.extend([id.0, set.0]);
         self.branch(
-            n.holds.clone(),
-            Stmt::Block(vec![test, which]),
-            set(Operand::Read(tag)),
+            is,
+            Stmt::Block(vec![id, set]),
+            Stmt::Assign(Place::local(v), Value::Use(word(r::HELD))),
         );
         v
     }
 
-    /// Say that the dynamic enum whose address is in `l` holds variant `v`,
-    /// whose payload is written after: by its tag or, where it has none, by
-    /// the null pointer, which the payload of the other variant replaces.
-    fn write_tag(&mut self, l: LocalId, layout: &Layout, v: u32) {
-        let tag = self.tag_place(l, layout.tag_bits);
-        let v = Value::Use(layout.tag_value(v as usize));
-        let Some(n) = &layout.nullable else {
-            self.emit(Stmt::Assign(tag, v));
-            return;
-        };
-        let pointer = self.pointer_place(l);
-        self.branch(
-            n.holds.clone(),
-            Stmt::Assign(pointer, Value::NullPtr),
-            Stmt::Assign(tag, v),
-        );
+    pub(super) fn big_endian(&self) -> bool {
+        self.cx.target.endian == proverb_target::Endian::Big
+    }
+
+    /// Where the last `bytes` bytes of 16 at this address start.
+    fn last_bytes(&mut self, address: Operand, bytes: Operand) -> Operand {
+        let skipped = self.temp(self.cx.usize_rty());
+        let sixteen = self.cx.usize_const(16);
+        let v = Value::Prim(Op::Sub, Overflow::Wrapping, sixteen, bytes);
+        self.emit(Stmt::Assign(Place::local(skipped), v));
+        let to = self.temp(byte_ptr());
+        let v = Value::Offset(address, Operand::Read(Place::local(skipped)));
+        self.emit(Stmt::Assign(Place::local(to), v));
+        Operand::Read(Place::local(to))
+    }
+
+    /// Say that the dynamic enum whose address is in `l` is variant `v`, whose
+    /// payload is written after.
+    fn write_tag(&mut self, l: LocalId, layout: &Layout, v: usize) {
+        use super::enum_layout::{NUMBER, NUMBER_BYTES};
+        match &layout.tag {
+            Tag::None => {}
+            Tag::Declared { bits, .. } => {
+                let rt = RTy::int(*bits, false);
+                let tag = self.offset(l, self.cx.usize_const(0), rt);
+                let tag = Place::local(tag).deref();
+                self.emit(Stmt::Assign(tag, Value::Use(layout.tag_value(v))));
+            }
+            Tag::Computed {
+                table, at, starts, ..
+            } => {
+                let u64t = RTy::int(64, false);
+                let word = |i| {
+                    table
+                        .clone()
+                        .element(Index::Literal((starts[v] + i) as u64))
+                };
+                let from = self.address_of(word(NUMBER), u64t);
+                let from = self.byte_address(from);
+                let to = self.offset(l, at.clone(), RTy::int(8, false));
+                let mut bytes = Operand::Read(word(NUMBER_BYTES));
+                if self.cx.target.pointer_width.bits() != 64 {
+                    let usize = self.cx.usize_rty();
+                    let (ty, t) = (self.type_id(usize), self.temp(usize));
+                    let v = Value::Convert(Overflow::Checked, bytes, ty);
+                    self.emit(Stmt::Assign(Place::local(t), v));
+                    bytes = Operand::Read(Place::local(t));
+                }
+                let from = match self.big_endian() {
+                    true => self.last_bytes(from, bytes.clone()),
+                    false => from,
+                };
+                let to = Operand::Read(Place::local(to));
+                self.emit(Stmt::CopyBytes(to, from, bytes));
+            }
+        }
     }
 
     /// `case p of ..` on a dynamic place whose address is in `l`, its arms
@@ -3494,6 +3724,18 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
             });
         }
     }
+    let mut enums = vec![];
+    for (i, t) in sig.enums.iter().enumerate() {
+        let words = RTy::ptr(enum_words_rty(cx, t)?);
+        let l = fx.new_local(&format!("enum{i}"), words);
+        params.push(Param {
+            local: l,
+            mode: Mode::Value,
+            limits: None,
+            apart: true,
+        });
+        enums.push((t.clone(), l));
+    }
     let mut dyn_params = vec![];
     for (x, (mode, t)) in &sig.params {
         if mentions_param(t) {
@@ -3530,12 +3772,13 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         records: records.clone(),
         built: vec![],
         tables,
+        enums,
         out,
         mark,
         prologue: vec![],
         prologue_ids: HashSet::new(),
         layouts: vec![],
-        pointers: vec![],
+        spares: vec![],
         result,
     });
     fx.entry(Stmt::Assign(Place::local(mark), Value::SlotMark));
@@ -3718,7 +3961,8 @@ impl Fx<'_, '_> {
                 }
             }
             let drop = self.record_drop_dyn(t)?;
-            let pointer = self.pointer(t)?.unwrap_or(Operand::Bool(false));
+            let spares = self.spares(t)?;
+            let integer = self.integer(t)?;
             let n = recs.len();
             let rec = self.temp(RTy::record(n));
             let at = |i| Place::local(rec).field(i);
@@ -3730,11 +3974,15 @@ impl Fx<'_, '_> {
                     self.entry(stmt);
                 }
             };
-            for (i, field) in [size, align, drop, pointer].into_iter().enumerate() {
+            let words = [size, align, drop]
+                .into_iter()
+                .chain(spares)
+                .chain([integer]);
+            for (i, field) in words.enumerate() {
                 assign(i, Value::Use(field));
             }
             if n > 0 {
-                assign(4, Value::Array(recs));
+                assign(RECORD, Value::Array(recs));
             }
             if local {
                 let addr = self.address_of(Place::local(rec), RTy::record(n));
@@ -3971,6 +4219,11 @@ impl Fx<'_, '_> {
                 let fs: Vec<Ty> = self.cx.struct_fields(t)?.into_iter().map(|f| f.1).collect();
                 let stmts = parts(self, &fs, &layout.fields)?;
                 Ok(self.emit(Stmt::Block(stmts)))
+            }
+            // A union stores no tag, so no program can end one that may need
+            // cleanup (`types.union`). Its type's record still has an entry.
+            Ty::Named { name, .. } if declared(&self.cx.p.enums, name).is_some_and(|d| d.union) => {
+                Ok(self.emit(Stmt::Block(vec![])))
             }
             Ty::Named { .. } => {
                 let variants = self.cx.enum_variants(t)?;
@@ -4637,12 +4890,13 @@ impl Fx<'_, '_> {
             records,
             built: vec![],
             tables,
+            enums: vec![],
             out: None,
             mark,
             prologue: vec![],
             prologue_ids: HashSet::new(),
             layouts: vec![],
-            pointers: vec![],
+            spares: vec![],
             result,
         });
         self.entry(Stmt::Assign(Place::local(mark), Value::SlotMark));
@@ -4843,12 +5097,13 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
         records: FxMap::default(),
         built: vec![],
         tables: vec![],
+        enums: vec![],
         out: None,
         mark,
         prologue: vec![],
         prologue_ids: HashSet::new(),
         layouts: vec![],
-        pointers: vec![],
+        spares: vec![],
         result: RTy::unit(),
     });
     fx.entry(Stmt::Assign(Place::local(mark), Value::SlotMark));
@@ -4871,7 +5126,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
             Value::Use(Operand::Read(
                 Place::local(rp)
                     .deref()
-                    .field(4)
+                    .field(RECORD)
                     .element(Index::Literal(i as u64)),
             )),
         ));
@@ -4886,7 +5141,7 @@ pub(crate) fn lower_shared_glue(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered>
         let at = fx.entry_read(
             Place::local(rp)
                 .deref()
-                .field(4)
+                .field(RECORD)
                 .element(Index::Literal((n + j) as u64)),
             byte_ptr(),
         );

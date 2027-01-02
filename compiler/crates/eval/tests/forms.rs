@@ -298,6 +298,7 @@ fn a_static_variant_contains_an_array() {
         tag: None,
         tag_values: vec![],
         variants: vec![Variant {
+            never: false,
             name: "Pair".into(),
             fields: vec![TypeId(1)],
         }],
@@ -601,6 +602,7 @@ fn copying_payload_free_variants_and_repeating_empty_arrays_costs_every_node() {
         tag: None,
         tag_values: vec![],
         variants: vec![Variant {
+            never: false,
             name: "A".into(),
             fields: vec![],
         }],
@@ -789,6 +791,7 @@ fn admission_follows_addresses_to_writable_statics() {
         foreign: false,
         align: None,
         shared_writes: true,
+        numbers: vec![],
         fields: vec![],
     });
     p.statics.push(Static {
@@ -939,6 +942,7 @@ fn nested_repeats_of_empty_structs_are_bounded_before_expansion() {
         foreign: false,
         align: None,
         shared_writes: false,
+        numbers: vec![],
         fields: vec![],
     });
     assert_eq!(
@@ -1053,6 +1057,32 @@ fn storing_a_callback_does_not_admit_its_body() {
 }
 
 #[test]
+fn static_slots_keep_their_identities_across_gaps() {
+    use proverb_erase::Static;
+    let mut p = program(
+        vec![Type::Pointer(TypeId(0))],
+        vec![],
+        vec![Stmt::Return(Operand::Read(
+            Place::static_(1).then(Proj::Deref),
+        ))],
+    );
+    for i in 0..4 {
+        p.statics.push(Static {
+            name: format!("s{i}"),
+            ty: TypeId(0),
+            init: vec![Operand::U32(39 + i)],
+            variants: vec![],
+        });
+    }
+    p.statics[1].ty = TypeId(1);
+    // Only IDs 1 and 3 are reached, in slots 0 and 1 respectively.
+    p.statics[1].init = vec![Operand::Address(3)];
+    assert_eq!(run_main(&p, Budget::default()), "returns 42");
+    p.statics[1].init = vec![Operand::Address(2)];
+    assert_eq!(run_main(&p, Budget::default()), "returns 41");
+}
+
+#[test]
 fn offset_uses_the_target_layout_even_in_a_static() {
     use proverb_erase::{Field, Static, Struct};
     use proverb_target::{Endian, PointerWidth, Target};
@@ -1070,6 +1100,7 @@ fn offset_uses_the_target_layout_even_in_a_static() {
         foreign: false,
         align: None,
         shared_writes: false,
+        numbers: vec![],
         fields: vec![
             Field {
                 name: "flag".into(),

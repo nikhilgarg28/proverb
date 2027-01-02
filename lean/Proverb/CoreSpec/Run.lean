@@ -254,8 +254,9 @@ def bytesOf (P : Kernel.Program) (t : Kernel.Ty) : Except Stop (Nat × Nat) :=
 def bytesTuple (P : Kernel.Program) (ts : List Kernel.Ty) : Except Stop (Nat × Nat) :=
   Storage.bytesTuple P ts |>.mapError Stop.stuck
 
-def isPointer (P : Kernel.Program) (ts : List Kernel.Ty) : Except Stop Bool :=
-  Storage.isPointer P ts |>.mapError Stop.stuck
+/-- How a value of an enum without a declared tag says which variant it is. -/
+def enumTag (P : Kernel.Program) (vs : List (String × List Kernel.Ty)) : Except Stop SpareValues.Tag :=
+  (·.tag) <$> Storage.enumOf P vs |>.mapError Stop.stuck
 
 abbrev alignUp := Storage.alignUp
 
@@ -476,15 +477,15 @@ partial def filled (P : Kernel.Program) (b : Nat) : Kernel.Ty → Except Stop (L
       let .named name .. := T | throw (.stuck "a tuple with variants")
       let some d := P.enums.find? (·.name == name) | throw (.stuck "an enum without a declaration")
       -- A declared tag is the stored integer, a cell holds its ordinal.
-      -- In a pointer option the empty variant is encoded by null.
-      let t ← match d.tag, vs with
-        | some (.int w ..), _ => pure (d.tagValues.idxOf (repeatByte b w false).toNat)
-        | none, [x, y] => do
-          if b == 0 && !d.union then
-            if (← isPointer P x.2) && (← bytesTuple P y.2).1 == 0 then pure 1
-            else pure 0
-          else pure (repeatByte b 32 false).toNat
-        | _, _ => pure (repeatByte b 32 false).toNat
+      -- Another enum says by a number which variant it is (`layout.enum`).
+      let t ← match d.tag with
+        | some (.int w ..) => pure (d.tagValues.idxOf (repeatByte b w false).toNat)
+        | _ =>
+          if d.union then pure (repeatByte b 32 false).toNat else do
+          let tag ← enumTag P vs
+          pure <| match tag.place? with
+            | some (_, bytes) => tag.read (repeatByte b (8 * bytes) false).toNat
+            | none => (vs.findIdx? fun v => !v.2.contains .never).getD 0
       let some (_, us) := vs[t]? | return List.replicate n .empty
       let payload ← us.flatMapM (filled P b)
       return (.tag t :: payload ++ List.replicate (n - 1 - payload.length) .empty)

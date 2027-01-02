@@ -1,0 +1,2 @@
+fn one() -> u32 { 1 }
+const fn answer() -> u32 { if false { one() } else { 42 } }
