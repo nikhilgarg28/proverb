@@ -1428,7 +1428,16 @@ impl Linker<'_, '_> {
                         ty: drop,
                     },
                 ];
-                for name in ["at", "bytes", "first", "last", "never", "integer"] {
+                for name in [
+                    "at",
+                    "bytes",
+                    "first",
+                    "last",
+                    "first_high",
+                    "last_high",
+                    "never",
+                    "integer",
+                ] {
                     fields.push(Field {
                         name: name.into(),
                         ty: self.runtime(&RTy::int(64, false))?,
@@ -1533,6 +1542,8 @@ impl Linker<'_, '_> {
                         ("bytes", spare),
                         ("first", spare),
                         ("last", spare),
+                        ("first_high", spare),
+                        ("last_high", spare),
                         ("never", spare),
                         ("integer", spare),
                     ];

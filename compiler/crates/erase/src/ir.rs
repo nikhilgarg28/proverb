@@ -775,30 +775,39 @@ pub enum Operand {
 }
 
 /// The words in front of the variants in that table ([`Operand::EnumOf`]).
-pub const ENUM_RESULT: usize = 14;
+pub const ENUM_RESULT: usize = 17;
 /// The words in front of the fields of a variant.
 pub const ENUM_HEADER: usize = 7;
-pub const ENUM_PART: usize = 7;
+pub const ENUM_PART: usize = 9;
 
 /// A part of the spare values of a type (`layout.spare`), a `u64`: a number in
 /// each value of it is from `First` to `Last`, where 0 follows the largest number.
-/// These four are 0 for a type without spare values.
+/// These six words are 0 for a type without spare values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum Spare {
     /// The offset of the number.
     At,
     /// How many bytes it has.
     Bytes,
-    /// The lowest 64 bits of the number. One of 16 bytes is near to 0 as a
-    /// signed number, so it is these with the sign.
+    /// Low words followed by high words, in either byte order.
     First,
     Last,
+    FirstHigh,
+    LastHigh,
     /// 1 for a type without values (`layout.enum.absent`), and 0 for others.
     Never,
 }
 
 impl Spare {
-    pub const ALL: [Self; 5] = [Self::At, Self::Bytes, Self::First, Self::Last, Self::Never];
+    pub const ALL: [Self; 7] = [
+        Self::At,
+        Self::Bytes,
+        Self::First,
+        Self::Last,
+        Self::FirstHigh,
+        Self::LastHigh,
+        Self::Never,
+    ];
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub enum Arg {
