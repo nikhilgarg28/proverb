@@ -18716,6 +18716,37 @@ fn main() -> u32 needs(Heap, Abort) {
     assert!(!message.contains("argument"), "{message}");
 }
 
+/// The referent can have the right type without permitting a write.
+#[test]
+fn exclusive_borrow_edits_require_a_writable_place() {
+    let w = Workspace::new();
+    for (ty, place) in [("Box<u32, Malloc>", "*b"), ("P", "b.a")] {
+        for body in ["put(&PLACE);", "let ((y)): &mut u32 = &PLACE; *y = 42;"] {
+            for (mode, writable) in [("&", false), ("&mut ", true)] {
+                let source = format!(
+                    "use std::boxed::Box;\nstruct P {{ a: u32 }}\n\
+                     fn put(x: &mut u32) {{ *x = 42; }}\n\
+                     fn f(b: {mode}{ty}) {{ {} }}",
+                    body.replace("PLACE", place)
+                );
+                w.write("main.prvb", &source);
+                let out = w.run(&["check", "main.prvb"]);
+                let message = text(&out);
+                assert_eq!(out.status.code(), Some(1), "{message}");
+                assert_eq!(message.matches("error[").count(), 1, "{message}");
+                assert!(message.contains("error[P0202]"), "{message}");
+                let edit = format!("&mut {place}");
+                assert_eq!(message.contains(&edit), writable, "{message}");
+                if writable {
+                    w.write("main.prvb", source.replace(&format!("&{place}"), &edit));
+                    let out = w.run(&["check", "main.prvb"]);
+                    assert!(out.status.success(), "{}", text(&out));
+                }
+            }
+        }
+    }
+}
+
 /// Changing a shared borrow to an exclusive one cannot turn a bool into a u32.
 #[test]
 fn wrong_borrow_mode_keeps_an_independent_type_error() {

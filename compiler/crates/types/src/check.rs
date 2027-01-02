@@ -9062,12 +9062,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some((decl, local)) = self.root(e) else {
             return;
         };
-        let path = self.field_path(e);
-        if self
-            .guarded
-            .iter()
-            .any(|(d, held)| *d == decl && (held.starts_with(&path) || path.starts_with(held)))
-        {
+        if self.guarded_place(decl, e) {
             let name = local.name.clone();
             self.report(
                 Diagnostic::new(
@@ -13841,6 +13836,35 @@ impl<'c, 'r> Fcx<'c, 'r> {
         (self.cx.sigs.adts.get(&id)?.merged).then_some(id)
     }
 
+    fn guarded_place(&self, decl: u32, e: Node<'r>) -> bool {
+        let path = self.field_path(e);
+        self.guarded
+            .iter()
+            .any(|(d, held)| *d == decl && (held.starts_with(&path) || path.starts_with(held)))
+    }
+
+    // Contract names have no `mut` syntax. An owned permission may be
+    // lent exclusively, just as in implicit lookup.
+    fn owned_permission(&self, e: Node<'r>) -> bool {
+        e.kind() == K::PathExpr
+            && self.root(e).is_some_and(|(_, local)| {
+                local.origin == Origin::ContractPermission && local.mode == Mode::Val
+            })
+    }
+
+    /// An edit to `&mut` must work from the root out. Do not run
+    /// require_mutable here: it rewrites calls and reports another error.
+    fn exclusive_edit_fits(&mut self, e: Node<'r>) -> bool {
+        if self.owned_permission(e) {
+            return true;
+        }
+        let writable = match self.root(e) {
+            Some((decl, local)) => local.mutable && !self.guarded_place(decl, e),
+            None => self.selected_mode(self.place_base(e)) == Some(Mode::Mut),
+        };
+        writable && self.mutable_steps_available(e)
+    }
+
     /// The argument `a`, or one part of it, for a parameter passed in `mode`:
     /// a value, or a borrow of a place in that mode. Its type.
     fn lent_place(
@@ -13883,7 +13907,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let fits = self.borrow_mode_fits(a, written, mode);
         if !fits {
-            let target_ok = !self.errors_since(before) && !self.unsaid(t);
+            let target_ok = !self.errors_since(before)
+                && !self.unsaid(t)
+                && (mode != Mode::Mut || self.exclusive_edit_fits(e));
             self.wrong_mode(a, e, fname, pname, mode, written, file, span, target_ok);
         }
         if is_ref && !self.is_place(e) {
@@ -13897,16 +13923,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .note("a borrow names a local, a field of a place, or an element of one; a computed value is passed by value"),
             );
         }
-        // Contract names have no `mut` syntax. An owned permission
-        // may be lent exclusively, just as in implicit lookup. This
-        // does not allow reassignment or upgrading a shared loan.
-        if written == Mode::Mut
-            && fits
-            && !(e.kind() == K::PathExpr
-                && self.root(e).is_some_and(|(_, local)| {
-                    local.origin == Origin::ContractPermission && local.mode == Mode::Val
-                }))
-        {
+        if written == Mode::Mut && fits && !self.owned_permission(e) {
             self.require_mutable(e, "borrowed by `&mut`");
         }
         t
@@ -13966,7 +13983,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         d = match (mode, written) {
             (Mode::Val, _) => d.fix("pass the value", Span::new(start, inner_start), ""),
             (Mode::Shr, Mode::Val) => d.fix("borrow it", Span::at(start), "&"),
-            (Mode::Mut, Mode::Val) => d.fix("borrow it exclusively", Span::at(start), "&mut "),
+            (Mode::Mut, Mode::Val) if target_ok => {
+                d.fix("borrow it exclusively", Span::at(start), "&mut ")
+            }
             (Mode::Shr, Mode::Mut) => d.fix("borrow it shared", Span::new(start, inner_start), "&"),
             // a name held by `&` cannot be lent by `&mut` either
             (Mode::Mut, Mode::Shr) if target_ok && arg.kind() == K::RefExpr => d.fix(
