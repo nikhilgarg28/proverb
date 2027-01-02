@@ -563,6 +563,110 @@ prop End { Done => { 1 === 1 } }
     );
 }
 
+// A C symbol is independent of whether a Rust client can name its module.
+#[test]
+fn nested_private_c_entries() {
+    if !cfg!(target_pointer_width = "64") || proverb_codegen::c_call::Convention::host().is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture(
+        root,
+        "nested",
+        &[
+            (
+                "lib.prvb",
+                r#"
+mod a {
+    mod b { pub extern fn deep(x: u32) -> u32 { x } }
+    pub fn k(x: u32) -> u32 { x }
+}
+pub extern fn top(x: u32) -> u32 { a::k(x) }
+pub mod visible {
+    mod hidden;
+    mod unrelated { pub fn other() -> u32 { 0 } }
+}
+"#,
+            ),
+            (
+                "visible/hidden.prvb",
+                "mod leaf { pub extern fn deeper(x: u32) -> u32 { !x } }",
+            ),
+        ],
+    );
+    run(&mut command(root, "nested"), true);
+    let out = root.join("nested-out");
+    let report = fs::read_to_string(out.join("report.json")).unwrap();
+    assert!(report.contains("c-api available with api.h"), "{report}");
+    write(
+        root.join("host.c"),
+        r#"#include "api.h"
+int main(void) {
+    return deep(42) != 42 || top(7) != 7 || deeper(0) != UINT32_MAX;
+}
+"#,
+    );
+    for (profile, dir) in [("dev", "debug"), ("release", "release")] {
+        cargo(
+            &out,
+            &[
+                "rustc",
+                "-p",
+                "nested",
+                "--locked",
+                "--profile",
+                profile,
+                "--features",
+                "c-api",
+                "--lib",
+                "--crate-type",
+                "staticlib",
+            ],
+            true,
+        );
+        run(
+            Command::new("cc").current_dir(root).args([
+                "-std=c11",
+                "-Inested-out/nested",
+                "host.c",
+                &format!("target/{dir}/libnested.a"),
+                "-lm",
+                "-lpthread",
+                "-ldl",
+                "-o",
+                "host",
+            ]),
+            true,
+        );
+        run(&mut Command::new(root.join("host")), true);
+    }
+    let printed = fs::read_to_string(out.join("nested/src/lib.rs")).unwrap();
+    assert!(!printed.contains("pub(crate) mod unrelated"), "{printed}");
+    let client = root.join("client");
+    write(
+        client.join("Cargo.toml"),
+        r#"[package]
+name = "client"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+nested = { path = "../nested-out/nested", features = ["c-api"] }
+"#,
+    );
+    write(
+        client.join("src/main.rs"),
+        "fn main() { nested::a::b::deep(1); nested::visible::hidden::leaf::deeper(1); }",
+    );
+    let log = cargo(&client, &["check"], false);
+    for module in ["a", "hidden"] {
+        assert!(
+            log.contains(&format!("module `{module}` is private")),
+            "{log}"
+        );
+    }
+}
+
 // This target set mirrors the assembly entries. On other targets the
 // generated library remains usable without the C feature.
 #[cfg(all(

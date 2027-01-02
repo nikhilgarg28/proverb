@@ -4,7 +4,7 @@
 use crate::{Result, integer, name};
 use proverb_source_print::leaf;
 use proverb_typed::{DeclKind, IntTy, Ty, TyId, TypedDecl};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const TARGETS: &str = r#"all(target_pointer_width = "64", any(
     all(target_arch = "x86_64", target_os = "linux"),
@@ -87,7 +87,15 @@ mod {id} {{
     ))
 }
 
-pub fn adapters<'a>(trees: &[TypedDecl], exports: impl Iterator<Item = &'a str>) -> Result<String> {
+pub struct Adapters {
+    pub code: String,
+    pub(super) modules: BTreeSet<Vec<String>>,
+}
+
+pub fn adapters<'a>(
+    trees: &[TypedDecl],
+    exports: impl Iterator<Item = &'a str>,
+) -> Result<Adapters> {
     let mut candidates = BTreeMap::new();
     for d in trees {
         if matches!(&d.kind, DeclKind::Fn(f) if f.attrs.c_abi) {
@@ -98,17 +106,28 @@ pub fn adapters<'a>(trees: &[TypedDecl], exports: impl Iterator<Item = &'a str>)
         }
     }
     let mut entries = String::new();
+    let mut modules = BTreeSet::new();
     for symbol in exports {
         let d = candidates
             .get(symbol)
             .ok_or_else(|| format!("no matching C entry for `{symbol}`"))?;
         entries.push_str(&entry(d)?);
+        // The root adapter can already see every immediate child of
+        // the crate root. Record only deeper ancestors of verified entries.
+        let (parent, _) = d.path_of(d.path).rsplit_once("::").ok_or("missing crate")?;
+        let mut module = Vec::new();
+        for part in parent.split("::").skip(1) {
+            module.push(part.to_owned());
+            if module.len() > 1 {
+                modules.insert(module.clone());
+            }
+        }
     }
     if entries.is_empty() {
         return Err("no named C entries".into());
     }
     let controls = include_str!("environment.rs.in");
-    Ok(format!(
+    let code = format!(
         r#"
 #[cfg(not({TARGETS}))]
 compile_error!("Proverb C entries require CPU control support for this target");
@@ -119,5 +138,6 @@ mod entries {{
     {entries}
 }}
 "#
-    ))
+    );
+    Ok(Adapters { code, modules })
 }

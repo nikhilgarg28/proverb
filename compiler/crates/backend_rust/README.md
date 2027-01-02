@@ -49,6 +49,10 @@ most eight) and scalar or unit results can enable `c-api`. The driver uses
 the verified export list and emits the C backend's header as `api.h`.
 An unsupported signature blocks the feature for the whole library.
 The reason is in `report.json`. The default Rust interface is unchanged.
+The driver checks the workspace with the default features and again
+with `c-api` when it offers that feature. A private nested module on
+the path to a C entry becomes `pub(crate)` so the adapter can reach it.
+The module stays private to Rust callers outside the crate.
 
 A C caller can supply a non-default rounding mode or unmask an exception.
 Rust [assumes default controls](https://doc.rust-lang.org/core/arch/x86_64/fn._mm_setcsr.html)

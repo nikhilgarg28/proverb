@@ -162,6 +162,18 @@ impl Source {
             version,
         } = &self.library;
         let trees = self.trees.as_ref().map_err(unsupported)?;
+        // Plan the whole C surface first. The source printer needs to
+        // know which nested modules the root adapter must be able to name.
+        let adapters = if cfg!(target_pointer_width = "64")
+            && proverb_codegen::c_call::Convention::host().is_some()
+        {
+            proverb_backend_rust::adapters(
+                trees,
+                verified.exported_functions().map(|(_, name)| name),
+            )
+        } else {
+            Err("no CPU control adapter for this host".into())
+        };
         let mut printed = timings
             .measure("emit-rust", || {
                 proverb_backend_rust::emit(
@@ -171,6 +183,7 @@ impl Source {
                     &self.tests,
                     folder,
                     root,
+                    adapters.as_ref().ok(),
                 )
             })
             .map_err(unsupported)?;
@@ -178,12 +191,6 @@ impl Source {
         if !printed.files.contains_key(&lib) {
             return Err(unsupported("could not locate the selected library root"));
         }
-        // The C surface is all or nothing. Only publish a feature when
-        // the complete named interface has an entry adapter.
-        let adapters = proverb_backend_rust::adapters(
-            trees,
-            verified.exported_functions().map(|(_, name)| name),
-        );
         let adapter = proverb_backend_rust::helper_name(&self.resolved, "proverb_c_api");
         let archive_library = adapters.is_ok().then_some("std");
         let features = if adapters.is_ok() {
@@ -244,14 +251,14 @@ path = {path}
             write(&stage, &member.join(path), bytes, &mut files)?;
         }
         let c_api = match adapters {
-            Ok(code) => {
+            Ok(entries) => {
                 let path = member.join(root.with_file_name(format!("{adapter}.rs")));
                 if files.contains(&path) {
                     return Err(unsupported(format!(
                         "a file already uses the adapter name `{adapter}`"
                     )));
                 }
-                write(&stage, &path, code, &mut files)?;
+                write(&stage, &path, entries.code, &mut files)?;
                 let header = proverb_backend_c::header_prepared(verified.interface())
                     .map_err(backend_error)?;
                 write(&stage, &member.join("api.h"), header, &mut files)?;
@@ -281,7 +288,7 @@ path = {path}
                 .arg(member.join(lib));
             tool(&mut fmt, "rustfmt")
         })?;
-        timings.measure("rust-check", || {
+        timings.measure("rust-check", || -> Result<()> {
             let cargo = || {
                 let mut command = Command::new(bin.join("cargo"));
                 command
@@ -295,10 +302,15 @@ path = {path}
                 cargo().args(["generate-lockfile", "--offline"]),
                 "Cargo lock generation",
             )?;
-            tool(
-                cargo().args(["check", "--offline", "--workspace", "--locked"]),
-                "cargo check on generated Rust",
-            )
+            let check = ["check", "--offline", "--workspace", "--locked"];
+            tool(cargo().args(check), "cargo check on generated Rust")?;
+            if archive_library.is_some() {
+                tool(
+                    cargo().args(check).args(["--features", "c-api"]),
+                    "cargo check on generated Rust with c-api",
+                )?;
+            }
+            Ok(())
         })?;
         files.push("Cargo.lock".into());
         timings.measure("rust-publish", || publish::publish(&stage, output, &files))

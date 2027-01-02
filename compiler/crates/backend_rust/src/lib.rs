@@ -3,7 +3,7 @@
 //! always come from the declaration passed to elaboration.
 mod body;
 mod environment;
-pub use environment::adapters;
+pub use environment::{Adapters, adapters};
 mod imports;
 mod trivia;
 
@@ -120,6 +120,7 @@ struct Names<'a> {
     items: BTreeSet<&'a str>,
     erased: BTreeSet<&'a str>,
     testing: String,
+    adapters: Option<&'a Adapters>,
 }
 
 struct Item<'s, 't> {
@@ -385,17 +386,30 @@ fn module(
                     .filter(|n| n.kind() == Kind::Ident)
                     .last()
                     .ok_or("module without a name")?;
-                out.push_str(&format!("{vis} mod {}", name(n.text(comments.text))?));
+                let id = name(n.text(comments.text))?;
+                path.push(id.to_owned());
+                // Grant the sibling adapter a path without making a
+                // private module part of the public Rust interface.
+                let vis = if vis.is_empty()
+                    && names
+                        .adapters
+                        .is_some_and(|a| a.modules.contains(path.as_slice()))
+                {
+                    comments.note(span.start, "module visible within the crate for a C entry");
+                    "pub(crate)"
+                } else {
+                    vis
+                };
+                out.push_str(&format!("{vis} mod {id}"));
                 if let Some(body) = node.child(Kind::ItemList) {
                     out.push_str(" {\n");
-                    path.push(n.text(comments.text).to_owned());
                     module(body, path, decls, names, comments, out)?;
-                    path.pop();
                     comments.before(span.end, out);
                     out.push_str("}\n");
                 } else {
                     out.push_str(";\n");
                 }
+                path.pop();
             }
             Kind::UseItem if vis.is_empty() && imports.filtered.contains_key(&span.start) => {
                 comments.note(span.start, "logical import erased");
@@ -463,6 +477,7 @@ pub fn emit(
     tests: &BTreeSet<String>,
     package: &Path,
     root: &Path,
+    adapters: Option<&Adapters>,
 ) -> Result<Output> {
     let mut output = Output::default();
     let mut files = BTreeMap::new();
@@ -476,6 +491,7 @@ pub fn emit(
         items: BTreeSet::new(),
         erased: BTreeSet::new(),
         testing: helper_name(resolved, "testing"),
+        adapters,
     };
     for d in trees {
         let f = world.file(FileId(d.file));
