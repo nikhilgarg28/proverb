@@ -1423,6 +1423,13 @@ def literalId (text : String) : B Nat := do
 def patternsIn (f : SFile) (p : Nat) : Array Nat :=
   (f.nodes p).filter (fun c => isPatternKind (f.kind c))
 
+partial def ungroupPattern (f : SFile) (p : Nat) : Nat :=
+  if f.kind p == "ParenPat" then
+    match (patternsIn f p)[0]? with
+    | some inner => ungroupPattern f inner
+    | none => p
+  else p
+
 def isRestPart (f : SFile) (s : Nat) : Bool :=
   f.kind s == "RestPat" || (f.kind s == "BindPat" && (f.children s).any (fun c => f.kind c == "RestPat"))
 
@@ -4151,6 +4158,8 @@ partial def letStmt (n : Nat) : B Bool := do
   let ann := parts.find? (fun c => isType (f.kind c))
   let init := parts.find? (fun c => some c != pat && some c != ann && f.kind c != "PermBinds")
   let init := init.filter (fun c => !((f.children n).toList.dropWhile (fun x => f.kind x != "Else")).contains c)
+  let binding := pat.map (ungroupPattern f)
+  let name := (binding.filter (f.kind · == "IdentPat")).bind (f.child · "Ident")
   -- a `Some` in the stated type hides the value (`gen.some.let`): the
   -- initializer is checked with each binder a variable, and the local has
   -- each binder's opaque type
@@ -4185,7 +4194,7 @@ partial def letStmt (n : Nat) : B Bool := do
       -- only a place is named (`values.alias`, `P0220`)
       if (← placeRoot (f.nodes e)[0]!).isNone then report "P0220" e
       else if mode == .mut then changeable (f.nodes e)[0]! e
-      if ann.isSome && pat.any (fun p => f.kind p == "IdentPat") then
+      if ann.isSome && name.isSome then
         report "P0200" e
         mode := .val
     else
@@ -4207,7 +4216,7 @@ partial def letStmt (n : Nat) : B Bool := do
       t := annTy.getD found
       -- a pattern takes a borrow apart as one, as `match` does
       -- (`ops.pat.modes`), and a name for a borrow is one (`refs.value`)
-      if let some p := pat then
+      if let some p := binding then
         if f.kind p != "IdentPat" then mode ← heldMode (some e) .val
         else if ann.isNone && !(← get).logic then mode := (← borrowedMode e).getD .val
   | none =>
@@ -4230,13 +4239,13 @@ partial def letStmt (n : Nat) : B Bool := do
     modify fun s => { s with matched := init }
     subjectPattern p t mode init
     modify fun s => { s with matched }
-    if let (some a, some tok) := (ann.filter (f.kind · == "ProofType"), f.child p "Ident") then
-      if f.kind p == "IdentPat" then modify fun s => { s with stated := s.stated.insert tok a }
+    if let (some a, some tok) := (ann.filter (f.kind · == "ProofType"), name) then
+      modify fun s => { s with stated := s.stated.insert tok a }
     if mode == .val then requireConsumedKept init .val p t
     if otherwise.isSome then requireRefutable p t else requireIrrefutable p t
     -- `let x;` is given its value later
     if init.isNone then
-      if let some tok := f.child p "Ident" then
+      if let some tok := name then
         modify fun s => { s with locals := s.locals.modify tok fun l => { l with later := true } }
   -- `let r # (e) = loop gives(..) { .. };`: the loop's proofs (`ops.loop.gives`)
   if let some e := init then
@@ -8956,6 +8965,7 @@ partial def borrowsAsValues (returns : Mode) (places : List Mode) (n : Nat) (use
       if i != 0 then go c (if i + 1 == parts.size then used else .value)
   | "LetExpr" | "LetStmt" =>
     let some p := parts[0]? | return
+    let p := ungroupPattern f p
     let mode ← bindsBorrows p
     let names := f.kind p == "IdentPat" || f.kind p == "WildPat"
     for c in parts.toList.drop 1 do

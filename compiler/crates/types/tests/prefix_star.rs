@@ -104,6 +104,10 @@ fn f(x: &u32) -> u32 { let _h: @(x === x) = keep(|k: Nat| x === x, _); *x }",
             "fn f(x: &mut u32) -> u32 { let y: u32 = *x; y }",
         ),
         (
+            "fn f(x: &mut u32) -> u32 { let ((y)): u32 = x; y }",
+            "fn f(x: &mut u32) -> u32 { let ((y)): u32 = *x; y }",
+        ),
+        (
             "fn f(p: &P) -> u32 { let q = p; q.x }",
             "fn f(p: &P) -> u32 { let q = p; q.x }",
         ),

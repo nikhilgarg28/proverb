@@ -118,3 +118,30 @@ error[P0210]: `x` is held by `&`, so `*x` cannot be assigned
    |                                                            ^^ assigned here
 help: to change `x`, the pattern needs a `&mut` here
 
+error[P0200]: a borrow is used where the value is needed
+  --> app/main.prvb:49:47
+   |
+49 | fn grouped(x: &u32) -> u32 { let ((y)): u32 = x; y }
+   |                                               ^ this is the borrow, and `*` gives the value
+help: take the value
+   |
+49 | fn grouped(x: &u32) -> u32 { let ((y)): u32 = *x; y }
+
+error[P0200]: a borrow is used where the value is needed
+  --> app/main.prvb:50:53
+   |
+50 | fn grouped_mut(x: &mut u32) -> u32 { let (y): u32 = &mut *x; y }
+   |                                                     ^^^^^^^ the binding declares a value
+help: take the value
+   |
+50 | fn grouped_mut(x: &mut u32) -> u32 { let (y): u32 = *x; y }
+
+error[P0200]: a borrow is used where the value is needed
+  --> app/main.prvb:51:48
+   |
+51 | fn grouped_own(x: u32) -> u32 { let (y): u32 = &x; y }
+   |                                                ^^ the binding declares a value
+help: take the value
+   |
+51 | fn grouped_own(x: u32) -> u32 { let (y): u32 = x; y }
+

@@ -17349,6 +17349,10 @@ fn value_annotation_requires_reading_the_borrow() {
         "fn overwrite(x: &mut u32) { let y: u32 = x; *y = 77; }",
         "fn copy(x: &u32) -> u32 { let y: u32 = x; y }",
         "fn read(x: u32) -> u32 { let y: u32 = &x; *y }",
+        "fn get(x: &u32) -> u32 { let (y): u32 = x; *y }",
+        "fn overwrite(x: &mut u32) { let (y): u32 = &mut *x; *y = 77; }",
+        "fn own(x: u32) -> u32 { let (y): u32 = &x; *y }",
+        "fn grouped(x: &mut u32) { let ((y)): u32 = x; *y = 77; }",
     ] {
         w.write("main.prvb", source);
         let out = w.run(&["check", "main.prvb"]);
@@ -17362,6 +17366,8 @@ fn value_annotation_requires_reading_the_borrow() {
     w.write(
         "main.prvb",
         "fn inferred(x: &u32) -> u32 { let y = x; *y }
+         fn grouped(x: &u32) -> u32 { let ((y)) = x; *y }
+         fn copied(x: &mut u32) -> u32 { let (y): u32 = *x; y }
          fn copy(x: &u32) -> u32 { let y: u32 = *x; y }
          fn bump(n: &mut u32) { *n = (*n).wrapping_add(1); }",
     );
