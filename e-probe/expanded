@@ -1,0 +1,69 @@
+use std::partial::Partible;
+
+pub struct Row { pub data: [u32;
+2], pub flag: u8 }
+fn make() -> Row {
+    let mut row = Row::uninit();
+    row.data = [1u32, 42u32].open();
+    row.flag.write(3);
+    row.finish()
+}
+fn main() -> u32 {
+    let row = make();
+    row.data[1]
+}
+
+use std as S ;
+pub struct RowPartial { pub data : [ S ::partial ::Slot< u32 >;
+2 ] , pub flag : S ::partial::Slot< u8 > , }
+impl Row { fn uninit() -> (p: RowPartial ) gives( @(forall |i: Nat| i < 2 ==> snap!(p). data [i] === S ::partial::Slot::Uninit) , @(p. flag === S ::partial::Slot::Uninit), @(snap!(p) === Self::nothing())) { let p = RowPartial { data : [ S ::partial ::Slot::Uninit;
+2 ], flag : S ::partial::Slot::Uninit, };
+let eq: @(snap!(p) === Self::nothing()) = _;
+let empty0 : @(forall |i: Nat| i < 2 ==> snap!(p). data [i] === S ::partial::Slot::Uninit) = _;
+p # ( empty0 , _, eq) }
+} impl Partible for Row { type Partial = RowPartial ;
+fn uninit() -> (p: RowPartial ) gives(@(snap!(p) === Self::nothing())) { RowPartial { data : [ S ::partial ::Slot::Uninit;
+2 ], flag : S ::partial::Slot::Uninit, }
+} open logic fn nothing() -> Snap< RowPartial > { RowPartial { data : snap!([ S ::partial ::Slot::Uninit;
+2 ]), flag : S ::partial::Slot::Uninit, }
+} open logic fn full(p: Snap< RowPartial >) -> Prop { (forall |i: Nat| i < 2 ==> matches!(p. data [i], S ::partial ::Slot::Init(_))) && matches!(p. flag , S ::partial::Slot::Init(_)) }
+open logic fn opened(v: Snap<Self>) -> Snap< RowPartial > { RowPartial { data : S ::partial ::internal_opened < u32 , 2 > (v. data ) , flag : S ::partial::Slot::Init(v. flag ), }
+} open logic fn value(p: Snap< RowPartial >, h: @(Self::full(p))) -> Snap<Self> { Row { data : S ::partial ::internal_array_value < u32 , 2 > (p. data , _), flag : S ::partial::internal_slot_value< u8 >(p. flag , _), }
+} logic fn opens(v: Snap<Self>) -> @(Self::full(Self::opened(v))) { let part0 = S ::partial ::internal_array_opens < u32 , 2 > (v. data );
+_ }
+logic fn closes(p: Snap< RowPartial >, h: @(Self::full(p))) -> @(Self::opened(Self::value(p,h)) === p) { RowPartial ::restore(p, Self::value(p,h), S ::partial ::internal_array_closes < u32 , 2 > (p. data , _), S ::partial::internal_recover< u8 >(p. flag , _), ) }
+logic fn returns(v: Snap<Self>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) { let make: Snap< [u32;
+2] > -> Snap< u8 > -> Snap<Self> = | arg0 : Snap< [u32;
+2] >| | arg1 : Snap< u8 >| Row { data : arg0 , flag : arg1 , };
+let initial: @(make === make) = _;
+let p = v;
+let q = Self::value(Self::opened(v), Self::opens(v));
+let same1 : @(p. flag === q. flag ) = _;
+let left0 = make (p. data );
+let right0 = make (q. data );
+let step0 : @( left0 === right0 ) = S ::partial::internal_apply( make , make , initial , S ::logical::sym( S ::partial ::internal_array_returns < u32 , 2 > (v. data )) );
+let left1 = left0 (p. flag );
+let right1 = right0 (q. flag );
+let step1 : @( left1 === right1 ) = S ::partial::internal_apply( left0 , right0 , step0 , same1 );
+S ::logical::sym( step1 ) }
+} impl RowPartial { logic fn restore(p: Snap<Self>, v: Snap< Row >, eq0 : @( S ::partial ::internal_opened < u32 , 2 > (v. data ) === p. data ), eq1 : @(p. flag === S ::partial::Slot::Init(v. flag ) ), ) -> @( Row ::opened(v) === p) { let make: Snap< [ S ::partial ::Slot< u32 >;
+2 ] > -> Snap< S ::partial::Slot< u8 > > -> Snap<Self> = | arg0 : Snap< [ S ::partial ::Slot< u32 >;
+2 ] >| | arg1 : Snap< S ::partial::Slot< u8 > >| RowPartial { data : arg0 , flag : arg1 , };
+let initial: @(make === make) = _;
+let q: Snap<Self> = Row ::opened(v);
+let left0 = make (p. data );
+let right0 = make (q. data );
+let step0 : @( left0 === right0 ) = S ::partial::internal_apply( make , make , initial , S ::logical::sym( eq0 ) );
+let left1 = left0 (p. flag );
+let right1 = right0 (q. flag );
+let step1 : @( left1 === right1 ) = S ::partial::internal_apply( left0 , right0 , step0 , eq1 );
+S ::logical::sym( step1 ) }
+fn finish(self) -> (v: Row ) needs( @(forall |i: Nat| i < 2 ==> matches!(snap!(self). data [i], S ::partial::Slot::Init(_))), @(matches!(self. flag , S ::partial::Slot::Init(_))), ) gives(@( Row ::opened(snap!(v)) === snap!(self)) , @(forall |i: Nat| i < 2 ==> snap!(self). data [i] === S ::partial::Slot::Init(snap!(v). data [i])) , @(match self. flag { S ::partial::Slot::Init(payload) => v. flag === payload, S ::partial::Slot::Uninit => false, }) ) { let p = snap!(self);
+let part0 # ( point0 ) = self. data .finish();
+let eq0 = S ::partial ::internal_array_image < u32 , 2 > (p. data ,snap!( part0 ), point0 );
+let part1 # ( eq1 ) = S ::partial::internal_into_value(self. flag );
+let out = Row { data : part0 , flag : part1 , };
+let eq: @( Row ::opened(snap!(out)) === p) = Self::restore(p, snap!(out), eq0 , eq1 , );
+out # (eq , _ , _ ) }
+}
+

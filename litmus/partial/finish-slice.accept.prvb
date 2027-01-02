@@ -5,7 +5,7 @@
 use std::partial::Slot;
 
 fn f(s: &mut [Slot<u32>]) -> &mut [u32]
-    needs(@(forall |i: Nat| i < len(s) ==> matches!(s[i], Slot::Init(_))))
+    needs(@(forall |i: Nat| i < s.len() ==> matches!(s[i], Slot::Init(_))))
 {
     s.finish_mut()
 }

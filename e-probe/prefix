@@ -1,0 +1,18 @@
+use foundation::logical::{List, length, read_at, modify, written, kept, trans, sym, subst};
+
+logic fn extended<X: Logical + Copy + ?Send>(
+    xs: List<X>, i: Nat, v: X, want: X, hit: @(v === want), hi: @(i < length(xs)),
+    prev: @(forall |j: Nat| j < i ==> forall |b: @(j < length(xs))| read_at(xs, j, b) === want),
+) -> @(forall |j: Nat| j < i + 1 ==> forall |b: @(j < length(modify(xs, i, |_x: X| v)))|
+        read_at(modify(xs, i, |_x: X| v), j, b) === want) {
+    |j, _h| if decide!(j < i) {
+        |b| trans(kept(xs, i, |_x: X| v, j)(_, _, b), prev(j, _, _))
+    } else {
+        let eq: @(i === j) = _;
+        let head: @(forall |b: @(i < length(modify(xs, i, |_x: X| v)))|
+            read_at(modify(xs, i, |_x: X| v), i, b) === want) =
+            |b| trans(written(xs, i, |_x: X| v)(hi, b), hit);
+        subst(eq, |k: Nat| forall |b: @(k < length(modify(xs, i, |_x: X| v)))|
+            read_at(modify(xs, i, |_x: X| v), k, b) === want, head)
+    }
+}

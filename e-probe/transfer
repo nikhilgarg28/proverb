@@ -1,0 +1,142 @@
+use foundation::mem::{
+    array_images, empty_array, map_array, map_array_at, reinterpret, view_as,
+};
+use foundation::logical::{subst, sym};
+use foundation::proof::Goal;
+
+// A nonempty full array supplies a seed for the unused branch of the map.
+logic fn payload<T: ?Discard + ?Send>(s: Snap<Slot<T>>, seed: Snap<T>) -> Snap<T> {
+    match s {
+        Slot::Init(v) => v,
+        Slot::Uninit => seed,
+    }
+}
+
+logic fn payload_of<T: ?Discard + ?Send>(
+    s: Snap<Slot<T>>, x: Snap<T>, seed: Snap<T>, h: @(s === Slot::Init(x)),
+) -> @(payload<T>(s, seed) === x) {
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn recovered<T: ?Discard + ?Send>(
+    s: Snap<Slot<T>>, seed: Snap<T>, h: @(matches!(s, Slot::Init(_))),
+) -> @(s === Slot::Init(payload<T>(s, seed))) {
+    let v = internal_slot_value<T>(s, h);
+    let eq: @(s === Slot::Init(v)) = internal_recover<T>(s, h);
+    let hit: @(payload<T>(s, seed) === v) = payload_of<T>(s, v, seed, eq);
+    subst(sym(hit), |x: Snap<T>| s === Slot::Init(x), eq)
+}
+
+open logic fn slot_values<T: ?Discard + ?Send, const N: usize>(
+    x: Snap<[Slot<T>; N]>,
+    full: @(forall |i: Nat| i < N ==> matches!(x[i], Slot::Init(_))),
+) -> Snap<[T; N]> {
+    if decide!(N === 0) {
+        empty_array<T, N>(_)
+    } else {
+        let seed = internal_slot_value<T>(x[0], full(0, _));
+        map_array<Slot<T>, T, N>(x, |s: Snap<Slot<T>>| payload<T>(s, seed))
+    }
+}
+
+logic fn values_at<T: ?Discard + ?Send, const N: usize>(
+    x: Snap<[Slot<T>; N]>,
+    full: @(forall |i: Nat| i < N ==> matches!(x[i], Slot::Init(_))),
+    i: Nat, h: @(i < N),
+) -> @(x[i] === Slot::Init(slot_values<T, N>(x, full)[i])) {
+    let seed = internal_slot_value<T>(x[0], full(0, _));
+    let f: Snap<Slot<T>> -> Snap<T> = |s: Snap<Slot<T>>| payload<T>(s, seed);
+    let at = map_array_at<Slot<T>, T, N>(x, f, i, h);
+    let hit = recovered<T>(x[i], seed, full(i, h));
+    let nz: @(!(N === 0)) = _;
+    let branch: @(decide!(N === 0) === false) = _;
+    let chosen: @(slot_values<T, N>(x, full) === map_array<Slot<T>, T, N>(x, f)) =
+        prove!(_) by |g: Goal| g.substitute().check();
+    let point: @(map_array<Slot<T>, T, N>(x, f)[i] === f(x[i])) = at;
+    let good: @(x[i] === Slot::Init(map_array<Slot<T>, T, N>(x, f)[i])) =
+        subst(sym(point), |v: Snap<T>| x[i] === Slot::Init(v), hit);
+    subst(sym(chosen), |y: Snap<[T; N]>| x[i] === Slot::Init(y[i]), good)
+}
+
+logic fn filled_image<T: ?Discard + ?Send>(
+    s: Snap<Slot<T>>, v: Snap<T>, eq: @(s === Slot::Init(v)),
+    filled: @(forall |x: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(x), x)),
+) -> @(reinterprets<Slot<T>, T>(s, v)) {
+    subst(sym(eq), |q: Snap<Slot<T>>| reinterprets<Slot<T>, T>(q, v), filled(v))
+}
+
+#[attr(Erase)]
+fn array_image<T: ?Discard + ?Send, const N: usize>(
+    x: Snap<[Slot<T>; N]>, y: Snap<[T; N]>,
+    full: @(forall |i: Nat| i < N ==> matches!(x[i], Slot::Init(_))),
+)
+    needs(eq: @(y === slot_values<T, N>(x, full)))
+    gives(
+        @(forall |i: Nat| i < N ==> x[i] === Slot::Init(y[i])),
+        @(forall |i: Nat| i < N ==> i < N ==> reinterprets<Slot<T>, T>(x[i], y[i])),
+    )
+{
+    let point: @(forall |i: Nat| i < N ==> x[i] === Slot::Init(y[i])) =
+        |i, h| subst(sym(eq), |z: Snap<[T; N]>| x[i] === Slot::Init(z[i]), values_at<T, N>(x, full, i, h));
+    let _images = slot_image<T>();
+    let filled: @(forall |v: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(v), v)) = _;
+    let each: @(forall |i: Nat| i < N ==> i < N ==> reinterprets<Slot<T>, T>(x[i], y[i])) =
+        |i, a, _b| filled_image<T>(x[i], y[i], point(i, a), filled);
+}
+
+impl<T: ?Discard + ?Send, const N: usize> [Slot<T>; N] {
+    pub fn finish(self) -> (r: [T; N])
+        needs(full: @(forall |i: Nat| i < N ==> matches!(snap!(self)[i], Slot::Init(_))))
+        gives(@(forall |i: Nat| i < N ==> snap!(self)[i] === Slot::Init(snap!(r)[i])))
+    {
+        let x = snap!(self);
+        let y = slot_values<T, N>(x, full);
+        array_image<T, N>(x, y, full);
+        let r: [T; N] = reinterpret(self, y);
+        let eq: @(snap!(r) === y) = _;
+        let out: @(forall |i: Nat| i < N ==> x[i] === Slot::Init(snap!(r)[i])) =
+            |i, h| subst(sym(eq), |z: Snap<[T; N]>| x[i] === Slot::Init(z[i]), values_at<T, N>(x, full, i, h));
+        r
+    }
+
+    pub fn finish_ref(&self) -> (r: &[T; N])
+        needs(full: @(forall |i: Nat| i < N ==> matches!(snap!(self)[i], Slot::Init(_))))
+        gives(@(forall |i: Nat| i < N ==> snap!(self)[i] === Slot::Init(snap!(r)[i])))
+    {
+        let x = snap!(self);
+        let y = slot_values<T, N>(x, full);
+        array_image<T, N>(x, y, full);
+        let r = &view_as<[Slot<T>; N], [T; N]>(&self, y);
+        let eq: @(snap!(r) === y) = _;
+        let out: @(forall |i: Nat| i < N ==> x[i] === Slot::Init(snap!(r)[i])) =
+            |i, h| subst(sym(eq), |z: Snap<[T; N]>| x[i] === Slot::Init(z[i]), values_at<T, N>(x, full, i, h));
+        r
+    }
+}
+
+impl<T: ?Discard + ?Send, const N: usize> [T; N] {
+    pub fn open(self) -> (r: [Slot<T>; N])
+        gives(
+            @(forall |i: Nat| i < N ==> snap!(r)[i] === Slot::Init(snap!(self)[i])),
+            @(forall |i: Nat| i < N ==> matches!(snap!(r)[i], Slot::Init(_))),
+        )
+    {
+        let v = snap!(self);
+        let wrap: Snap<T> -> Snap<Slot<T>> = |x: Snap<T>| Slot::Init(x);
+        let _images = slot_image<T>();
+        array_images<T, Slot<T>, N>(v, wrap) # (_);
+        let s: [Slot<T>; N] = reinterpret(self, map_array<T, Slot<T>, N>(v, wrap));
+        let eq: @(snap!(s) === map_array<T, Slot<T>, N>(v, wrap)) = _;
+        let image: @(forall |i: Nat| i < N ==> snap!(s)[i] === Slot::Init(v[i])) =
+            |i: Nat| |h: @(i < N)| subst(
+                sym(eq), |q: Snap<[Slot<T>; N]>| q[i] === Slot::Init(v[i]),
+                map_array_at<T, Slot<T>, N>(v, wrap, i, h),
+            );
+        let full: @(forall |i: Nat| i < N ==> matches!(snap!(s)[i], Slot::Init(_))) =
+            |i, h| {
+                let _eq = image(i, h);
+                _
+            };
+        s
+    }
+}
