@@ -221,8 +221,17 @@ end
 
 abbrev Bindings := List (String × String)
 
-def Header.bindings (h : Header) : Bindings :=
-  (h.params.map Prod.fst ++ h.needNames.filterMap id).map fun x => (x,x)
+structure ResolveScope where
+  names : Bindings
+  proofs : List String
+  result : String
+
+def Header.bindings (h : Header) : ResolveScope :=
+  let proofs := h.needNames.filterMap id
+  ⟨(h.params.map Prod.fst ++ proofs).map (fun x => (x,x)),proofs,h.resultName⟩
+
+private def ResolveScope.extend (s : ResolveScope) (locals : Bindings) (proofs : Bindings := []) :=
+  {s with names := proofs ++ locals ++ s.names, proofs := proofs.map Prod.snd ++ s.proofs}
 
 -- The inputs see the old scope. Only the continuation sees the new proof names.
 def Atom.bindOutputs (fresh : String → String) : Atom → Atom × Bindings
@@ -298,16 +307,17 @@ private def resolveTail (p : String) (env : Bindings) (arm : Tree) : Tree × Bin
   | _ => (arm,[])
 
 -- Resolve the initializer before introducing the new binder.
-def resolve (p : String) (layer : Layer (Bindings → Tree)) (env : Bindings) : Tree :=
-  let name := fun x => (env.lookup x).getD x
+def resolve (p : String) (layer : Layer (ResolveScope → Tree)) (scope : ResolveScope) : Tree :=
+  let env := scope.names
+  let name := fun x => (env.lookup x).getD (if x == scope.result then "$unboundResult" else x)
   let fresh := fun x => if (env.lookup x).isSome then "$local." ++ p else x
   let use := Atom.rename name
   match layer with
   | .transfer d => .transfer d
-  | .loop _ b k => .loop (b env) (k env)
+  | .loop _ b k => .loop (b scope) (k scope)
   | .done => .done
   | .implicitReturn => .implicitReturn
-  | .afterTerminal t k => .afterTerminal (t env) (k env)
+  | .afterTerminal t k => .afterTerminal (t scope) (k scope)
   | .ret a proofs => .ret (use a) (proofs.rename name)
   | .bind x a k m =>
     let proofName := fun y => if (env.lookup y).isSome then "$proof." ++ p ++ "." ++ y else y
@@ -317,38 +327,46 @@ def resolve (p : String) (layer : Layer (Bindings → Tree)) (env : Bindings) : 
     let binder := match value with
       | .prove .. => if m then "$keptVar." ++ p else fresh x
       | _ => fresh x
-    .bind binder value (k (bs ++ (x,binder)::env)) m
+    -- Copy evidence at the binding site. A later refresh of the source
+    -- must not retarget the copy to the new proof.
+    let value := match value with
+      | .localVar y => if scope.proofs.contains y then Atom.proofInput (some y) else value
+      | _ => value
+    let next := match value with
+      | .prove .. | .proofInput .. => scope.extend [] [(x,binder)]
+      | _ => scope.extend [(x,binder)] bs
+    .bind binder value (k next) m
   | .letPlace pat root k =>
     let binder := fun x => if (env.lookup x).isSome then "$local." ++ p ++ "." ++ x else x
     let names := pat.bindings.map fun (_,x) => (x,binder x)
-    .letPlace (pat.rename binder) (name root) (k (names ++ env))
+    .letPlace (pat.rename binder) (name root) (k (scope.extend names))
   | .matchPlace pat root arm k =>
     let binder := fun x => if (env.lookup x).isSome then "$local." ++ p ++ "." ++ x else x
     let names := pat.bindings.map fun (_,x) => (x,binder x)
-    .matchPlace (pat.rename binder) (name root) (arm (names ++ env)) (k env)
-  | .pending x t m k => .pending (fresh x) t m (k ((x,fresh x)::env))
+    .matchPlace (pat.rename binder) (name root) (arm (scope.extend names)) (k scope)
+  | .pending x t m k => .pending (fresh x) t m (k (scope.extend [(x,fresh x)]))
   | .assign x a k fields =>
     let rhs := match use a with
       | .localVar y => if (name x).startsWith "$keptVar." && fields.isEmpty then
           Atom.proofInput (some y) else .localVar y
       | other => other
-    .assign (name x) rhs (k env) fields
-  | .statement a k => .statement (use a) (k env)
-  | .call f x k => .call f (name x) (k env)
-  | .elements f x i j k => .elements f (name x) (name i) (name j) (k env)
+    .assign (name x) rhs (k scope) fields
+  | .statement a k => .statement (use a) (k scope)
+  | .call f x k => .call f (name x) (k scope)
+  | .elements f x i j k => .elements f (name x) (name i) (name j) (k scope)
   | .branch c a b k =>
-    let (l,ls) := resolveTail p env (a env)
-    let (r,rs) := resolveTail p env (b env)
-    .branch (name c) l r (k ((if ls.isEmpty then rs else ls) ++ env))
-  | .tailIf c a b => .tailIf (name c) (a env) (b env)
+    let (l,ls) := resolveTail p env (a scope)
+    let (r,rs) := resolveTail p env (b scope)
+    .branch (name c) l r (k (scope.extend [] (if ls.isEmpty then rs else ls)))
+  | .tailIf c a b => .tailIf (name c) (a scope) (b scope)
   | .matchEnum root arms k =>
     let cases := arms.map fun (pat,body) =>
       let renamed := fun x => if (env.lookup x).isSome then "$local." ++ p ++ "." ++ pat.variant ++ "." ++ x else x
-      ((pat.renamed renamed),body (pat.names.map (fun x => (x,renamed x)) ++ env))
+      ((pat.renamed renamed),body (scope.extend (pat.names.map fun x => (x,renamed x))))
     let tails := cases.map fun (pat,body) => (pat,resolveTail p env body)
     let bs := tails.findSome? fun (_,_,bs) => if bs.isEmpty then none else some bs
-    .matchEnum (name root) (tails.map fun (pat,t,_) => (pat,t)) (k (bs.getD [] ++ env))
-  | .valueIf c a b d k => .valueIf (name c) (use a) (use b) d (k env)
+    .matchEnum (name root) (tails.map fun (pat,t,_) => (pat,t)) (k (scope.extend [] (bs.getD [])))
+  | .valueIf c a b d k => .valueIf (name c) (use a) (use b) d (k scope)
 
 def atType (p rule : String) := Node.at .typing p rule
 
@@ -692,7 +710,12 @@ def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
     RuleSite.modelError .typing p "unsigned negation permitted"
   | .integer .. | .annotated .. => RuleSite.modelError .typing p "unresolved expression type"
   | .num .. => typeAnswer p here "expression type" ["literal fits"]
-  | .localVar _ | .field .. | .nested .. =>
+  | .localVar x =>
+    if (atomType w env a).isNone then
+      if x == "$unboundResult" then .reject (atType p "fn.contract.scope")
+      else .blocked (atType p "mod.names.lookup") "mod.names.lookup"
+    else typeAnswer p here "expression type"
+  | .field .. | .nested .. =>
     if (atomType w env a).isNone then .blocked (atType p "mod.names.lookup") "mod.names.lookup"
     else typeAnswer p here "expression type"
   | .applied f x => typeValueCall w p f (env.lookup x)

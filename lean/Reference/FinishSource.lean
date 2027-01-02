@@ -1821,6 +1821,12 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
     let .preserve ← RuleSite.one .source p "ignored parts" ⟨.letPlace root pat,w,s⟩ rules
       | return ← RuleSite.modelError .source p "ignored parts"
     bindLetFields K rules w root p (finishTemporary rules w p root k) s pat.bindings
+  | .bind x (.proofInput (some y)) k m => do
+    if m then return ← .blocked (src p "logic.kept") "mutable proof copy without template"
+    let prior := s.proofName y
+    let some goal := s.flow.logic.lookup prior | return ← .reject (src p "fn.contract.scope")
+    let (rest,u) ← k {s with flow := s.flow.addLogic [(x,goal)]}
+    return (.prove s.flow goal rest (some prior) (some x),u)
   | .bind x (.prove q byName) k m => do
     let goal ← proofGoal K rules w s p q
     let t := {s with flow := s.flow.addLogic [(x,goal)]}

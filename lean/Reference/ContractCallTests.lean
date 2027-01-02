@@ -103,6 +103,14 @@ private def checkNames : Except String Unit := do
   let some (.reject "fn.contract.return") :=
       resolved h (shadow (.ret (.localVar "x") (.positional [some "h"])))
     | throw "hidden proof used on return"
+  let copy := Tree.bind "again" (.localVar "h")
+    (.ret (.localVar "y") (.positional [some "again"]))
+  unless (resolved h (.bind "y" (call "x") copy)).isNone do
+    throw "copy of a call output lost its proof"
+  let some (.reject "fn.contract.scope") := resolved h (.ret (.localVar "r"))
+    | throw "the result name bound a runtime local"
+  unless (resolved h (.bind "r" (.localVar "x") (.ret (.localVar "r")))).isNone do
+    throw "result name prevented a local binding"
 
 private def checkHoles : Except String Unit := do
   let h := {keepHeader with

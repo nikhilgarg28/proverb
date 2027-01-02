@@ -1531,7 +1531,9 @@ private theorem typedLocal (accepted : Build.Yields (typeAtom w env p (.localVar
     env.lookup x = some ty := by
   simp only [typeAtom,atomType] at accepted
   cases localType : env.lookup x with
-  | none => simp [localType,Build.Yields,Build.blocked,Work.result,Work.replay] at accepted
+  | none =>
+    simp only [localType,Option.isNone_none,↓reduceIte] at accepted
+    split at accepted <;> simp [Build.Yields,Build.reject,Build.blocked,Work.result,Work.replay,allRules] at accepted
   | some t =>
     simp only [localType,Option.isNone_some,Bool.false_eq_true,↓reduceIte] at accepted
     obtain ⟨_,checked,found⟩ := typeAnswer_accepted accepted
