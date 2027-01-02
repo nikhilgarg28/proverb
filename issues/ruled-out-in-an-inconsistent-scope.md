@@ -1,8 +1,9 @@
 # Ruling out a disjunct independently of an unrelated contradiction
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** deciding the scope of the side condition in RFC 0202
+- **Status:** closed
+- **Closed by:** Nikhil chose option 2 on 2 January 2027. RFC 0255 proposes the wording.
+- **Blocks:** nothing
 - **Rules:** `logic.hole.ruled-out`, `logic.hole.fact`
 
 ## Question
@@ -34,4 +35,12 @@ unrelated contradiction, which cannot establish `r` under RFC 0202.
 
 [Review of the compiler change](https://github.com/nikhilgarg28/proverb/pull/1079#issuecomment-8229629819)
 reported the difference. The compiler keeps the existing verdict pending
-the owner's decision.
+Nikhil’s decision.
+
+### 2027-01-02, RFC 0255
+
+[Nikhil’s decision as reported on PR #1357](https://github.com/nikhilgarg28/proverb/pull/1357#issuecomment-8297873292) settles the question at 03:07 UTC.
+Nikhil chose option 2. The given disjunction and the denial suffice
+without either fact about `p`. Building the disjunction from a side
+and then using that side’s denial would use the contradiction itself.
+See [the decision record](../design/decisions/independent-disjunction.md).
