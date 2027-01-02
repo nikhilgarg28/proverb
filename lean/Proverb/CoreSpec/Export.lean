@@ -186,7 +186,7 @@ instance : FromJson Join where
       pure (if n = 0 then .place else .tuple n)
 
 deriving instance ToJson, FromJson for Place, Operand, Arg, LArg, Callee,
-  Target, RVal
+  Target, DataTree, RVal
 
 /-- A tuple with no type and no logical components (not a dependent tuple,
 RFC 0081) is written without those fields, so other programs keep their
@@ -221,6 +221,7 @@ instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (TyPar
     | .obj kvs =>
       let kvs := if q.byteExtent then kvs else kvs.erase "byteExtent"
       let kvs := if q.anyLevel then kvs else kvs.erase "anyLevel"
+      let kvs := if q.literal then kvs else kvs.erase "literal"
       let kvs := if q.phantom then kvs else kvs.erase "phantom"
       let kvs := if q.maybeLocal then kvs else kvs.erase "maybeLocal"
       let kvs := if q.const then kvs else kvs.erase "const"
@@ -229,7 +230,7 @@ instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (TyPar
 
 instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (TyParam Tm L) where
   fromJson? j := match j with
-    | .obj kvs => instFromJsonTyParam.fromJson? (.obj (["anyLevel", "phantom", "const", "byteExtent", "maybeForeign", "maybeLocal"].foldl (init := kvs)
+    | .obj kvs => instFromJsonTyParam.fromJson? (.obj (["anyLevel", "literal", "phantom", "const", "byteExtent", "maybeForeign", "maybeLocal"].foldl (init := kvs)
         fun kvs f => if kvs.contains f then kvs else kvs.insert f (.bool false)))
     | _ => instFromJsonTyParam.fromJson? j
 
@@ -362,7 +363,7 @@ instance : ToJson Shape := ⟨Shape.toJson⟩
 instance : FromJson Shape := ⟨Shape.fromJson⟩
 instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
-deriving instance ToJson, FromJson for KTy, OwnModel, Datum
+deriving instance ToJson, FromJson for KTy, OwnModel
 
 /-- A model type whose form is `plain` is written without it. -/
 instance (priority := high) : ToJson OwnModel where
@@ -449,6 +450,7 @@ instance (priority := high) : ToJson StructDecl where
       let kvs := if s.cAbi then kvs else kvs.erase "cAbi"
       let kvs := if s.proofs.isEmpty then kvs.erase "proofs" else kvs
       let kvs := if s.proofIndices.isEmpty then kvs.erase "proofIndices" else kvs
+      let kvs := if s.literal then kvs else kvs.erase "literal"
       let kvs := if s.phantom then kvs else kvs.erase "phantom"
       let kvs := if s.coerceField.isSome then kvs else kvs.erase "coerceField"
       let kvs := if s.foreign then kvs else kvs.erase "foreign"
@@ -468,6 +470,7 @@ instance (priority := high) : FromJson StructDecl where
       let kvs := if kvs.contains "cAbi" then kvs else kvs.insert "cAbi" (.bool false)
       let kvs := if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])
       let kvs := if kvs.contains "proofIndices" then kvs else kvs.insert "proofIndices" (.arr #[])
+      let kvs := if kvs.contains "literal" then kvs else kvs.insert "literal" (.bool false)
       let kvs := if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)
       let kvs := if kvs.contains "foreign" then kvs else kvs.insert "foreign" (.bool false)
       let kvs := if kvs.contains "align" then kvs else kvs.insert "align" .null
@@ -487,6 +490,7 @@ instance : ToJson EnumDecl where
     ("variants", toJson d.variants), ("plain", toJson d.plain), ("copy", toJson d.copy),
     ("drop", toJson d.drop), ("model", toJson d.model)] ++
     (if d.derivedDrop then [("derivedDrop", toJson true)] else []) ++
+    (if d.literal then [("literal", toJson true)] else []) ++
     (if d.linear then [("linear", toJson true)] else []) ++
     (if d.fixedLayout then [("fixedLayout", toJson true)] else []) ++
     (if d.union then [("union", toJson true)] else []) ++
@@ -505,6 +509,7 @@ instance : FromJson EnumDecl where
              typeParams := ← opt "typeParams" []
              variants := ← j.getObjValAs? (List (String × List Ty)) "variants"
              plain := ← opt "plain" false
+             literal := ← opt "literal" false
              copy := ← opt "copy" false
              drop := ← opt "drop" none
              model := ← opt "model" none

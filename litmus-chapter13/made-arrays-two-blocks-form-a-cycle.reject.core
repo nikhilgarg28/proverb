@@ -1,0 +1,11 @@
+fn build() -> (result: val u32) {
+    var a: [u32; 3];
+    a := [run make = 0u32; 3];
+    return (0u32)
+}
+
+fn make() -> (result: val u32) {
+    var a: [u32; 3];
+    a := [run build = 0u32; 3];
+    return (0u32)
+}

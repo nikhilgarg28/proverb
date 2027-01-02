@@ -371,7 +371,7 @@ def madePrograms (base : Program) : List (String × Program) :=
   let holderDecl : StructDecl := {
     name := "RunProofHolder", plain := true, proofs := ["h"]
     fields := [("c", content u32), ("h", .logical (.ty impossible) .plain)] }
-  let holderData := Datum.fields [.fields [.const (.int 7 32 false false)], .absent]
+  let holderData : Datum := .fields [.fields [.const (.int 7 32 false false)], .absent]
   let build := fun (h : KTm) => newU32 "c" 7 <|
     let_ "b" holder (.struct holder [("c", .move (loc "c"))] [("h", h)]) <| .ret (.move (loc "b")) []
   let proofCase := fun (n : String) (sg : Sg) (body : S) =>
@@ -458,6 +458,115 @@ def madePrograms (base : Program) : List (String × Program) :=
    (one.1, { one.2 with
        statics := [{ logStatic with ty := localTy, init := .run "make" localDatum }],
        fns := one.2.fns.filter (·.1 != "log") })]
+
+/-- Array blocks are checked even for zero elements. A made element
+does not provide a proof of its value, unlike the model of a constant. -/
+def arrayPrograms (P : Program) : List (String × Program) :=
+  let number : Sg := { ret := .owned u32 }
+  let value := intConst 0 32 false
+  let h := refl (intTy 32 false) value
+  let constant : S := .ret (int 0 32 false) [.term h]
+  let data : Datum := .const (.int 0 32 false false)
+  let run := fun (f : String) (n : Len) (x : Datum) => let_ "a" (.array u32 n) (.arrayMade { callee := .fn f } x n)
+  let block := fun (f : String) => run f (.lit 3) data zero32
+  let constBlock := fun (m : KTm) =>
+    withArray 3 (.arrayConst { callee := .fn "make" } m (.lit 3)) (readAt 2 h)
+  let testIn := fun (P : Program) (name : String) (body : S) (sig : Sg) (maker : S) (useSig : Sg) =>
+    ("made arrays, " ++ name, { P with
+      fns := ("build", useSig) :: ("make", sig) :: P.fns
+      bodies := ("build", body) :: ("make", maker) :: P.bodies })
+  let test := testIn P
+  let simple := fun name body => test name body number zero32 number
+  let via := fun (name : String) (helper : S) =>
+    let (n, p) := test name (block "make") number
+      (let_ "r" u32 (call "helper" [] []) (.ret (.copy (loc "r")) [])) number
+    (n, { p with fns := ("helper", number) :: p.fns, bodies := ("helper", helper) :: p.bodies })
+  let generic : Sg := { number with typeParams := [{ name := "T" }] }
+  let empty := run "make" (.lit 0) data zero32
+  let atType := fun (t : Ty) => let_ "a" (.array u32 (.lit 0))
+    (.arrayMade { callee := .fn "make", types := [t] } data (.lit 0)) zero32
+  let indexed : Sg := { number with generic := [("i", .ty (c "Nat"))] }
+  let atIndex := fun (i : KTm) => let_ "a" (.array u32 (.lit 0))
+    (.arrayMade { callee := .fn "make", indices := [i] } data (.lit 0)) zero32
+  let literalAt := fun (m : KTm) => withArray 0
+    (.arrayConst { callee := .fn "make", indices := [.var "i"] } m (.lit 0)) zero32
+  let getter : Sg := { u32Main 0 with generic := indexed.generic }
+  let erased : Sg := { erased := true }
+  let dead := let_ "a" (.array (.tuple []) (.lit 1)) (.arrayMade { callee := .fn "make" } .absent (.lit 1)) (.ret (.const .unit) [])
+  let holder : Ty := .named "ProofFromArray" [] [] []
+  let holderDecl : StructDecl := {
+    name := "ProofFromArray", plain := true, copy := true, proofs := ["h"]
+    fields := [("n", u32), ("h", .logical (.ty (c "False")) .plain)] }
+  let ownProof := let_ "a" (.array holder (.lit 3))
+    (.arrayMade { callee := .fn "build" } (.fields [data, .absent]) (.lit 3))
+    (.ret (.copy (.elem (loc "a") (ixc 0) (embed (numeralLe 1 3)))) [])
+  let typed := fun (name : String) (mark : Bool) =>
+    let decl : StructDecl := { name := "Entry", plain := true, literal := mark, fields := [("x", u32)] }
+    let t : Ty := .named "Entry" [] [] []
+    let Q := { P with structs := decl :: P.structs }.withSnapshots
+    let m := (logic Q).struct t [("x", value)]
+    let E := image Q t
+    let sig : Sg := { ret := .owned t, gives := [("same", .ty (eq E (v "result") m))] }
+    let maker := let_ "e" t (.struct t [("x", int 0 32 false)] [])
+      (.ret (.move (loc "e")) [.term (refl E m)])
+    let body := let_ "a" (.array t (.param "N"))
+      (.arrayConst { callee := .fn "make" } m (.param "N")) zero32
+    let pair := test name body sig maker { number with typeParams := ConstParamLitmus.onN }
+    (pair.1, { pair.2 with structs := Q.structs })
+  [simple "three numbers" (block "make"),
+   simple "zero elements" empty,
+   test "variable count" (run "make" (.param "N") data zero32) number zero32
+     { number with typeParams := ConstParamLitmus.onN },
+   testIn (runProgram P u32 zero32) "noncopy cells" (let_ "a" (.array beside (.lit 4)) (.arrayMade { callee := .fn "make" } logData (.lit 4)) zero32)
+     { ret := .owned beside } makeLog number,
+   typed "noncopy literal" true,
+   typed "missing literal" false,
+   test "known element" (constBlock value) (u32Main 0) constant (u32Main 0),
+   test "generic literal" (literalAt value) getter constant indexed,
+   test "false model at zero" (literalAt (intConst 1 32 false)) getter constant indexed,
+   test "false model" (constBlock (intConst 1 32 false)) (u32Main 0) constant (u32Main 0),
+   test "no model" (constBlock value) number zero32 (u32Main 0),
+   test "data proves nothing" (run "make" (.lit 3) data (readAt 2 h)) number zero32 (u32Main 0),
+   simple "bad data at zero" (run "make" (.lit 0) .absent zero32),
+   simple "unknown maker" (block "missing"),
+   ("made arrays, a proof from its own result", { P with
+      structs := holderDecl :: P.structs, fns := ("build", { ret := .owned holder }) :: P.fns,
+      bodies := ("build", ownProof) :: P.bodies }),
+   simple "direct cycle" (block "build"),
+   test "two blocks form a cycle" (block "make") number (block "build") number,
+   via "through a helper" zero32,
+   via "through a second block" (block "leaf") |>.map id (fun p =>
+     { p with fns := ("leaf", number) :: p.fns, bodies := ("leaf", zero32) :: p.bodies }),
+   via "helper calls the enclosing function" (let_ "r" u32 (call "build" [] []) zero32),
+   test "concrete type" (atType u32) generic zero32 number,
+   test "open parameter" (atType T) generic zero32 generic,
+   test "closed parameter" (atType T) generic zero32 { generic with closed := ["T"] },
+   test "hidden parameter" (atType (.ptr T)) generic zero32 generic,
+   test "variable length in argument" (atType (.array u32 (.param "N"))) generic zero32
+     { number with typeParams := ConstParamLitmus.onN },
+   test "concrete logical argument" (atIndex (.nat 1)) indexed zero32 number,
+   test "open logical argument" (atIndex (.var "i")) indexed zero32 indexed,
+   test "erased body" dead {} (.ret (.const .unit) []) erased,
+   test "run in a constant" (constBlock value) (u32Main 0)
+     (run "build" (.lit 3) data constant) (u32Main 0)]
+
+/-- A seeded mix of plain calls and array blocks. Plant a back edge
+at the last helper. Even a zero-length block must break the cycle. -/
+def arrayGraph (base : Program) (seed : Nat) (cycle : Bool) : Program := Id.run do
+  let mut p := base
+  let mut x := seed
+  let count := 2 + seed % 13
+  for i in [:count] do
+    x := (x * 1664525 + 1013904223) % 2^32
+    let g := s!"node{i}"
+    let next := s!"node{(i + 1) % count}"
+    let n := Len.lit (x % 5)
+    let body := if i + 1 == count && !cycle then zero32
+      else if i == 0 || x % 3 == 0 then
+        let_ "a" (.array u32 n) (.arrayMade { callee := .fn next } (.const (.int 0 32 false false)) n) zero32
+      else let_ "r" u32 (call next [] []) zero32
+    p := { p with fns := (g, { ret := .owned u32 }) :: p.fns, bodies := (g, body) :: p.bodies }
+  return p
 
 def programs (base : Program) : List (String × Program) :=
   let P := withDecls base

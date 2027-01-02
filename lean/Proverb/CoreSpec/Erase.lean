@@ -4321,6 +4321,7 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
     if rt matches .tuple [] then pure (some (.use .unit))
     else pure (some (.struct rt.show (← operands P elems)))
   | .array _ elems => return some (.array (← operands P elems))
+  | .arrayMade .. | .arrayConst .. => throwE (unsupported "an array block")
   | .repeated o _ => do
     match ← operand P o with
     | some o =>

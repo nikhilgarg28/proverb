@@ -237,6 +237,22 @@ def call (f : CoreSpec.Target KTm KTy) (args : List (Arg KTm KTy)) (largs : List
     (bs : List String) (ap : List KTm) : String :=
   target f ++ groups (args.map arg) (largs.map larg) ++ binds bs ++ apart ap
 
+partial def datum : Datum → String
+  | .const c => const c
+  | .fields xs => "(" ++ commas (xs.map datum) ++ ")"
+  | .variant v xs => v ++ "(" ++ commas (xs.map datum) ++ ")"
+  | .array xs => "[" ++ commas (xs.map datum) ++ "]"
+  | .repeated x => "[" ++ datum x ++ "; _]"
+  | .address x => "&static " ++ x
+  | .within m x => m ++ "{" ++ datum x ++ "}"
+  | .run f x => "run " ++ f ++ " = " ++ datum x
+  | .absent => "absent"
+  | .unwritten => "unwritten"
+  | .null => "null"
+  | .empty => "empty"
+  | .pointer o => operand o
+  | .proof t => "proof " ++ term t
+
 def rval : RVal KTm KTy → String
   | .term t => "term " ++ term t
   | .use o => operand o
@@ -252,6 +268,8 @@ def rval : RVal KTm KTy → String
   | .tuple [o] .. => "(" ++ operand o ++ ",)"
   | .tuple os .. => "(" ++ commas (os.map operand) ++ ")"
   | .array t os => "array<" ++ ty t ++ ">[" ++ commas (os.map operand) ++ "]"
+  | .arrayMade f x n => "[run " ++ target f ++ " = " ++ datum x ++ "; " ++ len n ++ "]"
+  | .arrayConst f m n => "[const " ++ target f ++ " = " ++ term m ++ "; " ++ len n ++ "]"
   | .repeated o n => "[" ++ operand o ++ "; " ++ len n ++ "]"
   | .len p => "len(&" ++ place p ++ ")"
   | .replace p o => "replace(&mut " ++ place p ++ ", " ++ operand o ++ ")"
@@ -332,7 +350,7 @@ def bound (b : Kernel.Bound) : String :=
 def tyParam (p : Kernel.TyParam) : String :=
   if p.const then "const " ++ p.name ++ ": usize" else
   let bounds := (if p.maybeLinear then ["?Discard"] else []) ++ (if p.maybeLocal then ["?Send"] else [])
-    ++ (if p.copy then ["Copy"] else []) ++ (if p.maybeForeign then ["?Foreign"] else [])
+    ++ (if p.literal then ["Literal"] else []) ++ (if p.copy then ["Copy"] else []) ++ (if p.maybeForeign then ["?Foreign"] else [])
     ++ p.bounds.map bound
   match bounds with
   | [] => p.name
@@ -429,12 +447,12 @@ def dropAttr : Option String → String
 
 def structDecl (s : Kernel.StructDecl) : String :=
   (if s.plain then "#[plain]\n" else "") ++ (if s.linear then "#[linear]\n" else "")
-    ++ (if s.copy then "#[copy]\n" else "") ++ dropAttr s.drop
+    ++ (if s.literal then "#[literal]\n" else "") ++ (if s.copy then "#[copy]\n" else "") ++ dropAttr s.drop
     ++ (if s.cAbi then "#[c_abi]\n" else "") ++ "struct " ++ s.name ++ generics (s.typeParams.map tyParam) (s.indices.map fun (i, A) => i ++ ": " ++ kty A) ++ " { "
     ++ commas (s.fields.map fun (f, t) => f ++ ": " ++ ty t) ++ " }\n"
 
 def enumDecl (e : Kernel.EnumDecl) : String :=
-  (if e.plain then "#[plain]\n" else "") ++ (if e.linear then "#[linear]\n" else "") ++ (if e.copy then "#[copy]\n" else "")
+  (if e.plain then "#[plain]\n" else "") ++ (if e.linear then "#[linear]\n" else "") ++ (if e.literal then "#[literal]\n" else "") ++ (if e.copy then "#[copy]\n" else "")
     ++ (e.tag.elim "" fun t => s!"#[repr(C, {ty t})]\n") ++ dropAttr e.drop ++ "enum " ++ e.name ++ generics (e.typeParams.map tyParam) [] ++ " { "
     ++ commas (e.variants.map fun (v, ts) => match ts with
       | [] => v
@@ -463,22 +481,6 @@ def implDecl (i : Kernel.Impl) : String :=
     ++ String.join (i.assocTys.map fun (n, t) => indent 1 ++ "type " ++ n ++ " = " ++ ty t ++ ";\n")
     ++ String.join (i.members.map fun (m, f) => indent 1 ++ m ++ " = " ++ f ++ ";\n")
     ++ "}\n"
-
-partial def datum : Datum → String
-  | .const c => const c
-  | .fields xs => "(" ++ commas (xs.map datum) ++ ")"
-  | .variant v xs => v ++ "(" ++ commas (xs.map datum) ++ ")"
-  | .array xs => "[" ++ commas (xs.map datum) ++ "]"
-  | .repeated x => "[" ++ datum x ++ "; _]"
-  | .address x => "&static " ++ x
-  | .within m x => m ++ "{" ++ datum x ++ "}"
-  | .run f x => "run " ++ f ++ " = " ++ datum x
-  | .absent => "absent"
-  | .unwritten => "unwritten"
-  | .null => "null"
-  | .empty => "empty"
-  | .pointer o => operand o
-  | .proof t => "proof " ++ term t
 
 def staticDecl (s : Kernel.StaticDecl) : String :=
   "static " ++ (if s.mutable then "mut " else if s.thread then "thread " else if s.shared then "shared " else "") ++ s.name ++ ": " ++ ty s.ty ++ " = " ++ datum s.init ++ ";\n"

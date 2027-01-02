@@ -1288,31 +1288,7 @@ def primBound (i : Intrinsic) (ins : List (String × CTy KTm KTy))
 
 /-! ## Programs -/
 
-/-- What a static starts with: a constant expression, evaluated
-(`const.expr`). It holds data only, and its type gives the types of its
-parts. -/
-inductive Datum where
-  | const (c : Const)
-  /-- A tuple's components or a struct's fields, in the type's order. In a
-  shared static, also the one content of a cell. -/
-  | fields (xs : List Datum)
-  /-- A variant of an enum or a union, with its payload. -/
-  | variant (v : String) (xs : List Datum)
-  | array (xs : List Datum)
-  /-- An array of one value at every index. -/
-  | repeated (x : Datum)
-  /-- The address of the static `x`, declared before the static this is in. At
-  the type `static [T]`, of an array as a slice of all its elements. -/
-  | address (x : String)
-  /-- Data written in the module `m`, as a constant of that module is: it
-  builds the sealed structs of `m` (`core.check.sealed`). -/
-  | within (m : String) (x : Datum)
-  /-- Only at the root of the initializer. -/
-  | run (f : String) (x : Datum)
-  | absent | unwritten | null | empty
-  | pointer (o : Operand KTm KTy)
-  | proof (t : KTm)
-  deriving Inhabited
+abbrev Datum := DataTree KTm KTy
 
 private def staticBase : Place KTm KTy → List String
   | .stat x => [x]
@@ -1323,12 +1299,12 @@ private def staticBase : Place KTm KTy → List String
 partial def Datum.addresses : Datum → List String
   | .pointer (.staticAddr p) => staticBase p
   | .const _ | .absent | .unwritten | .null | .empty | .proof _ | .pointer _ => []
-  | .run _ x => x.addresses
+  | .run _ x => addresses x
   | .fields xs | .variant _ xs | .array xs => xs.flatMap addresses
-  | .repeated x | .within _ x => x.addresses
+  | .repeated x | .within _ x => addresses x
   | .address x => [x]
 
-#guard (Datum.run "make" (.fields [.pointer (.staticAddr (.field (.stat "TABLE") "x"))])).addresses == ["TABLE"]
+#guard Datum.addresses (DataTree.run "make" (.fields [.pointer (.staticAddr (.field (.stat "TABLE") "x"))]) : Datum) == ["TABLE"]
 
 abbrev Ty := CTy KTm KTy
 abbrev TyParam := CoreSpec.TyParam KTm KTy
@@ -1428,6 +1404,8 @@ structure EnumDecl where
   /-- Declared `Copy` (`types.class.copy`). The enum is Copy when this
   holds and its payloads' types are Copy. -/
   copy : Bool := false
+  /-- The Literal class of constant array elements. -/
+  literal : Bool := false
   /-- The `drop` method of its `Drop` implementation (`core.check.drop-def`). -/
   drop : Option String := none
   /-- That implementation is derived: it only lets the parts go, so a value
@@ -1501,6 +1479,8 @@ structure StructDecl where
   /-- Declared `Copy` (`types.class.copy`). The struct is Copy when this
   holds and its fields' types are Copy. -/
   copy : Bool := false
+  /-- The Literal class of constant array elements. -/
+  literal : Bool := false
   /-- The `drop` method of its `Drop` implementation (`core.check.drop-def`). -/
   drop : Option String := none
   /-- That implementation is derived: it only lets the fields go, so a value
@@ -5704,6 +5684,30 @@ def isCopyF (P : Program) : Nat → Ty → Bool
       | none, none => false
     | _ => false) t
 
+/-- Literal is independent of Copy. Check every instantiated part,
+including a payload of a variant which the block never constructs. -/
+def isLiteralF (P : Program) : Nat → Ty → Bool
+  | 0, _ => false
+  | n + 1, t => structuralClass (fun u =>
+    match normTy P u with
+    | .bool | .int .. | .char | .float _ | .static _ | .str => true
+    | .tuple ts .. => ts.all (isLiteralF P n)
+    | .array e _ | .slice e => isLiteralF P n e
+    | .logical .. => true
+    | .param x => (P.scope.find? (·.name == x)).any (·.literal)
+    | .named nm args _ es =>
+      match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
+      | some d, _ =>
+        d.literal && !d.linear && d.drop.isNone && d.cell.isNone && d.root.isNone &&
+          d.parts.all fun u => isLiteralF P n (P.partTyAt d.typeParams args es u)
+      | none, some d =>
+        d.literal && !d.linear && d.drop.isNone &&
+          d.variants.all fun v => v.2.all fun u => isLiteralF P n (P.partTyAt d.typeParams args es u)
+      | none, none => false
+    | _ => false) t
+
+def isLiteral (P : Program) (t : Ty) := isLiteralF P 64 t
+
 def isCopy (P : Program) (t : Ty) : Bool := isCopyF P 64 t
 
 def isPlain (P : Program) (t : Ty) : Bool := isPlainF P 64 t
@@ -5934,7 +5938,7 @@ def isSend (P : Program) (t : Ty) : Bool :=
 /-- The type has the classes the parameter `q` asks for
 (`core.check.instance`). -/
 def hasClasses (P : Program) (q : TyParam) (t : Ty) : Bool :=
-  q.const || ((!q.copy || isCopy P t) && (q.maybeLinear || isDiscardF P 64 t) && (q.maybeLocal || isSend P t))
+  q.const || ((!q.copy || isCopy P t) && (!q.literal || isLiteral P t) && (q.maybeLinear || isDiscardF P 64 t) && (q.maybeLocal || isSend P t))
 
 /-- The types an evidence gives to the parameters of the implementations it
 names have the classes those ask for (`core.check.evidence`). -/
@@ -7340,7 +7344,7 @@ most `n` statics. With as many as the program has, no static leads back to
 itself. -/
 def leadsOut (P : Program) : Nat → String → Bool
   | 0, _ => false
-  | n + 1, x => (P.statics.find? (·.name == x)).any fun d => d.init.addresses.all (leadsOut P n)
+  | n + 1, x => (P.statics.find? (·.name == x)).any fun d => (Datum.addresses d.init).all (leadsOut P n)
 
 /-- The statics, each after those whose addresses it holds. -/
 def staticsInOrder (P : Program) : List StaticDecl :=
@@ -7496,6 +7500,8 @@ def rvalTys (argsOf : String → List Ty → List Ty) : RVal KTm KTy → List Ty
   | .variant T _ os _ | .array T os => T :: os.flatMap (operandTys argsOf)
   | .tuple os T _ => T.toList ++ os.flatMap (operandTys argsOf)
   | .repeated o n => .const n :: operandTys argsOf o
+  | .arrayMade f _ n => .const n :: targetTys argsOf f
+  | .arrayConst f _ n => .const n :: targetTys argsOf f
   | .anyMk T Cs _ _ o => T :: Cs ++ operandTys argsOf o
   | .transport o T _ => T :: operandTys argsOf o
   | .term _ | .len _ => []
@@ -7599,15 +7605,6 @@ def oracle (P : Program) : Oracle KTm KTy where
   solve L A := (L.reverse.find? fun e => match e.2 with
     | .ty _ => accepted (convertible P L e.2 A)
     | _ => false).map fun e => .var e.1
-
-/-- `FnChecks` for a function of the program, decided. The types that the
-body opens are in scope in all of it, so each has a name of its own
-(`core.any.open`): two of one name would share their bounds. -/
-def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk Unit := do
-  let P := { P with scope := sig.typeParams ++ body.openedScope (logic P) }
-  unless (P.scope.map (·.name)).Nodup do
-    throw (err "core.any.open" "two types that a body opens have one name").here
-  CoreSpec.checkFn (logic P) (decls P) (oracle P) sig body
 
 /-- The erased functions with bodies call each other with no cycle
 (`ErasedAcyclic`): repeatedly remove one that calls no erased function
@@ -8105,12 +8102,12 @@ def Program.implsOk (P : Program) : Chk Unit := do
         let some fs := P.sigs.lookup f
           | throw (err "core.check.trait" s!"no function {f}")
         let lead := t.lead
-        let key (q : TyParam) := (q.name, q.const, q.anyLevel, q.bounds, q.maybeLinear, q.maybeLocal, q.copy, q.phantom, q.maybeForeign)
+        let key (q : TyParam) := (q.name, q.const, q.anyLevel, q.bounds, q.maybeLinear, q.maybeLocal, q.copy, q.literal, q.phantom, q.maybeForeign)
         let base (q : TyParam) (r : TyParam) :=
-          key { r with bounds := q.bounds, maybeLinear := q.maybeLinear, maybeLocal := q.maybeLocal, copy := q.copy } == key q &&
+          key { r with bounds := q.bounds, maybeLinear := q.maybeLinear, maybeLocal := q.maybeLocal, copy := q.copy, literal := q.literal } == key q &&
           -- a default may ask more classes than the trait, as `where Self:
           -- Discard` does: a call of it gives them (`memberBounds`)
-          (r.maybeLinear || !q.maybeLinear) && (r.maybeLocal || !q.maybeLocal) && (q.copy || !r.copy) &&
+          (r.maybeLinear || !q.maybeLinear) && (r.maybeLocal || !q.maybeLocal) && (q.copy || !r.copy) && (q.literal || !r.literal) &&
           -- the trait's own bounds first: a call's evidence gives them first
           (q.bounds.take r.bounds.length).map ({ · with bindings := [] }) == r.bounds
         unless (fs.typeParams.zip lead).all (fun (q,r) => base q r)
@@ -8274,7 +8271,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
             | throw (err "core.check.trait" s!"no function {f}")
           -- The function takes the implementation's parameters first, as it
           -- declares them.
-          let key (q : TyParam) := (q.name, q.const, q.anyLevel, q.bounds, q.maybeLinear, q.maybeLocal, q.copy, q.maybeForeign)
+          let key (q : TyParam) := (q.name, q.const, q.anyLevel, q.bounds, q.maybeLinear, q.maybeLocal, q.copy, q.literal, q.maybeForeign)
           unless (fs.typeParams.take vars.length).map key == i.typeParams.map key
               && fs.generic.take i.indices.length == i.indices do
             throw (err "core.check.trait" s!"{f} does not take the parameters of its implementation first")
@@ -8327,19 +8324,6 @@ def Program.implsOk (P : Program) : Chk Unit := do
             throw (err "fn.erase" s!"{f} is erased exactly when {i.trait}::{m} is")
           : Chk Unit).mapError (·.orDecl f)
       : Chk Unit).mapError (·.orDecl owner)
-
-/-- Fill in the holes and current values of a body (`elab.hole`). -/
-def fillFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk (List (Nat × KTm)) :=
-  let P := { P with scope := sig.typeParams ++ body.openedScope (logic P) }
-  CoreSpec.fillFn (logic P) (decls P) (oracle P) sig body
-
-/-- What each hole and current value of each body resolves to, by function
-and id: elaboration writes these in before the program is checked. -/
-def Program.fill (P : Program) : Chk (List (String × List (Nat × KTm))) :=
-  P.bodies.filterMapM fun (name, body) => do
-    let some sig := P.fns.lookup name | pure none
-    let fs ← (fillFn P sig body).mapError (·.inDecl name)
-    pure (if fs.isEmpty then none else some (name, fs))
 
 /-! ### The kernel's constants for the trait value types of a program -/
 
@@ -8607,7 +8591,7 @@ def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
     let bad (detail : String) : Chk Unit := throw { decl, rule := "core.check.const", detail }
     let bounds := scope.flatMap fun q => q.bounds.flatMap fun b => b.args ++ b.bindings.map (·.2)
     unless levels do
-      if scope.any fun q => q.const && (!q.bounds.isEmpty || q.maybeLinear || q.maybeLocal || q.copy || q.phantom || q.anyLevel) then
+      if scope.any fun q => q.const && (!q.bounds.isEmpty || q.maybeLinear || q.maybeLocal || q.copy || q.literal || q.phantom || q.anyLevel) then
         bad "a const parameter with a bound or a mark"
       unless (bounds ++ tys).all (constArgsOk P scope) && constArgsOk.argsOk P scope args do
         bad "a const argument that is not a number that fits usize or a const parameter in scope, or that stands for a type"
@@ -8836,33 +8820,39 @@ def dynamic (params : List String) (f : Target KTm KTy) : Bool :=
 /-- In this Core a proof term cannot name a runtime declaration. The only
 access to a shared static is its sharedStatic primitive. A static mut place
 alone denotes its key. Function addresses carry no body dependency. -/
-partial def calls (P : Program) (params : List String) : Stmt KTm KTy → Option (List String)
+partial def calls (P : Program) (root : Option String) (params : List String) : Stmt KTm KTy → Option (List String)
   | .assign _ (.callPtr ..) _ => none
+  -- A cycle must cross a run edge. Check each such edge from its own
+  -- initializer, so ordinary recursion and diamonds remain legal.
+  | .assign _ (.arrayMade f ..) s => do
+    let .fn g := f.callee | none
+    if root.isNone || root == some g then none else (calls P root params s).map (g :: ·)
+  | .assign _ (.arrayConst f ..) s => (calls P root params s).map (targets P f ++ ·)
   | .assign _ (.call f ..) s | .holdCall _ f _ _ _ _ s =>
-    if dynamic params f then none else (calls P params s).map (targets P f ++ ·)
+    if dynamic params f then none else (calls P root params s).map (targets P f ++ ·)
   | .enter _ f _ _ _ s =>
     let exit := (scopeExitOf P f []).toList.flatMap (targets P)
-    if dynamic params f then none else (calls P params s).map ((targets P f ++ exit) ++ ·)
+    if dynamic params f then none else (calls P root params s).map ((targets P f ++ exit) ++ ·)
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s
   | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
-  | .hold _ _ _ _ s | .release _ _ s | .openAny _ _ _ _ s => calls P params s
-  | .case _ _ arms => (arms.mapM fun a => calls P params a.2.2).map List.flatten
-  | .casePlace _ _ _ arms => (arms.mapM fun a => calls P params a.2).map List.flatten
-  | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => do return (← calls P params b) ++ (← calls P params s)
+  | .hold _ _ _ _ s | .release _ _ s | .openAny _ _ _ _ s => calls P root params s
+  | .case _ _ arms => (arms.mapM fun a => calls P root params a.2.2).map List.flatten
+  | .casePlace _ _ _ arms => (arms.mapM fun a => calls P root params a.2).map List.flatten
+  | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => do return (← calls P root params b) ++ (← calls P root params s)
   | .ret .. | .retPlaces .. | .jump .. | .continue .. | .break .. | .absurd _ => some []
 
-partial def independent (P : Program) (seen : List String) : List String → Bool
+partial def independent (P : Program) (root : String) (seen : List String) : List String → Bool
   | [] => true
   | g :: todo => Id.run do
-    if seen.contains g then return independent P seen todo
+    if seen.contains g then return independent P root seen todo
     let some sig := P.sigs.lookup g | return false
     if sig.cAbi then return false
     let body := P.bodies.lookup g <|> ((P.erasedFns.lookup g).bind (·.2))
     if let some b := body then
-      let some next := calls P (sig.typeParams.map (·.name)) b | return false
-      return independent P (g :: seen) (next ++ todo)
+      let some next := calls P (some root) (sig.typeParams.map (·.name)) b | return false
+      return independent P root (g :: seen) (next ++ todo)
     if !(sig.intrinsic.elim sig.erased supplied) then return false
-    return independent P (g :: seen) (boundMembers P sig ++ todo)
+    return independent P root (g :: seen) (boundMembers P sig ++ todo)
 
 /-- Root identities are language items, independent of spelling. Use the
 same transitive calculation as Send with each root as its seed. -/
@@ -8870,9 +8860,36 @@ def rootFree (P : Program) (t : Ty) : Bool :=
   P.structs.all fun s => s.root.isNone ||
     isSend { P with oneThread := some s.name, sendTable := none } t
 
-def entry (P : Program) (f : String) : Option Ty := do
+/-- Check closure on the arguments as written, before projections or
+unused arguments disappear. Evidence may itself carry instantiations. -/
+def closedTerm (t : KTm) := !(t.anyVar (fun _ => true)) && t.holes.isEmpty
+
+mutual
+partial def closedTy : Ty → Bool
+  | .param _ | .const (.param _) | .array _ (.param _) => false
+  | .ptr t | .static t | .slice t | .array t _ => closedTy t
+  | .tuple ts _ => ts.all closedTy
+  | .named _ ts is es | .assoc _ _ ts is es => ts.all closedTy && is.all closedTerm && es.all closedEv
+  | .fnPtr _ ts r | .externFn _ ts r => ts.all closedTy && closedTy r
+  | .logical a f => !(a.anyVar (fun _ => true)) && closedForm f
+  | .any bs ls t => closedTy t && ls.all (fun l => !l.anyVar (fun _ => true)) &&
+      bs.all fun b => b.1.all fun e => e.2.1.all closedTy && e.2.2.all (closedTy ·.2)
+  | .int .. | .float .. | .bool | .char | .str | .never | .const (.lit _) => true
+partial def closedForm : Form KTm KTy → Bool
+  | .plain => true
+  | .snap t | .model t | .self t => closedTy t
+  | .parts fs => fs.all closedForm
+partial def closedEv : CoreSpec.Ev KTm KTy → Bool
+  | .impl _ ts is es => ts.all closedTy && is.all closedTerm && es.all closedEv
+  | .bound .. => false
+end
+
+def runType (P : Program) (target : Target KTm KTy) : Option Ty := do
+  let .fn f := target.callee | none
   let sig ← P.fns.lookup f
-  guard (!sig.erased && !sig.cAbi && !sig.dropDef && sig.typeParams.isEmpty && sig.generic.isEmpty &&
+  guard (target.types.all closedTy && target.indices.all closedTerm && target.evidence.all closedEv)
+  let σ ← (CoreSpec.instantiate (logic P) (oracle P) [] sig.typeParams sig.generic target).toOption
+  guard (!sig.erased && !sig.cAbi && !sig.dropDef &&
     sig.needs.isEmpty && sig.gives.isEmpty && sig.results == 0 && (P.bodies.lookup f).isSome)
   match sig.params with
   | [] => pure ()
@@ -8880,8 +8897,8 @@ def entry (P : Program) (f : String) : Option Ty := do
     guard (foreignRight P t && P.structs.any fun s => s.name == n && s.root == some "root.abort")
   | _ => none
   let .owned t := sig.ret | none
-  let t := normTy P t
-  guard (!t.isLogical && rootFree P t && independent P [] [f])
+  let t := normTy P ((logic P).substTy σ t)
+  guard (!t.isLogical && rootFree P t && independent P f [] [f])
   return t
 
 /-- Float data carries the exact unsigned word of the same width. A run
@@ -8916,7 +8933,7 @@ partial def shape (P : Program) (T : Ty) (d : Datum) : Bool := Id.run do
   | .address _ => return (datumValue P T d).toOption.isSome
   | .pointer o =>
     unless o matches .fnAddr .. | .staticAddr _ do return false
-    return (Kernel.checkFn P { ret := .owned T } (.ret o [])).toOption.isSome
+    return (CoreSpec.checkFn (logic P) (decls P) (oracle P) { ret := .owned T } (.ret o [])).toOption.isSome
   | .fields xs => return (storedOf P T).any fun fs => each (fs.map (·.2)) xs
   | .variant v xs =>
     unless T matches .named .. do return false
@@ -8931,7 +8948,45 @@ partial def shape (P : Program) (T : Ty) (d : Datum) : Bool := Id.run do
   | .unwritten => return (slotOf P T).isSome
   | .within .. | .run .. | .proof _ | .absent => return false
 
+/-- A literal block uses the checked function of a constant. No run can
+stand in that function. Its model equality is checked at the use. -/
+def constantBody (P : Program) (f : Callee KTm KTy) (T : Ty) : Bool := Id.run do
+  let .fn g := f | return false
+  let some sig := P.fns.lookup g | return false
+  let some body := P.bodies.lookup g | return false
+  return !sig.erased && !sig.cAbi && !sig.dropDef && sig.intrinsic.isNone &&
+    !T.isLogical && isLiteral P T &&
+    (calls P none (sig.typeParams.map (·.name)) body).isSome
+
+/-- The count and the constant's arguments belong to the enclosing scope.
+The run and its data have no access to that scope. -/
+def declsFor (P Q : Program) : Decls KTm KTy :=
+  { decls Q with runType := runType P, dataShape := shape P, constantBody := constantBody Q }
+
 end Made
+
+/-- `FnChecks` for a function of the program, decided. The types that the
+body opens are in scope in all of it, so each has a name of its own
+(`core.any.open`): two of one name would share their bounds. -/
+def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk Unit := do
+  let Q := { P with scope := sig.typeParams ++ body.openedScope (logic P) }
+  unless (Q.scope.map (·.name)).Nodup do
+    throw (err "core.any.open" "two types that a body opens have one name").here
+  CoreSpec.checkFn (logic Q) (Made.declsFor P Q) (oracle Q) sig body
+
+/-- Fill in the holes and current values of a body (`elab.hole`). -/
+def fillFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk (List (Nat × KTm)) :=
+  let Q := { P with scope := sig.typeParams ++ body.openedScope (logic P) }
+  CoreSpec.fillFn (logic Q) (Made.declsFor P Q) (oracle Q) sig body
+
+/-- What each hole and current value of each body resolves to, by function
+and id: elaboration writes these in before the program is checked. -/
+def Program.fill (P : Program) : Chk (List (String × List (Nat × KTm))) :=
+  P.bodies.filterMapM fun (name, body) => do
+    let some sig := P.fns.lookup name | pure none
+    let fs ← (fillFn P sig body).mapError (·.inDecl name)
+    pure (if fs.isEmpty then none else some (name, fs))
+
 
 /-- Every erased function has a body unless it is trusted, the erased
 functions call each other with no cycle, and every body checks. -/
@@ -9083,7 +9138,7 @@ def Program.check (P : Program) : Chk Unit := do
     if plain != derived then bad "a type is declared with cleanup of its own where its Drop implementation is not derived"
     let some sig := P.fns.lookup f | bad "its drop is not a function of the program"
     let self : Ty := .named name (ps.map (·.arg)) (indices.map (.var ·.1)) (boundsEv ps)
-    let binder := fun (q : TyParam) => (q.name, q.const, q.maybeLinear, q.maybeLocal, q.copy, q.maybeForeign)
+    let binder := fun (q : TyParam) => (q.name, q.const, q.maybeLinear, q.maybeLocal, q.copy, q.literal, q.maybeForeign)
     let bounds := (sig.typeParams.zip ps).all fun (q, p) =>
       (q.anyLevel == p.anyLevel || (derived && p.anyLevel)) &&
       q.bounds.take p.bounds.length == p.bounds &&
@@ -9174,7 +9229,7 @@ def Program.check (P : Program) : Chk Unit := do
     if d.thread && (d.mutable || d.shared) then
       throw { decl := d.name, rule := "core.check.static.made", detail := "thread-local storage has another storage class" }
     if let .run f x := d.init then
-      let some R := Made.entry P f
+      let some R := Made.runType P { callee := .fn f }
         | throw { decl := d.name, rule := "core.check.run", detail := "the initializer does not stand on its own" }
       unless (d.mutable || d.shared || d.thread) && R == normTy P stored &&
           (!d.mutable || isSend P stored) && Made.shape P stored x do

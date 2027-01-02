@@ -389,6 +389,32 @@ structure Target (Tm LT : Type) where
   `Self: I` (`core.check.call`, `core.check.evidence`). -/
   evidence : List (Ev Tm LT) := []
 
+/-- What a static starts with: a constant expression, evaluated
+(`const.expr`). It holds data only, and its type gives the types of its
+parts. -/
+inductive DataTree (Tm LT : Type) where
+  | const (c : Const)
+  /-- A tuple's components or a struct's fields, in the type's order. In a
+  shared static, also the one content of a cell. -/
+  | fields (xs : List (DataTree Tm LT))
+  /-- A variant of an enum or a union, with its payload. -/
+  | variant (v : String) (xs : List (DataTree Tm LT))
+  | array (xs : List (DataTree Tm LT))
+  /-- An array of one value at every index. -/
+  | repeated (x : DataTree Tm LT)
+  /-- The address of the static `x`, declared before the static this is in. At
+  the type `static [T]`, of an array as a slice of all its elements. -/
+  | address (x : String)
+  /-- Data written in the module `m`, as a constant of that module is: it
+  builds the sealed structs of `m` (`core.check.sealed`). -/
+  | within (m : String) (x : DataTree Tm LT)
+  /-- Only at the root of the initializer. -/
+  | run (f : String) (x : DataTree Tm LT)
+  | absent | unwritten | null | empty
+  | pointer (o : Operand Tm LT)
+  | proof (t : Tm)
+  deriving Inhabited
+
 /-- `r` of `core.syntax.statements`, without the closure. -/
 inductive RVal (Tm LT : Type) where
   /-- A pure logical field in an open destination (`core.check.construct`). -/
@@ -411,6 +437,10 @@ inductive RVal (Tm LT : Type) where
   | array (elem : CTy Tm LT) (elems : List (Operand Tm LT))
   /-- `[o; n]` -/
   | repeated (o : Operand Tm LT) (n : Len)
+  /-- A closed initializer and its data. The count belongs to the caller. -/
+  | arrayMade (f : Target Tm LT) (x : DataTree Tm LT) (n : Len)
+  /-- A use of a constant per element. Its function promises the given model. -/
+  | arrayConst (f : Target Tm LT) (model : Tm) (n : Len)
   /-- `len(&p)` (`core.check.len`). -/
   | len (p : Place Tm LT)
   /-- `replace(&mut p, o)`: the value at `p`, which `o` then replaces
@@ -540,6 +570,8 @@ structure TyParam (Tm LT : Type) where
   /-- Bounded `Copy` (`types.param.copy`): its values may be copied
   (`core.check.generic`). -/
   copy : Bool := false
+  /-- The Literal class of constant array elements. -/
+  literal : Bool := false
   /-- Bounded `Phantom` (`types.class.phantom`): its values have no runtime
   representation (`types.class.phantom`, `erase.phantom`). -/
   phantom : Bool := false

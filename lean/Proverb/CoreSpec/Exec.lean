@@ -1633,6 +1633,23 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let (T, t, S1) ← operand K D O S o
     need (O.copy T || n == .lit 1) (err "core.syntax.statements" "[o; n] copies a value that is not Copy")
     pure (.array T n, K.repeated T t n, S1)
+  | .arrayMade f x n => do
+    let some T := D.runType f | throw (err "core.check.run" "the initializer does not stand on its own")
+    need (D.dataShape T x) (err "core.check.array.made" "the data does not match the element type")
+    let r ← fresh S
+    pure (.array T n, K.var r, S.addLogic [(r, K.snap (.array T n))])
+  | .arrayConst f model n => do
+    let bad := err "core.check.array.made" "the constant must give its element model"
+    let (fs, σ, _, _, _) ← passes K D O S f [] [] []
+    let .owned R := fs.ret | throw bad
+    let [(_, A)] := fs.gives | throw bad
+    let T := K.substTy σ R
+    need (fs.results == 0 && D.constantBody f.callee T && O.hasType S.logic model (K.snap T)) bad
+    let r ← fresh S
+    let L := S.logic ++ [(r, K.snap T)]
+    let some B := K.eqAt L (K.var r) model | throw bad
+    need (O.conv L [] (K.subst (σ.bind fs.result (K.var r)) A) B) bad
+    pure (.array T n, K.repeated T model n, S)
   | .len p => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.len" "the place is not whole")
@@ -2349,6 +2366,7 @@ def erasedRVal : RVal Tm LT → Chk Unit
   | .struct _ fs _ => noStatic (fs.all (·.2.noStatic))
   | .variant _ _ os _ | .tuple os .. | .array _ os => noStatic (os.all (·.noStatic))
   | .repeated o _ => noStatic o.noStatic
+  | .arrayMade .. | .arrayConst .. => throw (err "core.check.run" "an array block in an erased body")
   | .len p => noStatic p.noStatic
   | .replace p o => noStatic (p.noStatic && o.noStatic)
   | .transport o _ _ => noStatic o.noStatic

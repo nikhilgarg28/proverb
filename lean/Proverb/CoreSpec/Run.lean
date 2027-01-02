@@ -1347,6 +1347,7 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
     let n ← sizeM P ty
     pure ((.tag i :: payload) ++ List.replicate (n - 1 - payload.length) .empty)
   | .tuple os .. | .array _ os => do return (← os.mapM (operand P fr)).flatten
+  | .arrayMade .. | .arrayConst .. => stuck "an array block has no runtime lowering yet"
   | .repeated o n => do
     let cs ← operand P fr o
     pure ((List.replicate (← constValue fr n) cs).flatten)

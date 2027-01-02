@@ -8,14 +8,13 @@ const.fn.dependents	0243	Made initializers reuse identical projections. Track pl
 const.fn.order	0243	Order initializers using transitive body dependencies.
 const.fn.value	0243	Evaluate plain constants and expose only their values to proofs.
 core.check.alias	0227	The build comes in steps, and none has finished this rule.
-core.check.array.made	0243	Implement constant array blocks and their checked runs.
+core.check.array.made	0243	Erasure of the two checked array values remains.
 core.check.call-pointer	0227	The build comes in steps, and none has finished this rule.
 core.check.fn-address	0227	The build comes in steps, and none has finished this rule.
 core.check.fn-address.lifetime	0227	The build comes in steps, and none has finished this rule.
 core.check.hold.exit	0227	The build comes in steps, and none has finished this rule.
 core.check.join	0227	The build comes in steps, and none has finished this rule.
 core.check.join.release	0227	The build comes in steps, and none has finished this rule.
-core.check.run	0243	Runs in array blocks and their closed arguments remain.
 core.check.static.made	0243	Finish erasure for empty and null pointers and projected addresses.
 core.syntax.static.made	0243	Finish erasure for empty and null pointers and projected addresses.
 elab.accessor-extent	0227	The build comes in steps, and none has finished this rule.
@@ -100,8 +99,8 @@ syntax.expr	0229	`.*` goes.
 syntax.lex.tokens	0229	`.*` goes.
 thread.scoped	0227	The build comes in steps, and none has finished this rule.
 trust.abi.definition	0227	The build comes in steps, and none has finished this rule.
-types.array.repeat	0243	Implement constant array blocks and their checked runs.
-types.array.repeat.const	0243	Implement constant array blocks and their checked runs.
+types.array.repeat	0243	Implement the source checks for constant array blocks.
+types.array.repeat.const	0243	Implement the source checks for constant array blocks.
 types.param.logical	0227	The build comes in steps, and none has finished this rule.
 types.tuple.dependent	0227	The build comes in steps, and none has finished this rule.
 values.alias	0227	The build comes in steps, and none has finished this rule.

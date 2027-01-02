@@ -1,0 +1,10 @@
+#[erased]
+fn build() -> (result: val ()) {
+    var a: [(); 1];
+    a := [run make = absent; 1];
+    return (())
+}
+
+fn make() -> (result: val ()) {
+    return (())
+}

@@ -1,0 +1,9 @@
+#[plain]
+#[copy]
+struct ProofFromArray { n: u32, h: False }
+
+fn build() -> (result: val ProofFromArray) {
+    var a: [ProofFromArray; 3];
+    a := [run build = (0u32, absent); 3];
+    return (copy a[0u64; Nat.ble.sound 1 3 (Eq.refl.{1} Bool Bool.true)])
+}

@@ -654,6 +654,9 @@ receiver's bound or by its one implementation (`core.check.trait`). A name
 an `open` in the body binds is answered for in the same way, by its
 binder's bounds (`core.any.open`, `Stmt.openedScope`). -/
 structure Decls (Tm LT : Type) where
+  runType : Target Tm LT → Option (CTy Tm LT) := fun _ => none
+  dataShape : CTy Tm LT → DataTree Tm LT → Bool := fun _ _ => false
+  constantBody : Callee Tm LT → CTy Tm LT → Bool := fun _ _ => false
   /-- Both images of each argument fit its parameter (core.level.check). -/
   levelsOk : List (String × LT) → List (TyParam Tm LT) → List (CTy Tm LT) → Prop
   /-- A trait member call's evidence proves its receiver's trait, and what

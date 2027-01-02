@@ -1,0 +1,17 @@
+fn helper() -> (result: val u32) {
+    var r: u32;
+    r := build();
+    return (0u32)
+}
+
+fn build() -> (result: val u32) {
+    var a: [u32; 3];
+    a := [run make = 0u32; 3];
+    return (0u32)
+}
+
+fn make() -> (result: val u32) {
+    var r: u32;
+    r := helper();
+    return (copy r)
+}

@@ -156,6 +156,8 @@ def argNeeds : Arg KTm KTy → List Need
   | _ => []
 
 def rvalNeeds : RVal KTm KTy → List Need
+  | .arrayMade .. => []
+  | .arrayConst f .. => [.call f]
   | .call f args .. => .call f :: args.flatMap argNeeds
   | .callPtr o args => operandNeeds o ++ args.flatMap argNeeds
   | .use o | .repeated o _ | .replace _ o | .transport o .. => operandNeeds o
