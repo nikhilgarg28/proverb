@@ -69,10 +69,9 @@ pub struct Reading {
 /// Whether the local declared at the token `decl` is bound by a borrow that
 /// only the compiler wrote, as the parameter for what a closure captures is.
 pub(crate) fn names_place(file: &File, decl: u32) -> bool {
-    file.text.map().is_some_and(|map| {
-        let name = file.parsed.tree.node(decl);
-        map.names_place(name.span(), name.text(&file.text))
-    })
+    file.text
+        .map()
+        .is_some_and(|map| map.names_place(file.parsed.tree.node(decl).span()))
 }
 
 /// Every such place in the bodies that were checked, in the order of the

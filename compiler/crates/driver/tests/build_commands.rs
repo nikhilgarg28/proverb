@@ -15496,6 +15496,26 @@ fn std_callback_chains_recheck_types_permissions_and_free_variables() {
     }
 }
 
+/// An ordinary capture can have the suffix used for a captured receiver.
+#[test]
+fn closure_captures_can_end_in_outer() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"
+fn apply(f: |u32| -> u32) -> u32 { f(2) }
+fn shared(kOuter: u32) -> u32 { apply([&kOuter] |x| x.wrapping_add(kOuter)) }
+fn main() -> u32 {
+    let mut tOuter = 40u32;
+    let n = apply([&mut tOuter] |x| { tOuter = tOuter.wrapping_add(x); tOuter });
+    if n == 42 && tOuter == 42 { shared(40) } else { 0 }
+}
+"#,
+    );
+    let result = w.run(&["run", "main.prvb"]);
+    assert_eq!(result.status.code(), Some(42), "{}", text(&result));
+}
+
 /// The function that a borrowed capture is passed to gets a copy with a place
 /// for the loan, so its closure parameters have other bounds there. The other
 /// closure parameters must not depend on those.

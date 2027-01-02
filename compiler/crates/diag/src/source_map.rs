@@ -51,6 +51,8 @@ impl Run {
 pub struct Invented {
     pub at: Span,
     pub from: Span,
+    /// A captured receiver keeps the borrow that `self` denotes.
+    pub captured_self: bool,
 }
 
 impl Invented {
@@ -255,6 +257,7 @@ impl SourceMap {
             self.names.push(Invented {
                 at: here(name.at),
                 from: place(name.from)?,
+                ..*name
             });
         }
         Some(())
@@ -266,11 +269,12 @@ impl SourceMap {
         &self.names[before(part.start)..before(part.end)]
     }
 
-    /// Whether the binding at `at`, called `name`, is a borrow that only the
-    /// compiler wrote: the code that uses the name means the place.
-    pub fn names_place(&self, at: Span, name: &str) -> bool {
-        // what a closure captured as `self` is the borrow that `self` is
-        self.names_in(at).iter().any(|n| n.at == at) && !name.ends_with("Outer")
+    /// Whether the binding at `at` is a borrow that only the compiler
+    /// wrote, so the code using the name means the place.
+    pub fn names_place(&self, at: Span) -> bool {
+        self.names_in(at)
+            .iter()
+            .any(|n| n.at == at && !n.captured_self)
     }
 }
 
@@ -345,6 +349,7 @@ impl Growth {
         let names = map.names.iter().map(|n| Invented {
             at: at(n.at),
             from: from(n.from),
+            ..*n
         });
         SourceMap::new(runs.collect(), names.collect())
     }
@@ -521,7 +526,12 @@ mod tests {
         let quoted = |written: &str| {
             let from = Span::new(0, written.len() as u32);
             let at = Span::at(0);
-            Invented { at, from }.quoted(written)
+            Invented {
+                at,
+                from,
+                captured_self: false,
+            }
+            .quoted(written)
         };
         assert_eq!(quoted("|x|\n    x + 1"), "|x| x + 1");
         let long = quoted("|x| {\n    let total = x + 1;\n    let twice = total + total;\n}");
@@ -541,13 +551,21 @@ mod tests {
             made,
             Run::copy(12, Span::new(11, 20)),
         ];
-        let first = SourceMap::new(runs, vec![Invented { at, from }]);
+        let first = SourceMap::new(
+            runs,
+            vec![Invented {
+                at,
+                from,
+                captured_self: true,
+            }],
+        );
         // The second text has everything after a new start, twice.
         let whole = Span::new(0, 21);
         let runs = vec![Run::copy(5, whole), Run::copy(26, whole)];
         let twice = SourceMap::new(runs, Vec::new()).after(&first);
         let places = twice.names().iter().map(|n| (n.at.start, n.from));
         assert_eq!(places.collect::<Vec<_>>(), [(9, from), (30, from)]);
+        assert!(twice.names().iter().all(|n| !twice.names_place(n.at)));
     }
 
     #[test]
