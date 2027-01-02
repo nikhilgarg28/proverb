@@ -278,7 +278,7 @@ theorem byValueCall [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w : Wo
     apply Passes.intro
     · exact declared
     · exact monomorphicCall _ trivial trivial
-    · exact ⟨by simp,by simp⟩
+    · exact ⟨by simp,by simp,by simp⟩
     · intro _ member; cases member
     · intro h; cases h
     · simp [Arg.instructionOnly]
@@ -1363,7 +1363,7 @@ theorem indexedPasses [DecidableEq T] (K : Logic T L) (w : World)
   apply Passes.intro
   · exact declared
   · exact monomorphicCall _ trivial trivial
-  · exact ⟨by simp,by simp⟩
+  · exact ⟨by simp,by simp,by simp⟩
   · intro _ mem; simp [Header.sig,noNeeds] at mem
   · intro impossible
     cases hlt : h.comparison <;> cases hxor : h.xorPrimitive <;> simp [Header.sig, hlt, hxor] at impossible

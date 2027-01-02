@@ -949,7 +949,7 @@ pub(crate) struct Cx<'r> {
     pub locals: bool,
     /// some implementation's bound fixes an associated type,
     /// `impl<I: Tr<N = U>> ..`, which each use of it must meet
-    pub impl_equalities: bool,
+    pub impl_conditions: bool,
     /// where registers' types can come into others (`asm.reg.only`)
     pub registers: &'r asm_registers::Registers,
     /// `Ref` and `RefMut`, which a `using` head sees through
@@ -5828,7 +5828,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.missing_requirement(span, callee, arguments, &required, missing)
                 }
                 Ok(crate::queries::CallEvidence::Satisfied(selected, picked))
-                    if keep_evidence || self.cx.impl_equalities =>
+                    if keep_evidence || self.cx.impl_conditions =>
                 {
                     // whether any implementation has equality bounds
                     crate::record::record(crate::record::Dep::Derived(4));
@@ -5840,9 +5840,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.missing_requirement(span, callee, arguments, &required, missing);
                     }
                     if let Some(found) = &found
-                        && self.cx.impl_equalities
+                        && self.cx.impl_conditions
                     {
-                        self.impl_equalities(span, found);
+                        self.impl_conditions(span, found);
                     }
                     if keep_evidence {
                         retain_implementations(&mut implementations, selected);
@@ -5876,6 +5876,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         {
                             let missing = crate::queries::RequirementFailure::Bound(i);
                             self.missing_requirement(span, callee, arguments, &required, missing);
+                        }
+                        if let Some(found) = &found
+                            && self.cx.impl_conditions
+                        {
+                            self.impl_conditions(span, found);
                         }
                         if let Some(found) = &found {
                             let mut ids = Vec::new();
@@ -6859,20 +6864,28 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// What the bounds of each implementation a call uses fix,
-    /// `impl<I: Tr<N = U>> ..`, holds at the arguments it is used at.
-    fn impl_equalities(&mut self, span: Span, found: &[CallImpl]) {
+    /// What each implementation a call uses asks beyond its bounds holds at
+    /// the arguments it is used at: what its bounds fix,
+    /// `impl<I: Tr<N = U>> ..`, and that a `Closed` parameter's is closed.
+    fn impl_conditions(&mut self, span: Span, found: &[CallImpl]) {
         for c in found {
             let (id, args, nested) = match c {
                 CallImpl::Bound(_) => continue,
                 CallImpl::Builtin { nested, .. } => {
-                    self.impl_equalities(span, nested);
+                    self.impl_conditions(span, nested);
                     continue;
                 }
                 CallImpl::Impl { id, args, nested } => (id, args, nested),
             };
-            self.impl_equalities(span, nested);
+            self.impl_conditions(span, nested);
             let imp = &self.cx.sigs.impls[id.0 as usize];
+            for (g, &a) in imp.generics.iter().zip(args) {
+                if g.closed {
+                    let implemented = self.tys.subst(imp.self_ty, args);
+                    let requirer = format!("the implementation for `{}`", self.show(implemented));
+                    self.closed_argument(span, &requirer, (imp.file, g), a);
+                }
+            }
             for e in &imp.equalities {
                 let written_projection = self.tys.subst(e.projection, args);
                 let projection = self.resolved_type(written_projection);
@@ -17707,48 +17720,55 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// compiled for each choice (`foreign.callback.generic`).
     fn closed_arguments(&mut self, span: Span, callee: &FnSig, arguments: &[Ty], address: bool) {
         for (g, &a) in callee.generics.iter().zip(arguments) {
-            if !g.closed && !address {
-                continue;
+            if g.closed || address {
+                let of = if g.closed { "" } else { "the address of " };
+                let requirer = format!("{of}`{}`", callee.name);
+                self.closed_argument(span, &requirer, (callee.file, g), a);
             }
-            let mut open = Vec::new();
-            self.open_names(a, &mut open);
-            let Some(&(p, _)) = open.first() else {
-                continue;
-            };
-            let shown = if open.len() == 1 && p == self.final_type(a) {
-                self.show(p)
-            } else {
-                self.show(a)
-            };
-            let param = self.show(p);
-            let d = Diagnostic::new(
-                codes::GENERIC_REQUIREMENT,
-                format!(
-                    "`{shown}` is not `Closed`, and {}`{}` requires it",
-                    if g.closed { "" } else { "the address of " },
-                    callee.name
-                ),
-                span,
-                format!("`{shown}` is given for `{}`", g.name),
-            )
-            .note(format!(
-                "`{shown}` mentions `{param}`, which names something of this context"
-            ));
-            let d = if g.decl == u32::MAX || !g.closed {
-                d
-            } else {
-                let at = self.cx.reader.node(callee.file, g.decl).span();
-                self.point(
-                    d,
-                    callee.file,
-                    at,
-                    format!("`{}` is bounded `Closed` here", g.name),
-                )
-            };
-            self.report(
-                d.help("give an argument that mentions no parameter or key of this context"),
-            );
         }
+    }
+
+    /// `a`, given for the parameter `g` that `requirer` asks to be closed,
+    /// mentions no open name.
+    pub(super) fn closed_argument(
+        &mut self,
+        span: Span,
+        requirer: &str,
+        (file, g): (FileId, &Generic),
+        a: Ty,
+    ) {
+        let mut open = Vec::new();
+        self.open_names(a, &mut open);
+        let Some(&(p, _)) = open.first() else {
+            return;
+        };
+        let shown = if open.len() == 1 && p == self.final_type(a) {
+            self.show(p)
+        } else {
+            self.show(a)
+        };
+        let param = self.show(p);
+        let d = Diagnostic::new(
+            codes::GENERIC_REQUIREMENT,
+            format!("`{shown}` is not `Closed`, and {requirer} requires it"),
+            span,
+            format!("`{shown}` is given for `{}`", g.name),
+        )
+        .note(format!(
+            "`{shown}` mentions `{param}`, which names something of this context"
+        ));
+        let d = if g.decl == u32::MAX || !g.closed {
+            d
+        } else {
+            let at = self.cx.reader.node(file, g.decl).span();
+            self.point(
+                d,
+                file,
+                at,
+                format!("`{}` is bounded `Closed` here", g.name),
+            )
+        };
+        self.report(d.help("give an argument that mentions no parameter or key of this context"));
     }
 
     /// A witness that does not satisfy its binder's bound.

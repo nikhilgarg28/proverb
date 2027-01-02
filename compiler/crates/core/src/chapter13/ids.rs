@@ -234,6 +234,7 @@ impl StructDecl {
         let StructDecl {
             fixed_layout: _,
             coerce_field: _,
+            closed: _,
             c_abi: _,
             name: _,
             merged: _,
@@ -287,6 +288,7 @@ impl super::snaps::SnapDecl {
 impl EnumDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         let EnumDecl {
+            closed: _,
             linear: _,
             name: _,
             derived_drop: _,
@@ -356,6 +358,7 @@ impl TraitDecl {
 impl Impl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         let Impl {
+            closed: _,
             name: _,
             type_params,
             indices,

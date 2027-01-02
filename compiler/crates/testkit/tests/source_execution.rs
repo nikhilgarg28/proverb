@@ -1131,6 +1131,15 @@ fn a_generic_value_that_holds_a_record_is_dropped() {
     assert_source_returns_42(include_str!("source-runs/drop-values-with-records.prvb"));
 }
 
+/// Facts about a value of an enum are at the universe of its snapshot type,
+/// and those about its model at that of its model type.
+#[test]
+fn facts_about_an_enum_that_holds_a_record_are_proved() {
+    assert_source_returns_42(include_str!(
+        "source-runs/facts-about-enums-with-records.prvb"
+    ));
+}
+
 #[test]
 fn logic_fns_in_a_cycle_end_by_their_measures() {
     assert_source_returns_42(include_str!("source-runs/logic-fns-in-a-cycle.prvb"));
@@ -2330,6 +2339,20 @@ fn a_function_pointer_in_a_generic_struct_takes_one_word() {
 }
 
 #[test]
+fn a_method_with_its_traits_bounds_in_another_order_runs() {
+    assert_source_returns_42(include_str!(
+        "source-runs/member-bounds-in-another-order.prvb"
+    ));
+}
+
+#[test]
+fn a_method_with_one_trait_bounding_it_twice_runs() {
+    assert_source_returns_42(include_str!(
+        "source-runs/member-bounds-with-a-trait-twice.prvb"
+    ));
+}
+
+#[test]
 fn a_member_that_nothing_calls_may_need_several_permissions() {
     assert_source_returns_42(include_str!(
         "source-runs/uncalled-member-with-permissions.prvb"
@@ -2339,4 +2362,9 @@ fn a_member_that_nothing_calls_may_need_several_permissions() {
 #[test]
 fn an_addition_that_saturates_stops_at_the_end_of_its_type() {
     assert_source_returns_42(include_str!("source-runs/saturating-add.prvb"));
+}
+
+#[test]
+fn closed_parameters_of_implementations_and_types_take_closed_types() {
+    assert_source_returns_42(include_str!("source-runs/closed-implementations.prvb"));
 }

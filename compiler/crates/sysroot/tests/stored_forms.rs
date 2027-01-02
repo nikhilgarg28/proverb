@@ -91,6 +91,7 @@ fn fields_left_out_of_json_read_back() {
             &c::StructDecl {
                 fixed_layout: false,
                 coerce_field: None,
+                closed: vec![],
                 foreign: false,
                 c_abi,
                 register: None,

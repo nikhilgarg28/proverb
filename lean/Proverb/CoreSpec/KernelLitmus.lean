@@ -373,6 +373,104 @@ def binderCases : List TraitCase :=
   [renamed "a member whose own type parameters are renamed" (generic "V" "X") "ok",
     renamed "a member whose own type parameters are swapped" (generic "X" "V" ["V", "X"]) "core.check.trait"]
 
+/-- What a member asks of its own type parameters (`core.check.trait`,
+`core.check.generic`): the function of an implementation asks the same, since
+a call that knows only the trait checks only the member's. `trait Ask
+{ fn keep<U: ..>(x: U) -> U; }` with an implementation by
+`fn pair_keep<V: ..>(x: V) -> V`. -/
+def askCases : List TraitCase :=
+  let sealTrait : TraitDecl := { name := "Seal", interface := .lam (.sort 1) boolTy }
+  let tagged : TraitDecl :=
+    { name := "Tagged", interface := .lam (.sort 1) boolTy, indices := [("by", .ty (c "Nat"))] }
+  let keep (q : TyParam) (generic : List (String × KTy) := []) (closed : List String := []) : Sig :=
+    { typeParams := [q], generic, params := [("x", .val, .param q.name)], ret := .owned (.param q.name), closed }
+  let case_ (name : String) (member own : Sig) (expect : String) : TraitCase :=
+    let copies := own.typeParams.any (·.copy)
+    { name
+      traits := [sealTrait, tagged, { name := "Ask", interface := .lam (.sort 1) boolTy, members := [("keep", member)] }]
+      impls := [flagImpl, { name := "ask_pair", ty := pair, trait := "Ask", witness := star, members := [("keep", "pair_keep")] }]
+      fns := [("pair_get", pairGetSig), ("pair_keep", own)]
+      bodies := [("pair_get", pairGetBody), ("pair_keep", .ret (if copies then .copy (loc "x") else .move (loc "x")) [])]
+      sig := { ret := .owned .bool }, body := retBool true, expect }
+  -- `trait Ask { fn keep<U: ..>(x: U) -> U { x } }`, which nothing implements
+  let default_ (name : String) (member own : List String) (expect : String) : TraitCase :=
+    let u : TyParam := { name := "U" }
+    let self : TyParam := { name := "Self", bounds := ["Ask"], maybeLinear := true }
+    { name
+      traits := [{ name := "Ask", interface := .lam (.sort 1) boolTy, members := [("keep", keep u [] member)]
+                   defaults := [("keep", "dflt_keep")] }]
+      fns := [("pair_get", pairGetSig), ("dflt_keep", { keep u [] own with typeParams := [self, u] })]
+      bodies := [("pair_get", pairGetBody), ("dflt_keep", .ret (.move (loc "x")) [])]
+      sig := { ret := .owned .bool }, body := retBool true, expect }
+  let differ := "core.check.trait"
+  let one (name : String) (u v : TyParam) (expect : String) :=
+    case_ name (keep { u with name := "U" }) (keep { v with name := "V" }) expect
+  let flagAt (T : Ty) : Bound := { trait := "Flag", bindings := [("Out", T)] }
+  -- A trait's bound may name itself, `U: Flag<Out = <U as Flag>::Out>`: it
+  -- fixes nothing, whatever the function's bound says under its own.
+  let outOf (tr x : String) : Ty := .assoc tr "Out" [.param x] [] []
+  let twinAt (T : Ty) : Bound := { trait := "Twin", bindings := [("Out", T)] }
+  let twin : TraitDecl := { flagTrait with name := "Twin", members := [] }
+  -- the member gives `<U as Flag>::Out`, and the function a `bool`
+  let gives (name : String) (asked given : List Bound) : TraitCase :=
+    let sig (x : String) (bounds : List Bound) (ret : Ty) : Sig :=
+      { typeParams := [{ name := x, bounds }], params := [("x", .val, .bool)], ret := .owned ret }
+    let t := case_ name (sig "U" asked (outOf "Flag" "U")) (sig "V" given .bool) differ
+    { t with traits := twin :: t.traits,
+             bodies := [("pair_get", pairGetBody), ("pair_keep", retBool true)] }
+  -- the conditions as the bounds of hidden parameters, after the member's own
+  let hidden (name : String) (asked given : List (List Bound)) :=
+    let sig (u : String) (conditions : List (List Bound)) : Sig :=
+      let sig := keep { name := u }
+      { sig with typeParams := sig.typeParams ++ conditions.mapIdx fun i bounds => { name := s!"$where{i}", bounds } }
+    case_ name (sig "U" asked) (sig "V" given)
+  let tag (x : String) (n : KTm) : Sig :=
+    keep { name := "U", bounds := [{ trait := "Tagged", indices := [n] }] } [(x, .ty (c "Nat"))]
+  -- a class that only one of the two has
+  [one "a method that asks for the classes its trait does" { name := "", copy := true } { name := "", copy := true } "ok",
+    one "a method that asks for a Copy type and its trait does not" { name := "" } { name := "", copy := true } differ,
+    one "a method that does not ask for the Copy type its trait does" { name := "", copy := true } { name := "" } differ,
+    one "a method that takes linear types as its trait does" { name := "", maybeLinear := true } { name := "", maybeLinear := true } "ok",
+    one "a method that takes no linear type and its trait does" { name := "", maybeLinear := true } { name := "" } differ,
+    one "a method that takes linear types and its trait does not" { name := "" } { name := "", maybeLinear := true } differ,
+    one "a method that takes no type of one thread and its trait does" { name := "", maybeLocal := true } { name := "" } differ,
+    one "a method that asks for a Phantom type and its trait does not" { name := "" } { name := "", phantom := true } differ,
+    -- bounds, in the same order: a call passes what meets them by position
+    one "a method with the bounds of its trait" { name := "", bounds := ["Flag", "Seal"] }
+      { name := "", bounds := ["Flag", "Seal"] } "ok",
+    one "a method with the bounds of its trait in another order" { name := "", bounds := ["Flag", "Seal"] }
+      { name := "", bounds := ["Seal", "Flag"] } differ,
+    one "a method with a bound that its trait lacks" { name := "", bounds := ["Flag"] }
+      { name := "", bounds := ["Flag", "Seal"] } differ,
+    one "a method without a bound of its trait" { name := "", bounds := ["Flag", "Seal"] }
+      { name := "", bounds := ["Flag"] } differ,
+    -- the associated type that a bound fixes
+    one "a method whose bound fixes the type its trait does" { name := "", bounds := [flagAt .bool] }
+      { name := "", bounds := [flagAt .bool] } "ok",
+    one "a method whose bound fixes a type and its trait's does not" { name := "", bounds := ["Flag"] }
+      { name := "", bounds := [flagAt .bool] } differ,
+    one "a method whose bound fixes another type than its trait's" { name := "", bounds := [flagAt pair] }
+      { name := "", bounds := [flagAt .bool] } differ,
+    -- a bound's index is a logical parameter of the member
+    case_ "a method whose bound is at its own logical parameter" (tag "n" (v "n")) (tag "m" (v "m")) "ok",
+    case_ "a method whose bound is at another index than its trait's" (tag "n" (v "n")) (tag "m" (.nat 0)) differ,
+    case_ "a method that asks for a closed type as its trait does" (keep { name := "U" } [] ["U"])
+      (keep { name := "V" } [] ["V"]) "ok",
+    case_ "a method that asks for a closed type and its trait does not" (keep { name := "U" })
+      (keep { name := "V" } [] ["V"]) differ,
+    -- conditions on types that the implementation fixes
+    hidden "a method with its trait's conditions on fixed types" [["Flag"], ["Seal"]] [["Flag"], ["Seal"]] "ok",
+    hidden "a method without its trait's conditions on fixed types" [["Flag"], ["Seal"]] [[], []] "ok",
+    hidden "a method without the last of its trait's conditions" [["Flag"], ["Seal"]] [["Flag"], []] "ok",
+    hidden "a method with only the last of its trait's conditions" [["Flag"], ["Seal"]] [[], ["Seal"]] differ,
+    hidden "a method with a condition that its trait lacks" [["Flag"], []] [["Flag"], ["Seal"]] differ,
+    default_ "a default that asks for a closed type as its trait does" ["U"] ["U"] "ok",
+    default_ "a default that asks for a closed type and its trait does not" [] ["U"] differ,
+    gives "a method that fixes a type that its trait's bound only names"
+      [flagAt (outOf "Flag" "U")] [flagAt .bool],
+    gives "a method that fixes two types that its trait's bounds only name"
+      [flagAt (outOf "Twin" "U"), twinAt (outOf "Flag" "U")] [flagAt .bool, twinAt .bool]]
+
 /-- Generic implementations (`core.syntax.decls`, `core.check.trait`): an
 implementation's parameters are matched against the receiver, its bounds
 hold there, and its functions take its parameters first. -/
@@ -2106,6 +2204,90 @@ def ownModelCases : List TraitCase :=
   (at_ (.named "Hold" [] [] []) (c "HoldM") "a struct that holds one" (structs := [hold])).map withHold ++
   (at_ (.named "Some1" [] [] []) (c "HoldM") "an enum with a struct" (enums := [some_])).map withHold
 
+/-- `struct Note { seen: Big }`, where `Big` holds a type, one level above
+ordinary types. So is all that holds a `Note`. -/
+def noteDecl : StructDecl :=
+  { name := "Note", plain := true, model := some (c "NoteM"), fields := [("seen", .logical (.ty (c "Big")) .plain)] }
+def bigInductives : List ProofKernel.Inductive :=
+  [{ name := "Big", params := 0, type := .sort 2
+     ctors := [{ name := "Big.mk", type := .pi (.sort 1) (.constant "Big" []) }] },
+   { modelInductive "NoteM" [.constant "Big" []] with type := .sort 2 }]
+
+/-- The model of `enum Mixed { Swap(Flip), Seen(Note) }`, a case analysis on
+its snapshot as `Flip` has its own model, is at the level of its type, that
+of `Note` (`types.logical.model.structural`): a call to `seen` states a fact
+about it. The other way round, `value` is not the model of `Swap`'s payload
+with its fields in order. -/
+def modelAtItsLevelCases : List TraitCase :=
+  let base := flipCase [] [] "ok" "" (own := true)
+  let mixed : EnumDecl :=
+    { name := "Mixed", plain := true, model := some (c "MixedM")
+      variants := [("Swap", [.named "Flip" [] [] []]), ("Seen", [.named "Note" [] [] []])] }
+  let mixedM : ProofKernel.Inductive :=
+    { name := "MixedM", params := 0, type := .sort 2
+      ctors := [{ name := "MixedM.Swap", type := .pi (.constant "Pair" []) (.constant "MixedM" []) },
+                { name := "MixedM.Seen", type := .pi (.constant "NoteM" []) (.constant "MixedM" []) }] }
+  let at2 (A t : KTm) : KTm := apps (.const "Eq" [2]) [A, t, t]
+  let shape := Shape.named "Mixed" .nil
+  let flip := Shape.named "Flip" .nil
+  let note := Shape.named "Note" .nil
+  -- the model of `p`, by cases into a type said to be of `Sort u`
+  let model (u : ProofKernel.Univ) (x y : String) : KTm :=
+    .cases shape (v "p") (.lam (.shapeTy shape) (c "MixedM")) u (.ofList
+      [.lam (.shapeTy flip) (.app (c "MixedM.Swap") (apps (c "Pair.mk") [.field (.bound 0) x, .field (.bound 0) y])),
+       .lam (.shapeTy note) (.app (c "MixedM.Seen") (.app (c "NoteM.mk") (.field (.bound 0) "seen")))])
+  let case (value : KTm) (expect name : String) : TraitCase :=
+    let m := KTm.app (.var (modelFnName "T")) (v "x")
+    let M := KTm.var (modelName "T")
+    let level := ProofKernel.Univ.param 1
+    { base with
+        name, expect, structs := base.structs ++ [noteDecl], enums := [mixed]
+        inductives := base.inductives ++ bigInductives ++ [mixedM]
+        fns := [("pair_get", pairGetSig),
+          ("seen", { typeParams := [{ name := "T", anyLevel := true }], params := [("x", .shr, .param "T")], ret := .owned .bool
+                     gives := [("pf", .ty (apps (.const "Eq" [level]) [M, m, m]))] })]
+        bodies := [("pair_get", pairGetBody),
+          ("seen", .ret (.const (.bool true)) [.term (apps (.const "Eq.refl" [level]) [M, m])])]
+        sig := { params := [("p", .shr, .named "Mixed" [] [] [])], ret := .owned .bool
+                 gives := [("pf", .ty (at2 (c "MixedM") value))] }
+        body := .var "r" .bool
+          (.assign (loc "r") (.call { callee := .fn "seen", types := [.named "Mixed" [] [] []] } [.shr (loc "p")] [] ["h"] [])
+            (.ret (.copy (loc "r")) [.term (v "h")])) }
+  [case (model 2 "b" "a") "ok" "the model of an enum that holds a record and a struct with its own model",
+   case (model 2 "a" "b") "core.check.join"
+     "the model of an enum that holds a record and a struct with its own model, not its fields in order",
+   case (model 1 "b" "a") "core.check.join"
+     "the model of an enum that holds a record, at the level of ordinary types"]
+
+/-- `fn main(e: &mut Entry) -> (bool; pf: @(final e === final e))`, for
+`enum Entry { Empty, Full(Note, u8) }`: writes `byte` to the byte of a `Full`.
+What `e` holds then is a case analysis on what it held, `Full(h.0, h.1)`, at
+the level of the enum's snapshot type, that of `Note` (`core.check.call.part`),
+and the proof names it so. An arm's equation is at that level too
+(`core.check.case`). -/
+def payloadAtItsLevelCases : List TraitCase :=
+  let entry : EnumDecl :=
+    { name := "Entry", plain := true, variants := [("Empty", []), ("Full", [.named "Note" [] [] [], u8])] }
+  let place : Place KTm KTy := .field (.payload (loc "e") "Full") "1"
+  let shape := Shape.named "Entry" .nil
+  let A := KTm.shapeTy shape
+  let N := KTm.shapeTy (.named "Note" .nil)
+  let case (u : ProofKernel.Univ) (byte : Nat) (expect name : String) : TraitCase :=
+    let same (t : KTm) := KTm.app (.app (.const "Eq.refl" [2]) A) t
+    let written : KTm := .cases shape (.variant shape "Full" (.ofList [v "h.0", v "h.1"])) (.lam A (.shapeTy shape)) u
+      (.ofList [.variant shape "Empty" .nil,
+        .lam N (.lam (intTy 8 false) (.variant shape "Full" (.ofList [.bound 1, intConst 9 8 false])))])
+    { name, expect, structs := [{ noteDecl with model := none }], enums := [entry], inductives := bigInductives.take 1
+      sig := { params := [("e", .mut, .named "Entry" [] [] [])], ret := .owned .bool
+               gives := [("pf", .ty (apps (.const "Eq" [2]) [A, v (finalName "e"), v (finalName "e")]))] }
+      body := .casePlace true (loc "e") "h"
+        [("Empty", .ret (.const (.bool false)) [.term (same (v "e"))]),
+         ("Full", .var "o" u8 (.assign (loc "o") (.replace place (.const (.int byte 8 false false)))
+           (.ret (.const (.bool true)) [.term (same written)])))] }
+  [case 2 9 "ok" "a fact about an enum with a record, after a write to its payload",
+   case 2 8 "core.check.join" "a fact about an enum with a record, after a write of another value to its payload",
+   case 1 9 "core.check.join" "a fact about an enum with a record, after a write said to be at the level of ordinary types"]
+
 def tupleModel (a : KTm) : KTm :=
   .record (positional "()" [.scalar (c "Nat"), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
@@ -2304,7 +2486,7 @@ def blanketCases : List TraitCase :=
      [{via with args := [u], typeParams := [{name := "T"},
         {name := "U", bounds := [{trait := "A", args := [t]}]}]}] bad]
 
-def traitCases : List TraitCase := blanketCases ++ openedBoundCases ++ projectedHeadCases ++ noStandInCases ++ idleParameterCases ++ proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ flipCases ++ ownModelCases ++ [
+def traitCases : List TraitCase := blanketCases ++ openedBoundCases ++ projectedHeadCases ++ noStandInCases ++ idleParameterCases ++ proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ flipCases ++ ownModelCases ++ modelAtItsLevelCases ++ payloadAtItsLevelCases ++ [
   nestedTupleModelField,
   tupleModelField (c "Nat") "ok" "a field of a tuple's model is its component's model",
   tupleModelField (intTy 8 false) "core.check.join"
@@ -2416,7 +2598,7 @@ def traitCases : List TraitCase := blanketCases ++ openedBoundCases ++ projected
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ standInCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ superProjectionCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ dictBindingCases ++ defaultCases ++ indexCases ++ recursiveCases ++ selfFactCases ++ groupFactCases
+    expect := "fn.erase" }] ++ binderCases ++ askCases ++ genericImplCases ++ standInCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ superProjectionCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ dictBindingCases ++ defaultCases ++ indexCases ++ recursiveCases ++ selfFactCases ++ groupFactCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
@@ -4133,6 +4315,147 @@ def classCases : List TraitCase :=
     make "a linear trait value's witness" {} linTok "core.any.construct",
     at_ "a trait value that hides a type with Send" send (any_ {}) "ok",
     at_ "a trait value that may hide a type without Send" send (any_ { maybeLocal := true }) no ]
+
+/-- A value is built only of a type whose arguments have the classes that its
+declaration asks for (`core.check.instance`) also in a union, in a struct
+built in parts and in a static's datum: `struct Keep<T: ..> { v: T }`, and an
+enum and a union with one. -/
+def appliedCases : List TraitCase :=
+  let T : Ty := .param "T"
+  let at_ (n : String) (A : Ty) : Ty := .named n [A] [] []
+  let one : Ty := .named "OneThread" [] [] []
+  let once : Ty := .named "Once" [] [] []
+  let linTok : Ty := .named "LinTok" [] [] []
+  let plain : TyParam := { name := "T" }
+  let copy : TyParam := { name := "T", copy := true }
+  let any : TyParam := { name := "T", maybeLinear := true, maybeLocal := true }
+  let phantom : TyParam := { name := "T", phantom := true }
+  let no := "core.check.instance"
+  -- `fn main<..>(x: A) -> N<A>`, which builds the value in one of these ways
+  let literal (T : Ty) (x : Operand KTm KTy) : S := .assign (loc "r") (.struct T [("v", x)] []) (.ret (.move (loc "r")) [])
+  let parts (_ : Ty) (x : Operand KTm KTy) : S :=
+    .unpack (loc "r") (.assign (.field (loc "r") "v") (.use x) (.pack (loc "r") [] (.ret (.move (loc "r")) [])))
+  let variant (T : Ty) (x : Operand KTm KTy) : S := .assign (loc "r") (.variant T "Yes" [x] []) (.ret (.move (loc "r")) [])
+  let decls (q : TyParam) : List StructDecl × List EnumDecl :=
+    ([ { name := "OneThread", fields := [], plain := true, copy := true },
+       { name := "Once", fields := [("v", .bool)], plain := true },
+       { name := "Keep", typeParams := [q], fields := [("v", T)], plain := true } ],
+     [ { name := "May", typeParams := [q], variants := [("No", []), ("Yes", [T])], plain := true },
+       { name := "Either", typeParams := [q], variants := [("No", [.bool]), ("Yes", [T])], plain := true, union := true } ])
+  let build (name : String) (q : TyParam) (n : String) (way : Ty → Operand KTm KTy → S) (A : Ty) (expect : String)
+      (scope : List TyParam := []) : TraitCase :=
+    let x := if A matches .bool | .named "OneThread" .. || scope.any (·.copy) then .copy (loc "x") else .move (loc "x")
+    { name, structs := (decls q).1, enums := (decls q).2, oneThread := some "OneThread"
+      sig := { typeParams := scope, params := [("x", .val, A)], ret := .owned (at_ n A) }
+      body := .var "r" (at_ n A) (way (at_ n A) x), expect }
+  -- `static S: Keep<Once> = Keep { v: Once { v: true } }`
+  let static_ (name : String) (q : TyParam) (n : String) (init : Datum) (expect : String) : TraitCase :=
+    { name, structs := (decls q).1, enums := (decls q).2, sig := callerSig, body := retBool true
+      statics := [{ name := "KEPT", ty := at_ n once, init }], expect }
+  let onceIs : Datum := .fields [.const (.bool true)]
+  [ build "a struct marked ?Send at an argument without Send" any "Keep" literal one "ok",
+    build "a struct at an argument without Send" plain "Keep" literal one no,
+    -- known gap: a parameter bounded `Phantom` is given a type that is not
+    build "a struct that asks for Phantom" phantom "Keep" literal .bool "ok",
+    build "a struct in parts whose argument isn't Copy" copy "Keep" parts once no,
+    build "a struct in parts whose argument is Copy" copy "Keep" parts .bool "ok",
+    build "a union whose argument isn't Copy" copy "Either" variant once no,
+    build "a union whose argument is Copy" copy "Either" variant .bool "ok",
+    static_ "a static struct whose argument isn't Copy" copy "Keep" (.fields [onceIs]) no,
+    static_ "a static struct at an argument it takes" plain "Keep" (.fields [onceIs]) "ok",
+    static_ "a static enum whose argument isn't Copy" copy "May" (.variant "Yes" [onceIs]) no,
+    static_ "a static enum at an argument it takes" plain "May" (.variant "Yes" [onceIs]) "ok" ]
+
+/-- A parameter that an implementation or a type bounds `Closed` is given
+what is closed, wherever evidence names the implementation and wherever a
+value of the type is built (`core.any.witness`, `gen.any.closed`). -/
+def closedCases : List TraitCase :=
+  let A : Ty := .param "A"
+  let ps : List TyParam := [{ name := "T", bounds := ["Flag"] }]
+  let open_ : List TyParam := [{ name := "A", bounds := ["Flag"] }]
+  let no := "core.any.witness"
+  let shut : Impl := { wrapImpl with closed := ["T"] }
+  -- `fn main<A: Flag>(p: Wrap<X>) -> bool { Flag::get<Wrap<X>>(&p) }`
+  let call (name : String) (X : Ty) (ev : Ev) (expect : String) (closed : List String := []) : TraitCase :=
+    { name, impls := [flagImpl, shut], structs := [wrapDecl],
+      fns := [("pair_get", pairGetSig), ("wrap_get", { wrapGetSig with closed := ["T"] })],
+      bodies := [("pair_get", pairGetBody), ("wrap_get", retBool true)],
+      sig := { typeParams := open_, params := [("p", .shr, wrapOf X)], ret := .owned .bool, closed },
+      body := getOf (wrapOf X) "p" ev, expect }
+  let atA : Ev := .impl "flag_wrap" [A] [] [.bound A 0 []]
+  let shutStruct : StructDecl :=
+    { name := "Shut", typeParams := [{ name := "T" }], closed := ["T"], fields := [("v", .param "T")], plain := true }
+  let shutOf (T : Ty) : Ty := .named "Shut" [T] [] []
+  -- `fn main<A>(x: A) -> Shut<A> { Shut { v: x } }`
+  let build (name : String) (expect : String) (closed : List String := []) : TraitCase :=
+    { name, structs := [shutStruct],
+      sig := { typeParams := [{ name := "A" }], params := [("x", .val, A)], ret := .owned (shutOf A), closed },
+      body := .var "r" (shutOf A)
+        (.assign (loc "r") (.struct (shutOf A) [("v", .move (loc "x"))] []) (.ret (.move (loc "r")) [])),
+      expect }
+  let sub : TraitDecl := { name := "Sub", interface := .lam (.sort 1) boolTy, supers := [{ trait := "Flag" }] }
+  -- `impl<T: Flag> Sub for Wrap<T>`, over the implementation of `Flag`
+  let subImpl (closed : List String) : Impl :=
+    { name := "sub_wrap", typeParams := ps, ty := wrapOf (.param "T"), trait := "Sub", witness := star, closed,
+      supers := [.impl "flag_wrap" [.param "T"] [] [.bound (.param "T") 0 []]] }
+  let declared (name : String) (closed : List String) (expect : String) : TraitCase :=
+    { call name A atA expect ["A"] with traits := [sub], impls := [flagImpl, shut, subImpl closed] }
+  -- `struct Hold<T: Flag> { v: T }` and its destructor
+  let holdDrop (bounded : List String) : Sig :=
+    { typeParams := ps, params := [("self", .mut, .named "Hold" [.param "T"] [] [])], ret := .owned (.tuple []),
+      dropDef := true, closed := bounded }
+  let dropping (name : String) (onType onDrop : List String) (expect : String) : TraitCase :=
+    { name,
+      structs := [{ name := "Hold", typeParams := ps, fields := [("v", .param "T")], drop := some "hold_drop", closed := onType }],
+      fns := [("pair_get", pairGetSig), ("hold_drop", holdDrop onDrop)],
+      bodies := [("pair_get", pairGetBody), ("hold_drop", .ret (.const .unit) [])],
+      sig := { params := [], ret := .owned .bool }, body := .ret (.const (.bool true)) [], expect }
+  -- `struct Kept<S: Flag> { v: S }` at `Wrap<A>`, whose bound the
+  -- implementation that asks for `Closed` meets
+  let keptOf : Ty := .named "Kept" [wrapOf A] [] [atA]
+  let bounded (name : String) (expect : String) (closed : List String := []) : TraitCase :=
+    { name, impls := [flagImpl, shut]
+      structs := [wrapDecl, { name := "Kept", typeParams := [{ name := "S", bounds := ["Flag"] }]
+                              fields := [("v", .param "S")], plain := true }]
+      fns := [("pair_get", pairGetSig), ("wrap_get", { wrapGetSig with closed := ["T"] })]
+      bodies := [("pair_get", pairGetBody), ("wrap_get", retBool true)]
+      sig := { typeParams := open_, params := [("x", .val, wrapOf A)], ret := .owned keptOf, closed }
+      body := .var "r" keptOf
+        (.assign (loc "r") (.struct keptOf [("v", .move (loc "x"))] []) (.ret (.move (loc "r")) []))
+      expect }
+  -- the method's function asks for `Closed` and its implementation does not
+  let method : TraitCase :=
+    { call "a method that adds Closed to its implementation's parameter" A atA no with
+        impls := [flagImpl, wrapImpl] }
+  -- `trait Ask { fn keep<U>(x: U) -> U { x } }`, whose default asks that
+  -- `Self` be `Closed`
+  let default_ (name : String) (member : List String) (expect : String) : TraitCase :=
+    let u : TyParam := { name := "U" }
+    let self : TyParam := { name := "Self", bounds := ["Ask"], maybeLinear := true }
+    let keep : Sig := { typeParams := [u], params := [("x", .val, .param "U")], ret := .owned (.param "U") }
+    { name
+      traits := [{ name := "Ask", interface := .lam (.sort 1) boolTy
+                   members := [("keep", { keep with closed := member })], defaults := [("keep", "dflt_keep")] }]
+      fns := [("pair_get", pairGetSig), ("dflt_keep", { keep with typeParams := [self, u], closed := ["Self"] })]
+      bodies := [("pair_get", pairGetBody), ("dflt_keep", .ret (.move (loc "x")) [])]
+      sig := { ret := .owned .bool }, body := retBool true, expect }
+  [ call "an implementation's Closed parameter at an open type" A atA no,
+    call "an implementation's Closed parameter at a Closed parameter" A atA "ok" ["A"],
+    call "an implementation's Closed parameter at a closed type" pair
+      (.impl "flag_wrap" [pair] [] [flagEv pair]) "ok",
+    call "an implementation's Closed parameter at an open type, under another" (wrapOf A)
+      (.impl "flag_wrap" [wrapOf A] [] [atA]) no,
+    build "a type's Closed parameter at an open type" no,
+    build "a type's Closed parameter at a Closed parameter" "ok" ["A"],
+    declared "a supertrait met by an implementation that asks for Closed" [] no,
+    declared "a supertrait met by an implementation that asks for Closed, which this one does too" ["T"] "ok",
+    dropping "a drop that adds Closed" [] ["T"] "core.check.drop-def",
+    dropping "a drop at the type's Closed parameter" ["T"] ["T"] "ok",
+    bounded "a type's bound met at an open type by an implementation that asks for Closed" no,
+    bounded "a type's bound met at a Closed parameter by an implementation that asks for Closed" "ok" ["A"],
+    method,
+    default_ "a default that asks for Closed where the trait does not" [] no,
+    default_ "a default that asks for Closed where the trait does too" ["Self"] "ok" ]
 
 /-- Phantom types and sealed structs (RFC 0080: `types.class.phantom`,
 `perm.struct`). `struct Tok { _seal: () }`, declared `Phantom` and
@@ -8250,6 +8573,8 @@ def programs (base : Program) : List (String × Program) :=
   copyCases.map (fun t => (s!"copies, {t.name}", traitProgram P t)) ++
   permStructCases.map (fun t => (s!"permission structs, {t.name}", traitProgram P t)) ++
   classCases.map (fun t => (s!"classes, {t.name}", traitProgram P t)) ++
+  appliedCases.map (fun t => (s!"built types, {t.name}", traitProgram P t)) ++
+  closedCases.map (fun t => (s!"closed, {t.name}", traitProgram P t)) ++
   transportCases.map (fun t => (s!"transports, {t.name}", traitProgram P t)) ++
   erasedPhantomCases.map (fun t => (s!"erased Phantom values, {t.name}", traitProgram P t)) ++
   bindCases.map (fun t => (s!"binds, {t.name}", traitProgram P t)) ++

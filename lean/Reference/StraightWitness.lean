@@ -107,7 +107,7 @@ theorem twiceRejected : ¬ Accepted records twiceEntry [take] := by
     | assign dest _ _ value _ setG cont =>
       cases dest
       cases value with
-      | struct _ _ _ _ _ args _ _ _ =>
+      | struct _ _ _ _ _ _ args _ _ _ =>
         cases args
         cases rootWrite setG rfl
         cases cont with
@@ -174,7 +174,7 @@ theorem readRejected : ¬ Accepted records readEntry [take] := by
     | assign dest _ _ value _ setG cont =>
       cases dest
       cases value with
-      | struct _ _ _ _ _ args _ _ _ =>
+      | struct _ _ _ _ _ _ args _ _ _ =>
         cases args
         cases rootWrite setG rfl
         cases cont with
@@ -183,7 +183,7 @@ theorem readRejected : ¬ Accepted records readEntry [take] := by
           | assign dest _ _ rhs _ setB cont =>
             cases dest
             cases rhs with
-            | struct _ _ _ _ _ args _ _ _ =>
+            | struct _ _ _ _ _ _ args _ _ _ =>
               cases args with
               | cons op tail =>
                 cases tail

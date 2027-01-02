@@ -124,7 +124,7 @@ pub struct Current<'a> {
     resolved: &'a Resolved,
     revisions: &'a Revisions,
     sigs: &'a Sigs,
-    impl_equalities: bool,
+    impl_conditions: bool,
     // Shared by dependency queries, portable body replay and priority routing.
     locations: Arc<LocationIndex>,
     files: Answers,
@@ -181,7 +181,7 @@ impl<'a> Current<'a> {
         revisions: &'a Revisions,
         sigs: &'a Sigs,
         [layouts, registers]: [Revision; 2],
-        impl_equalities: bool,
+        impl_conditions: bool,
         locations: Arc<LocationIndex>,
     ) -> Self {
         let derived: [OnceLock<Revision>; 7] = Default::default();
@@ -191,7 +191,7 @@ impl<'a> Current<'a> {
             resolved,
             revisions,
             sigs,
-            impl_equalities,
+            impl_conditions,
             locations,
             files: Answers::below(resolved.world.files.len()),
             imports: Answers::below(resolved.world.files.len()),
@@ -583,7 +583,7 @@ impl<'a> Current<'a> {
                 all.sort_unstable();
                 hash(&(3u8, all))
             }
-            4 => hash(&(4u8, self.impl_equalities)),
+            4 => hash(&(4u8, self.impl_conditions)),
             5 => {
                 let mut all: Vec<_> = self
                     .sigs

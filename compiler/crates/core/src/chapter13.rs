@@ -2388,6 +2388,10 @@ pub struct EnumDecl {
     /// Its representation is fixed by the source (layout.repr.common).
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub fixed_layout: bool,
+    /// The parameters, type and logical, that it bounds `Closed`
+    /// (`gen.any.closed`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub closed: Vec<String>,
     /// Declared `!Discard` independently of the payloads.
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub linear: bool,
@@ -2478,6 +2482,10 @@ pub struct StructDecl {
     /// Classified before substitution, even for a zero-size instantiation.
     #[serde(default, skip_serializing_if = "terms::omit_none")]
     pub coerce_field: Option<usize>,
+    /// The parameters, type and logical, that it bounds `Closed`
+    /// (`gen.any.closed`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub closed: Vec<String>,
     #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub c_abi: bool,
     /// The register the struct names (`asm.reg`).
@@ -2771,6 +2779,10 @@ pub struct TraitDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Impl {
+    /// The parameters, type and logical, that it bounds `Closed`
+    /// (`gen.any.closed`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub closed: Vec<String>,
     /// Evidence of the bounds of the trait's arguments, in parameter order.
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub argument_evidence: Vec<Ev>,
