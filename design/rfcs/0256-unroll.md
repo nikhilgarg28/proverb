@@ -1,6 +1,6 @@
 # RFC 0256: A strategy for each number in a range
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/unroll.md
 - **Supersedes:** none
 
@@ -94,8 +94,8 @@ Changed expectations: the call in `litmus/partial/finish-array.accept.prvb` and 
   without breaking a program, but not taken away.
 - **Each write extends a fact about all slots that are filled so far.** Every write would pay, also where nobody asks.
 - **`g.unroll(each)` with a strategy for each number.** This would also prove nested ranges. It can be added later if programs need it.
-- **`a.finish() by unroll`.** This is shorter, but it needs `by` after a call, which RFC 0037 left out on purpose: a call may have several `needs`, and
-  `#` says which one a proof is for. It would be an RFC of its own, for every strategy.
+- **`a.finish() by unroll`.** This is shorter, but it needs `by` after a call. RFC 0036 gives `by` to the built-in operations only, since a call already
+  has its slot, `#`, with an entry for each of its `needs`. It would be an RFC of its own, for every proof and strategy.
 - **Cases by hand.** This works today, with a line for each number.
 
 ## Prior art
