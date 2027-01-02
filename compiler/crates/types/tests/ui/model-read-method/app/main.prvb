@@ -1,12 +1,12 @@
 //! `model!(x).m()` is looked up as `x.m()` is: the type's method first,
 //! then its model's (`logic.method.lookup`).
-use std::logical::{Nat, Prop, Model, Snap};
+use std::logical::{Nat, Prop, Model, ModelOf, Snap};
 #[derive(Logical, Copy)]
 pub struct Lm { n: Nat }
 impl Lm { pub logic fn plain(self) -> bool { true } pub logic fn only(self) -> bool { true } }
 struct C { v: u32 }
 impl Model for C { type M = Lm; logic fn model(s: Snap<Self>) -> Lm { Lm { n: u32::model(s.v) } } }
-impl C { logic fn plain(self) -> Nat { 2 } }
+impl C { logic fn plain(self: ModelOf<Self>) -> Nat { 2 } }
 logic fn own(n: Nat) -> Prop { n === n }
 logic fn yes(n: bool) -> Prop { n === true }
 fn a(c: &C) needs(@(own(c.plain()))) {}

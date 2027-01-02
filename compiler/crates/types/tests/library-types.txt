@@ -2452,9 +2452,9 @@ foundation/mem/mod.prvb:
   138:21 one: @(..)
   149:9 found: @(..)
   150:19 g: Goal
-  185:29 self: Ptr<T>
-  190:23 self: Ptr<T>
-  200:23 self: Option<Ptr<T>>
+  185:29 self: <Ptr<T> as Model>::M
+  190:23 self: <Ptr<T> as Model>::M
+  200:23 self: <Option<Ptr<T>> as Model>::M
   202:18 p: Ptr<T>
   216:22 f: Frac
   239:40 n: Nat
@@ -6944,8 +6944,8 @@ foundation/mem/mod.prvb:
   10291:9 result: @(..)
   10298:40 n: Nat
   10308:39 n: Nat
-  10335:22 self: Tagged<T, MASK>
-  10339:22 self: Tagged<T, MASK>
+  10335:22 self: <Tagged<T, MASK> as Model>::M
+  10339:22 self: <Tagged<T, MASK> as Model>::M
   10370:16 self: Tagged<T, MASK>
   10370:26 p: Option<Ptr<T>>
   10370:45 tag: usize
@@ -15051,7 +15051,7 @@ std/tuple.prvb:
   5113:17 decided: @(..)
 std/ffi.prvb:
   65:20 s: Snap<Foreign<T>>
-  72:24 self: Foreign<T>
+  72:24 self: <Foreign<T> as Model>::M
   87:33 bytes: List<Nat>
   90:20 first: Nat
   90:27 rest: List<Nat>

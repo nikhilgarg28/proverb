@@ -1196,9 +1196,11 @@ an `extern fn` type ([trust.abi.call](11-trust-and-c.md)).
 r[core.check.trait]
 A call `I::m<T, U..; t..>` is checked against the full trait application
 and the member's declaration with Self and trait arguments substituted.
-An abstract receiver uses its declared bound (including supertraits);
-a concrete receiver uses the independently checked unique implementation
-and must satisfy its bounds and logical-index constraints. The member's
+A declared bound, including a supertrait, takes precedence when it
+proves the full requirement. Otherwise the unique implementation must
+supply checked evidence for all its bounds and logical-index constraints.
+At an abstract receiver only a blanket implementation can supply such
+named evidence (`core.check.evidence`). The member's
 own generic arguments are checked too. Runtime members, logical members,
 laws and defaults share this selection. An implementation `impl<a..>`
 applies to a receiver and arguments its head matches, with each of `a..`

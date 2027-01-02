@@ -1,0 +1,18 @@
+{
+  "question": "Does overlap across the dependency edge fail without a call?",
+  "spec": [
+    "mod.coherence"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "base/Proverb.toml": "manifest-version = 1\n[package]\nname = \"base\"\nversion = \"0.1.0\"\n",
+    "base/src/lib.prvb": "pub trait Convert<X> {}\nimpl<T> Convert<T> for T {}\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nbase = { path = \"../base\", public = true }\n",
+    "app/src/lib.prvb": "use base::Convert;\npub struct Local {}\nimpl Convert<Local> for Local {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "overlapping implementations"
+  }
+}

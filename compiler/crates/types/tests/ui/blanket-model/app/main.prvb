@@ -1,0 +1,1 @@
+impl<T> Model for T { type M = Nat; logic fn model(s: Snap<Self>) -> Nat { 0 } }

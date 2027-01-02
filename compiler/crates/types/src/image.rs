@@ -84,6 +84,7 @@ impl Rest {
             hidden,
             hidden_reads: _,
             derived_methods: _,
+            blanket_by_name: _,
         } = sigs;
         Rest {
             hidden: {

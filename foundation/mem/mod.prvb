@@ -1,5 +1,4 @@
 // Memory, in `foundation` (RFC 0085 `mod.foundation.basics`).
-//
 // `Ptr` is declared by `mod.std.builtin` and has no source; it is found
 // here, and at `std::mem`, by rule. The machine model's typed memory (RFC
 // 0082 layer 1) will be written here.
@@ -14,6 +13,7 @@ use foundation::logical::{
     trans,
     congr,
     Nat,
+    ModelOf,
     Snap,
     drop_list,
     get,
@@ -178,16 +178,16 @@ logic fn base(blk: Nat) -> Nat;
 // A pointer's logical description (RFC 0082 `mach.model`): `p.loc`, with
 // `p.loc.addr() === p.addr()`.
 impl<T: ?Discard + ?Send> Ptr<T> {
-    pub logic fn loc(self) -> Loc {
+    pub logic fn loc(self: ModelOf<Self>) -> Loc {
         ..
     }
 
-    pub logic fn block_addr(self) -> Addr {
+    pub logic fn block_addr(self: ModelOf<Self>) -> Addr {
         self.loc().addr()
     }
 
     #[attr(Lang { item: "mem.ptr_addr" })]
-    pub logic fn addr(self) -> Nat {
+    pub logic fn addr(self: ModelOf<Self>) -> Nat {
         (base(self.block_addr().blk) + self.block_addr().off) % (USIZE_MAX + 1)
     }
 
@@ -197,7 +197,7 @@ impl<T: ?Discard + ?Send> Ptr<T> {
 
 impl<T: ?Discard + ?Send> Option<Ptr<T>> {
     #[attr(Lang { item: "mem.option_addr" })]
-    pub logic fn addr(self) -> Nat {
+    pub logic fn addr(self: ModelOf<Self>) -> Nat {
         match self {
             Some(p) => p.addr(),
             None => 0,
@@ -10332,11 +10332,11 @@ pub struct Tagged<T: ?Discard + ?Send, const MASK: usize> {
 }
 
 impl<T: ?Discard + ?Send, const MASK: usize> Tagged<T, MASK> {
-    pub logic fn ptr(self) -> Option<Ptr<T>> {
+    pub logic fn ptr(self: ModelOf<Self>) -> Option<Ptr<T>> {
         self.original.pointer
     }
 
-    pub logic fn tag(self) -> Nat {
+    pub logic fn tag(self: ModelOf<Self>) -> Nat {
         self.number
     }
 
