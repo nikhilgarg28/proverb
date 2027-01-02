@@ -10319,11 +10319,19 @@ fn intrinsic_body(
         let g = format!("${item}");
         let mut prim = sig.clone();
         prim.intrinsic = Some(i);
-        // A clause that does not name the result is taken from the
-        // declaration: no value proves it. It is that the type fits the
-        // target, for which the build refuses the call otherwise.
+        // `size_of` and `align_of` also say that the type fits the target.
+        // That clause is taken from the declaration, since no value proves
+        // it: the build refuses a call at a type that does not fit. Every
+        // other clause has to be proved from what the kernel defines.
+        let says_it_fits = matches!(
+            prim.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::SizeOf | c::MemOp::AlignOf,
+                ..
+            })
+        );
         prim.gives
-            .retain(|(_, a)| !a.any_var(st, &|x| x == sig.result));
+            .retain(|(_, a)| says_it_fits && !a.any_var(st, &|x| x == sig.result));
         prim.results = 0;
         let types = sig.type_params.iter().map(c::TyParam::arg).collect();
         // at the declaration's own logical parameters, moving each argument

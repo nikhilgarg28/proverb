@@ -860,6 +860,17 @@ logic fn request_exact<B: ?Discard + ?Send>(
     Exists::Witness(y) @ _
 }
 
+// The request of `convert_at` for a value known as a whole, such as the
+// image of a struct under a map of its fields.
+pub logic fn request_image<A: ?Discard + ?Send, B: ?Discard + ?Send>(
+    a: Snap<A>,
+    y: Snap<B>,
+    h: @(reinterprets<A, B>(a, y)),
+) -> @(request<B>(|b: Snap<B>| reinterprets<A, B>(a, b), |b: Snap<B>| b === y)) {
+    let found = request_exact<B>(|b: Snap<B>| reinterprets<A, B>(a, b), y, h);
+    prove!(_) by |g: Goal| g.open(names!(request)).check()
+}
+
 logic fn request_parts<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     a: Snap<A>,
     accepts: Snap<B> -> Prop,

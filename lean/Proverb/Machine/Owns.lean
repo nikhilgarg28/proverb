@@ -14,6 +14,7 @@ its hands has left no such value behind (`nothing_lost`).
 This holds for any number of Corps at once, whose cells hold each other's
 claims.
 -/
+import Proverb.Machine.Convert
 import Proverb.Machine.Adoption
 import Proverb.Machine.ByteHeap
 import Proverb.Machine.Place
@@ -418,6 +419,48 @@ theorem reserve_rooted (O : ∀ t, Owning (S.C t)) {w : World S} (hr : Rooted O 
   · simp [Mem.live, Adoption.reserve, Mem.grow, e, Adoption.hidden] at hl
   · exact ⟨b, by simpa [Mem.live, Adoption.reserve, Mem.grow, e] using hl, et, hr'⟩
 
+/-- The records that a run puts in. -/
+def Made {V : Values} (s d : V.Ty) : Loc → List (Option (V.V × V.V)) → Nat → Rec V → Prop
+  | _, [], _, _ => False
+  | a, none :: xs, i, r => Made s d (a.elem (V.size s) 1) xs i r
+  | a, some (_, w) :: xs, i, r =>
+    (i = a.addr.blk ∧ r = ⟨a.addr.off, a.cell, d, V.ghost w⟩) ∨
+      Made s d (a.elem (V.size s) 1) xs i r
+
+theorem Steps.records {c : Nat} {s d : S.Vs.Ty} {a : Loc} {xs} {m m' : Mem S.Vs} (r : Steps S c s d a xs m m')
+    {t i : Nat} {q : Rec S.Vs} (h : Stored m' t i q) :
+    (t = c ∧ Made s d a xs i q) ∨ Stored m t i q := by
+  induction r with
+  | nil => exact .inr h
+  | skip _ ih => exact ih h
+  | cell hl ht _ _ ih =>
+    obtain ⟨_, lv⟩ := Mem.live_some hl
+    rcases ih h with ⟨e, made⟩ | st
+    · exact .inl ⟨e, .inr made⟩
+    · rcases (stored_set hl (by exact lv) (by rfl)).mp st with ⟨rfl, e, hr⟩ | ⟨_, st⟩
+      · rcases List.mem_cons.mp hr with rfl | hr
+        · exact .inl ⟨e.symm.trans ht, .inl ⟨rfl, rfl⟩⟩
+        · exact .inr ⟨_, hl, e, (List.mem_filter.mp (List.mem_filter.mp hr).1).1⟩
+      · exact .inr st
+
+/-- `corp.convert`, whole: the books of every Corp hold, no raw byte
+    changes, and no value that may not be lost is out of reach. -/
+theorem convert_rooted (O : ∀ t, Owning (S.C t)) {w : World S} (hw : Inv S w)
+    (hr : Rooted O w.mem) {c : Nat} {s d : S.Vs.Ty} {a : Loc} {xs} {x y : S.F.S c} {o : Holding S.F}
+    (ho : w.own = join (Holding.single c x) o) (R : Relabels S c s d a xs x y)
+    (K : ∀ i r, Made s d a xs i r → ¬ S.Vs.copyable r.g → (O c).Alone y (r.loc i)) :
+    ∃ m', Steps S c s d a xs w.mem m' ∧ m'.raw = w.mem.raw ∧
+      Inv S ⟨m', join (Holding.single c y) o⟩ ∧ Rooted O m' := by
+  obtain ⟨m', run, raw, inv⟩ := convert_step hw ho R
+  refine ⟨m', run, raw, inv, hr.step (fun i r => Made s d a xs i r ∧ Stored m' c i r) ?_ ?_⟩
+  · intro t i r st _
+    rcases run.records st with ⟨rfl, made⟩ | st
+    · exact .inl ⟨made, st⟩
+    · exact .inr st
+  · rintro t i r ⟨made, st⟩ _ nc q
+    exact alone_root O inv (o := o c)
+      (by simp only [Holding.join_apply, Holding.single_same]) (K i r made nc) st q
+
 /-- What a program does: runs whose stores leave a claim that is alone, writes
     through borrows that do, and blocks of an allocator that a Corp adopts and
     releases again. -/
@@ -438,6 +481,11 @@ inductive Runs (O : ∀ t, Owning (S.C t)) : World S → World S → Prop
   | release {w w' : World S} (d : Adoption.Receipt) (c : Nat) (rest : Holding S.F) :
       Runs O w w' → Adoption.Clean S d c → w'.own = join rest (Adoption.stake S d c) →
       Runs O w (Adoption.release w' d rest)
+  | convert {w w' : World S} {c : Nat} {s d : S.Vs.Ty} {a : Loc} {xs} {x y : S.F.S c}
+      {o : Holding S.F} {m' : Mem S.Vs} :
+      Runs O w w' → w'.own = join (Holding.single c x) o → Relabels S c s d a xs x y →
+      (∀ i r, Made s d a xs i r → ¬ S.Vs.copyable r.g → (O c).Alone y (r.loc i)) →
+      Steps S c s d a xs w'.mem m' → Runs O w ⟨m', join (Holding.single c y) o⟩
 
 theorem run_rooted (O : ∀ t, Owning (S.C t)) {w0 w : World S} (h0 : Inv S w0)
     (r0 : Rooted O w0.mem) (run : Run S (Keeps O) w0 w) : Rooted O w.mem := by
@@ -462,6 +510,10 @@ theorem Runs.keep {O : ∀ t, Owning (S.C t)} {w0 w : World S} (h0 : Inv S w0)
   | adopt d c _ at_i ih => exact ⟨Adoption.adopt_ok ih.1 at_i, empty_rooted O ih.2 rfl⟩
   | release d c rest _ clean whole ih =>
     exact ⟨(Adoption.release_ok ih.1 clean whole).1, empty_rooted O ih.2 rfl⟩
+  | convert _ ho R K run ih =>
+    obtain ⟨_, run', _, inv, rooted⟩ := convert_rooted O ih.1 ih.2 ho R K
+    cases run.det run'
+    exact ⟨inv, rooted⟩
 
 /-- The program holds a part of the claim to the stored value, or a stored
     value does that the program can get to in the same way. -/

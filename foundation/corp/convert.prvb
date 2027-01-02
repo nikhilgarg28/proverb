@@ -1,7 +1,7 @@
 // Changing the type of a run of stored values (RFC 0247 `corp.convert`),
 // for the claim of any Corp. No byte changes: the record of each full cell
 // is replaced, as by a take and then a store of the new value. The Lean
-// model is `Proverb/Machine/Convert.lean` and `ConvertOwns.lean`.
+// model is `Proverb/Machine/Convert.lean` and `Owns.lean`.
 
 use foundation::corp::{Access, Corp, Holding, keeps, may, view};
 use foundation::logical;

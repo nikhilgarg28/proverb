@@ -1,4 +1,4 @@
-//~ question: May a call leave open whether the old type fits the target?
+//~ question: May a call of `convert_at` leave open whether the old type fits the target?
 //~ spec: corp.convert, corp.convert.values
 //~ rfc: 0247
 
@@ -7,22 +7,17 @@ use foundation::corp::{Corp, Holding, convert_at, related, relabels};
 use foundation::logical::{List, Nat};
 use foundation::mem::{
     Loc,
-    coerces,
-    coerces_layout,
     layout_align,
     layout_fits,
     layout_size,
-    reading_request,
     reinterprets,
     request,
     same_parts,
-    select_parts,
-    takes,
 };
 use foundation::option::Option;
 use foundation::perm::Charter;
 
-// Nothing runs. The author of `K` proves that its books allow the change.
+// Everything `convert_at` asks for is here but `layout_fits<T>()`.
 #[attr(Erase)]
 fn convert<
     T: ?Discard + ?Send,
@@ -41,8 +36,17 @@ fn convert<
 )
     needs(
         to: @(layout_fits<U>()),
-        layout: @(coerces<T, U>()),
-        each: @(forall |u: Snap<T>| takes<T, U>(u)),
+        same_size: @(layout_size<T>() === layout_size<U>()),
+        same_align: @(layout_align<T>() === layout_align<U>()),
+        images: @(
+            forall |i: Nat|
+                forall |u: Snap<T>|
+                    convert::holds<T>(old, i, u)
+                        ==> request<U>(
+                            |w: Snap<U>| reinterprets<T, U>(u, w),
+                            |w: Snap<U>| same_parts<T, U>(u, w),
+                        )
+        ),
         books: @(
             forall |new: List<Option<Snap<U>>>|
                 related<T, U>(old, new, |l: Snap<T>| |r: Snap<U>| same_parts<T, U>(l, r))
@@ -50,24 +54,6 @@ fn convert<
         ),
     )
 {
-    let _equal = coerces_layout<T, U>(layout);
-    let _size: @(layout_size<T>() === layout_size<U>()) = _;
-    let _align: @(layout_align<T>() === layout_align<U>()) = _;
-    let _images: @(
-        forall |i: Nat|
-            forall |u: Snap<T>|
-                convert::holds<T>(old, i, u)
-                    ==> request<U>(
-                        |w: Snap<U>| reinterprets<T, U>(u, w),
-                        |w: Snap<U>| same_parts<T, U>(u, w),
-                    )
-    ) =
-        |_i: Nat| |u: Snap<T>| |_h: @(convert::holds<T>(old, _i, u))| reading_request<T, U>(
-            u,
-            select_parts<T, U>(u, layout, each(u)),
-            _,
-            to,
-        );
     convert_at<T, U, S, K, x>(h, a, old, |l: Snap<T>| |r: Snap<U>| same_parts<T, U>(l, r), after)
 }
 

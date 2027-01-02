@@ -17,7 +17,6 @@ import Proverb.Machine.ByteViews
 import Proverb.Machine.ByteCuts
 import Proverb.Machine.Coerce
 import Proverb.Machine.Convert
-import Proverb.Machine.ConvertOwns
 import Proverb.Machine.OwnedCast
 import Proverb.Machine.ByteSequences
 import Proverb.Machine.ByteAggregates
