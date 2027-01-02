@@ -1,6 +1,0 @@
-use std::partial::Slot;
-use foundation::mem::map_array;
-fn probe<T: ?Discard + ?Send, const N: usize>() {
-    let write: Snap<[T; N]> -> Snap<[Slot<T>; N]> =
-        |v: Snap<[T; N]>| map_array<T, Slot<T>, N>(v, |t: Snap<T>| Slot::Init(t));
-}

@@ -264,7 +264,7 @@ pub(super) fn expand(
     let mut value = Tokens::default();
     let mut parts = Vec::new();
     let mut equations = Tokens::default();
-    let mut opens = Tokens::default();
+    let mut opens = quote!("let p = Self::opened(v);");
     let mut originals = Vec::new();
     let mut scalar_equalities = Tokens::default();
     let mut has_array = false;
@@ -305,6 +305,8 @@ pub(super) fn expand(
         let image;
         let forward;
         let returned;
+        let condition;
+        let proof;
         finish_args.splice(&quote!([evidence] ","));
         if let Some(child) = derived(world, id, ty) {
             returned = quote!([lib] "::logical::sym(" [t] "::returns(v." [field] "))");
@@ -332,7 +334,8 @@ pub(super) fn expand(
             fields.splice(&quote!([vis] [field] ":" [slot] ","));
             empty.splice(&quote!([field] ":" [constructor] "{" [nested] "},"));
             nothing.splice(&quote!([field] ":" [t] "::nothing(),"));
-            full.splice(&quote!([t] "::full(p." [field] ")"));
+            condition = quote!([t] "::full(p." [field] ")");
+            proof = quote!([t] "::opens(v." [field] ")");
             opened.splice(&quote!([field] ":" [t] "::opened(v." [field] "),"));
             value.splice(&quote!([field] ":" [t] "::value(p." [field] "," [ready] "),"));
             moves.splice(
@@ -350,10 +353,10 @@ pub(super) fn expand(
             fields.splice(&quote!([vis] [field] ":" [slot] ","));
             empty.splice(&quote!([field] ": [" [partial] "::Slot::Uninit;" [n] "],"));
             nothing.splice(&quote!([field] ": snap!([" [partial] "::Slot::Uninit;" [n] "]),"));
-            full.splice(&quote!("(forall |i: Nat| i <" [n] "==> matches!(p." [field] "[i]," [partial] "::Slot::Init(_)))"));
+            condition = quote!("(forall |i: Nat| i <" [n] "==> matches!(p." [field] "[i]," [partial] "::Slot::Init(_)))");
             opened.splice(&quote!([field] ":" [image] ","));
             value.splice(&quote!([field] ":" [partial] "::internal_array_value" [params] "(p." [field] ", _),"));
-            opens.splice(&quote!("let" [part] "=" [partial] "::internal_array_opens" [params] "(v." [field] ");"));
+            proof = quote!([partial] "::internal_array_opens" [params] "(v." [field] ")");
             has_array = true;
             returned = quote!([lib] "::logical::sym(" [partial] "::internal_array_returns" [params] "(v." [field] "))");
             close_args.splice(
@@ -378,7 +381,8 @@ pub(super) fn expand(
             fields.splice(&quote!([vis] [field] ":" [slot] ","));
             empty.splice(&quote!([field] ": " [lib] "::partial::Slot::Uninit,"));
             nothing.splice(&quote!([field] ": " [lib] "::partial::Slot::Uninit,"));
-            full.splice(&quote!("matches!(p." [field] ", " [lib] "::partial::Slot::Init(_))"));
+            condition = quote!("matches!(p." [field] ", " [lib] "::partial::Slot::Init(_))");
+            proof = quote!("_");
             opened.splice(&quote!([field] ": " [lib] "::partial::Slot::Init(v." [field] "),"));
             value.splice(
                 &quote!([field] ": " [lib] "::partial::internal_slot_value<" [t] ">(p." [field] ", _),"),
@@ -387,6 +391,11 @@ pub(super) fn expand(
             equations.splice(&quote!([evidence] ": @(p." [field] "===" [image] "),"));
             forward = evidence;
         }
+        full.splice(&condition);
+        // State each conjunct about the same opened record. The array
+        // lemma alone names the wrapping function, not the projection
+        // in full(p), and a scalar needs its own Init fact.
+        opens.splice(&quote!("let" [part] ": @(" [condition] ") =" [proof] ";"));
         finish.splice(&quote!([field] ":" [part] ","));
         originals.push((quote!([field]), t, returned));
         parts.push((field, slot, forward));
@@ -406,6 +415,9 @@ pub(super) fn expand(
         &quote!("let q: Snap<Self> =" [original] [args] "::opened(v);"),
         &parts,
     );
+    if !has_array {
+        opens = Tokens::default();
+    }
     let returns = if has_array {
         restore_proof(
             lib,

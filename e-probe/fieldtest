@@ -1,5 +1,0 @@
-
-#[test]
-fn derive_keeps_array_fields_indexable() {
-    runs::runs(include_str!("slot-image/array-field.prvb"));
-}

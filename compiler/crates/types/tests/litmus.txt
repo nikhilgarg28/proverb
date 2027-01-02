@@ -310,9 +310,7 @@ partial/derive-with-phantom.reject.prvb: P0225
 partial/derive-with-proof.reject.prvb: P0225
 partial/finish-borrowed.accept.prvb: P0202
 partial/finish-box.accept.prvb: P0230
-partial/finish-slice.accept.prvb: P0203
 partial/generic.accept.prvb: P0225
-partial/nested.accept.prvb: P0225 P0203 P0225 P0203
 partial/nested.reject.prvb: P0203
 partial/open-borrowed.reject.prvb: P0200
 partial/private-field.reject.prvb: P0225

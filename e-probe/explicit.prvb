@@ -1,8 +1,0 @@
-use foundation::logical::subst;
-fn probe<T: ?Discard + ?Send, const N: usize>() {
-    let law: @(forall |y: Snap<[T; N]>| forall |i: Nat| i < N ==> y[i] === y[i]) =
-        |y: Snap<[T; N]>, i: Nat, h| {
-            let same: @(i === i) = _;
-            subst(same, |_n: Nat| y[i] === y[i], _)
-        };
-}

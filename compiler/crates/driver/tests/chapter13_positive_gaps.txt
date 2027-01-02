@@ -71,7 +71,6 @@ partial/drop.accept.prvb P0100
 partial/finish-array.accept.prvb P0312
 partial/finish-borrowed.accept.prvb P0100
 partial/finish-box.accept.prvb P0100
-partial/finish-slice.accept.prvb P0100
 partial/finish.accept.prvb P0100
 partial/generic.accept.prvb P0100
 partial/nested.accept.prvb P0100

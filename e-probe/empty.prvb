@@ -1,6 +1,0 @@
-use std::partial::Slot;
-fn empty<T: ?Discard + ?Send, const N: usize>() -> [Slot<T>; N] {
-    let a: [Slot<T>; N] = [Slot::Uninit; N];
-    let rest: @(forall |j: Nat| j < N ==> snap!(a)[j] === Slot::Uninit) = _;
-    a
-}

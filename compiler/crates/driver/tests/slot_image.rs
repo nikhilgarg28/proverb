@@ -135,10 +135,36 @@ fn repeat_a_fresh_partial_at_a_parameter_length() {
 
 #[test]
 fn derive_keeps_array_fields_indexable() {
-    runs::runs(include_str!("slot-image/array-field.prvb"));
+    let source = include_str!("slot-image/array-field.prvb");
+    runs::runs(source);
+    runs::refused(
+        &source.replace("row.flag.write(3);", ""),
+        "P0312",
+        "row.finish()",
+    );
+    let swapped = source.replace("data: [u32; 2], flag: u8", "flag: u8, data: [u32; 2]");
+    let w = workspace::Workspace::new();
+    w.write("main.prvb", swapped);
+    let out = w.run(&["check", "main.prvb"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[test]
 fn fill_slice_and_borrow() {
+    let w = workspace::Workspace::new();
+    w.write(
+        "main.prvb",
+        include_str!("../../../../litmus/partial/finish-slice.accept.prvb"),
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     runs::runs(include_str!("slot-image/slice-loop.prvb"));
 }
