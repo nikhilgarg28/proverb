@@ -5,12 +5,14 @@ name: restack
 # merges cleanly, whichever way the merges were made. Then run CI on each
 # one moved, since a push made by this workflow starts no workflow itself.
 #
-# Each tick takes all merges since the previous successful tick. Keep restack
+# Each run takes all merges since the previous successful run. Keep restack
 # separate from validation so a long compiler or Lean run cannot hold it up.
 #
 # The work is done by .github/scripts/restack.sh, read from main.
 
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: '2,32 * * * *'
   workflow_dispatch:

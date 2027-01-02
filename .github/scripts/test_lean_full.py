@@ -10,12 +10,14 @@ def run(sha, conclusion):
 
 class Due(unittest.TestCase):
     def test_only_an_earlier_finished_schedule_counts(self):
-        run = dict(run_number=5, event='schedule', status='completed', conclusion='failure')
-        self.assertTrue(finished(run, 6))
-        self.assertFalse(finished(run, 5))
-        self.assertFalse(finished(dict(run, event='workflow_dispatch'), 6))
-        self.assertFalse(finished(dict(run, status='in_progress'), 6))
-        self.assertFalse(finished(dict(run, conclusion='cancelled'), 6))
+        run = dict(run_number=5, event='schedule', status='completed', conclusion='failure',
+                   path='.github/workflows/lean-full.yml')
+        workflow = 'lean-full.yml'
+        self.assertTrue(finished(run, 6, workflow))
+        self.assertFalse(finished(run, 5, workflow))
+        self.assertFalse(finished(dict(run, event='workflow_dispatch'), 6, workflow))
+        self.assertFalse(finished(dict(run, status='in_progress'), 6, workflow))
+        self.assertFalse(finished(dict(run, conclusion='cancelled'), 6, workflow))
 
 
 class LastPassed(unittest.TestCase):

@@ -1,6 +1,13 @@
 name: ci
-run-name: ${{ inputs.restacked-pr != '' && format('Restacked PR {0}', inputs.restacked-pr) || github.event.pull_request.title || format('CI {0}', github.ref_name) }}
+run-name: >-
+  ${{ (github.event.label.name &&
+       !contains(fromJSON('["expectation-change","landing-step","compile-time-change"]'), github.event.label.name)) && 'Ignored PR label' ||
+      (inputs.restacked-pr != '' && format('Restacked PR {0}', inputs.restacked-pr)) ||
+      (github.event.pull_request.number && format('PR {0}: {1}', github.event.pull_request.number, github.event.pull_request.title)) ||
+      format('CI {0}', github.ref_name) }}
 on:
+  push:
+    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, closed, labeled, unlabeled]
   schedule:
@@ -14,6 +21,7 @@ on:
         options:
           - all
           - scope
+          - due
           - repository
           - incremental
           - reproducible-linux-c
@@ -31,8 +39,18 @@ on:
 
 # A draft/closed event cancels testing without calling the validation workflow.
 concurrency:
-  group: ci-${{ github.event.pull_request.number && format('pr/{0}', github.event.pull_request.number) || (inputs.restacked-pr != '' && format('pr/{0}', inputs.restacked-pr)) || (github.event_name == 'schedule' && 'scheduled-main') || format('manual/{0}/{1}', github.ref, github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || inputs.restacked-pr != '' }}
+  group: >-
+    ${{ (github.event.label.name &&
+         !contains(fromJSON('["expectation-change","landing-step","compile-time-change"]'), github.event.label.name) &&
+         format('ignored/{0}', github.run_id)) ||
+        (github.event.pull_request.number && format('pr/{0}', github.event.pull_request.number)) ||
+        (inputs.restacked-pr != '' && format('pr/{0}', inputs.restacked-pr)) ||
+        (contains(fromJSON('["push","schedule"]'), github.event_name) && 'main') ||
+        format('manual/{0}/{1}', github.ref, github.run_id) }}
+  cancel-in-progress: >-
+    ${{ (github.event_name == 'pull_request' && (!github.event.label.name ||
+          contains(fromJSON('["expectation-change","landing-step","compile-time-change"]'), github.event.label.name))) ||
+        inputs.restacked-pr != '' }}
 
 permissions:
   contents: read
@@ -42,7 +60,9 @@ jobs:
   validate:
     if: >-
       (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
-      github.event.action != 'closed' && github.event.action != 'converted_to_draft') ||
+      github.event.action != 'closed' && github.event.action != 'converted_to_draft' &&
+      (!github.event.label.name ||
+       contains(fromJSON('["expectation-change","landing-step","compile-time-change"]'), github.event.label.name))) ||
       (github.event_name == 'workflow_dispatch' && inputs.restacked-pr != '')
     uses: ./.github/workflows/validation.yml
     with:
@@ -51,7 +71,9 @@ jobs:
       restacked-pr: ${{ inputs.restacked-pr }}
 
   due:
-    if: github.event_name == 'schedule'
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && inputs.restacked-pr == '' && inputs.group == 'due')
     uses: ./.github/workflows/main-schedule.yml
     permissions:
       actions: read
@@ -60,17 +82,18 @@ jobs:
     with:
       workflow: ci.yml
       work-job: main / repository
+      legacy-job: repository
 
   main:
     needs: due
-    if: needs.due.outputs.run == 'true'
+    if: needs.due.outputs.run == 'true' && github.event_name != 'workflow_dispatch'
     uses: ./.github/workflows/validation.yml
     with:
       mode: main
       base: ${{ needs.due.outputs.base }}
 
   manual:
-    if: github.event_name == 'workflow_dispatch' && inputs.restacked-pr == ''
+    if: github.event_name == 'workflow_dispatch' && inputs.restacked-pr == '' && inputs.group != 'due'
     uses: ./.github/workflows/validation.yml
     with:
       mode: manual

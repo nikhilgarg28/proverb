@@ -8,6 +8,9 @@ on:
       work-job:
         required: true
         type: string
+      legacy-job:
+        required: true
+        type: string
     outputs:
       run:
         value: ${{ jobs.due.outputs.run }}
@@ -16,6 +19,7 @@ on:
 
 permissions:
   actions: read
+  checks: read
   contents: read
 
 jobs:
@@ -34,4 +38,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WORKFLOW: ${{ inputs.workflow }}
           WORK_JOB: ${{ inputs.work-job }}
+          LEGACY_JOB: ${{ inputs.legacy-job }}
         run: python3 .github/scripts/main_schedule.py >> "$GITHUB_OUTPUT"

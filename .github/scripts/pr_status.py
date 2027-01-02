@@ -54,7 +54,8 @@ def main():
         if (other['run_number'] > run['run_number']
                 and other['head_branch'] == run['head_branch']
                 and other['head_repository']['id'] == run['head_repository']['id']
-                and ((other['event'] == 'pull_request' and other['actor']['login'] != 'github-actions[bot]')
+                and ((other['event'] == 'pull_request' and other['actor']['login'] != 'github-actions[bot]'
+                      and other['display_title'] != 'Ignored PR label' and other['conclusion'] != 'skipped')
                      or (other['event'] == 'workflow_dispatch'
                          and re.fullmatch(r"Restacked PR [1-9][0-9]*", other['display_title'])))):
             return

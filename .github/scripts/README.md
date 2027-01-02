@@ -28,7 +28,8 @@ in the `repository` job.
 ### When validation runs
 
 [`ci`](../workflows/ci.yml) calls the compiler, runtime benchmark correctness
-and website checks for ready PRs. Draft, close and convert-to-draft events
+and website checks for ready PRs. Only the compile-time, expectation-change,
+and landing-step labels retrigger validation. Draft, close and convert-to-draft events
 can cancel an older run for the same PR. They use no validation runner. The
 `validate / merge-ready` job requires applicable jobs to pass and accepts
 skips only for the approved design scope or compile-time label. A workflow on
@@ -37,13 +38,14 @@ Both regular PR CI and restack dispatch can report it. Use that single status
 in main's ruleset after verifying both paths. Backfill existing ready PRs
 before enforcing it.
 
-Main validation, runtime recording, the website, and Lean each check for a new
-main revision every 30 minutes. They are staggered and serialized separately.
-An idle tick uses only a small history check. The compiler compares the
-scheduled revision against the previous scheduled revision, keeping the
-batch's changed fixtures. Cache writes still come from main and the PR
-instruction gate still compares with the PR base. The first scheduled CI
-run covers the available history.
+Main validation, runtime recording, the website, and Lean start on pushes
+to main. Each workflow keeps one run and the latest waiting revision. A
+30-minute scheduled fallback checks for a revision that has not been run.
+GitHub may deliver scheduled events late or drop them. An idle event uses
+only a small history check. The compiler compares the current revision with
+the previous completed batch that ran compiler checks, or with its parent on
+the first run. Cache writes still come from main and the PR instruction gate
+still compares with the PR base.
 
 Run `gh workflow run ci.yml --ref <branch> -f group=scope` for a lightweight
 scope check. Omit `group` to run the compiler suite, or select a job in the
@@ -54,7 +56,7 @@ dispatch ref, and the selected tests and helpers run from the checked-out
 revision. Manual test runs do not produce the required PR check.
 
 `restack.sh` moves dependent branches after their base PRs land. Its workflow
-checks for merged PRs every 30 minutes, independently of validation. A push
+responds to merges on main, with a 30-minute fallback independent of validation. A push
 with the restack token does not start ordinary PR CI, so restack dispatches
 the full PR validation for each moved ready PR. It leaves drafts to their
 ready-for-review event. If dispatch fails, retry with

@@ -207,8 +207,7 @@ upgrade is intentionally visible. A single observation produces one point,
 not an invented trend. Report files can be generated from any saved log.
 
 CI validates all benchmark configurations on ready pull requests. Drafts can
-run `runtime.yml` by hand. The workflow checks main for new commits every
-30 minutes. After a successful main run, including a manual run at the main
+run `runtime.yml` by hand. The workflow runs after pushes to main, with a 30-minute scheduled fallback. After a successful main run, including a manual run at the main
 tip, it measures
 nine rounds and publishes the compact log, full raw records and HTML reports
 on the **`runtime-results` branch**. That branch is the durable automated log;

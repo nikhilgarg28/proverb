@@ -1,5 +1,7 @@
 name: Website
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: '17,47 * * * *'
   workflow_dispatch:
@@ -17,7 +19,7 @@ permissions:
 
 jobs:
   due:
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'schedule' || github.event_name == 'push'
     uses: ./.github/workflows/main-schedule.yml
     permissions:
       actions: read
@@ -26,6 +28,7 @@ jobs:
     with:
       workflow: website.yml
       work-job: build / build
+      legacy-job: build
 
   build:
     needs: due
