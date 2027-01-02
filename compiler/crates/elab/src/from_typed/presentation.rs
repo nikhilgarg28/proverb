@@ -409,13 +409,13 @@ impl Body<'_> {
     fn slice_snapshot(&self, elem: &End) -> Term {
         c::tree::slice_ty(
             self.tys.env.pointer_width,
-            logic::shape_type(elem.shape.clone()),
+            self.tys.elems(logic::shape_type(elem.shape.clone())),
         )
     }
 
     /// The number of elements of a slice snapshot, as a function.
     fn slice_count(&self, elem: &End) -> Term {
-        let ty = logic::shape_type(elem.shape.clone());
+        let ty = self.tys.elems(logic::shape_type(elem.shape.clone()));
         let xs = c::tree::slice_list(self.tys.env.pointer_width, ty.clone(), Term::Bound { i: 0 });
         Term::Lam {
             domain: self.slice_snapshot(elem).into(),
