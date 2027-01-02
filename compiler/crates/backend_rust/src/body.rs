@@ -198,7 +198,7 @@ impl Body<'_, '_, '_> {
         Ok(Some(if left {
             format!("{x}.unbounded_shl({n})")
         } else if ty.starts_with('i') {
-            format!("({x} >> ({n}).min({ty}::BITS - 1))")
+            format!("{x}.wrapping_shr(({n}).min({ty}::BITS - 1))")
         } else {
             format!("{x}.unbounded_shr({n})")
         }))
