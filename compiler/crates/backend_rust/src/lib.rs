@@ -2,9 +2,11 @@
 //! Physical syntax orders declarations and comments. Operations and types
 //! always come from the declaration passed to elaboration.
 mod body;
+mod constants;
 mod imports;
 mod trivia;
 
+use constants::Constants;
 use imports::Imports;
 use trivia::Trivia;
 
@@ -87,6 +89,7 @@ struct Item<'s, 't> {
     file: &'s File,
     names: &'s BTreeSet<&'s str>,
     imports: &'s Imports,
+    constants: &'s Constants,
     comments: &'s mut Trivia<'t>,
 }
 
@@ -139,6 +142,13 @@ impl Item<'_, '_> {
             Ty::Bool => "bool".into(),
             Ty::Slice(t) if matches!(d.ty(*t), Ty::Int(_)) => format!("[{}]", self.ty(*t)?),
             Ty::Tuple(ts) if ts.is_empty() => "()".into(),
+            Ty::Tuple(ts) if ts.len() > 1 => format!(
+                "({})",
+                ts.iter()
+                    .map(|t| self.ty(*t))
+                    .collect::<Result<Vec<_>>>()?
+                    .join(", ")
+            ),
             Ty::Adt { args, .. } if self.option(id) => format!("Option<{}>", self.ty(args[0])?),
             Ty::Adt {
                 path,
@@ -159,8 +169,7 @@ impl Item<'_, '_> {
         let mut out = String::new();
         match &d.kind {
             DeclKind::Struct(s)
-                if s.c_abi
-                    && s.copy
+                if ((s.c_abi && s.copy) || (visibility.is_empty() && !s.c_abi))
                     && !s.linear
                     && !s.tuple
                     && !s.drops
@@ -168,8 +177,13 @@ impl Item<'_, '_> {
                     && s.type_params.is_empty()
                     && s.indices.is_empty() =>
             {
-                out +=
-                    &format!("#[derive(Clone, Copy)]\n#[repr(C)]\n{visibility} struct {id} {{\n");
+                if s.copy {
+                    out += "#[derive(Clone, Copy)]\n";
+                }
+                if s.c_abi {
+                    out += "#[repr(C)]\n";
+                }
+                out += &format!("{visibility} struct {id} {{\n");
                 let mut fields = node
                     .child(Kind::FieldList)
                     .into_iter()
@@ -310,6 +324,7 @@ fn module(
     out: &mut String,
 ) -> Result<()> {
     let imports = Imports::collect(list, comments.text, path)?;
+    let constants = Constants::collect(list, comments.text)?;
     for node in list.children().filter(|n| !n.is_token()) {
         let span = node.span();
         let erased = decls.get(&span.end).is_some_and(|(d, _)| match &d.kind {
@@ -353,9 +368,9 @@ fn module(
                     out.push_str(";\n");
                 }
             }
-            Kind::UseItem if vis.is_empty() => {
+            Kind::UseItem | Kind::ConstItem if vis.is_empty() => {
                 out.push_str(node.text(comments.text));
-                // The original tree already includes comments inside the use.
+                // The original tree already includes comments inside the item.
                 comments.spans =
                     &comments.spans[comments.spans.partition_point(|s| s.end <= span.end)..];
                 comments.finish(span.end, out, out.len());
@@ -378,6 +393,7 @@ fn module(
                     file,
                     names,
                     imports: &imports,
+                    constants: &constants,
                     comments,
                 };
                 let value = item

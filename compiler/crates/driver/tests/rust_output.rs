@@ -403,3 +403,89 @@ prop End { Done => { 1 === 1 } }
         "{log}"
     );
 }
+
+#[test]
+fn integer_constants_ranges_and_slices() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let text = r#"mod decode {
+    const MARK: u8 = 42;
+    const END: u8 = 255;
+
+    #[derive(Copy)]
+    struct Prefix { matches: bool, len: usize }
+
+    fn prefix(bytes: &[u8], pattern: &[u8]) -> Prefix {
+        if bytes.len() < pattern.len() {
+            return Prefix { matches: false, len: 0 };
+        }
+        for i in 0..pattern.len() {
+            if bytes[i] != pattern[i] {
+                return Prefix { matches: false, len: 0 };
+            }
+        }
+        Prefix { matches: true, len: pattern.len() }
+    }
+
+    pub fn read(bytes: &[u8]) -> u8 {
+        let tag = [b'L', b'0'];
+        let head = prefix(&bytes, &tag[..]);
+        if !head.matches || head.len >= bytes.len() {
+            return END;
+        }
+        let rest = &bytes[head.len..];
+        if rest.len() > 0 && rest[0] == MARK { MARK } else { END }
+    }
+}
+
+use crate::decode::{read as decode_tag};
+pub extern fn tag(bytes: &[u8]) -> u8 { decode_tag(&bytes) }
+"#;
+    fixture(root, "records", &[("lib.prvb", text)]);
+    run(&mut command(root, "records"), true);
+    let workspace = root.join("records-out");
+    let rust = fs::read_to_string(workspace.join("records/src/lib.rs")).unwrap();
+    for fragment in [
+        "const MARK: u8 = 42;",
+        "for i in 0..pattern.len()",
+        "let tag = [b'L', b'0'];",
+        "if !head.matches || head.len >= bytes.len()",
+        "let rest = &bytes[head.len..];",
+        "rest.len() > 0 && rest[0] == MARK",
+        "decode_tag(bytes)",
+    ] {
+        assert!(rust.contains(fragment), "missing {fragment:?} in {rust}");
+    }
+    let client = root.join("consumer");
+    write(
+        client.join("Cargo.toml"),
+        r#"[package]
+name = "consumer"
+version = "1.0.0"
+edition = "2024"
+
+[dependencies]
+records = { path = "../records-out/records" }
+"#,
+    );
+    write(
+        client.join("src/main.rs"),
+        r#"#![forbid(unsafe_code)]
+fn main() {
+    assert_eq!(records::tag(b"L0*"), 42);
+    assert_eq!(records::tag(b"L0"), 255);
+    assert_eq!(records::tag(b"Lx*"), 255);
+    assert_eq!(records::tag(b""), 255);
+}"#,
+    );
+    cargo(&client, &["run"], true);
+    write(
+        root.join("records/src/lib.prvb"),
+        "const TAG: u32 = 4 + 1; pub extern fn tag() -> u32 { TAG }",
+    );
+    let log = run(&mut command(root, "records"), false);
+    assert!(
+        log.contains("constant `TAG`") && log.contains("literal initializer"),
+        "{log}"
+    );
+}

@@ -130,7 +130,7 @@ rustout.inputs	0248	Account for native sources, build scripts and dependency pat
 rustout.language	0248	Rust publication and validation remain unbuilt.
 rustout.layout	0248	Rust publication and validation remain unbuilt.
 rustout.library	0248	Derive alloc and std requirements and check requested ceilings.
-rustout.mapping	0248	Mappings beyond machine types, slices and Option.
+rustout.mapping	0248	Mappings beyond machine types, integer ranges, records, slices and Option.
 rustout.modules	0248	Multiple crates and package dependencies.
 rustout.moves	0248	Rust publication and validation remain unbuilt.
 rustout.native	0248	Rust publication and validation remain unbuilt.
@@ -145,7 +145,7 @@ rustout.rustabi	0248	Rust publication and validation remain unbuilt.
 rustout.safe	0248	Check safe clients of allocating, generic and cross-crate interfaces.
 rustout.self	0248	Rust publication and validation remain unbuilt.
 rustout.signature	0248	Rust publication and validation remain unbuilt.
-rustout.source	0248	Named constants and source forms outside the first library subset.
+rustout.source	0248	Constants beyond local integer literals and additional source forms.
 rustout.spelling	0248	Rust publication and validation remain unbuilt.
 rustout.stable	0248	Name conflicts and imports for additional item kinds.
 rustout.symbol	0248	Rust publication and validation remain unbuilt.

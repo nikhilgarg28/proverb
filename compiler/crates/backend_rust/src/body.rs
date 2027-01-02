@@ -3,8 +3,8 @@
 use crate::{Item, Result, integer, name};
 use proverb_syntax::Kind;
 use proverb_typed::{
-    BindMode, Block, Entry, Expr, ExprKind as E, FnDecl, Lit, LocalId, Mode, PatKind, PrimOp, Stmt,
-    Ty,
+    BindMode, Block, Entry, Expr, ExprKind as E, FnDecl, LenKey, Link, Lit, LocalId, Mode, PatKind,
+    PrimOp, Stmt, Ty,
 };
 
 pub(super) struct Body<'a, 's, 't> {
@@ -82,6 +82,13 @@ impl Body<'_, '_, '_> {
                         self.item.comments.erased(span.end, &mut out);
                         continue;
                     }
+                    if matches!(pat.kind, PatKind::Wild | PatKind::Tuple(_)) {
+                        let pattern = self.pattern(pat)?;
+                        let value = self.expr(e, 0)?;
+                        out += &format!("let {pattern} = {value};");
+                        self.item.comments.finish(span.end, &mut out, start);
+                        continue;
+                    }
                     let PatKind::Bind {
                         local,
                         mode,
@@ -137,7 +144,14 @@ impl Body<'_, '_, '_> {
                         _ => {}
                     }
                     out.push_str(&self.expr(e, 0)?);
-                    if !matches!(e.kind, E::If { .. } | E::While { .. } | E::Block(_)) {
+                    if !matches!(
+                        e.kind,
+                        E::If { .. }
+                            | E::While { .. }
+                            | E::For { .. }
+                            | E::Loop { .. }
+                            | E::Block(_)
+                    ) {
                         out.push(';');
                     }
                 }
@@ -161,6 +175,32 @@ impl Body<'_, '_, '_> {
             .before(self.item.span(block.node).end, &mut out);
         out.push('}');
         Ok(out)
+    }
+
+    fn pattern(&self, p: &proverb_typed::Pat) -> Result<String> {
+        match &p.kind {
+            PatKind::Wild => Ok("_".into()),
+            PatKind::Bind {
+                local,
+                mode: BindMode::ByValue,
+                sub: None,
+            } => {
+                let mutable = if self.fun.locals[local.0 as usize].mutable {
+                    "mut "
+                } else {
+                    ""
+                };
+                Ok(format!("{mutable}{}", self.local(*local)?))
+            }
+            PatKind::Tuple(ps) if ps.len() > 1 => {
+                let fields = ps
+                    .iter()
+                    .map(|p| self.pattern(p))
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(format!("({})", fields.join(", ")))
+            }
+            _ => Err("unsupported binding pattern".into()),
+        }
     }
 
     fn erase_proof(&mut self, e: &Expr) -> Result<()> {
@@ -229,13 +269,48 @@ impl Body<'_, '_, '_> {
                     .collect::<Result<Vec<_>>>()?;
                 (format!("[{}]", values.join(", ")), POSTFIX)
             }
+            E::Repeat {
+                value,
+                len: LenKey::Lit(n),
+            } if matches!(item.ty(value.ty), Ty::Int(_)) => {
+                (format!("[{}; {n}]", self.expr(value, 0)?), POSTFIX)
+            }
+            E::Tuple(values) if values.len() > 1 => {
+                let values = values
+                    .iter()
+                    .map(|v| self.expr(v, 0))
+                    .collect::<Result<Vec<_>>>()?;
+                (format!("({})", values.join(", ")), POSTFIX)
+            }
             E::Lit(Lit::Unit) => ("()".into(), POSTFIX),
             E::Lit(Lit::Int(value)) => {
                 let Ty::Int(int) = item.ty(e.ty) else {
                     return Err("non-machine integer".into());
                 };
                 let raw = self.item.written(e.node).trim();
-                // A folded expression or a constant use is not a literal.
+                if self.item.constants.agrees(raw, integer(*int), value) {
+                    return Ok(raw.to_owned());
+                }
+                if raw.starts_with("b'")
+                    && matches!(int, proverb_typed::IntTy::U8)
+                    && proverb_syntax::lex::character_value(raw)
+                        .is_some_and(|v| v.to_string() == *value)
+                {
+                    return Ok(raw.to_owned());
+                }
+                if let Some(magnitude) = raw.strip_prefix('-')
+                    && value.starts_with('-')
+                    && magnitude.bytes().all(|b| b.is_ascii_digit() || b == b'_')
+                    && raw.replace('_', "") == *value
+                {
+                    let number = format!("{raw}{}", integer(*int));
+                    return Ok(if min > PREFIX {
+                        format!("({number})")
+                    } else {
+                        number
+                    });
+                }
+                // A folded expression is not itself a literal.
                 if !raw.starts_with(|c: char| c.is_ascii_digit())
                     || !raw.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
                 {
@@ -280,19 +355,21 @@ impl Body<'_, '_, '_> {
                 )
             }
             E::IndexRange {
-                base,
-                start: Some(lo),
-                end: Some(hi),
-                ..
-            } => (
-                format!(
-                    "{}[{}..{}]",
-                    self.expr(base, POSTFIX)?,
-                    self.expr(lo, 0)?,
-                    self.expr(hi, 0)?
-                ),
-                POSTFIX,
-            ),
+                base, start, end, ..
+            } if matches!(item.ty(base.ty), Ty::Slice(_) | Ty::Array { .. }) => {
+                let base = self.expr(base, POSTFIX)?;
+                let lo = start
+                    .as_ref()
+                    .map(|e| self.expr(e, 0))
+                    .transpose()?
+                    .unwrap_or_default();
+                let hi = end
+                    .as_ref()
+                    .map(|e| self.expr(e, 0))
+                    .transpose()?
+                    .unwrap_or_default();
+                (format!("{base}[{lo}..{hi}]"), POSTFIX)
+            }
             E::Prim { op, args, .. } => {
                 if matches!(op, PrimOp::Shl | PrimOp::Shr)
                     && let [a, b] = args.as_slice()
@@ -438,11 +515,85 @@ impl Body<'_, '_, '_> {
             E::If {
                 cond, then, els, ..
             } => {
+                // The checked tree represents short-circuit operators
+                // as conditionals. Keep that evaluation order in a chain.
+                if matches!(item.ty(e.ty), Ty::Bool)
+                    && then.stmts.is_empty()
+                    && let (Some(tail), Some(other)) = (then.tail.as_deref(), els.as_deref())
+                {
+                    let joined = match (&tail.kind, &other.kind) {
+                        (_, E::Lit(Lit::Bool(false))) => Some(("&&", tail)),
+                        (E::Lit(Lit::Bool(true)), _) => Some(("||", other)),
+                        _ => None,
+                    };
+                    if let Some((op, rhs)) = joined {
+                        let value = format!(
+                            "{} {op} {}",
+                            self.expr(cond, COMPARE)?,
+                            self.expr(rhs, COMPARE)?
+                        );
+                        return Ok(if min > ASSIGN {
+                            format!("({value})")
+                        } else {
+                            value
+                        });
+                    }
+                }
                 let mut value = format!("if {} {}", self.expr(cond, 0)?, self.block(then)?);
                 if let Some(els) = els {
                     value += &format!(" else {}", self.expr(els, 0)?);
                 }
                 (value, ASSIGN)
+            }
+            E::Loop {
+                body, label: None, ..
+            } => (format!("loop {}", self.block(body)?), ASSIGN),
+            E::For {
+                head,
+                iter: Some(_),
+                label: None,
+                els: None,
+                step,
+                body,
+                ..
+            } => {
+                let Ty::Adt { path, .. } = item.ty(head.ty) else {
+                    return Err("non-range iterator".into());
+                };
+                let E::Struct { fields, base: None } = &head.kind else {
+                    return Err("expected a literal range".into());
+                };
+                let [(start, lo), (end, hi)] = fields.as_slice() else {
+                    return Err("unsupported range fields".into());
+                };
+                if !matches!(
+                    item.path_of(*path),
+                    "std::range::Range" | "foundation::range::Range"
+                ) || start != "start"
+                    || end != "end"
+                    || !matches!(item.ty(lo.ty), Ty::Int(_))
+                {
+                    return Err("expected a standard integer range".into());
+                }
+                let Link::Let { pat, .. } = &**step else {
+                    return Err("unsupported range step".into());
+                };
+                let PatKind::Variant { variant, fields } = &pat.kind else {
+                    return Err("expected Option for range step".into());
+                };
+                if variant != "Some" || fields.len() != 1 {
+                    return Err("expected Some for range step".into());
+                }
+                (
+                    format!(
+                        "for {} in {}..{} {}",
+                        self.pattern(&fields[0])?,
+                        self.expr(lo, 0)?,
+                        self.expr(hi, 0)?,
+                        self.block(body)?
+                    ),
+                    ASSIGN,
+                )
             }
             E::While {
                 cond,

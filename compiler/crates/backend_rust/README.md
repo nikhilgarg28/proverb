@@ -36,6 +36,12 @@ determines the operation. A user function called `truncate` is still a
 function call. A proof-producing call with runtime effects cannot simply
 disappear.
 
+Local integer constants survive when their declared type and literal
+agree with the folded value in the checked tree. Other initializers are
+refused. A loop over an integer range prints as a Rust range. A custom
+iterator needs its own checked mapping. The short-circuit operators
+come from the two conditional forms used by type checking.
+
 Run `cargo test -p proverb-driver --test rust_output` from `compiler`.
 The tests generate independent Cargo workspaces and use a separate
 safe client. They also check the visibility boundary and change a result
