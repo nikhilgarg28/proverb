@@ -51,7 +51,7 @@ fn len(c: bool, s: &[u8]) -> usize {
 
 ## Unsigned checked multiplication works. Checked addition still has a pending body.
 
-The port parses into `u64`. The addition probe checks but fails to build with P0300. The multiply probe built and exited with 0, testing both representable and overflowing results. The signed multiply declaration still has a placeholder in the source. [Primitive template](https://github.com/nikhilgarg28/proverb/blob/b0113a652ac83cf8e0c95b5750f149f9c5998198/std/prim.template)
+The port parses into `u64`. The addition probe checks but fails to build with P0300. The multiply probe built and exited with 0, testing both representable and overflowing results. The signed multiply declaration still has a placeholder in the source. Separate drafts supply both bodies. [Primitive template](https://github.com/nikhilgarg28/proverb/blob/b0113a652ac83cf8e0c95b5750f149f9c5998198/std/prim.template) [`u64::checked_add` draft](https://github.com/nikhilgarg28/proverb/pull/1395) [Signed `checked_mul` draft](https://github.com/nikhilgarg28/proverb/pull/1401)
 
 ```proverb
 fn main() -> u32 {
@@ -112,10 +112,9 @@ fn at(v: &Vec<u32, Malloc>, i: usize) -> u32 needs(@(i < v.len())) { v[i] }
 
 ## A linear vector drained through pop
 
-This gives P0311 on the break. Adding
-`loop gives(@(Vec::elems(snap!(pending)) === List::Nil))` with
-`foundation::logical::List` in scope gives the same error. Deinitializing and
-returning in the empty arm gave P0311 at the return in this fixture.
+The following checks on main at `2d7da28b3e`. The `Some(ticket)` binding
+moves the payload out of the linear option. The `None` arm still knows
+the vector is empty, so it can deinitialize it there.
 
 ```proverb
 use std::alloc::Malloc;
@@ -124,17 +123,33 @@ use std::vec::Vec;
 #[derive(!Discard)]
 struct Ticket { value: u32 }
 
+fn consume(ticket: Ticket) {
+    let Ticket { value } = ticket;
+}
+
 fn drain(input: Vec<Ticket, Malloc>) {
     let mut pending = input;
     loop {
         match pending.pop() {
-            Some(Ticket { value: _ }) => {},
-            None => break,
+            Some(ticket) => consume(ticket),
+            None => {
+                pending.deinit();
+                return;
+            },
         }
     }
-    pending.deinit();
 }
 ```
+
+A `let Some(ticket) = pending.pop() else { pending.deinit(); return; };`
+followed by `consume(ticket);` also checks. In the original probe,
+`Some(Ticket { value: _ }) => {}` leaves the linear value unconsumed and
+P0311 reports it when the empty arm exits. With `Some(ticket) =>
+consume(ticket)`, replacing the empty arm with `None => break` and
+moving `pending.deinit()` after the loop instead gives P0312 at the call.
+The emptiness proof is unavailable there under `logic.facts.exits`,
+which limits facts from calls to the block that established them.
+[Drain probe run](https://github.com/nikhilgarg28/proverb/actions/runs/53277390899)
 
 ## C++ filling a Proverb vector
 
