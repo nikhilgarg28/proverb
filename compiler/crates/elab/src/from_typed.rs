@@ -4597,8 +4597,11 @@ fn elaborate_with_reads(
                             // any other is (`gen.assoc`)
                             None => match where_index(env, iface, n) {
                                 Some(over) => {
+                                    // the core keeps names with `::` for what
+                                    // belongs to a type parameter
+                                    let of = n.replace("::", ".");
                                     let binders: Vec<String> =
-                                        over.iter().map(|(x, _)| format!("{n}::{x}")).collect();
+                                        over.iter().map(|(x, _)| format!("{of}.{x}")).collect();
                                     let mut body = m.clone();
                                     for x in &binders {
                                         let c::TmTree::Lam { body: inner, .. } = &body else {
