@@ -417,6 +417,14 @@ pub union Slot<T: ?Discard + ?Send> {
     Init(T),
 }
 
+#[attr(Erase)]
+pub trusted "a filled slot stores its value at offset 0, and nothing else"
+fn slot_image<T: ?Discard + ?Send>()
+    gives(
+        @(forall |x: Snap<T>| foundation::mem::reinterprets<Slot<T>, T>(Slot::Init(x), x)),
+        @(forall |x: Snap<T>| foundation::mem::reinterprets<T, Slot<T>>(x, Slot::Init(x))),
+    );
+
 // ---------------------------------------------------------------------
 // One cell (`heap.grant`)
 // ---------------------------------------------------------------------
