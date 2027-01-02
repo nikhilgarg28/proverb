@@ -2425,7 +2425,7 @@ fn declaration_reports(
 ) -> Vec<(FileId, Diagnostic)> {
     type Pass = fn(&Reader<'_>, &Sigs) -> Vec<(FileId, Diagnostic)>;
     const PASSES: [Pass; 19] = [
-        erased_signatures,
+        function_marks,
         growth::check,
         own_clashes,
         coherence::check,
@@ -3740,13 +3740,46 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     out
 }
 
-/// A function marked `#[attr(Erase)]` whose receiver, parameters or result
+/// Check which declarations may promise constant evaluation (const.fn).
+/// Also reject a function marked `#[attr(Erase)]` whose receiver, parameters or result
 /// have a runtime type (`fn.erase`, P0265): its calls could not be removed.
 /// A reference to a `Phantom` value erases with it (`erase.phantom`).
-fn erased_signatures(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+fn function_marks(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = Vec::new();
     for i in sigs.pending_ids() {
         let f = &sigs.fns[i];
+        if f.const_fn {
+            let _row = sigs.report_reads.note(Row::Function(i));
+            let n = reader.node(f.file, f.node);
+            let world = &reader.unrecorded().world;
+            let reason = if f.trait_owner.is_some()
+                || f.owner
+                    .is_some_and(|id| sigs.impls[id.0 as usize].interface.is_some())
+            {
+                Some("a trait method cannot be a `const fn`")
+            } else if crate::objects::imported(n) {
+                Some("an imported function cannot be a `const fn`")
+            } else if n.child(K::Block).is_none()
+                && !world.is_spec_block(f.file)
+                && !world.in_std(world.file(f.file).module)
+            {
+                Some("a `const fn` outside std or a specification needs a body")
+            } else {
+                None
+            };
+            if let Some(why) = reason {
+                out.push((
+                    f.file,
+                    Diagnostic::new(
+                        codes::CONST_FN,
+                        why,
+                        n.child(K::Const).unwrap().span(),
+                        "marked here",
+                    )
+                    .help("remove `const` or define a separate function with a body"),
+                ));
+            }
+        }
         if !f.erase {
             continue;
         }

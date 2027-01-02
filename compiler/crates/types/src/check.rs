@@ -15,6 +15,7 @@ use proverb_typed::SizeMember;
 
 mod by;
 pub(crate) mod chain;
+mod const_fn;
 mod decided;
 pub(crate) mod deref;
 mod handles;
@@ -1711,6 +1712,7 @@ fn impl_scope(cx: &Cx<'_>, id: ImplId, name: String, node: u32, name_span: Span,
         ret_places: Vec::new(),
         ret_span: None,
         logic: true,
+        const_fn: false,
         erase: false,
         open: false,
         owner: Some(id),
@@ -1837,6 +1839,7 @@ pub(crate) fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         ret_places: Vec::new(),
         ret_span: None,
         logic: false,
+        const_fn: false,
         erase: false,
         open: false,
         owner: None,
@@ -5474,6 +5477,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
         for (node, group, span, ty) in std::mem::take(&mut self.comparisons) {
             let op = &self.text[span.start as usize..span.end as usize];
             let ordered = !matches!(op, "==" | "!=");
+            if self.f.const_fn {
+                let actual = self.final_type(ty);
+                match self.kind(actual) {
+                    Kind::Std(Std::Ptr | Std::Static, _) | Kind::FnPtr(..) => {
+                        self.non_const(span, "a comparison of addresses")
+                    }
+                    Kind::Adt(..)
+                    | Kind::Tuple(_)
+                    | Kind::Param(_)
+                    | Kind::Associated(..)
+                    | Kind::Array(..)
+                    | Kind::Slice(_)
+                    | Kind::Str => self.non_const(span, "a comparison through a trait"),
+                    _ => {}
+                }
+            }
             // the member an operator calls on a type with its own
             // implementation (`ops.trait.compare`)
             let (interface, name) = comparison_member(op);
@@ -5932,6 +5951,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         calls.extend(comparison_calls);
         for d in self.decided() {
+            if self.f.const_fn {
+                self.non_const(
+                    self.cx.reader.node(self.file, d.node).span(),
+                    "a comparison through a trait",
+                );
+            }
             let mut selected = Vec::new();
             d.by.collect_impls(&mut selected);
             retain_implementations(&mut implementations, selected);
@@ -5940,6 +5965,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_contracts.push(Vec::new());
         }
         for (node, proof, arguments) in self.decided_calls(&calls) {
+            if self.f.const_fn {
+                let callee = &self.cx.sigs.fns[proof.0 as usize];
+                if !callee.const_fn && !callee.logic && !callee.erase {
+                    self.const_call(self.cx.reader.node(self.file, node), proof, callee);
+                }
+            }
             if let Some(impls) = self.member_impls(proof, &arguments) {
                 calls.push((node, proof, arguments));
                 call_impls.push(Some(impls));
@@ -7978,7 +8009,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .map(|entry| entry.child(K::Ident).map(|name| name.text(text)))
             .collect::<Vec<_>>();
         let bindings = if let Some(named) = list.child(K::NamedPerms) {
-            let Some(slots) = self.entry_labels(named, &labels, "function", codes::NO_ENTRY) else {
+            let Some(slots) =
+                self.entry_labels(named, &labels, "function", "gives", codes::NO_ENTRY)
+            else {
                 return;
             };
             slots
@@ -8068,7 +8101,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let labels: Vec<_> = entries.iter().map(|e| e.label).collect();
         let names: Vec<Option<Node<'r>>> = match list.child(K::NamedPerms) {
             Some(named) => {
-                let Some(slots) = self.entry_labels(named, &labels, owner, codes::NO_ENTRY) else {
+                let Some(slots) =
+                    self.entry_labels(named, &labels, owner, "gives", codes::NO_ENTRY)
+                else {
                     return;
                 };
                 slots
@@ -9014,6 +9049,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// An expression against what it is expected to be.
     fn check(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        if self.f.const_fn && !self.logic {
+            self.const_expression(n);
+        }
         let result = self.result;
         // Return evidence wraps the result. Check the enclosed places
         // individually, including each component of a tuple.
@@ -9881,15 +9919,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     if let Some((_, target, types)) = self.calls.last().filter(|c| c.0 == e.index())
                     {
                         let signature = &self.cx.sigs.fns[target.0 as usize];
+                        let types = types.clone();
+                        let values = self.call_values.get(&e.index()).cloned();
+                        self.check_contract_arguments(
+                            n,
+                            *target,
+                            &types,
+                            values.as_deref().unwrap_or_default(),
+                        );
                         if !signature.needs.is_empty() {
-                            let types = types.clone();
-                            let values = self.call_values.get(&e.index()).cloned();
-                            self.check_contract_arguments(
-                                n,
-                                *target,
-                                &types,
-                                values.as_deref().unwrap_or_default(),
-                            );
                             self.record_input_indices(e, signature, &types);
                         }
                     } else if let Some(needs) = self.needs_of_pointer(e) {
@@ -10267,7 +10305,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .iter()
                 .map(|e| e.child(K::Ident).map(|l| l.text(declaration_text)))
                 .collect();
-            match self.entry_labels(list, &labels, "function", codes::WRONG_COUNT) {
+            match self.entry_labels(list, &labels, "function", "gives", codes::WRONG_COUNT) {
                 Some(slots) => slots.into_iter().map(|s| s.and_then(first_expr)).collect(),
                 None => return,
             }
@@ -10366,7 +10404,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .filter(|c| c.kind() == K::ContractItem)
             .map(|e| e.child(K::Ident).map(|l| l.text(self.text)))
             .collect();
-        self.entry_labels(list, &labels, "loop", codes::WRONG_COUNT)
+        self.entry_labels(list, &labels, "loop", "gives", codes::WRONG_COUNT)
     }
 
     /// The entries of `# {h: p, ..}` in the order of `labels`, the names of
@@ -10377,6 +10415,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         list: Node<'r>,
         labels: &[Option<&str>],
         owner: &str,
+        clause: &str,
         code: proverb_syntax::Code,
     ) -> Option<Vec<Option<Node<'r>>>> {
         use crate::items::ContractLabelError as E;
@@ -10391,7 +10430,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         "no name here",
                     )
                     .help(format!(
-                        "write the name the {owner}'s `gives` gives it: `h: p`"
+                        "write the name the {owner}'s `{clause}` gives it: `h: p`"
                     )),
                     E::Unknown(label) => {
                         let names: Vec<String> =
@@ -10399,16 +10438,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         Diagnostic::new(
                             code,
                             format!(
-                                "this {owner} gives no entry named `{}`",
+                                "this {owner} {clause} no entry named `{}`",
                                 label.text(self.text)
                             ),
                             label.span(),
-                            format!("not a name in the {owner}'s `gives`"),
+                            format!("not a name in the {owner}'s `{clause}`"),
                         )
                         .help(if names.is_empty() {
-                            "name the entry in the `gives` block: `gives(h: @P)`".to_owned()
+                            format!("name the entry in the `{clause}` block: `{clause}(h: @P)`")
                         } else {
-                            format!("the {owner}'s `gives` names {}", names.join(", "))
+                            format!("the {owner}'s `{clause}` names {}", names.join(", "))
                         })
                     }
                     E::Repeated(label) => Diagnostic::new(
@@ -12375,6 +12414,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             return f;
         }
+        if self.f.const_fn && !self.logic {
+            self.non_const(at.span(), "a call through a function pointer or closure");
+        }
         if let Kind::FnPtr(params, ret, _) = self.kind(self.shallow(t)) {
             return self.call_pointer(n, at, args, (params, ret));
         }
@@ -12597,6 +12639,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) -> Ty {
         let sigs = self.cx.sigs;
         let f = &sigs.fns[fid.0 as usize];
+        if self.f.const_fn && !self.logic && !f.logic && !f.erase && !f.const_fn
+            // Brackets on arrays and slices are supplied, even when the
+            // ordinary check uses the Index or IndexMut signature.
+            && !(n.kind() == K::IndexExpr && receiver.is_some_and(|(ty, _)|
+                matches!(self.kind(ty), Kind::Array(..) | Kind::Slice(_))))
+        {
+            self.const_call(at, fid, f);
+        }
         // Once the callee is known, no argument or inferred type can
         // make a runtime call legal here. Avoid misleading mode errors.
         if self.logic
@@ -13461,7 +13511,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
     ) {
         let f = &self.cx.sigs.fns[target.0 as usize];
         let Ok(arguments) = contract_inputs(call, self.text, f) else {
-            // The common contract elaborator reports invalid labels.
+            if let Some(list) = call.child(K::NamedPerms) {
+                let labels: Vec<_> = f.needs.iter().map(|e| e.label.as_deref()).collect();
+                self.entry_labels(list, &labels, "function", "needs", codes::NO_ENTRY);
+            }
             return;
         };
         if let Some(list) = call.child(K::Args) {

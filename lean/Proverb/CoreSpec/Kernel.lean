@@ -2,6 +2,7 @@ import Proverb.Blanket
 import Proverb.CoreSpec.Exec
 import Proverb.CoreSpec.PartsContract
 import Proverb.CoreSpec.TypeKey
+import Proverb.SpareValues
 import Proverb.RuntimeModel
 import Proverb.EnumModel
 
@@ -1433,9 +1434,98 @@ structure OwnModel where
   (`core.type.logical`). -/
   form : Form KTm KTy := .plain
 
+/-- An operator in a bound (`layout.spare.read`), on `Int`. -/
+inductive BoundOp where
+  | add | sub | mul | div | rem | shl
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+/-- A bound of a number in a struct (`core.check.spare`), as it was written.
+A constant stands in it as its value. -/
+inductive NumBound where
+  | lit (n : Int)
+  | param (name : String)
+  | neg (a : NumBound)
+  | op (o : BoundOp) (a b : NumBound)
+  deriving Repr, BEq, Inhabited
+
+/-- The bound as a `Nat`, where nothing in it can be below 0. -/
+def NumBound.natTerm : NumBound → Option KTm
+  | .lit (.ofNat n) => some (.nat n)
+  | .lit _ | .neg _ => none
+  | .param a => some (.var a)
+  | .op o a b => do
+    let f ← match o with
+      | .add => some "Nat.add"
+      | .mul => some "Nat.mul"
+      | .div => some "Nat.div"
+      | .rem => some "Nat.mod"
+      | .shl => some "shl"
+      | .sub => none
+    return apps (c f) [← a.natTerm, ← b.natTerm]
+
+/-- The bound as an `Int`. The count of a shift is a `Nat`. -/
+def NumBound.term : NumBound → Option KTm
+  | .lit n => some (intLit n)
+  | .param a => some (.app (c "Int.ofNat") (.var a))
+  | .neg a => return .app (c "Int.neg") (← a.term)
+  | .op .shl a b => return apps (c "Int.mul") [← a.term, .app (c "Int.ofNat") (.app (c "pow2") (← b.natTerm))]
+  | .op o a b => do
+    let f := match o with
+      | .add => "Int.add"
+      | .sub => "Int.sub"
+      | .mul => "Int.mul"
+      | .div => "Int.tdiv"
+      | _ => "Int.tmod"
+    return apps (c f) [← a.term, ← b.term]
+
+/-- What the bound comes to, with the const parameters `σ`: `none` where one
+is not known, and `some none` where a part is over the limit of
+`layout.spare.read`, so that the condition is ignored. -/
+def NumBound.value (σ : String → Option Nat) : NumBound → Option (Option Int)
+  | .lit n => some (within n)
+  | .param a => return within (← σ a)
+  | .neg a => return (← a.value σ).map (- ·)
+  | .op o a b => do
+    let (a, b) := (← a.value σ, ← b.value σ)
+    return do
+      let (a, b) := (← a, ← b)
+      match o with
+      | .add => within (a + b)
+      | .sub => within (a - b)
+      | .mul => within (a * b)
+      | .div => within (a.tdiv b)
+      | .rem => within (a.tmod b)
+      | .shl => if b < 0 || b > 128 then none else within (a * 2 ^ b.toNat)
+where
+  within (n : Int) : Option Int := if n.natAbs ≤ 2 ^ 128 then some n else none
+
+/-- A condition that a field meets in every value of its struct
+(`core.check.spare`): the field's number compared with the bound. `proof`
+proves it over the struct's parameters and its snapshot `%s`. For a field
+whose declared type is a type parameter, `given` is the struct at an integer
+type for that parameter, and the condition counts only there. -/
+structure Condition where
+  field : String
+  given : Option Ty := none
+  compare : SpareValues.Compare
+  bound : NumBound
+  proof : KTm
+
+def Condition.prop (d : Condition) (x : KTm) : Option KTm := do
+  let b ← d.bound.term
+  return match d.compare with
+  | .lt => apps (c "Int.lt") [x, b]
+  | .le => apps (c "Int.le") [x, b]
+  | .gt => apps (c "Int.lt") [b, x]
+  | .ge => apps (c "Int.le") [b, x]
+  | .eq => eq (c "Int") x b
+  | .ne => notProp (eq (c "Int") x b)
+
 /-- A struct. A field's type may mention the type parameters and the
 indices by name. -/
 structure StructDecl where
+  /-- What its proof fields say of its numbers (`core.check.spare`). -/
+  conditions : List Condition := []
   fixedLayout : Bool := false
   /-- The parameters, type and logical, that it bounds `Closed`
   (`gen.any.closed`). -/
@@ -2108,6 +2198,13 @@ def boundKey (P : Program) (a I : String) (args : List Ty) : String :=
 def Shape.asType : Shape → KTm
   | .scalar A | .proof A => A
   | s => .shapeTy s
+
+/-- The type of the field that the condition `k` is on, where `k` counts. -/
+def StructDecl.numberType (d : StructDecl) (k : Condition) : Option Ty := do
+  let t ← d.fields.lookup k.field
+  let some given := k.given | return t
+  let (.param a, .named _ args ..) := (t, given) | none
+  return (← (d.typeParams.zip args).find? (·.1.name == a)).2
 
 /-- The declaration with each field's mention of a field before it made
 the bound variable of that field (`Shape`), before any argument is put in
@@ -3376,6 +3473,28 @@ partial def isPhantomF (P : Program) : Nat → Ty → Bool
       | none, none => false
     | _ => false
 
+/-- The bytes of an integer type and the spare values that the conditions on the field
+`f` of `d` leave it at the arguments `args` (`core.check.spare`): `none`
+where it has no conditions, and `some none` where a const parameter in one, or the
+type of the field, is not known. -/
+partial def conditionedField (P : Program) (d : StructDecl) (args : List Ty) (f : String) (t : Ty) :
+    Option (Option (Nat × Option SpareValues.Spare)) := do
+  let conditions := d.conditions.filter (·.field == f)
+  guard !conditions.isEmpty
+  let t := normTy P t
+  if t matches .param _ | .assoc .. then return none
+  let .int w signed size := t | none
+  let conditions := conditions.filter fun k => (d.numberType k).map (normTy P) == some t
+  guard !conditions.isEmpty
+  let bytes := (if w == 0 || size then P.usize else w) / 8
+  let known (a : String) : Option Nat :=
+    match (d.typeParams.zip args).find? (·.1.name == a) with
+    | some (_, .const (.lit n)) => some n
+    | _ => none
+  return do
+    let values ← conditions.mapM fun k => return (k.compare, ← k.bound.value known)
+    return (bytes, SpareValues.conditioned bytes signed (values.filterMap fun (o, b) => b.map (o, ·)))
+
 /-- The layout of a runtime type (`mach.value`), computed by the
 prelude's `Layout` definitions from the layouts of its parts, by the rule
 the backends place values with (`Proverb.CoreSpec.Layout`). It is the
@@ -3397,11 +3516,30 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
   let scalar (size align : Nat) : KTm :=
     apps (c "Layout.make") [max, .nat (Nat.log2 align), .nat (size / align)]
   let word := scalar (P.usize / 8) (P.usize / 8)
-  let noParts : KTm := apps (c "Layout.placed") [.nat 0, .nat 0, c "Bool.false"]
+  let spared (bytes count : Nat) (l : KTm) : KTm :=
+    apps (c "Layout.spared") [max, apps (c "Layout.niche") [.nat 0, .nat bytes, .nat count, c "Bool.false"], l]
+  let pointer : KTm := apps (c "Layout.pointer") [max, .nat (Nat.log2 (P.usize / 8))]
+  let partsFrom (bytes : KTm) : KTm := apps (c "Layout.placed") [bytes, .nat 0, .nat 0, c "Layout.nothing"]
+  let noParts : KTm := partsFrom (.nat 0)
   let whole (parts : KTm) : KTm := apps (c "Layout.whole") [max, parts]
   -- a struct's fields in order; a logical one takes no bytes
-  let struct (ts : List KTm) : KTm :=
-    whole (ts.foldl (fun p t => apps (c "Layout.field") [max, p, t]) noParts)
+  let place (start : KTm) (ts : List KTm) : KTm :=
+    ts.foldl (fun p t => apps (c "Layout.field") [max, p, t]) (partsFrom start)
+  let struct (ts : List KTm) : KTm := whole (place (.nat 0) ts)
+  -- an enum whose variants have fields of these layouts (`layout.enum`)
+  let enum (variants : List (List KTm)) : KTm :=
+    let parts := variants.map (place (.nat 0))
+    let scan := (parts.zipIdx).foldl (fun st (p, i) => apps (c "Layout.scan") [max, st, p, .nat i])
+      (.app (c "Layout.scanned") max)
+    let beside := (parts.zipIdx).foldl (fun b (p, i) => apps (c "Layout.beside") [max, scan, b, p, .nat i])
+      (c "Layout.beside_none")
+    -- up to 256 variants have a tag of one byte, whichever can have values
+    let tag : KTm := if variants.length ≤ 256 then .nat 0 else apps (c "Layout.tag_log") [max, scan]
+    let start : KTm := if variants.length ≤ 256 then .nat 1 else .app (c "pow2") tag
+    let after := (parts.zip variants).foldl (fun a (p, v) => apps (c "Layout.after") [max, a, p, place start v])
+      (.app (c "Layout.tag") tag)
+    let whole (w : Nat) : KTm := if P.scalarAlign.int w == w / 8 then c "Bool.true" else c "Bool.false"
+    apps (c "Layout.enum") [max, whole 64, whole 128, scan, beside, after, tag]
   let runtime (ts : List Ty) := ts.filter fun t => !(t matches .logical ..)
   let rec go (depth : Nat) (T : Ty) : KTm :=
     let T := normTy P T
@@ -3415,36 +3553,43 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
     | .assoc .. | .const _ => unknown
     | .int w _ size => if w == 0 || size then word else scalar (w / 8) (P.scalarAlign.int w)
     | .float w => scalar (w / 8) (P.scalarAlign.float w)
-    | .bool => scalar 1 1
-    | .char => scalar 4 4
-    | .static (.slice _) | .static .str => struct [word, word]
+    | .bool => spared 1 254 (scalar 1 1)
+    | .char => spared 4 (2 ^ 32 - 0x110000) (scalar 4 4)
+    | .static (.slice _) | .static .str => struct [pointer, word]
     -- a type parameter may stand for text or a slice, whose handle has a
     -- length
     | .static (.param _) | .static (.assoc ..) => unknown
-    | .ptr _ | .externFn .. | .static _ => apps (c "Layout.pointer") [max, .nat (Nat.log2 (P.usize / 8))]
-    | .fnPtr .. => word
-    | .slice t => apps (c "Layout.slice") [max, go (depth - 1) t, struct [word, word]]
-    | .str => struct [word, word]
-    | .never | .logical .. => zero
+    | .ptr _ | .externFn .. | .static _ | .fnPtr .. => pointer
+    | .slice t => apps (c "Layout.slice") [max, go (depth - 1) t, struct [pointer, word]]
+    | .str => struct [pointer, word]
+    | .never => .app (c "Layout.never") max
+    | .logical .. => zero
     | .array t n => apps (c "Layout.array") [max, go (depth - 1) t, lenTm n]
     | .tuple ts _ => struct (all ts)
     | .named n args _ es =>
       match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
       | some d, _ =>
-        -- One field preserves its pointer marker. Two or more identical
+        -- One field preserves its spare values. Two or more identical
         -- fields have an array's stride, size limit and empty layout.
         -- A trait binding must keep the same shape after substitution.
         let declared := runtime (d.parts)
-        let parts := declared.map fun t => go (depth - 1) (P.partTyAt d.typeParams args es t)
+        let stored := (d.fields.map fun (f, t) => (f, t)) ++ (d.cell.toList.map ("", ·))
+        let parts := (stored.filter fun (_, t) => !(t matches .logical ..)).map fun (f, t) =>
+          let t := P.partTyAt d.typeParams args es t
+          let l := go (depth - 1) t
+          match conditionedField P d args f t with
+          | none | some (some (_, none)) => l
+          | some none => unknownOf "the layout" T
+          | some (some (bytes, some s)) => spared bytes s.count l
         let fields := match parts with
           | [x] => x
-          | x :: _ => if declared.all (fun t => some t == declared.head?) then
+          | x :: _ => if d.conditions.isEmpty && declared.all (fun t => some t == declared.head?) then
               apps (c "Layout.array") [max, x, .nat parts.length]
             else struct parts
           | [] => zero
         -- what lies in a cell gives no spare values (`cell.bytes`), so an
-        -- enum around it has a tag also where that is a pointer
-        let fields := if d.cell.isSome then apps (c "Layout.marked") [max, c "Bool.false", fields] else fields
+        -- enum around it has a tag
+        let fields := if d.cell.isSome then apps (c "Layout.bare") [max, fields] else fields
         match d.align with
         | some n => match P.partTyAt d.typeParams args es (.const n) with
           | .const n => apps (c "Layout.aligned") [max, lenTm n, fields]
@@ -3453,15 +3598,12 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
       | none, some d =>
         -- a Phantom enum has no tag (`erase.phantom`)
         if isPhantomF P 64 T then zero else
-        let variants := d.variants.map fun v => struct (all (v.2.map fun t => P.partTyAt d.typeParams args es t))
-        let parts := variants.foldl (fun p t => apps (c "Layout.variant") [max, p, t]) noParts
-        if d.union then whole parts else
+        let variants := d.variants.map fun v => all (v.2.map fun t => P.partTyAt d.typeParams args es t)
+        let union := whole <| variants.foldl (fun p ts => apps (c "Layout.variant") [max, p, struct ts]) noParts
+        if d.union then union else
         -- a struct of C: the tag, then the union of the payloads
         -- (`layout.repr.tag`)
-        if let some tag := d.tag then struct [go (depth - 1) tag, whole parts] else
-        match variants with
-        | [a, b] => apps (c "Layout.either") [max, a, b]
-        | _ => apps (c "Layout.tagged") [max, parts]
+        if let some tag := d.tag then struct [go (depth - 1) tag, union] else enum variants
       | none, none => unknown
     | .any bs _ body =>
       if bs.any fun (bounds, _) => bounds.any fun (_, args, _) => !args.isEmpty then unknown else
@@ -3989,7 +4131,7 @@ def offsetTerm (P : Program) (T : Ty) (field : String) : Option KTm := do
   let .named n args _ es := normTy P T | none
   let d ← P.structs.find? (·.name == n)
   let max : KTm := .nat P.maxSize
-  let mut p := apps (c "Layout.placed") [.nat 0, .nat 0, c "Bool.false"]
+  let mut p := apps (c "Layout.placed") [.nat 0, .nat 0, .nat 0, c "Layout.nothing"]
   for (f, t) in d.fields do
     if t matches .logical .. then continue
     let l := layoutTerm P (P.partTyAt d.typeParams args es t)
@@ -5996,71 +6138,60 @@ def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
 
 mutual
 
-/-- Fields in order, each at the next multiple of its alignment. -/
-partial def bytesTuple (P : Program) (Ts : List Ty) : Except String (Nat × Nat) := do
-  let mut size := 0
-  let mut align := 1
-  for T in Ts do
-    let (s, a) ← bytesOf P T
-    size := alignUp size a + s
-    align := max align a
-  pure (alignUp size align, align)
+/-- How a struct of fields of these types is laid out. -/
+partial def tupleOf (P : Program) (Ts : List Ty) : Except String SpareValues.Layout :=
+  return SpareValues.product (← Ts.mapM (layoutOf P))
 
-/-- The byte size and alignment of a value of a sized type. -/
-partial def bytesOf (P : Program) : Ty → Except String (Nat × Nat)
-  | .int w _ size => pure (w / 8, if size then w / 8 else P.scalarAlign.int w)
-  | .bool => pure (1, 1)
-  | .char => pure (4, 4)
-  | .float w => pure (w / 8, P.scalarAlign.float w)
-  | .static (.slice _) | .static .str => pure (2 * (P.usize / 8), P.usize / 8)
-  | .ptr _ | .static _ | .fnPtr .. | .externFn .. => pure (P.usize / 8, P.usize / 8)
-  | .array T (Len.lit n) => do
-    let (s, a) ← bytesOf P T
-    pure (n * s, if n * s == 0 then 1 else a)
-  | .tuple Ts .. => bytesTuple P Ts
-  | .never | .logical .. => pure (0, 1)
-  | T@(.named n _ _ _) => do
+/-- How an enum of these variants without a declared tag is laid out (`layout.enum`). -/
+partial def enumOf (P : Program) (vs : List (String × List Ty)) : Except String SpareValues.Enum :=
+  return SpareValues.enum P.scalarAlign.int (← vs.mapM fun v => v.2.mapM (layoutOf P))
+
+/-- How a value of a sized type is laid out. -/
+partial def layoutOf (P : Program) : Ty → Except String SpareValues.Layout
+  | .int w _ size => pure (.scalar (w / 8) (if size then w / 8 else P.scalarAlign.int w))
+  | .bool => pure SpareValues.bool
+  | .char => pure SpareValues.char
+  | .float w => pure (.scalar (w / 8) (P.scalarAlign.float w))
+  | .static (.slice _) | .static .str => pure (SpareValues.slice (P.usize / 8))
+  | .ptr _ | .static _ | .fnPtr .. | .externFn .. => pure (SpareValues.pointer (P.usize / 8))
+  | .array T (Len.lit n) => return SpareValues.array (← layoutOf P T) n
+  | .tuple Ts .. => tupleOf P Ts
+  | .never => pure SpareValues.never
+  | .logical .. => pure {}
+  | T@(.named n args _ _) => do
     if let some vs := variantsOf P T then
-      let ls ← vs.mapM fun v => bytesTuple P v.2
       let declared := (P.enums.find? (·.name == n)).bind (·.tag)
-      -- one pointer or nothing: the pointer, null for nothing
-      if let ([a, b], [x, y]) := (vs, ls) then
-        if declared.isNone && !(P.enums.any fun d => d.name == n && d.union) then
-          if (y.1 == 0 && (← isPointer P a.2)) || (x.1 == 0 && (← isPointer P b.2)) then
-            return (P.usize / 8, P.usize / 8)
-      let size := ls.foldl (fun k l => max k l.1) 0
-      let align := ls.foldl (fun k l => max k l.2) 1
-      if P.enums.any (fun d => d.name == n && d.union) then
-        return (alignUp size align, align)
+      let union := P.enums.any fun d => d.name == n && d.union
+      if !union && declared.isNone then return (← enumOf P vs).layout
+      let payloads := SpareValues.over (← vs.mapM fun v => tupleOf P v.2)
       -- an enum with a declared tag names the type of its tag (`layout.repr.tag`)
-      let (tag, tagAlign) ← declared.elim (pure (4, 4)) (bytesOf P)
-      if size == 0 then return (tag, tagAlign)
-      let start := alignUp tag align
-      let al := max tagAlign align
-      return (alignUp (start + size) al, al)
-    match storedOf P T with
+      match declared with
+      | some tag => if union then pure payloads else return SpareValues.product [← layoutOf P tag, payloads]
+      | none => pure payloads
+    else match storedOf P T with
     | some fs =>
-      let (size, align) ← bytesTuple P (fs.map (·.2))
-      let align := if size == 0 then align else max align ((P.declaredAlign T).getD 1)
-      return (alignUp size align, align)
+      let d? := P.structs.find? (·.name == n)
+      let parts ← fs.mapM fun (f, t) => do
+        let l ← layoutOf P t
+        match d?.bind (conditionedField P · args f t) with
+        | none => pure l
+        | some none => throw s!"a bound in {n} is not known"
+        | some (some (_, spare)) => pure { l with spare }
+      let l := SpareValues.product parts
+      let l := if (cellOf P T).isSome then l.bare else l
+      pure (l.aligned ((P.declaredAlign T).getD 1))
     | none => throw (s!"no layout for {n}")
   | _ => throw ("no byte layout for an unsized, abstract or parameter type")
 
-/-- Whether one of the types is a pointer, alone or in structs that are
-aligned to no more, and the others have no bytes. -/
-partial def isPointer (P : Program) (Ts : List Ty) : Except String Bool := do
-  let sized ← Ts.filterM fun T => return (← bytesOf P T).1 != 0
-  match sized with
-  | [.static (.slice _)] | [.static .str] => pure false
-  | [.ptr _] | [.static _] => pure true
-  | [.tuple Ts ..] => isPointer P Ts
-  | [T] => match storedOf P T with
-    -- what lies in a cell gives no spare values (`cell.bytes`)
-    | some fs => return (cellOf P T).isNone && (P.declaredAlign T).all (· ≤ P.usize / 8) && (← isPointer P (fs.map (·.2)))
-    | none => pure false
-  | _ => pure false
-
 end
+
+/-- The byte size and alignment of a struct of fields of these types. -/
+def bytesTuple (P : Program) (Ts : List Ty) : Except String (Nat × Nat) :=
+  return (fun l => (l.size, l.align)) (← tupleOf P Ts)
+
+/-- The byte size and alignment of a value of a sized type. -/
+def bytesOf (P : Program) (T : Ty) : Except String (Nat × Nat) :=
+  return (fun l => (l.size, l.align)) (← layoutOf P T)
 
 end Storage
 
@@ -9110,6 +9241,32 @@ def Program.check (P : Program) : Chk Unit := do
           (exactNames a.name).map .var
       unless accepted (Kernel.check P' [("s", .snap s)] (apps (c o.fn) (args ++ o.bounds.map .var ++ [.var "s"])) (.ty o.ty)) do
         fail "the model definition does not read the struct's snapshot into its model type"
+  -- `core.check.spare`: each condition on a number is proved of every
+  -- snapshot of the struct
+  for d in P.structs do
+    let P' := { P with scope := d.typeParams }
+    for k in d.conditions do
+      let fail := fun (detail : String) =>
+        throw { decl := d.name, rule := "core.check.spare", detail := s!"{k.field}: {detail}" }
+      let some (.int w signed _) := (d.numberType k).map (normTy P')
+        | fail "a condition is on a field that is no integer"
+      let own := d.typeParams.map (·.arg)
+      let indices := d.indices.map (.var ·.1)
+      -- the struct as it is but for the type of the field
+      let same := match k.given with
+        | none => true
+        | some (.named n args is _) => n == d.name && is == indices && args.length == own.length &&
+          (own.zip args).all fun (p, a) => a == p || d.fields.lookup k.field == some p
+        | some _ => false
+      unless same do fail "a condition is at a type that is not the struct"
+      let me := k.given.getD (.named d.name own indices (boundsEv d.typeParams))
+      let some s := shapeOfTy P' fuel me | fail "the struct has no snapshot type"
+      let (domain, range) := intParts w signed
+      let number := apps (c "PSigma.fst" [1, 0]) [embed domain, embed range, .field (.var "%s") k.field]
+      let some goal := k.prop (if signed then number else .app (c "Int.ofNat") number)
+        | fail "the count of a shift in a bound may be negative"
+      unless accepted (Kernel.check P' [("%s", .snap s)] k.proof (.ty goal)) do
+        fail "the proof does not show that the field meets the condition"
   for (name, sig) in P.fns ++ (P.erasedFns.map fun e => (e.1, e.2.1)) do
     checkTupleSignature P name sig
   -- `core.check.logical-results`: the logical results are among the gives
