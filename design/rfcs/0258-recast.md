@@ -9,7 +9,8 @@
 Changing a value's type without changing its bytes becomes one idea: a `Recast<A, B>`, a logical value that holds a map from
 `A` to `B` and the proof that the map agrees with the bytes. Library functions make such values for numbers, arrays,
 slices and references, and combine them. Six functions use them: by value, for `&`, for `&mut`, for both kinds of slice
-borrow, and for values stored in a `Corp`'s memory.
+borrow, and for values stored in a `Corp`'s memory. There are no conversions that check at run time: a program checks with
+an ordinary condition or a function that returns a `bool`, and then converts with the proof that this gives.
 
 Under it, the relation `reinterprets`, which only the core checker can prove, is replaced by `bytes`, which says what
 the bytes of a value are. The library can then prove what the checker proves today, and more.
@@ -131,8 +132,9 @@ fn transmute_slice_by<A: ?Sized, U>(a: &A, n: usize, c: Recast<A, [U]>) -> (b: &
 fn transmute_slice_mut_by<A: ?Sized, U>(a: &mut A, n: usize, c: Recast<A, [U]>, back: Recast<[U], A>) -> (b: &mut [U]);
 
 fn transmute_slots_by<K: Corp, A, B, x, y>(
-    h: Holding<K, x>, at: Loc, old: List<Option<Snap<A>>>, c: Recast<A, B>,
-) -> Holding<K, y>;
+    h: Holding<K, x>, at: Loc, n: Nat, m: Nat, full: Option<Snap<[A]>>, c: Recast<[A], [B]>,
+) -> Holding<K, y>
+    needs(@(n * layout_size<A>() === m * layout_size<B>()), ..);
 ```
 
 `returns(back, z, x)` says that `back` applies to `z` and is `exact` for it, and that for a slice it gives as many
@@ -146,15 +148,30 @@ the length. The caller passes it, with the proof that it is the length of `c.map
 and nothing can be lost. Behind `&mut` every value that may be written has to convert back.
 
 **Stored values.** A `Vec<A>` doesn't contain its elements. It holds a pointer and a permission that says that there are
-`A`s. `transmute_slots_by` changes that statement. It is `convert_at` of RFC 0247, whose relation `post` and function
-`after` a `Recast` replaces. It needs equal size and alignment, `exact` for each full slot, and that `K`'s books accept
-the new type. Only authors of containers call it, and `Vec` and `Box` offer `v.transmute_by(c)` on top.
+`A`s. `transmute_slots_by` changes that statement for a run of slots: `n` slots of `A` become `m` slots of `B` in the same
+bytes. The run is full, with the elements `full`, or empty. It needs:
 
-**Alignment.** When the types alone settle it, `_` proves `aligned`. Otherwise a program asks:
+- equal size of the two runs, elements of size above zero, and equal alignment
+- for a full run, that `c` applies and is `exact`, and that `c.map(full)` has `m` elements
+- that `K`'s books accept the change
+
+It is `convert_at` of RFC 0247, whose relation `post` and function `after` a `Recast` replaces. That function changes one slot
+into one slot of the same size. Here that is `n = m = 1`, and a run is needed for `Vec<[u8; 4]>` to `Vec<u8>`, which
+`Vec::recast` does today.
+
+Only authors of containers call it. The containers offer, for elements of equal size and for a new carve:
 
 ```proverb
-fn is_aligned_to<B, A: ?Sized>(a: &A) -> (ok: bool) gives(@(ok ==> aligned(a, layout_align<B>())));
+impl<T, A: Allocator> Vec<T, A> {
+    fn transmute_by<U>(self, c: Recast<T, U>) -> Vec<U, A>;
+    fn transmute_slice_by<U>(self, n: usize, c: Recast<[T], [U]>) -> Result<Vec<U, A>, Self>;
+}
 ```
+
+The second returns the vector unchanged if its capacity isn't a whole number of `U`s. The caller can't prove that first,
+because a `Vec`'s contracts don't speak of its capacity.
+
+**Alignment.** When the types alone settle it, `_` proves `aligned`. Otherwise a program checks it, see part 6.
 
 ### 4. What the library makes
 
@@ -225,6 +242,63 @@ let r = transmute_ref_by(&grid, then(flatten(), each(A::recast())));
 
 `u16_of(a, b)` follows the byte order of the target.
 
+### 6. Checks at run time
+
+No function converts and checks at once. A check returns a `bool` and a fact, and the functions above do the rest. So one
+check serves every form, the program picks its own error, and nothing is lost when a check fails, since it only borrows.
+
+Most checks are ordinary conditions, such as `if b < 2` or `if xs.len() % 4 == 0`. The library names those that need a loop or an
+address:
+
+```proverb
+fn is_utf8(b: &[u8]) -> (ok: bool) gives(@(ok <==> utf8().when(snap!(b))));
+fn is_aligned_to<B, A: ?Sized>(a: &A) -> (ok: bool) gives(@(ok ==> aligned(a, layout_align<B>())));
+```
+
+Generic code and macros need one name for the check of a pair:
+
+```proverb
+trait Check<B>: Transmute<B> {
+    fn check(&self) -> (ok: bool) gives(@(ok <==> Self::recast().when(snap!(self))));
+}
+
+fn header(b: &[u8]) -> Option<&Header> {
+    if !<[u8] as Check<Header>>::check(b) { return None; }
+    if !is_aligned_to<Header, _>(b) { return None; }
+    Some(transmute_ref_by(b, <[u8] as Transmute<Header>>::recast()))
+}
+```
+
+A macro writes `impl Check<Header> for [u8]`, which covers the length, tags, `bool`s and the rest. Alignment is apart, because it
+belongs to the place and not to the value.
+
+**How long a check holds.** The fact is about the value that was checked.
+
+| Value | What a program does |
+|---|---|
+| behind `&` | Nothing. It can't change while the borrow lasts |
+| owned, or behind `&mut` | Convert right after the check and write through the result. Whatever is written there is a `B`, so no second check is needed |
+| a cell, held with its `Right` | `get` and `get_mut` give a `&` or `&mut` to the content, and the rows above apply |
+| a shared `Cell` or `Atomic` | Load the value, then check and convert the copy. Others may write between two loads, so each load needs its check |
+| the same, when every writer can agree on `B` | `into_inner`, one check, and a new `Cell<B>` or `Atomic<B>`. From then on only `B`s can be stored |
+
+A `&Cell<u8>` never becomes a `&Cell<bool>`, checked or not: whoever still has the first could store a 7.
+
+### 7. What this replaces
+
+| Today | Here |
+|---|---|
+| `coerce`, `coerce_ref`, `coerce_mut`, their `_with` and `_via` forms, `reinterpret`, `view_as`, `view_mut_from` and the other views by fields | the five functions |
+| `transmute`, `view`, `view_mut` by bytes | the five functions |
+| `try_transmute`, `TryFromBytes` | a check, then the five functions. `Check` |
+| `coerce_inner`, `recast` of `Vec` and `Box` | `transmute_by`, `transmute_slice_by` |
+| `convert_at`, `recast` and `recast_cell` of `Heap` | `transmute_slots_by` |
+| `reinterprets`, `coerces`, `takes`, `returns` | `covers` over `bytes` |
+
+`size_of`, `align_of`, `zeroed`, `Ptr::cast` and `addr` stay, as they don't convert a value. `common`, which reads a part of a union,
+stays until it is clear whether `transmute_ref_by` with a smaller target can do its work. An old function goes in the step that
+replaces it.
+
 ### Who proves what
 
 | Fact | Who |
@@ -275,6 +349,18 @@ repository.
 | The same with the two bytes of the `u16` swapped | refused, P0312 |
 | `(a + 256 * b) % 256 === a` and `(a + 256 * b) / 256 === b` with `a < 256` | `_` proves both |
 
+**Checks:**
+
+| Program | Result |
+|---|---|
+| The trait `Check`, and generic code that checks and then calls a function that needs `c.when(x)` | accepted |
+| `if x < 2 { .. }` on a `u8`, then a struct `{ n: u8, ok: @(n < 2) }` from it, also with the check in a function | accepted |
+| `if x == 0 { .. }`, then a call that needs `c.when(x)`, where `when` is `v === snap!(0u8)` | refused, P0312: the condition gives a fact about the number, and `when` is about the snapshot |
+| `v < 2` for a snapshot `v` of a `u8`, as `when` | refused, P0300 |
+
+The last two are gaps in proofs about integers and have to be closed first. The longer forms of `transmute_slots_by`,
+`is_utf8` and the table on cells were not tried.
+
 `Ref`, `Cell`, `lends`, `keeps` and `aligned` were not tried. The first example can't run before the core checker has `bytes`.
 
 ## How common this is
@@ -321,7 +407,9 @@ pair of types and trusts it. Neither says what the new value is. Here that is th
    claiming one.
 3. Must `map` and `back` of `transmute_mut_by` undo each other? The final value depends only on `back`, so it seems not.
 4. What the walk costs in compile time, and how `_` uses it.
+5. A container with holes, such as a hash map, has full and empty runs in turn. Can its author prove the change of all of
+   them by recursion over the runs, or must `transmute_slots_by` take a list of runs?
 
-Proposed order: proof fields in logical structs. Then the API over today's `reinterprets`, for numbers, arrays and structs
+Proposed order: proof fields in logical structs, and facts of run-time conditions about snapshots of integers. Then the API over today's `reinterprets`, for numbers, arrays and structs
 whose fields line up. Then `bytes` and `covers` in Lean and the checker, with `Data` and `Pad`. Then pointers, references
 and cells.

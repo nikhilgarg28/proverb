@@ -20,3 +20,5 @@ holds a map and the proof that it agrees with the bytes. It would replace the fu
 ## Log
 
 - 2027-01-02: written from a design discussion. Small programs tried the `Recast` struct; nothing of `bytes` is built.
+- 2027-01-02: added conversion of whole runs of slots, and checks at run time as functions that return a `bool` and a fact, in
+  place of conversions that check.
