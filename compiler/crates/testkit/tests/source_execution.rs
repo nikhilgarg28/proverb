@@ -497,6 +497,51 @@ fn reusing_an_empty_vec_preserves_capacity_and_nan_payloads() {
 }
 
 #[test]
+fn vec_reserve_preserves_storage_and_elements() {
+    assert_source_returns_42(include_str!("source-runs/vec-reserve.prvb"));
+}
+
+#[test]
+fn vec_reserve_guarantees_room_only_on_success() {
+    let source = r#"
+use foundation::logical::{List, len};
+use std::perm::Heap;
+fn check(v: &mut Vec<u32, Malloc>, additional: usize) needs(&Heap) {
+    let before = snap!(v);
+    let cap = v.capacity();
+    prove!(cap === len(Vec::elems(before)) + Vec::room(before));
+    let Ok(_) = v.reserve(additional) else { return; };
+    prove!(additional <= Vec::room(snap!(v)));
+    prove!(Vec::elems(snap!(v)) === Vec::elems(before));
+}
+fn singleton(v: &mut Vec<u32, Malloc>, x: u32, y: u32)
+    needs(&Heap, @(Vec::elems(snap!(v)) === List::Cons(snap!(x), List::Nil)))
+{
+    let _ = v.reserve(1);
+    prove!(Vec::elems(snap!(v)) === List::Cons(snap!(x), List::Nil));
+}
+fn main() {}
+"#;
+    let check = |text: &str| {
+        proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+    };
+    check(source).unwrap();
+    for invalid in [
+        source.replace(
+            "let Ok(_) = v.reserve(additional) else { return; };",
+            "let _ = v.reserve(additional);",
+        ),
+        source.replace(
+            "prove!(Vec::elems(snap!(v)) === List::Cons(snap!(x), List::Nil));",
+            "prove!(Vec::elems(snap!(v)) === List::Cons(snap!(y), List::Nil));",
+        ),
+    ] {
+        let error = check(&invalid).unwrap_err();
+        assert!(error.contains("elab.hole"), "{error}");
+    }
+}
+
+#[test]
 fn a_vector_is_read_written_and_extended_through_slices() {
     assert_source_returns_42(include_str!("source-runs/vec-slices.prvb"));
 }
