@@ -1,0 +1,3 @@
+trait Count { fn count(&self) -> u32; }
+impl<T> Count for &T { fn count(&self) -> u32 { 43u32 } }
+fn main() -> u32 { let x = 5u32; let r = &x; r.count() }

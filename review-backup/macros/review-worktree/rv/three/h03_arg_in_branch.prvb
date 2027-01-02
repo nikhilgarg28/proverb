@@ -1,0 +1,6 @@
+use std::macros::Expr;
+#[derive(!Discard)] struct Token { id: u32 }
+fn spend(t: Token) -> u32 { let Token { id } = t; id }
+macro fn when(c: Expr<bool>, e: Expr<u32>) -> Expr<u32> { `if $c { $e } else { 0u32 }` }
+fn f(c: bool, t: Token) -> u32 { when!(c, spend(t)) }
+fn main() -> u32 { f(true, Token { id: 1u32 }) }

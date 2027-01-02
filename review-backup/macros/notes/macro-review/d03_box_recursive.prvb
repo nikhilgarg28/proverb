@@ -1,0 +1,3 @@
+#[derive(Clone)]
+enum L<T> { Nil, Cons(T, Box<L<T>>) }
+fn main() -> u32 { let l: L<u32> = L::Nil; match l.clone() { L::Nil => 43u32, L::Cons(a, _) => a } }

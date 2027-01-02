@@ -1,0 +1,3 @@
+trait A { fn a(&self) -> u32; fn b(&self) -> u32 { self.a().wrapping_add(1u32) } }
+impl A for u32 { fn a(&self) -> u32 { 42u32 } }
+fn main() -> u32 { 5u32.b() }

@@ -1,0 +1,6 @@
+use std::macros::{Struct, Impl, concat};
+macro fn getters<S>(s: Struct<S>) -> Impl<S> {
+    `impl S { $for f in s.fields { fn $(concat("get_", f.name))(&self) -> &$(f.ty) { &self.$f } } }`
+}
+#[derive(getters)] struct P<const N: usize> { a: [u32; N] }
+fn main() -> u32 { let p = P { a: [43u32, 1u32] }; p.get_a()[0] }

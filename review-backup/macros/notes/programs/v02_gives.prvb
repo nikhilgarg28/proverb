@@ -1,0 +1,4 @@
+trait Two { fn two(&self) -> (r: u32) gives(@(r == 2u32)); }
+universal impl<T> Two for T { fn two(&self) -> (r: u32) gives(@(r == 2u32)) { 2u32 } }
+fn f<T>(x: &T) -> u32 { let r = x.two(); prove!(r == 2u32); r.wrapping_add(41u32) }
+fn main() -> u32 { f(&5u32) }

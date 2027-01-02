@@ -1,0 +1,4 @@
+use std::macros::{Struct, concat};
+macro fn view<S>(s: Struct<S>) -> Struct { `struct $(concat("", "fn")) { x: u32 }` }
+#[derive(view)] struct P { a: u32 }
+fn main() -> u32 { 1u32 }

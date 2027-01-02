@@ -1,0 +1,8 @@
+use std::macros::{Enum, Impl, Arms};
+macro fn isa<S>(e: Enum<S>) -> Impl<S> {
+    let mut arms: Arms = ``;
+    for v in e.variants { let a = v.bind(); arms += `$(a.pat) => 43u32,`; }
+    `impl S { fn k(&self) -> u32 { match self { $arms } } }`
+}
+#[derive(isa)] enum E { A(u32), B }
+fn main() -> u32 { E::A(1u32).k() }

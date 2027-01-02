@@ -1,0 +1,8 @@
+use std::macros::{Fn, Name};
+fn add(a: u32, b: u32) -> u32 { a.wrapping_add(b) }
+fn tick() {}
+const ONE: u32 = 1u32;
+fn note(x: u32) {}
+macro fn wrap(name: Name, f: Fn) -> Fn { `fn $name $(f.signature) { note(ONE); $f($(f.arguments)) }` }
+wrap!("add_w", add);
+fn main() -> u32 { add_w(40u32, 3u32) }

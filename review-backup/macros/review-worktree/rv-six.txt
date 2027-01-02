@@ -1,0 +1,84 @@
+   Compiling glob v0.3.4
+    Finished `release` profile [optimized] target(s) in 10m 38s
+##### g10_sum_generic.prvb exit 43 5370ms
+##### g07_getters_for.prvb exit 43 5398ms
+##### g09_sum_enum.prvb exit 43 5481ms
+##### g11_generic.prvb exit 43 189ms
+##### g13_bound.prvb exit 1 88ms
+error[P0100]: nothing named `P_a` is in scope
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/six/g13_bound.prvb:9:18
+  |
+9 | struct User { v: P_a }
+  |                  ^^^ not found
+
+error[P0200]: expected `Fragments<Fn>`, found `Struct`
+##### g12_flat.prvb exit 43 174ms
+##### h04_borrow_conflict.prvb exit 1 95ms
+##### h15_linear_field.prvb exit 1 90ms
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/six/h15_linear_field.prvb:3:22
+  |
+3 | macro fn drop_all<S>(s: Struct<S>) -> Impl<S> { `impl S { fn finish(self) -> u32 { 43u32 } }` }
+  |                      ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+  |
+3 | macro fn drop_all<S>(_s: Struct<S>) -> Impl<S> { `impl S { fn finish(self) -> u32 { 43u32 } }` }
+error[P0220]: only a place can be named by `let x = &..`
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/six/h04_borrow_conflict.prvb:3:74
+  |
+3 | macro fn hold(p: Expr<u32>, e: Expr<u32>) -> Expr<u32> { `{ let r = &mut $p; let k = $e; bump(r, k); k }` }
+  |                                                                          ^^ a value, not a place
+  |
+  = `let x = &p;` makes `x` another name for the place `p`; a value is bound with `let x = ..`
+##### h16_private_ctor.prvb exit 1 146ms
+error[P0907]: the compiler produced a program its own checker rejects (rule `perm.struct`: the struct is sealed: it is built only in its own module)
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/six/h16_private_ctor.prvb:8:20
+  |
+8 | fn main() -> u32 { peek!(43u32) }
+  |                    ^^^^^^^^^^^^ here
+ ::: /home/nikhil/.job/work/proverb/2/tree/rv/six/h16_private_ctor.prvb:5:52
+  |
+##### h18_private_same_module.prvb exit 43 127ms
+##### k12_debug_like.prvb exit 1 85ms
+error[P0200]: expected `ConstArray<Expr<OpaqueIndex>>`, found `ConstArray<VariantPayload>`
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/six/k12_debug_like.prvb:8:110
+  |
+5 | fn arm_body(fields: std::macros::ConstArray<Expr>) -> Expr<u32> { let n = fields.len(); if n == 0usize { `0u32` } else { `43u32` } }
+  |                     ----------------------------- the parameter `fields` is `ConstArray<Expr<OpaqueIndex>>`
+...
+8 |     match d.as_enum() { Some(e) => { for v in e.variants { let b = v.bind(); arms += `$(b.pat) => $(arm_body(b.fields)),`; } }, None => {} }
+##### h17_private_field.prvb exit 43 165ms
+##### k15_trait_for_generated.prvb exit 1 62ms
+error[P0100]: nothing named `PTag` is in scope
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/six/k15_trait_for_generated.prvb:8:28
+  |
+8 | fn main() -> u32 { let t = PTag { v: 1u32 }; t.n() }
+  |                            ^^^^ not found
+
+error[P0271]: expected expression code or a Literal value
+##### u4_noif.prvb exit 1 82ms
+error[P0272]: the computed expression does not match its hole
+  --> /home/nikhil/.job/work/proverb/2/tree/rv/six/u4_noif.prvb:13:5
+   |
+13 |     `impl Same for S { fn same(&$me, $other: &Self) -> bool { match &$me { $arms } } }`
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+help: Check the macro's definition and the code supplied at this use.
+##### u5_sub.prvb exit 1 72ms
+error[P0010]: expected an implementation, found `match`
+  --> /home/nikhil/.job/work/proverb/2/tree/rv/six/u5_sub.prvb:11:45
+   |
+11 |         let sub: std::macros::Expr<bool> = `match &$other { $rhs }`; arms += `$(a.pat) => $sub,`;
+   |                                             ^^^^^ expected an implementation
+##### u3_concat.prvb exit 1 126ms
+error[P0272]: the computed expression does not match its hole
+  --> /home/nikhil/.job/work/proverb/2/tree/rv/six/u3_concat.prvb:13:5
+   |
+13 |     `impl Same for S { fn same(&$me, $other: &Self) -> bool { match &$me { $arms } } }`
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+help: Check the macro's definition and the code supplied at this use.
+##### u6_unitonly.prvb exit 1 63ms
+error[P0272]: the computed expression does not match its hole
+  --> /home/nikhil/.job/work/proverb/2/tree/rv/six/u6_unitonly.prvb:13:5
+   |
+13 |     `impl Same for S { fn same(&$me, $other: &Self) -> bool { match &$me { $arms } } }`
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+help: Check the macro's definition and the code supplied at this use.

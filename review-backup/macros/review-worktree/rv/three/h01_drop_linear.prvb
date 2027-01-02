@@ -1,0 +1,5 @@
+use std::macros::Expr;
+#[derive(!Discard)] struct Token { id: u32 }
+macro fn skip(e: Expr<Token>) -> Expr<u32> { `0u32` }
+fn f(t: Token) -> u32 { skip!(t) }
+fn main() -> u32 { f(Token { id: 1u32 }) }

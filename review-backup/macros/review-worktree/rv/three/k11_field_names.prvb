@@ -1,0 +1,8 @@
+use std::macros::{Struct, Impl, Elems};
+macro fn names<S>(s: Struct<S>) -> Impl<S> {
+    let mut ns: Elems = ``;
+    for f in s.fields { ns += `$(f.name),`; }
+    `impl S { fn names() -> [Static<str>; $(s.fields.len())] { [$ns] } }`
+}
+#[derive(names)] struct P { a: u32, bcd: u32 }
+fn main() -> u32 { let n = P::names(); if n[1].len() == 3usize { 43u32 } else { 0u32 } }

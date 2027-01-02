@@ -1,0 +1,8 @@
+use std::macros::{Struct, Items, concat};
+trait Named { fn n(&self) -> u32; }
+macro fn mk<S>(s: Struct<S>) -> Items {
+    let b: Struct = `struct $(concat(s.name, "Tag")) { v: u32 }`;
+    `$b impl Named for $(b.ty) { fn n(&self) -> u32 { 43u32 } }`
+}
+#[derive(mk)] struct P { a: u32, c: u32 }
+fn main() -> u32 { let t = PTag { v: 1u32 }; t.n() }

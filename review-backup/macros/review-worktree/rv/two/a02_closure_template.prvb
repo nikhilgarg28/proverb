@@ -1,0 +1,4 @@
+use std::macros::Expr;
+fn app(f: |u32| -> u32) -> u32 { f(42u32) }
+macro fn id(x: Expr<u32>) -> Expr<u32> { `app(|n: u32| n.wrapping_add($x))` }
+fn main() -> u32 { id!(1u32) }

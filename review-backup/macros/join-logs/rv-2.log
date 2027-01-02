@@ -1,0 +1,400 @@
+job: only 43 GiB are free and no more build output here can go. On the Mac, look at build output under ~/.paseo and ~/dev
+warning: unused imports: `Index` and `Proj`
+ --> crates/eval/tests/expressions.rs:6:15
+  |
+6 |     Function, Index, Local, LocalId, Operand, Place, Program, Proj, Stmt, StmtId, Type, TypeId,
+  |               ^^^^^                                           ^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+warning: `proverb-eval` (test "expressions") generated 1 warning (run `cargo fix --test "expressions" -p proverb-eval` to apply 1 suggestion)
+    Finished `test` profile [optimized + debuginfo] target(s) in 1m 38s
+     Running unittests src/lib.rs (target/debug/build/proverb-eval/21e2259766eb80d7/out/proverb_eval-21e2259766eb80d7)
+running 20 tests
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/expressions.rs (target/debug/build/proverb-eval/f244409d4c75a5c0/out/expressions-f244409d4c75a5c0)
+running 10 tests
+test a_loop_builds_quotes_from_the_fields_of_a_declaration ... FAILED
+test a_long_array_of_values_holding_no_scalar_costs_a_step_per_element ... FAILED
+test admission_checks_every_arm_and_transitive_address_before_running ... FAILED
+test fresh_binders_with_the_same_spelling_preserve_aliases ... FAILED
+test scalar_splices_are_typed_literals_and_never_read_caller_handles ... FAILED
+test share_the_computed_expression_but_charge_every_logical_copy ... FAILED
+test supplied_names_compare_exact_text_and_charge_each_copied_character ... FAILED
+test variadic_inputs_have_a_distinct_range_and_charge_for_copies ... FAILED
+failures:
+---- a_loop_builds_quotes_from_the_fields_of_a_declaration stdout ----
+thread 'a_loop_builds_quotes_from_the_fields_of_a_declaration' (1293280) panicked at crates/eval/tests/expressions.rs:1001:23:
+called `Result::unwrap()` on an `Err` value: Over(Bytes)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+---- a_long_array_of_values_holding_no_scalar_costs_a_step_per_element stdout ----
+thread 'a_long_array_of_values_holding_no_scalar_costs_a_step_per_element' (1293279) panicked at crates/eval/tests/expressions.rs:56:5:
+assertion `left == right` failed
+  left: "over the bound on bytes"
+ right: "over the bound on steps"
+---- admission_checks_every_arm_and_transitive_address_before_running stdout ----
+thread 'admission_checks_every_arm_and_transitive_address_before_running' (1293281) panicked at crates/eval/tests/expressions.rs:88:5:
+assertion failed: matches!(Prepared::new(&p, 0, |_| false), Err(Stop::Stuck(reason)) if
+    reason.contains("free"))
+---- fresh_binders_with_the_same_spelling_preserve_aliases stdout ----
+thread 'fresh_binders_with_the_same_spelling_preserve_aliases' (1293285) panicked at crates/eval/tests/expressions.rs:503:19:
+called `Result::unwrap()` on an `Err` value: Over(Bytes)
+---- scalar_splices_are_typed_literals_and_never_read_caller_handles stdout ----
+thread 'scalar_splices_are_typed_literals_and_never_read_caller_handles' (1293287) panicked at crates/eval/tests/expressions.rs:412:9:
+assertion `left == right` failed
+  left: Budget { steps: 1, bytes: 0, depth: 0 }
+ right: Budget { steps: 4, bytes: 16, depth: 1 }
+---- share_the_computed_expression_but_charge_every_logical_copy stdout ----
+thread 'share_the_computed_expression_but_charge_every_logical_copy' (1293288) panicked at crates/eval/tests/expressions.rs:188:5:
+assertion `left == right` failed
+  left: Err(Over(Bytes))
+ right: Err(Over(Depth))
+---- supplied_names_compare_exact_text_and_charge_each_copied_character stdout ----
+thread 'supplied_names_compare_exact_text_and_charge_each_copied_character' (1293289) panicked at crates/eval/tests/expressions.rs:658:9:
+assertion `left == right` failed
+  left: 10
+ right: 12
+---- variadic_inputs_have_a_distinct_range_and_charge_for_copies stdout ----
+thread 'variadic_inputs_have_a_distinct_range_and_charge_for_copies' (1293290) panicked at crates/eval/tests/expressions.rs:764:9:
+assertion `left == right` failed
+  left: Budget { steps: 3, bytes: 256, depth: 1 }
+ right: Budget { steps: 7, bytes: 8, depth: 1 }
+failures:
+    a_long_array_of_values_holding_no_scalar_costs_a_step_per_element
+    a_loop_builds_quotes_from_the_fields_of_a_declaration
+    admission_checks_every_arm_and_transitive_address_before_running
+    fresh_binders_with_the_same_spelling_preserve_aliases
+    scalar_splices_are_typed_literals_and_never_read_caller_handles
+    share_the_computed_expression_but_charge_every_logical_copy
+    supplied_names_compare_exact_text_and_charge_each_copied_character
+    variadic_inputs_have_a_distinct_range_and_charge_for_copies
+test result: FAILED. 2 passed; 8 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+error: test failed, to rerun pass `-p proverb-eval --test expressions`
+     Running tests/forms.rs (target/debug/build/proverb-eval/4887523253179abc/out/forms-4887523253179abc)
+running 30 tests
+test storing_a_callback_does_not_admit_its_body ... FAILED
+failures:
+---- storing_a_callback_does_not_admit_its_body stdout ----
+thread 'storing_a_callback_does_not_admit_its_body' (1293382) panicked at crates/eval/tests/forms.rs:1048:9:
+assertion `left == right` failed
+  left: Err(Stuck("call outside the checked macro code"))
+ right: Err(Stuck("call outside the admitted code"))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+failures:
+    storing_a_callback_does_not_admit_its_body
+test result: FAILED. 29 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.71s
+error: test failed, to rerun pass `-p proverb-eval --test forms`
+     Running unittests src/lib.rs (target/debug/build/proverb-fmt/84d73f08f19c80f7/out/proverb_fmt-84d73f08f19c80f7)
+running 1 test
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/corpus.rs (target/debug/build/proverb-fmt/dd6d2ee1608134fe/out/corpus-dd6d2ee1608134fe)
+running 1 test
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.01s
+     Running tests/grammar.rs (target/debug/build/proverb-fmt/c27752d1fdcc4135/out/grammar-c27752d1fdcc4135)
+running 1 test
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/style.rs (target/debug/build/proverb-fmt/12a5c27f93619031/out/style-12a5c27f93619031)
+running 29 tests
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/lib.rs (target/debug/build/proverb-resolve/816455cbe1d43dff/out/proverb_resolve-816455cbe1d43dff)
+running 9 tests
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+     Running tests/macro_captures.rs (target/debug/build/proverb-resolve/ab5c386afccc8fbc/out/macro_captures-ab5c386afccc8fbc)
+running 1 test
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+     Running tests/macros.rs (target/debug/build/proverb-resolve/0d169ef0061884a3/out/macros-0d169ef0061884a3)
+running 59 tests
+test compiler_and_generated_code_read_different_declarations ... FAILED
+test module_header_function_inputs_are_positional_and_do_not_replace_the_original ... FAILED
+failures:
+---- compiler_and_generated_code_read_different_declarations stdout ----
+thread 'compiler_and_generated_code_read_different_declarations' (1294903) panicked at crates/resolve/tests/macros.rs:271:60:
+called `Option::unwrap()` on a `None` value
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+---- module_header_function_inputs_are_positional_and_do_not_replace_the_original stdout ----
+thread 'module_header_function_inputs_are_positional_and_do_not_replace_the_original' (1295373) panicked at crates/resolve/tests/macros.rs:1063:9:
+//~ exit 43
+use std::macros::{Fn, Name};
+macro fn forward(name: Name, f: Fn) -> Fn {
+    `fn $name $(f.signature) { $f($(f.arguments)) }`
+}
+macro fn again(f: Fn, name: Name) -> Fn {
+    `fn $name $(f.signature) { $f($(f.arguments)) }`
+}
+fn note(_name: &str) {}
+macro fn traced(name: Name, f: Fn) -> Fn {
+    `fn $name $(f.signature) {
+        let x = 7u32;
+        $f($(f.arguments))
+    }`
+}
+fn main() -> u32 {
+    if original(1u32, false) == 1u32 && alternate(9u32, true) == 43u32
+        && traced_merge(1u32, 4u32) == 5u32 {
+        fresh(value(), true)
+    } else { 0u32 }
+}
+forward!("fresh", original);
+again!(original, "alternate");
+forward!("value", seed);
+traced!("traced_merge", merge);
+fn merge(x: u32, y: u32) -> u32 { x | y }
+fn seed() -> u32 { 2u32 }
+fn original(x: u32, take: bool) -> u32 {
+    if take { 43u32 } else { x }
+}
+example/main.prvb:
+  2:5 std = module std
+  2:10 macros = module std::macros
+  2:19 Fn = struct std::macros::Fn
+  2:23 Name = struct foundation::macros::Name
+  4:24 Name = struct foundation::macros::Name
+  4:33 Fn = struct std::macros::Fn
+  4:40 Fn = struct std::macros::Fn
+  5:10 name = parameter at 4:18
+  5:17 f = parameter at 4:30
+  5:33 f = parameter at 4:30
+  5:37 f = parameter at 4:30
+  8:19 Fn = struct std::macros::Fn
+  8:29 Name = struct foundation::macros::Name
+  8:38 Fn = struct std::macros::Fn
+  9:10 name = parameter at 8:23
+  9:17 f = parameter at 8:16
+  9:33 f = parameter at 8:16
+  9:37 f = parameter at 8:16
+  12:17 str = built-in std::prim::str
+  14:23 Name = struct foundation::macros::Name
+  14:32 Fn = struct std::macros::Fn
+  14:39 Fn = struct std::macros::Fn
+  15:10 name = parameter at 14:17
+  15:17 f = parameter at 14:29
+  17:10 f = parameter at 14:29
+  17:14 f = parameter at 14:29
+  21:14 u32 = built-in std::prim::u32
+  22:8 original = function example::original
+  22:41 alternate = function example::alternate
+  23:12 traced_merge = function example::traced_merge
+  24:9 fresh = function example::fresh
+  24:15 value = function example::value
+  28:1 forward = macro example::forward
+  28:19 original = function example::original
+  29:1 again = macro example::again
+  29:8 original = function example::original
+  30:1 forward = macro example::forward
+  30:19 seed = function example::seed
+  32:1 traced = macro example::traced
+  32:25 merge = function example::merge
+  33:13 u32 = built-in std::prim::u32
+  33:21 u32 = built-in std::prim::u32
+  33:29 u32 = built-in std::prim::u32
+  33:35 x = parameter at 33:10
+  33:39 y = parameter at 33:18
+  35:14 u32 = built-in std::prim::u32
+  36:16 u32 = built-in std::prim::u32
+  36:27 bool = built-in std::prim::bool
+  36:36 u32 = built-in std::prim::u32
+  37:8 take = parameter at 36:21
+  37:30 x = parameter at 36:13
+  39:1 u32 = built-in std::prim::u32
+  39:1 bool = built-in std::prim::bool
+  39:1 u32 = built-in std::prim::u32
+  39:1 original = function example::original
+  39:1 x = parameter at 39:1
+  39:1 take = parameter at 39:1
+  39:1 u32 = built-in std::prim::u32
+  39:1 bool = built-in std::prim::bool
+  39:1 u32 = built-in std::prim::u32
+  39:1 original = function example::original
+  39:1 x = parameter at 39:1
+  39:1 take = parameter at 39:1
+  39:1 u32 = built-in std::prim::u32
+  39:1 seed = function example::seed
+  39:1 u32 = built-in std::prim::u32
+  39:1 u32 = built-in std::prim::u32
+  39:1 u32 = built-in std::prim::u32
+  39:1 merge = function example::merge
+  39:1 x = parameter at 39:1
+  39:1 y = parameter at 39:1
+failures:
+    compiler_and_generated_code_read_different_declarations
+    module_header_function_inputs_are_positional_and_do_not_replace_the_original
+test result: FAILED. 57 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.66s
+error: test failed, to rerun pass `-p proverb-resolve --test macros`
+     Running tests/parse_determinism.rs (target/debug/build/proverb-resolve/32d4e57cbb13fdb5/out/parse_determinism-32d4e57cbb13fdb5)
+running 2 tests
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
+     Running tests/projection.rs (target/debug/build/proverb-resolve/72d102489067c2b3/out/projection-72d102489067c2b3)
+running 5 tests
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/resolve.rs (target/debug/build/proverb-resolve/b28b9d82d44d2439/out/resolve-b28b9d82d44d2439)
+running 18 tests
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 30.69s
+     Running tests/session.rs (target/debug/build/proverb-resolve/ba27c0bc498141e5/out/session-ba27c0bc498141e5)
+running 10 tests
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.03s
+     Running unittests src/lib.rs (target/debug/build/proverb-syntax/01afd448657a2b01/out/proverb_syntax-01afd448657a2b01)
+running 41 tests
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+     Running tests/configuration.rs (target/debug/build/proverb-syntax/c32c5e2ccb096e14/out/configuration-c32c5e2ccb096e14)
+running 12 tests
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/parse.rs (target/debug/build/proverb-syntax/57c4b4517e9a344d/out/parse-57c4b4517e9a344d)
+running 53 tests
+test result: ok. 53 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.66s
+     Running tests/parse_cost.rs (target/debug/build/proverb-syntax/9608f80830997e06/out/parse_cost-9608f80830997e06)
+running 2 tests
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+   Doc-tests proverb_eval
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests proverb_fmt
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests proverb_resolve
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests proverb_syntax
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+error: 3 targets failed:
+    `-p proverb-eval --test expressions`
+    `-p proverb-eval --test forms`
+    `-p proverb-resolve --test macros`
+warning: unused variable: `at`
+   --> crates/types/src/check/deref.rs:650:30
+    |
+650 |     fn has_method(&mut self, at: Node<'r>, ty: Ty, name: &str, holds: bool) -> bool {
+    |                              ^^ help: if this is intentional, prefix it with an underscore: `_at`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+warning: function `hint` is never used
+   --> /home/nikhil/.job/work/proverb/3/tree/third_party/gravel/src/disk/compact.rs:197:15
+    |
+197 | pub(super) fn hint(g: &GroupHeader, i: usize) -> usize {
+    |               ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+warning: `gravel-db` (lib) generated 1 warning
+warning: `proverb-types` (lib) generated 1 warning (run `cargo fix --lib -p proverb-types` to apply 1 suggestion)
+    Finished `test` profile [optimized + debuginfo] target(s) in 7m 08s
+     Running tests/blanket.rs (target/debug/build/proverb-driver/2e18833cc56e6df3/out/blanket-2e18833cc56e6df3)
+running 7 tests
+test generated_closure_overlaps ... FAILED
+test a_declared_method_wins ... FAILED
+test drop_reads_the_table_of_a_constructor_argument ... FAILED
+test opened_witness_passes_a_nested_premise ... FAILED
+test pass_blanket_tables ... FAILED
+test run_package_examples ... FAILED
+test packages ... FAILED
+failures:
+---- generated_closure_overlaps stdout ----
+thread 'generated_closure_overlaps' (1321628) panicked at crates/driver/tests/blanket.rs:38:5:
+Output { status: ExitStatus(unix_wait_status(256, "exit status: 1")), stdout: "", stderr: "error[P0903]: the toolchain's standard library cannot be made: the standard library does not elaborate: a strategy that is no function\n  --> main.prvb\nhelp: Please report this compiler bug with the program.\n" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+---- a_declared_method_wins stdout ----
+thread 'a_declared_method_wins' (1321626) panicked at crates/driver/tests/blanket.rs:17:5:
+assertion `left == right` failed: error[P0903]: the toolchain's standard library cannot be made: the standard library does not elaborate: a strategy that is no function
+  --> main.prvb
+help: Please report this compiler bug with the program.
+  left: Some(1)
+ right: Some(3)
+---- drop_reads_the_table_of_a_constructor_argument stdout ----
+thread 'drop_reads_the_table_of_a_constructor_argument' (1321627) panicked at crates/driver/tests/blanket.rs:206:9:
+Output { status: ExitStatus(unix_wait_status(256, "exit status: 1")), stdout: "", stderr: "error[P0903]: the toolchain's standard library cannot be made: the standard library does not elaborate: a strategy that is no function\n  --> main.prvb\nhelp: Please report this compiler bug with the program.\n" }
+---- opened_witness_passes_a_nested_premise stdout ----
+thread 'opened_witness_passes_a_nested_premise' (1321629) panicked at crates/driver/tests/blanket.rs:90:5:
+assertion `left == right` failed: c dev: use std::marker::Phantom;
+#[derive(Phantom)] struct Marker<F> {}
+fn marker<F>() -> Marker<F> { Marker {} }
+trait A {fn a()->u32;}
+impl A for u8 {fn a()->u32 {4u32}}
+trait B {fn b()->u32;}
+impl<T:A> B for T {fn b()->u32 {T::a()}}
+trait C { fn c()->u32; }
+impl<T:B> C for T { fn c()->u32 {T::b().wrapping_add(1u32)} }
+fn read<T:C>()->u32 {T::c()}
+type Message = Any<|F:A| -> Marker<F>>;
+fn call(m: Message)->u32 {let Any::<F>(_p)=m; read<F>().wrapping_add(F::b())}
+fn main()->u32 {call(Any(marker<u8>()))}
+error[P0903]: the toolchain's standard library cannot be made: the standard library does not elaborate: a strategy that is no function
+  --> main.prvb
+help: Please report this compiler bug with the program.
+  left: Some(1)
+ right: Some(9)
+---- pass_blanket_tables stdout ----
+thread 'pass_blanket_tables' (1322325) panicked at crates/driver/tests/blanket.rs:90:5:
+assertion `left == right` failed: c dev: 
+trait A { fn a(&self) -> u32; }
+trait B { fn b(&self) -> u32; }
+impl<T: A> B for T { fn b(&self) -> u32 { self.a().wrapping_add(1u32) } }
+impl A for u8 { fn a(&self) -> u32 { 4u32 } }
+trait Count { fn count(&self)->u32; }
+impl<T> Count for T {fn count(&self)->u32 {2u32}}
+fn read<T:Count>(x:&T)->u32 {x.count()}
+fn open<T>(x:&T)->u32 {read<T>(&x)}
+fn h<T: B>(x: &T) -> u32 { x.b() }
+fn g<T: A>(x: &T) -> u32 { h(x) }
+fn outer<T:A>(x:&T)->u32 {g(x)}
+fn main() -> u32 { let x = 1u8; outer(&x).wrapping_add(open(&x)) }
+error[P0903]: the toolchain's standard library cannot be made: the standard library does not elaborate: a strategy that is no function
+  --> main.prvb
+help: Please report this compiler bug with the program.
+  left: Some(1)
+ right: Some(7)
+---- run_package_examples stdout ----
+thread 'run_package_examples' (1322644) panicked at crates/driver/tests/blanket.rs:90:5:
+assertion `left == right` failed: c dev: trait A { fn a(&self) -> u32; }
+trait B { fn b(&self) -> u32; }
+impl<T: A> B for T { fn b(&self) -> u32 { self.a() } }
+fn read<X: B>(x: &X) -> u32 { x.b() }
+fn f<U: A>(x: &U) -> u32 { read<U>(&x) }
+impl A for u8 {fn a(&self)->u32 {5u32}}
+fn main()->u32 { let x=1u8; f(&x) }
+error[P0903]: the toolchain's standard library cannot be made: the standard library does not elaborate: a strategy that is no function
+  --> main.prvb
+help: Please report this compiler bug with the program.
+  left: Some(1)
+ right: Some(5)
+---- packages stdout ----
+thread 'packages' (1322018) panicked at crates/driver/tests/blanket.rs:75:5:
+module.accept: error[P0903]: the toolchain's standard library cannot be made: the standard library does not elaborate: a strategy that is no function
+  --> module.accept/app
+help: Please report this compiler bug with the program.
+sibling.reject: error[P0903]: the toolchain's standard library cannot be made: the standard library does not elaborate: a strategy that is no function
+  --> sibling.reject/app
+help: Please report this compiler bug with the program.
+ordinary-return.reject: error[P0903]: the toolchain's standard library cannot be made: the standard library does not elaborate: a strategy that is no function
+  --> ordinary-return.reject/app
+help: Please report this compiler bug with the program.
+downstream.accept: error[P0903]: the toolchain's standard library cannot be made: the standard library does not elaborate: a strategy that is no function
+  --> downstream.accept/app
+help: Please report this compiler bug with the program.
+downstream-hit.reject: error[P0903]: the toolchain's standard library cannot be made: the standard library does not elaborate: a strategy that is no function
+  --> downstream-hit.reject/app
+help: Please report this compiler bug with the program.
+uncovered.reject: error[P0903]: the toolchain's standard library cannot be made: the standard library does not elaborate: a strategy that is no function
+  --> uncovered.reject/app
+help: Please report this compiler bug with the program.
+failures:
+    a_declared_method_wins
+    drop_reads_the_table_of_a_constructor_argument
+    generated_closure_overlaps
+    opened_witness_passes_a_nested_premise
+    packages
+    pass_blanket_tables
+    run_package_examples
+test result: FAILED. 0 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 36.21s
+error: test failed, to rerun pass `-p proverb-driver --test blanket`
+     Running tests/coerce.rs (target/debug/build/proverb-driver/e3a235f674807fd2/out/coerce-e3a235f674807fd2)
+running 81 tests
+test a_box_needs_a_nonempty_compatible_layout_and_a_valid_value ... FAILED
+test a_constant_projection_cannot_justify_a_universal_conversion ... FAILED
+test a_constant_setter_cannot_discard_a_replacement ... FAILED
+test a_box_retains_its_allocation has been running for over 60 seconds
+test a_builder_equation_projects_the_requested_field_path has been running for over 60 seconds
+test a_call_passes_on_the_equations_for_fields_and_groups has been running for over 60 seconds
+test a_builder_equation_projects_the_requested_field_path ... FAILED
+test a_call_passes_on_the_equations_for_fields_and_groups ... FAILED
+test a_box_retains_its_allocation ... FAILED
+test a_conversion_can_be_certified_for_all_input_snapshots has been running for over 60 seconds
+test a_conversion_can_be_certified_for_all_input_snapshots ... FAILED
+test a_directijob: 2502 hasn't finished; this is not a failure. Don't start it again. Keep waiting with: ~/.local/bin/job wait 2502

@@ -1,0 +1,4 @@
+use std::macros::Expr;
+struct S { a: u32 }
+macro fn bump(x: Expr<S>) -> Expr<()> { `{ $x.a = 43u32; }` }
+fn main() -> u32 { let mut s = S { a: 1u32 }; bump!(s); s.a }

@@ -1,0 +1,4 @@
+use std::macros::{Enum, Items, concat};
+macro fn tags<S>(e: Enum<S>) -> Items { let n = concat(e.name, "Tag"); `struct $n { v: u32 }` }
+#[derive(tags)] enum E { A, B }
+fn main() -> u32 { ETag { v: 43u32 }.v }

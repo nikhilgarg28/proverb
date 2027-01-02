@@ -1,0 +1,6 @@
+use std::ops::abort;
+use std::macros::Expr;
+fn stop(c: bool) needs(&Abort) { if c { abort(); } }
+macro fn guard(e: Expr<u32>) -> Expr<u32> { `{ stop(false); $e }` }
+fn pure_one() -> u32 { guard!(43u32) }
+fn main() -> u32 { pure_one() }

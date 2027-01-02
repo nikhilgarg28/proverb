@@ -1,0 +1,4 @@
+use std::macros::Expr;
+fn h(x: Expr<u32>) -> Expr<u32> { `$x.wrapping_add(1u32)` }
+macro fn g(x: Expr<u32>) -> Expr<u32> { let e: Expr<u32> = h(x); e }
+fn main() -> u32 { g!(42u32) }

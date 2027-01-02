@@ -1,0 +1,4 @@
+use std::macros::Expr;
+macro fn pick(i: Expr<usize>) -> Expr<u32> { `{ let a = [1u32, 2u32]; a[$i] }` }
+fn f(i: usize) -> u32 { pick!(i) }
+fn main() -> u32 { f(5usize) }

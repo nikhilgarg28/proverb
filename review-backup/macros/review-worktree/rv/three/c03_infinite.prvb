@@ -1,0 +1,4 @@
+use std::macros::Expr;
+fn spin() -> u32 { let mut i = 0u32; while true { i = i.wrapping_add(1u32); } i }
+macro fn x() -> Expr<u32> { let n = spin(); `$n` }
+fn main() -> u32 { x!() }

@@ -1,0 +1,6 @@
+trait Count { fn count(&self) -> u32; }
+universal impl<T> Count for T { fn count(&self) -> u32 { 43u32 } }
+struct S {}
+impl S { fn count(&self) -> u32 { 1u32 } }
+fn read<T>(x: &T) -> u32 { x.count() }
+fn main() -> u32 { let s = S {}; s.count().wrapping_mul(100u32).wrapping_add(read(&s)) }

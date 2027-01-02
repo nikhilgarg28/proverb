@@ -1,0 +1,5 @@
+trait Count: ?Send { fn count(&self) -> u32; }
+universal impl<T: ?Discard + ?Send> Count for T { fn count(&self) -> u32 { 43u32 } }
+#[derive(!Discard)]
+struct Lin { a: u32 }
+fn main() -> u32 { let x = Lin { a: 1u32 }; let n = x.count(); let Lin { a: _ } = x; n }

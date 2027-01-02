@@ -1,0 +1,8 @@
+use std::macros::{Struct, Items, concat};
+macro fn split<S>(s: Struct<S>) -> Items {
+    let mut out: Items = ``;
+    for f in s.fields { out += `struct $(concat(concat(s.name, "_"), f.name)) { value: $(f.ty) }`; }
+    out
+}
+#[derive(split)] struct P { a: u32, b: u32 }
+fn main() -> u32 { let v = P_a { value: 40u32 }; let w = P_b { value: 3u32 }; v.value.wrapping_add(w.value) }

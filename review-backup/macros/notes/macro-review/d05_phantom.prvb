@@ -1,0 +1,5 @@
+#[derive(Clone)]
+struct P<T> { a: u32, f: fn(&T) -> u32 }
+struct NoClone { x: u32 }
+fn g(x: &NoClone) -> u32 { x.x }
+fn main() -> u32 { let p = P { a: 43u32, f: g }; p.clone().a }

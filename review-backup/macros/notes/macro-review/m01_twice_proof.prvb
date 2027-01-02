@@ -1,0 +1,4 @@
+use std::macros::Expr;
+macro fn tw(x: Expr<u32>) -> Expr<u32> { `$x.wrapping_add($x)` }
+fn need(a: u32, h: @(a < 10u32)) -> u32 { a }
+fn main() -> u32 { let z = 4u32; tw!({ let a = z; let h: @(a < 10u32) = _; need(a, h) }) }

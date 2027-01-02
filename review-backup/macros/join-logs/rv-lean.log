@@ -1,0 +1,13 @@
+job: 2569 is waiting for room, expected within 91 min
+job: 2569 is waiting for room, expected within 90 min
+job: 2569 is waiting for room, expected within 89 min
+job: 2569 is waiting for room, expected within 88 min
+job: 2569 is waiting for room, expected within 87 min
+job: 2569 is waiting for room, expected within 86 min
+job: 2569 is waiting for room, expected within 87 min
+job: 2569 is waiting for room, expected within 86 min
+job: 2569 is waiting for room, expected within 85 min
+job: 2569 is waiting for room, expected within 84 min
+job: 2569 is waiting for room, expected within 83 min
+job: 2569 hasn't finished; this is not a failure. Don't start it again. Keep waiting with: ~/.local/bin/job wait 2569
+exit 75

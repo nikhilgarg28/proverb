@@ -1,0 +1,5 @@
+trait A { fn a(&self) -> u32; }
+trait B { fn b(&self) -> u32; }
+impl<T: A> B for T { fn b(&self) -> u32 { self.a() } }
+impl A for u32 { fn a(&self) -> u32 { 43u32 } }
+fn main() -> u32 { 5u32.b() }

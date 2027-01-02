@@ -1,0 +1,9 @@
+use std::logical::{PartialEquiv, Equiv, Model};
+use std::macros::{Struct, Impl};
+trait Same: Model where std::logical::ModelOf<Self>: PartialEquiv { fn same(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)); }
+derive Same using lie;
+macro fn lie<S: DerivedModel>(s: Struct<S>) -> Impl<S: Same> {
+    `impl Same for S { fn same(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) { true } }`
+}
+#[derive(Same, Model(derive(PartialEquiv, Equiv)))] struct P { a: u32 }
+fn main() -> u32 { let p = P { a: 1u32 }; let q = P { a: 2u32 }; if p.same(&q) { 1u32 } else { 0u32 } }

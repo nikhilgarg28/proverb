@@ -1,0 +1,7 @@
+use std::macros::Expr;
+trait A { fn a(&self) -> u32; }
+trait B: A { fn b(&self) -> u32; }
+impl A for u32 { fn a(&self) -> u32 { 40u32 } }
+impl B for u32 { fn b(&self) -> u32 { 3u32 } }
+macro fn s<T: B>(x: Expr<T>) -> Expr<u32> { `{ let v = $x; v.a().wrapping_add(v.b()) }` }
+fn main() -> u32 { s!(5u32) }

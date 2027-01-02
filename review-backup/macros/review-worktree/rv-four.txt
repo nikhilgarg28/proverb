@@ -1,0 +1,579 @@
+   Compiling similar v2.7.0
+    Finished `release` profile [optimized] target(s) in 10m 50s
+##### m02_where.prvb exit 1 9550ms
+Built /home/nikhil/.job/work/proverb/2/tree/rv/one/m02_where.prvb in memory (cranelift / dev)
+##### m01_twice_proof.prvb exit 8 9658ms
+warning[W0002]: the parameter `h` is never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/one/m01_twice_proof.prvb:3:17
+  |
+3 | fn need(a: u32, h: @(a < 10u32)) -> u32 { a }
+  |                 ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+  |
+3 | fn need(a: u32, _h: @(a < 10u32)) -> u32 { a }
+
+##### m03_superbound.prvb exit 43 9713ms
+Built /home/nikhil/.job/work/proverb/2/tree/rv/one/m03_superbound.prvb in memory (cranelift / dev)
+##### m06_derives.prvb exit 1 921ms
+error[P0017]: `#[model]` is no longer an attribute
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/one/m06_derives.prvb:2:3
+  |
+2 | #[model(derive(PartialEquiv))]
+  |   ^^^^^ not written so
+  |
+  = the derives of a structural model are arguments of `Model`
+help: write `#[derive(Model(derive(..)))]`, with the derives of the model inside `Model`
+##### m05_loop_break.prvb exit 43 1602ms
+Built /home/nikhil/.job/work/proverb/2/tree/rv/one/m05_loop_break.prvb in memory (cranelift / dev)
+##### m04_helper.prvb exit 43 1860ms
+Built /home/nikhil/.job/work/proverb/2/tree/rv/one/m04_helper.prvb in memory (cranelift / dev)
+##### m07_try_same_file.prvb exit 9 1500ms
+Built /home/nikhil/.job/work/proverb/2/tree/rv/one/m07_try_same_file.prvb in memory (cranelift / dev)
+##### c01_bomb.prvb exit 1 1908ms
+error[P0272]: placement work budget exhausted
+  --> /home/nikhil/.job/work/proverb/2/tree/rv/three/c01_bomb.prvb:28:20
+   |
+28 | fn main() -> u32 { m25!(1u32) }
+   |                    ^^^^^^^^^^ here
+help: Check the macro's definition and the code supplied at this use.
+##### c02_bomb10.prvb exit 0 1712ms
+Built /home/nikhil/.job/work/proverb/2/tree/rv/three/c02_bomb10.prvb in memory (cranelift / dev)
+##### g01_acc.prvb exit 43 1779ms
+warning[W0001]: `Enum` is imported and never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/g01_acc.prvb:1:27
+  |
+1 | use std::macros::{Struct, Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, concat};
+  |                           ^^^^ unused import
+help: remove the import
+  |
+1 | use std::macros::{Struct, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, concat};
+
+##### g02_named_local.prvb exit 43 3296ms
+warning[W0001]: `Enum` is imported and never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/g02_named_local.prvb:1:27
+  |
+1 | use std::macros::{Struct, Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, concat};
+  |                           ^^^^ unused import
+help: remove the import
+  |
+1 | use std::macros::{Struct, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, concat};
+
+##### g03_if_name.prvb exit 43 2842ms
+warning[W0001]: `Enum` is imported and never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/g03_if_name.prvb:1:27
+  |
+1 | use std::macros::{Struct, Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, concat};
+  |                           ^^^^ unused import
+help: remove the import
+  |
+1 | use std::macros::{Struct, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, concat};
+
+##### g04_while.prvb exit 43 1775ms
+warning[W0001]: `Enum` is imported and never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/g04_while.prvb:1:27
+  |
+1 | use std::macros::{Struct, Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, concat};
+  |                           ^^^^ unused import
+help: remove the import
+  |
+1 | use std::macros::{Struct, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, concat};
+
+##### g06_two_structs_loop.prvb exit 1 545ms
+warning[W0001]: `Enum` is imported and never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/g06_two_structs_loop.prvb:1:27
+  |
+1 | use std::macros::{Struct, Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, concat};
+  |                           ^^^^ unused import
+help: remove the import
+  |
+1 | use std::macros::{Struct, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, concat};
+
+##### g07_getters_for.prvb exit 1 255ms
+error[P0017]: `.*` is written after the value that it follows
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/g07_getters_for.prvb:6:54
+  |
+6 | fn main() -> u32 { let p = P { a: 40u32, b: 3u32 }; (*p.get_a()).wrapping_add(*p.get_b()) }
+  |                                                      ^ not written so
+help: write `p.get_a().*`
+  |
+6 | fn main() -> u32 { let p = P { a: 40u32, b: 3u32 }; (p.get_a().*).wrapping_add(*p.get_b()) }
+
+##### c03_infinite.prvb exit 1 6858ms
+##### g05_helper_name.prvb exit 43 1341ms
+error[P0272]: could not expand `c03_infinite::x`: the macro exceeded its step limit
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/c03_infinite.prvb:4:20
+  |
+4 | fn main() -> u32 { x!() }
+  |                    ^^^^ here
+help: Check the macro's definition and the code supplied at this use.
+warning[W0001]: `Enum` is imported and never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/g05_helper_name.prvb:1:27
+  |
+1 | use std::macros::{Struct, Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, concat};
+  |                           ^^^^ unused import
+help: remove the import
+  |
+1 | use std::macros::{Struct, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, concat};
+
+##### g08_getters_generic.prvb exit 1 294ms
+error[P0017]: `.*` is written after the value that it follows
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/g08_getters_generic.prvb:6:54
+  |
+6 | fn main() -> u32 { let p = P { a: 40u32, b: 3u32 }; (*p.get_a()).wrapping_add(*p.get_b()) }
+  |                                                      ^ not written so
+help: write `p.get_a().*`
+  |
+6 | fn main() -> u32 { let p = P { a: 40u32, b: 3u32 }; (p.get_a().*).wrapping_add(*p.get_b()) }
+
+##### g10_sum_generic.prvb exit 1 211ms
+error[P0017]: `.*` is written after the value that it follows
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/g10_sum_generic.prvb:3:45
+  |
+3 | impl Size for u32 { fn size(&self) -> u32 { *self } }
+  |                                             ^ not written so
+help: write `self.*`
+  |
+3 | impl Size for u32 { fn size(&self) -> u32 { self.* } }
+##### g09_sum_enum.prvb exit 1 407ms
+error[P0017]: `.*` is written after the value that it follows
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/g09_sum_enum.prvb:3:45
+  |
+3 | impl Size for u32 { fn size(&self) -> u32 { *self } }
+  |                                             ^ not written so
+help: write `self.*`
+  |
+3 | impl Size for u32 { fn size(&self) -> u32 { self.* } }
+##### g11_sum_generic_param.prvb exit 1 292ms
+error[P0017]: `.*` is written after the value that it follows
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/g11_sum_generic_param.prvb:3:45
+  |
+3 | impl Size for u32 { fn size(&self) -> u32 { *self } }
+  |                                             ^ not written so
+help: write `self.*`
+  |
+3 | impl Size for u32 { fn size(&self) -> u32 { self.* } }
+
+##### h01_drop_linear.prvb exit 1 389ms
+error[P0311]: a linear value would be discarded here
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h01_drop_linear.prvb:4:25
+  |
+4 | fn f(t: Token) -> u32 { skip!(t) }
+  |                         ^^^^^^^^ here
+ ::: /home/nikhil/.job/work/proverb/2/tree/rv/three/h01_drop_linear.prvb:3:46
+  |
+3 | macro fn skip(e: Expr<Token>) -> Expr<u32> { `0u32` }
+  |                                              ------ template of macro `skip`
+##### h04_borrow_conflict.prvb exit 1 262ms
+error[P0017]: `.*` is written after the value that it follows
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h04_borrow_conflict.prvb:2:32
+  |
+2 | fn bump(x: &mut u32, y: u32) { *x = (*x).wrapping_add(y); }
+  |                                ^ not written so
+help: write `x.*`
+  |
+2 | fn bump(x: &mut u32, y: u32) { x.* = (*x).wrapping_add(y); }
+
+##### h03_arg_in_branch.prvb exit 1 494ms
+error[P0311]: a linear value would be discarded here
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h03_arg_in_branch.prvb:5:34
+  |
+5 | fn f(c: bool, t: Token) -> u32 { when!(c, spend(t)) }
+  |                                  ^^^^^^^^^^^^^^^^^^ here
+ ::: /home/nikhil/.job/work/proverb/2/tree/rv/three/h03_arg_in_branch.prvb:4:59
+  |
+4 | macro fn when(c: Expr<bool>, e: Expr<u32>) -> Expr<u32> { `if $c { $e } else { 0u32 }` }
+  |                                                           ---------------------------- template of macro `when`
+##### h02_move_in_loop.prvb exit 1 887ms
+error[P0305]: the paths reaching this point disagree about which values have been moved
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h02_move_in_loop.prvb:5:25
+  |
+5 | fn f(t: Token) -> u32 { rep!(spend(t)) }
+  |                         ^^^^^^^^^^^^^^ here
+ ::: /home/nikhil/.job/work/proverb/2/tree/rv/three/h02_move_in_loop.prvb:4:43
+  |
+4 | macro fn rep(e: Expr<u32>) -> Expr<u32> { `{ let mut i = 0u32; let mut s = 0u32; while i < 3u32 { s = s.wrapping_add($e); i = i.wrapping_add(1u32); } s }` }
+  |                                           ---------------------------------------------------------------------------------------------------------------- template of macro `rep`
+##### h05_shadow_nested.prvb exit 43 521ms
+Built /home/nikhil/.job/work/proverb/2/tree/rv/three/h05_shadow_nested.prvb in memory (cranelift / dev)
+##### h06_private_cross_module.prvb exit 1 621ms
+error[P0300]: the compiler does not support this type yet
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h06_private_cross_module.prvb:8:55
+  |
+8 | fn main() -> u32 { struct Secret { w: bool } let _s = Secret { w: true }; peek!(43u32) }
+  |                                                       ^^^^^^^^^^^^^^^^^^ here
+help: This is a limitation of the compiler, not an error in the program. Please report it with a small example.
+##### h08_perm.prvb exit 1 366ms
+##### h07_private_from_arg.prvb exit 1 584ms
+error[P0204]: the field `v` of `Secret` is visible only in its module and descendants
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h07_private_from_arg.prvb:8:31
+  |
+8 | fn main() -> u32 { id!(make().v) }
+  |                               ^ `v` is not visible here
+ ::: /home/nikhil/.job/work/proverb/2/tree/rv/three/h07_private_from_arg.prvb:3:25
+  |
+3 |     pub struct Secret { v: u32 }
+  |                         - declared private to its module and descendants
+error[P0100]: nothing named `abort` is in scope
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h08_perm.prvb:2:41
+  |
+2 | fn stop(c: bool) needs(&Abort) { if c { abort(); } }
+  |                                         ^^^^^ not found
+help: the module `std::ops` declares a function `abort`: import it
+  |
+1 | use std::ops::{abort};
+  | use std::macros::Expr;
+##### h09_perm_arg.prvb exit 1 388ms
+error[P0100]: nothing named `abort` is in scope
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h09_perm_arg.prvb:2:48
+  |
+2 | fn stop(c: bool) -> u32 needs(&Abort) { if c { abort(); } 43u32 }
+  |                                                ^^^^^ not found
+help: the module `std::ops` declares a function `abort`: import it
+  |
+1 | use std::ops::{abort};
+  | use std::macros::Expr;
+##### h11_bad_eq.prvb exit 1 358ms
+error[P0271]: the template leaves this proof to be found
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h11_bad_eq.prvb:6:99
+  |
+6 |     `impl Same for S { fn same(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) { true } }`
+  |                                                                                                   ^^^^ return a written proof of the guarantee with the value
+
+error[P0203]: `P` has no method `same`
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h11_bad_eq.prvb:9:71
+  |
+##### h12_mutual.prvb exit 1 463ms
+error[P0272]: a macro whose template uses the macro itself
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h12_mutual.prvb:4:20
+  |
+4 | fn main() -> u32 { a!(1u32) }
+  |                    ^^^^^^^^ here
+help: Check the macro's definition and the code supplied at this use.
+##### h10_false_proof.prvb exit 1 900ms
+error[P0312]: cannot prove that `pick!(i)` is in bounds
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h10_false_proof.prvb:3:25
+  |
+3 | fn f(i: usize) -> u32 { pick!(i) }
+  |                         ^^^^^^^^ a bounds proof is needed here
+ ::: /home/nikhil/.job/work/proverb/2/tree/rv/three/h10_false_proof.prvb:2:46
+  |
+2 | macro fn pick(i: Expr<usize>) -> Expr<u32> { `{ let a = [1u32, 2u32]; a[$i] }` }
+  |                                              --------------------------------- template of macro `pick`
+##### h14_keyword_names.prvb exit 1 203ms
+warning[W0001]: `Enum` is imported and never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h14_keyword_names.prvb:1:27
+  |
+1 | use std::macros::{Struct, Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, concat};
+  |                           ^^^^ unused import
+help: remove the import
+  |
+1 | use std::macros::{Struct, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, concat};
+
+##### h13_raw_self.prvb exit 43 685ms
+warning[W0001]: `Enum` is imported and never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h13_raw_self.prvb:1:27
+  |
+1 | use std::macros::{Struct, Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, concat};
+  |                           ^^^^ unused import
+help: remove the import
+  |
+1 | use std::macros::{Struct, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, concat};
+
+##### h15_linear_field.prvb exit 1 517ms
+warning[W0001]: `Enum` is imported and never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h15_linear_field.prvb:1:27
+  |
+1 | use std::macros::{Struct, Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, concat};
+  |                           ^^^^ unused import
+help: remove the import
+  |
+1 | use std::macros::{Struct, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, concat};
+
+##### k02_enum_items_local.prvb exit 1 510ms
+warning[W0001]: `Struct` is imported and never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k02_enum_items_local.prvb:1:19
+  |
+1 | use std::macros::{Struct, Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+  |                   ^^^^^^ unused import
+help: remove the import
+  |
+1 | use std::macros::{Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+
+##### k01_enum_items_plain.prvb exit 43 658ms
+warning[W0001]: `Struct` is imported and never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k01_enum_items_plain.prvb:1:19
+  |
+1 | use std::macros::{Struct, Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+  |                   ^^^^^^ unused import
+help: remove the import
+  |
+1 | use std::macros::{Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+
+##### k03_enum_items_helper.prvb exit 1 221ms
+warning[W0001]: `Struct` is imported and never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k03_enum_items_helper.prvb:1:19
+  |
+1 | use std::macros::{Struct, Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+  |                   ^^^^^^ unused import
+help: remove the import
+  |
+1 | use std::macros::{Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+
+##### k04_enum_unit_mirror.prvb exit 1 188ms
+warning[W0001]: `Struct` is imported and never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k04_enum_unit_mirror.prvb:1:19
+  |
+1 | use std::macros::{Struct, Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+  |                   ^^^^^^ unused import
+help: remove the import
+  |
+1 | use std::macros::{Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+
+##### k05_enum_filter.prvb exit 1 209ms
+warning[W0001]: `Struct` is imported and never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k05_enum_filter.prvb:1:19
+  |
+1 | use std::macros::{Struct, Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+  |                   ^^^^^^ unused import
+help: remove the import
+  |
+1 | use std::macros::{Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+
+##### k06_result_items.prvb exit 1 222ms
+warning[W0001]: `Enum` is imported and never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k06_result_items.prvb:1:27
+  |
+1 | use std::macros::{Struct, Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+  |                           ^^^^ unused import
+help: remove the import
+  |
+1 | use std::macros::{Struct, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+
+##### k07_fn_if.prvb exit 1 208ms
+warning[W0001]: `Struct` is imported and never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k07_fn_if.prvb:1:19
+  |
+1 | use std::macros::{Struct, Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+  |                   ^^^^^^ unused import
+help: remove the import
+  |
+1 | use std::macros::{Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+
+##### k09_fn_loop.prvb exit 1 212ms
+warning[W0001]: `Struct` is imported and never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k09_fn_loop.prvb:1:19
+  |
+1 | use std::macros::{Struct, Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+  |                   ^^^^^^ unused import
+help: remove the import
+  |
+1 | use std::macros::{Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+
+##### k10_items_impl_trait.prvb exit 1 239ms
+error[P0013]: expected `;` after a statement, found `:`
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k10_items_impl_trait.prvb:8:31
+  |
+8 | fn main() -> u32 { if PTag { v: 1u32 }.name_len() == 2usize { 43u32 } else { 0u32 } }
+  |                               ^ `;` belongs here
+help: add `;`
+  |
+8 | fn main() -> u32 { if PTag { v;: 1u32 }.name_len() == 2usize { 43u32 } else { 0u32 } }
+
+##### k08_fn_result_wrap.prvb exit 1 386ms
+warning[W0001]: `Struct` is imported and never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k08_fn_result_wrap.prvb:1:19
+  |
+1 | use std::macros::{Struct, Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+  |                   ^^^^^^ unused import
+help: remove the import
+  |
+1 | use std::macros::{Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+
+##### k12_debug_like.prvb exit 1 213ms
+error[P0017]: `.*` is written after the value that it follows
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k12_debug_like.prvb:3:45
+  |
+3 | impl Show for u32 { fn show(&self) -> u32 { *self } }
+  |                                             ^ not written so
+help: write `self.*`
+  |
+3 | impl Show for u32 { fn show(&self) -> u32 { self.* } }
+##### k11_field_names.prvb exit 1 327ms
+warning[W0001]: `Enum` is imported and never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k11_field_names.prvb:1:27
+  |
+1 | use std::macros::{Struct, Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+  |                           ^^^^ unused import
+help: remove the import
+  |
+1 | use std::macros::{Struct, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+
+##### k13_lifetime_generic.prvb exit 1 304ms
+error[P0005]: `'a` is not how a lifetime is written
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k13_lifetime_generic.prvb:5:29
+  |
+5 | #[derive(getters)] struct P<'a> { a: &'a u32 }
+  |                             ^^ a quote starts a character, as in `'x'`
+  |
+  = a lifetime is a logical parameter like any other, with the type `Lifetime`
+help: declare it among the generic parameters as `a: Lifetime` and use it as `a`, as in `Ref<a, T>`
+
+##### k14_const_generic_subject.prvb exit 1 294ms
+warning[W0001]: `Enum` is imported and never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k14_const_generic_subject.prvb:1:27
+  |
+1 | use std::macros::{Struct, Enum, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+  |                           ^^^^ unused import
+help: remove the import
+  |
+1 | use std::macros::{Struct, Decl, Impl, Items, Fields, Field, FieldOf, Stmts, Arms, Expr, Var, Name, Fn, Elems, Error, Variants, Mode, concat};
+
+##### a02_closure_template.prvb exit 1 200ms
+error[P0209]: this closure has not captured `x`
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/two/a02_closure_template.prvb:3:72
+  |
+3 | macro fn id(x: Expr<u32>) -> Expr<u32> { `app(|n: u32| n.wrapping_add($x))` }
+  |                                                                        ^ used here
+help: List the binding in the capture list before the parameter bars. Use an owned capture for a stored callback.
+##### a01b_closure_plain.prvb exit 43 420ms
+Built /home/nikhil/.job/work/proverb/2/tree/rv/two/a01b_closure_plain.prvb in memory (cranelift / dev)
+##### a01_closure_arg.prvb exit 43 617ms
+Built /home/nikhil/.job/work/proverb/2/tree/rv/two/a01_closure_arg.prvb in memory (cranelift / dev)
+##### a05_generic_len.prvb exit 1 105ms
+error[P0271]: a fixed expression macro cannot have a const parameter
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/two/a05_generic_len.prvb:2:25
+  |
+2 | macro fn first<T: Copy, const N: usize>(x: Expr<[T; N]>) -> Expr<usize> { `{ let _v = $x; N }` }
+  |                         ^^^^^^^^^^^^^^ this value cannot cross the template boundary
+##### a04_place_arg.prvb exit 1 362ms
+error[P0220]: only a place can be assigned
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/two/a04_place_arg.prvb:3:44
+  |
+3 | macro fn bump(x: Expr<S>) -> Expr<()> { `{ $x.a = 43u32; }` }
+  |                                            ^^^^ not a place
+  |
+  = a place is a local, a field of a place, an element of one, or what an accessor yields
+##### a03_return_arg.prvb exit 43 405ms
+Built /home/nikhil/.job/work/proverb/2/tree/rv/two/a03_return_arg.prvb in memory (cranelift / dev)
+##### a06_overflow.prvb exit 1 188ms
+error[P0312]: cannot prove `a + b < pow2(32)`
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/two/a06_overflow.prvb:3:23
+  |
+3 | fn f(n: u32) -> u32 { inc!(n) }
+  |                       ^^^^^^^ here
+ ::: /home/nikhil/.job/work/proverb/2/tree/rv/two/a06_overflow.prvb:2:43
+  |
+2 | macro fn inc(x: Expr<u32>) -> Expr<u32> { `{ let v = $x; v + 1u32 }` }
+  |                                           -------------------------- template of macro `inc`
+##### a08_stored_closure.prvb exit 1 192ms
+error[P0010]: expected a closure without a `move` prefix, found `move`
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/two/a08_stored_closure.prvb:5:41
+  |
+5 | fn main() -> u32 { let k = 1u32; id!(go(move |n| n.wrapping_add(k))) }
+  |                                         ^^^^ expected a closure without a `move` prefix
+##### a07_nested_hygiene.prvb exit 43 199ms
+Built /home/nikhil/.job/work/proverb/2/tree/rv/two/a07_nested_hygiene.prvb in memory (cranelift / dev)
+##### a08b_plain.prvb exit 1 188ms
+error[P0010]: expected a closure without a `move` prefix, found `move`
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/two/a08b_plain.prvb:3:37
+  |
+3 | fn main() -> u32 { let k = 1u32; go(move |n| n.wrapping_add(k)) }
+  |                                     ^^^^ expected a closure without a `move` prefix
+##### d01_clone.prvb exit 1 202ms
+error[P0100]: nothing named `PartialEquiv` is in scope
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/two/d01_clone.prvb:1:57
+  |
+1 | #[derive(Clone, PartialEq, Eq, Structural, Model(derive(PartialEquiv, Equiv)))]
+  |                                                         ^^^^^^^^^^^^ not found
+help: the module `foundation::logical` declares a trait `PartialEquiv`: import it
+  |
+1 | use foundation::logical::{PartialEquiv};
+  | #[derive(Clone, PartialEq, Eq, Structural, Model(derive(PartialEquiv, Equiv)))]
+##### d02_generic_enum.prvb exit 43 271ms
+Built /home/nikhil/.job/work/proverb/2/tree/rv/two/d02_generic_enum.prvb in memory (cranelift / dev)
+##### d03_box_recursive.prvb exit 1 109ms
+error[P0216]: `L` holds a linear value in its variant `Cons`, and neither declares `!Discard` nor implements `Drop`
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/two/d03_box_recursive.prvb:2:18
+  |
+2 | enum L<T> { Nil, Cons(T, Box<L<T>>) }
+  |                  ^^^^ `Box<L<T>, _>` must be used exactly once
+  |
+  = a value of a linear type cannot be dropped, so neither can one that holds it unless its `Drop` consumes it; linearity is not inferred from fields
+help: declare `L` linear too
+  |
+##### d01c.prvb exit 43 415ms
+Built /home/nikhil/.job/work/proverb/2/tree/rv/two/d01c.prvb in memory (cranelift / dev)
+##### d04_missing_field.prvb exit 1 203ms
+error[P0271]: field `n` requires `Clone`
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/two/d04_missing_field.prvb:3:20
+  |
+2 | #[derive(Clone)]
+  |          ----- requested here
+3 | struct P { a: u32, n: N }
+  |                    ^ required by macro `clone_record`
+##### d05_phantom.prvb exit 1 225ms
+error[P0271]: field `f` requires `Clone`
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/two/d05_phantom.prvb:2:23
+  |
+1 | #[derive(Clone)]
+  |          ----- requested here
+2 | struct P<T> { a: u32, f: fn(&T) -> u32 }
+  |                       ^ required by macro `clone_record`
+
+error[P0225]: `P<NoClone>` does not satisfy `Clone` required by `clone`
+##### d06_linear.prvb exit 1 180ms
+error[P0271]: the declaring macro requires a Discard subject
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/two/d06_linear.prvb:1:10
+  |
+1 | #[derive(Clone, !Discard)]
+  |          ^^^^^ this type is linear
+
+error[P0203]: `P` has no method `clone`
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/two/d06_linear.prvb:3:54
+  |
+=== enums
+Eq 10 0 0.19 s 
+Structural 10 0 0.28 s 
+Clone 10 0 0.12 s 
+User 10 1 0.12 s error[P0272]: the computed expression does not match its hole
+Eq 40 0 0.89 s 
+Structural 40 0 2.53 s 
+Clone 40 0 0.22 s 
+User 40 1 0.14 s error[P0272]: the computed expression does not match its hole
+Eq 60 0 2.63 s 
+Structural 60 0 7.18 s 
+Clone 60 0 0.26 s 
+User 60 1 0.13 s error[P0272]: the computed expression does not match its hole
+Eq 100 0 11.16 s 
+Structural 100 1 0.17 s error[P0271]: could not generate the member list
+Clone 100 0 0.21 s 
+User 100 1 0.1 s error[P0271]: could not generate the member list
+=== edits
+plain add fn wall ms 77.4 visited [2]
+plain add fn wall ms 53.2 visited [2]
+plain add fn wall ms 51.3 visited [2]
+plain add fn wall ms 14.8 visited [2]
+derive add fn wall ms 79.0 visited [2]
+derive add fn wall ms 51.8 visited [2]
+derive add fn wall ms 34.6 visited [2]
+derive add fn wall ms 23.2 visited [2]
+plain add fn wall ms 21.2 visited [2]
+plain add fn wall ms 21.7 visited [2]
+plain add fn wall ms 54.0 visited [2]
+plain add fn wall ms 45.1 visited [2]
+plain add struct+impl wall ms 61.0 visited [33]
+macro add fn wall ms 17.3 visited [2]
+macro add fn wall ms 13.4 visited [2]
+macro add fn wall ms 14.4 visited [2]
+macro add fn wall ms 91.3 visited [2]
+macro add struct+impl wall ms 172.6 visited [3013]
+derive add fn wall ms 34.5 visited [2]
+derive add fn wall ms 28.6 visited [2]
+derive add fn wall ms 22.4 visited [2]
+derive add fn wall ms 28.7 visited [2]
+derive add struct+impl wall ms 65.8 visited [3015]
+universal add fn wall ms 3.1 visited []
+universal add fn wall ms 2.0 visited []
+universal add fn wall ms 1.9 visited []
+universal add fn wall ms 1.8 visited []
+universal add struct+impl wall ms 1.8 visited []

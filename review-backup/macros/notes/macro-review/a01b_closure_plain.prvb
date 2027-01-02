@@ -1,0 +1,2 @@
+fn app(f: |u32| -> u32) -> u32 { f(42u32) }
+fn main() -> u32 { let v = app(|n: u32| n.wrapping_add(1u32)); v }

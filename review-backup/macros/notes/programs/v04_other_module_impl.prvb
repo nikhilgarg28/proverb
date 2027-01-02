@@ -1,0 +1,4 @@
+mod inner { pub trait Count { fn count(&self) -> u32; } }
+use self::inner::Count;
+universal impl<T> Count for T { fn count(&self) -> u32 { 43u32 } }
+fn main() -> u32 { 5u32.count() }

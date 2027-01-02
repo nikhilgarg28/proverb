@@ -1,0 +1,3 @@
+use std::lifetime::Lend;
+fn f<T: Lend>(x: &T) -> u32 { 43u32 }
+fn main() -> u32 { let x = 5u32; f(&x) }

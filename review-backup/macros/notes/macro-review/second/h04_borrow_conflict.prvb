@@ -1,0 +1,4 @@
+use std::macros::Expr;
+fn bump(x: &mut u32, y: u32) { x = x.wrapping_add(y); }
+macro fn hold(p: Expr<u32>, e: Expr<u32>) -> Expr<u32> { `{ let r = &mut $p; let k = $e; bump(r, k); k }` }
+fn main() -> u32 { let mut x = 43u32; hold!(x, x) }

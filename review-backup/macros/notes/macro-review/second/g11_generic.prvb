@@ -1,0 +1,16 @@
+use std::macros::{Generics, Struct, Impl, FieldOf, Stmts, Var};
+trait Size { fn size(&self) -> u32; }
+impl Size for u32 { fn size(&self) -> u32 { self } }
+derive Size using size_of_it;
+macro fn size_of_it<S>(s: Struct<S>) -> Impl<S: Size> {
+    let me: Var<S> = Var::receiver();
+    let mut steps: Stmts = ``;
+    let n: Var<u32> = Var::new("n");
+    for f in s.fields { let t: Some<|T: Size| -> FieldOf<S, T>> = f.require(); steps += `$n = $n.wrapping_add($me.$t.size());`; }
+    let mut gens: Generics = ``;
+    for p in s.generics { gens += `$(p.name): Size,`; }
+    `impl<$gens> Size for S { fn size(&$me) -> u32 { let mut $n = 0u32; $steps $n } }`
+}
+#[derive(Size)] struct P<T> { a: T, b: T }
+#[derive(Size)] struct Q { p: P<u32>, c: u32 }
+fn main() -> u32 { Q { p: P { a: 40u32, b: 2u32 }, c: 1u32 }.size() }

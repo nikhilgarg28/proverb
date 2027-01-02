@@ -1,0 +1,3 @@
+use std::macros::Expr;
+macro fn first<T: Copy, const N: usize>(x: Expr<[T; N]>) -> Expr<usize> { `{ let _v = $x; N }` }
+fn main() -> u32 { let n = first!([1u32, 2u32]); if n == 2usize { 43u32 } else { 0u32 } }

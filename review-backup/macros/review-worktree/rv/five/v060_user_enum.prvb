@@ -1,0 +1,17 @@
+use std::macros::{Enum, Impl, Arms, Var};
+trait Same { fn same(&self, o: &Self) -> bool; }
+macro fn same_enum<S>(e: Enum<S>) -> Impl<S: Same> {
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    let mut arms: Arms = ``;
+    for v in e.variants {
+        let a = v.bind();
+        let mut rhs: Arms = ``;
+        for w in e.variants { let b = w.bind(); if v.name == w.name { rhs += `$(b.pat) => true,`; } else { rhs += `$(b.pat) => false,`; } }
+        arms += `$(a.pat) => match &$other { $rhs },`;
+    }
+    `impl Same for S { fn same(&$me, $other: &Self) -> bool { match &$me { $arms } } }`
+}
+derive Same using same_enum;
+#[derive(Same)] enum E { V0(u32), V1(u32), V2(u32), V3(u32), V4(u32), V5(u32), V6(u32), V7(u32), V8(u32), V9(u32), V10(u32), V11(u32), V12(u32), V13(u32), V14(u32), V15(u32), V16(u32), V17(u32), V18(u32), V19(u32), V20(u32), V21(u32), V22(u32), V23(u32), V24(u32), V25(u32), V26(u32), V27(u32), V28(u32), V29(u32), V30(u32), V31(u32), V32(u32), V33(u32), V34(u32), V35(u32), V36(u32), V37(u32), V38(u32), V39(u32), V40(u32), V41(u32), V42(u32), V43(u32), V44(u32), V45(u32), V46(u32), V47(u32), V48(u32), V49(u32), V50(u32), V51(u32), V52(u32), V53(u32), V54(u32), V55(u32), V56(u32), V57(u32), V58(u32), V59(u32) }
+fn main() -> u32 { let x = E::V0(1u32); let y = E::V1(1u32); if x.same(&y) { 1u32 } else { 43u32 } }

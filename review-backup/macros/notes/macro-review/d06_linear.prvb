@@ -1,0 +1,3 @@
+#[derive(Clone, !Discard)]
+struct P { a: u32 }
+fn main() -> u32 { let p = P { a: 43u32 }; let q = p.clone(); let P { a: _ } = p; let P { a } = q; a }

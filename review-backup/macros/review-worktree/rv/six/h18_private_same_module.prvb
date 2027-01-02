@@ -1,0 +1,8 @@
+mod inner {
+    use std::macros::Expr;
+    struct Secret { v: u32 }
+    fn open(s: Secret) -> u32 { s.v }
+    pub fn go() -> u32 { peek!(43u32) }
+    pub macro fn peek(e: Expr<u32>) -> Expr<u32> { `open(Secret { v: $e })` }
+}
+fn main() -> u32 { self::inner::go() }

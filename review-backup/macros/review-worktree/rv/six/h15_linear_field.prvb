@@ -1,0 +1,5 @@
+use std::macros::{Struct, Impl};
+#[derive(!Discard)] struct Token { id: u32 }
+macro fn drop_all<S>(s: Struct<S>) -> Impl<S> { `impl S { fn finish(self) -> u32 { 43u32 } }` }
+#[derive(drop_all, !Discard)] struct P { t: Token }
+fn main() -> u32 { P { t: Token { id: 1u32 } }.finish() }

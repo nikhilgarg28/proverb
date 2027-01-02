@@ -1,0 +1,8 @@
+use std::macros::{Enum, Items, Variants, concat};
+macro fn tags<S>(e: Enum<S>) -> Items {
+    let mut vs: Variants = ``;
+    for v in e.variants { if v.name != "B" { vs += `$(v.name),`; } }
+    `enum $(concat(e.name, "Tag")) { $vs }`
+}
+#[derive(tags)] enum E { A(u32), B }
+fn main() -> u32 { match ETag::A { ETag::A => 43u32 } }

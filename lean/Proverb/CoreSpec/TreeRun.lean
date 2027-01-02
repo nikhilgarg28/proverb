@@ -835,6 +835,8 @@ partial def whole : Val → String
   | .struct vs => "(" ++ String.intercalate "," (vs.toList.map whole) ++ ")"
   | .enum v vs => s!"#{v}" ++ whole (.struct vs)
   | .array vs => "[" ++ String.intercalate "," (vs.toList.map whole) ++ "]"
+  -- only a macro's own run makes these, and it has no output here
+  | .made .. | .label _ | .binder .. | .pack .. => "code"
 
 def result : Outcome → Option String
   | .returned v => some (whole v)
@@ -883,8 +885,8 @@ private def endless : IProgram := {
 #guard render (run endless { bytes := 400 }) == "over the bound on bytes"
 
 /-- A function with no body is the compiler's: here one that makes a
-struct of two numbers, which `main` copies twice (three nodes each) after
-two calls. -/
+value of one part, which `main` copies twice (two nodes each) after two
+calls. -/
 private def supplied : IProgram := {
   statics := [], structs := [], enums := [],
   functions := [
@@ -903,7 +905,7 @@ private def make : String → List Val → Option (Except String Val)
   | _, _ => none
 
 #guard render (run supplied) == "stuck: a call of make, which has no body"
-#guard (runCounted supplied {} make).2.steps == 8
+#guard (runCounted supplied {} make).2.steps == 6
 
 /-- A loop that never ends meets the bound on steps. -/
 private def spin : IProgram := {

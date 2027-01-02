@@ -1,0 +1,5 @@
+use std::macros::Expr;
+trait Step { fn step(&self, n: u32) -> u32; }
+fn go<F: Step>(f: F) -> u32 { f.step(42u32) }
+macro fn id(x: Expr<u32>) -> Expr<u32> { `{ let v = $x; v }` }
+fn main() -> u32 { let k = 1u32; id!(go(move |n| n.wrapping_add(k))) }

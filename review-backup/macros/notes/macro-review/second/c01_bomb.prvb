@@ -1,0 +1,28 @@
+use std::macros::Expr;
+macro fn m0(e: Expr<u32>) -> Expr<u32> { `$e.wrapping_add($e)` }
+macro fn m1(e: Expr<u32>) -> Expr<u32> { `m0!($e).wrapping_add(m0!($e))` }
+macro fn m2(e: Expr<u32>) -> Expr<u32> { `m1!($e).wrapping_add(m1!($e))` }
+macro fn m3(e: Expr<u32>) -> Expr<u32> { `m2!($e).wrapping_add(m2!($e))` }
+macro fn m4(e: Expr<u32>) -> Expr<u32> { `m3!($e).wrapping_add(m3!($e))` }
+macro fn m5(e: Expr<u32>) -> Expr<u32> { `m4!($e).wrapping_add(m4!($e))` }
+macro fn m6(e: Expr<u32>) -> Expr<u32> { `m5!($e).wrapping_add(m5!($e))` }
+macro fn m7(e: Expr<u32>) -> Expr<u32> { `m6!($e).wrapping_add(m6!($e))` }
+macro fn m8(e: Expr<u32>) -> Expr<u32> { `m7!($e).wrapping_add(m7!($e))` }
+macro fn m9(e: Expr<u32>) -> Expr<u32> { `m8!($e).wrapping_add(m8!($e))` }
+macro fn m10(e: Expr<u32>) -> Expr<u32> { `m9!($e).wrapping_add(m9!($e))` }
+macro fn m11(e: Expr<u32>) -> Expr<u32> { `m10!($e).wrapping_add(m10!($e))` }
+macro fn m12(e: Expr<u32>) -> Expr<u32> { `m11!($e).wrapping_add(m11!($e))` }
+macro fn m13(e: Expr<u32>) -> Expr<u32> { `m12!($e).wrapping_add(m12!($e))` }
+macro fn m14(e: Expr<u32>) -> Expr<u32> { `m13!($e).wrapping_add(m13!($e))` }
+macro fn m15(e: Expr<u32>) -> Expr<u32> { `m14!($e).wrapping_add(m14!($e))` }
+macro fn m16(e: Expr<u32>) -> Expr<u32> { `m15!($e).wrapping_add(m15!($e))` }
+macro fn m17(e: Expr<u32>) -> Expr<u32> { `m16!($e).wrapping_add(m16!($e))` }
+macro fn m18(e: Expr<u32>) -> Expr<u32> { `m17!($e).wrapping_add(m17!($e))` }
+macro fn m19(e: Expr<u32>) -> Expr<u32> { `m18!($e).wrapping_add(m18!($e))` }
+macro fn m20(e: Expr<u32>) -> Expr<u32> { `m19!($e).wrapping_add(m19!($e))` }
+macro fn m21(e: Expr<u32>) -> Expr<u32> { `m20!($e).wrapping_add(m20!($e))` }
+macro fn m22(e: Expr<u32>) -> Expr<u32> { `m21!($e).wrapping_add(m21!($e))` }
+macro fn m23(e: Expr<u32>) -> Expr<u32> { `m22!($e).wrapping_add(m22!($e))` }
+macro fn m24(e: Expr<u32>) -> Expr<u32> { `m23!($e).wrapping_add(m23!($e))` }
+macro fn m25(e: Expr<u32>) -> Expr<u32> { `m24!($e).wrapping_add(m24!($e))` }
+fn main() -> u32 { m25!(1u32) }

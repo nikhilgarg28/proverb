@@ -1,0 +1,4 @@
+use std::macros::{Struct, Impl};
+macro fn bump<S>(s: Struct<S>) -> Impl<S> { `impl S { fn total(self) -> u32 { let other = self; $for f in s.fields { let _k = &other.$f; } 43u32 } }` }
+#[derive(bump)] struct P { a: u32, other: bool }
+fn main() -> u32 { P { a: 1u32, other: true }.total() }

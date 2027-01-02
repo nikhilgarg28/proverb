@@ -245,7 +245,7 @@ macro fn computed_pair(e: Expr<u32>) -> Expr<u32> {
     let t = build_twice(e);
     `app_pair($t, $(build_twice(e)))`
 }
-macro fn select(on: bool) -> Expr<u32> {
+macro fn choose_twice(on: bool) -> Expr<u32> {
     `{ let k = 1u32; $if on { 2u32 | $if on { k | k } else { k } } else { 0u32 } }`
 }
 "#;
@@ -268,7 +268,7 @@ macro fn select(on: bool) -> Expr<u32> {
             })
             .collect::<Vec<_>>()
     };
-    let selection = resolved.expression_body(id("select")).unwrap();
+    let selection = resolved.expression_body(id("choose_twice")).unwrap();
     let [root, yes, inner, other, no] = selection.templates.as_slice() else {
         panic!("{:?}", selection.templates)
     };

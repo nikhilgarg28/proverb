@@ -1,0 +1,6 @@
+use std::macros::{Fn, Name, Mode};
+fn note(s: &str) {}
+fn both(a: u32, b: &u32) -> u32 { a }
+macro fn by_mode(name: Name, f: Fn) -> Fn { `fn $name $(f.signature) { $for p in f.params { $if p.mode == Mode::Value { note("value"); } } $f($(f.arguments)) }` }
+by_mode!("observed", both);
+fn main() -> u32 { let y = 1u32; observed(43u32, &y) }

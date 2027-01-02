@@ -1,0 +1,9 @@
+use std::macros::{Struct, Items, Fields, Field, concat};
+macro fn getters<S>(s: Struct<S>) -> Items {
+    let mut fields: Fields = ``;
+    for f in s.fields { let n = f.name; let slot: Field = `$n: u32,`; fields += slot; }
+    let b: Struct = `struct $(concat(s.name, "View")) { $fields }`;
+    `$b`
+}
+#[derive(getters)] struct P { a: u32, b: u32 }
+fn main() -> u32 { let v = PView { a: 40u32, b: 3u32 }; v.a.wrapping_add(v.b) }

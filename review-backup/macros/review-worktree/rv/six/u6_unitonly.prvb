@@ -1,0 +1,17 @@
+use std::macros::{Enum, Impl, Arms, Var};
+trait Same { fn same(&self, o: &Self) -> bool; }
+macro fn same_enum<S>(e: Enum<S>) -> Impl<S: Same> {
+    let me: Var<S> = Var::receiver();
+    let other: Var<S> = Var::new("other");
+    let mut arms: Arms = ``;
+    for v in e.variants {
+        let a = v.bind();
+        let mut rhs: Arms = ``;
+        for w in e.variants { let b = w.bind(); if v.name == w.name { rhs += `$(b.pat) => true,`; } else { rhs += `$(b.pat) => false,`; } }
+        arms += `$(a.pat) => match &$other { $rhs },`;
+    }
+    `impl Same for S { fn same(&$me, $other: &Self) -> bool { match &$me { $arms } } }`
+}
+derive Same using same_enum;
+#[derive(Same)] enum E { A, B }
+fn main() -> u32 { let x = E::A; let y = E::B; if x.same(&y) { 1u32 } else { 43u32 } }

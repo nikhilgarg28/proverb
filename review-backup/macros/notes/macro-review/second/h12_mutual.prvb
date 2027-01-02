@@ -1,0 +1,4 @@
+use std::macros::Expr;
+macro fn a(e: Expr<u32>) -> Expr<u32> { `b!($e)` }
+macro fn b(e: Expr<u32>) -> Expr<u32> { `a!($e)` }
+fn main() -> u32 { a!(1u32) }

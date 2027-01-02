@@ -1,0 +1,4 @@
+trait Marker {}
+universal impl<T> Marker for T {}
+fn f<T: Marker>(x: T) -> u32 { 43u32 }
+fn main() -> u32 { f(5u32) }

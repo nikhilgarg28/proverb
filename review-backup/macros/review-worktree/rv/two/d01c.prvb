@@ -1,0 +1,4 @@
+use std::logical::{PartialEquiv, Equiv};
+#[derive(Clone, PartialEq, Eq, Structural, Model(derive(PartialEquiv, Equiv)))]
+struct P { x: u32, y: bool }
+fn main() -> u32 { let p = P { x: 1u32, y: true }; let q = p.clone(); if p == q { 43u32 } else { 0u32 } }

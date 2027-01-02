@@ -1,0 +1,6 @@
+trait Count { fn count(&self) -> u32; }
+derive impl<T> Count for T { fn count(&self) -> u32 { 43u32 } }
+trait Two: Count { fn two(&self) -> u32; }
+impl Two for u32 { fn two(&self) -> u32 { self.count() } }
+fn g<T: Two>(x: &T) -> u32 { x.count().wrapping_add(x.two()) }
+fn main() -> u32 { let x = 5u32; g(&x) }

@@ -1,0 +1,9 @@
+use std::macros::{Struct, Items, Error, concat};
+macro fn one<S>(s: Struct<S>) -> Result<Items, Error> {
+    if s.fields.len() != 1usize { return Err(Error::at(s, "expected one field")); }
+    let n = concat(s.name, "One");
+    let out: Items = `struct $n { v: u32 }`;
+    Ok(out)
+}
+#[derive(one)] struct P { a: u32 }
+fn main() -> u32 { POne { v: 43u32 }.v }

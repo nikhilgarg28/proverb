@@ -1,0 +1,377 @@
+   Compiling similar v2.7.0
+    Finished `release` profile [optimized] target(s) in 10m 52s
+##### f1_let_result.prvb exit 1 5167ms
+error[P0100]: cannot declare this item
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/five/f1_let_result.prvb:4:1
+  |
+4 | macro fn wrap(name: Name, f: Fn) -> Fn { `fn $name $(f.signature) { let r = $f($(f.arguments)); tick(); r }` }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected closed declarations or a field type projected from the subject
+
+error[P0100]: nothing named `add_w` is in scope
+##### f2_method_call.prvb exit 1 5229ms
+error[P0100]: cannot declare this item
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/five/f2_method_call.prvb:4:1
+  |
+4 | macro fn wrap(name: Name, f: Fn) -> Fn { `fn $name $(f.signature) { $f($(f.arguments)).wrapping_add(1u32) }` }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected closed declarations or a field type projected from the subject
+
+error[P0100]: nothing named `add_w` is in scope
+##### f3_const.prvb exit 1 66ms
+error[P0100]: cannot declare this item
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/five/f3_const.prvb:6:1
+  |
+6 | macro fn wrap(name: Name, f: Fn) -> Fn { `fn $name $(f.signature) { note(ONE); $f($(f.arguments)) }` }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected closed declarations or a field type projected from the subject
+
+error[P0100]: nothing named `add_w` is in scope
+##### f0_forward.prvb exit 43 5312ms
+##### f4_twice.prvb exit 1 79ms
+error[P0289]: this statement ignores a value
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/five/f4_twice.prvb:5:1
+  |
+5 | wrap!("add_w", add);
+  | ^^^^^^^^^^^^^^^^^^^^ nothing uses this `u32`
+  |
+  = this is in the function `add_w` declared by `wrap`
+##### f5_if_mode.prvb exit 1 67ms
+error[P0100]: cannot declare this item
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/five/f5_if_mode.prvb:4:1
+  |
+4 | macro fn by_mode(name: Name, f: Fn) -> Fn { `fn $name $(f.signature) { $for p in f.params { $if p.mode == Mode::Value { note("value"); } } $f($(f.arguments)) }` }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected closed declarations or a
+
+error[P0100]: nothing named `observed` is in scope
+##### f8_same_enum.prvb exit 1 75ms
+error[P0100]: cannot declare this item
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/five/f8_same_enum.prvb:2:1
+  |
+2 | macro fn mk<S>(s: Enum<S>) -> Items { `fn $(concat(s.name, "_count"))() -> u32 { let mut i = 0u32; while i < 43u32 { i = i.wrapping_add(1u32); } i }` }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected closed declarations or a field type
+
+error[P0100]: nothing named `P_count` is in scope
+##### f6_local_name.prvb exit 1 115ms
+error[P0100]: cannot declare this item
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/five/f6_local_name.prvb:5:1
+  |
+5 | macro fn wrap(name: Name, f: Fn) -> Fn { `fn $(named(name)) $(f.signature) { $f($(f.arguments)) }` }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected closed declarations or a field type projected from the subject
+
+error[P0100]: nothing named `add_w` is in scope
+##### f7_struct_gen_while.prvb exit 1 134ms
+error[P0100]: cannot declare this item
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/five/f7_struct_gen_while.prvb:3:10
+  |
+3 | #[derive(mk)] struct P { a: u32 }
+  |          ^^ expected checked record declarations
+
+error[P0100]: nothing named `P_count` is in scope
+##### f9_decl.prvb exit 1 84ms
+error[P0100]: cannot declare this item
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/five/f9_decl.prvb:2:1
+  |
+2 | macro fn mk<S>(s: std::macros::Decl<S>) -> Items { `fn $(concat(s.name, "_count"))() -> u32 { let mut i = 0u32; while i < 43u32 { i = i.wrapping_add(1u32); } i }` }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected closed declarations or
+
+error[P0100]: nothing named `P_count` is in scope
+##### u2_nested_match.prvb exit 1 101ms
+error[P0272]: the computed expression does not match its hole
+  --> /home/nikhil/.job/work/proverb/2/tree/rv/five/u2_nested_match.prvb:13:5
+   |
+13 |     `impl Same for S { fn same(&$me, $other: &Self) -> bool { match &$me { $arms } } }`
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+help: Check the macro's definition and the code supplied at this use.
+##### u1_match_const.prvb exit 43 127ms
+##### v030_user_enum.prvb exit 1 99ms
+error[P0272]: the computed expression does not match its hole
+  --> /home/nikhil/.job/work/proverb/2/tree/rv/five/v030_user_enum.prvb:13:5
+   |
+13 |     `impl Same for S { fn same(&$me, $other: &Self) -> bool { match &$me { $arms } } }`
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+help: Check the macro's definition and the code supplied at this use.
+##### v060_user_enum.prvb exit 1 74ms
+error[P0272]: the computed expression does not match its hole
+  --> /home/nikhil/.job/work/proverb/2/tree/rv/five/v060_user_enum.prvb:13:5
+   |
+13 |     `impl Same for S { fn same(&$me, $other: &Self) -> bool { match &$me { $arms } } }`
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+help: Check the macro's definition and the code supplied at this use.
+##### v100_user_enum.prvb exit 1 90ms
+error[P0271]: could not generate the member list
+  --> /home/nikhil/.job/work/proverb/2/tree/rv/five/v100_user_enum.prvb:16:10
+   |
+16 | #[derive(Same)] enum E { V0(u32), V1(u32), V2(u32), V3(u32), V4(u32), V5(u32), V6(u32), V7(u32), V8(u32), V9(u32), V10(u32), V11(u32), V12(u32), V13(u32), V14(u32), V15(u32), V16(u32), V17(u32), 
+   |          ^^^^ the macro exceeded its step limit
+##### c01_bomb.prvb exit 1 279ms
+error[P0272]: placement work budget exhausted
+  --> /home/nikhil/.job/work/proverb/2/tree/rv/three/c01_bomb.prvb:28:20
+   |
+28 | fn main() -> u32 { m25!(1u32) }
+   |                    ^^^^^^^^^^ here
+help: Check the macro's definition and the code supplied at this use.
+##### c02_bomb10.prvb exit 0 268ms
+##### g01_acc.prvb exit 43 110ms
+##### g02_named_local.prvb exit 43 136ms
+##### g03_if_name.prvb exit 43 144ms
+##### g04_while.prvb exit 43 142ms
+##### g05_helper_name.prvb exit 43 187ms
+##### g06_two_structs_loop.prvb exit 1 166ms
+error[P0100]: nothing named `P_a` is in scope
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/g06_two_structs_loop.prvb:8:28
+  |
+8 | fn main() -> u32 { let v = P_a { value: 40u32 }; let w = P_b { value: 3u32 }; v.value.wrapping_add(w.value) }
+  |                            ^^^ not found
+
+error[P0100]: nothing named `P_b` is in scope
+##### c03_infinite.prvb exit 1 870ms
+error[P0272]: could not expand `c03_infinite::x`: the macro exceeded its step limit
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/c03_infinite.prvb:4:20
+  |
+4 | fn main() -> u32 { x!() }
+  |                    ^^^^ here
+help: Check the macro's definition and the code supplied at this use.
+##### g07_getters_for.prvb exit 1 212ms
+error[P0225]: `u32` does not implement `Deref`
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/g07_getters_for.prvb:6:62
+  |
+6 | fn main() -> u32 { let p = P { a: 40u32, b: 3u32 }; p.get_a().*.wrapping_add(p.get_b().*) }
+  |                                                              ^^ `.*` on `u32`
+  |
+  = `x.*` is the value that `x` leads to, as a `Box` or a `Ref` does
+##### g08_getters_generic.prvb exit 1 196ms
+error[P0271]: this observation needs a concrete receiver
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/g08_getters_generic.prvb:5:10
+  |
+5 | #[derive(getters)] struct P<T> { a: T, b: u32 }
+  |          ^^^^^^^ expected a non-generic struct
+
+error[P0203]: `P` has no method `get_a`
+##### g11_sum_generic_param.prvb exit 1 49ms
+error[P0010]: expected an implementation, found ```
+  --> /home/nikhil/.job/work/proverb/2/tree/rv/three/g11_sum_generic_param.prvb:10:44
+   |
+10 |     let mut gens: std::macros::Generics = ``; for p in s.generics { gens += `$(p.name): Size,`; }
+   |                                            ^ expected an implementation
+
+error[P0010]: expected an implementation, found `$`
+##### g09_sum_enum.prvb exit 1 93ms
+error[P0225]: `u32` does not implement `Deref`
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/g09_sum_enum.prvb:3:49
+  |
+3 | impl Size for u32 { fn size(&self) -> u32 { self.* } }
+  |                                                 ^^ `.*` on `u32`
+  |
+  = `x.*` is the value that `x` leads to, as a `Box` or a `Ref` does
+##### g10_sum_generic.prvb exit 1 95ms
+error[P0225]: `u32` does not implement `Deref`
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/g10_sum_generic.prvb:3:49
+  |
+3 | impl Size for u32 { fn size(&self) -> u32 { self.* } }
+  |                                                 ^^ `.*` on `u32`
+  |
+  = `x.*` is the value that `x` leads to, as a `Box` or a `Ref` does
+##### h01_drop_linear.prvb exit 1 114ms
+error[P0311]: a linear value would be discarded here
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h01_drop_linear.prvb:4:25
+  |
+4 | fn f(t: Token) -> u32 { skip!(t) }
+  |                         ^^^^^^^^ here
+ ::: /home/nikhil/.job/work/proverb/2/tree/rv/three/h01_drop_linear.prvb:3:46
+  |
+##### h03_arg_in_branch.prvb exit 1 128ms
+error[P0311]: a linear value would be discarded here
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h03_arg_in_branch.prvb:5:34
+  |
+5 | fn f(c: bool, t: Token) -> u32 { when!(c, spend(t)) }
+  |                                  ^^^^^^^^^^^^^^^^^^ here
+ ::: /home/nikhil/.job/work/proverb/2/tree/rv/three/h03_arg_in_branch.prvb:4:59
+  |
+##### h02_move_in_loop.prvb exit 1 189ms
+error[P0305]: the paths reaching this point disagree about which values have been moved
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h02_move_in_loop.prvb:5:25
+  |
+5 | fn f(t: Token) -> u32 { rep!(spend(t)) }
+  |                         ^^^^^^^^^^^^^^ here
+ ::: /home/nikhil/.job/work/proverb/2/tree/rv/three/h02_move_in_loop.prvb:4:43
+  |
+##### h04_borrow_conflict.prvb exit 1 160ms
+error[P0225]: `u32` does not implement `Deref`
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h04_borrow_conflict.prvb:2:33
+  |
+2 | fn bump(x: &mut u32, y: u32) { x.* = x.*.wrapping_add(y); }
+  |                                 ^^ `.*` on `u32`
+  |
+  = `x.*` is the value that `x` leads to, as a `Box` or a `Ref` does
+##### h05_shadow_nested.prvb exit 43 154ms
+##### h06_private_cross_module.prvb exit 1 195ms
+error[P0907]: the compiler produced a program its own checker rejects (rule `perm.struct`: the struct is sealed: it is built only in its own module)
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h06_private_cross_module.prvb:9:49
+  |
+9 | fn main() -> u32 { let _s = Secret { w: true }; peek!(43u32) }
+  |                                                 ^^^^^^^^^^^^ here
+ ::: /home/nikhil/.job/work/proverb/2/tree/rv/three/h06_private_cross_module.prvb:5:52
+  |
+##### h07_private_from_arg.prvb exit 1 91ms
+error[P0204]: the field `v` of `Secret` is visible only in its module and descendants
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h07_private_from_arg.prvb:8:31
+  |
+8 | fn main() -> u32 { id!(make().v) }
+  |                               ^ `v` is not visible here
+ ::: /home/nikhil/.job/work/proverb/2/tree/rv/three/h07_private_from_arg.prvb:3:25
+  |
+##### h08_perm.prvb exit 1 58ms
+error[P0224]: no local of type `Abort` is in scope for this call
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h08_perm.prvb:5:24
+  |
+5 | fn pure_one() -> u32 { guard!(43u32) }
+  |                        ^^^^^^^^^^^^^ here
+ ::: /home/nikhil/.job/work/proverb/2/tree/rv/three/h08_perm.prvb:4:45
+  |
+##### h10_false_proof.prvb exit 1 175ms
+error[P0312]: cannot prove that `pick!(i)` is in bounds
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h10_false_proof.prvb:3:25
+  |
+3 | fn f(i: usize) -> u32 { pick!(i) }
+  |                         ^^^^^^^^ a bounds proof is needed here
+ ::: /home/nikhil/.job/work/proverb/2/tree/rv/three/h10_false_proof.prvb:2:46
+  |
+##### h09_perm_arg.prvb exit 1 209ms
+##### h11_bad_eq.prvb exit 1 185ms
+error[P0224]: no local of type `Abort` is in scope for this call
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h09_perm_arg.prvb:5:28
+  |
+5 | fn pure_one() -> u32 { id!(stop(false)) }
+  |                            ^^^^^^^^^^^ here
+help: Pass the value with `# (..)`, or add it to this function's `needs`.
+error[P0271]: the template leaves this proof to be found
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h11_bad_eq.prvb:6:99
+  |
+6 |     `impl Same for S { fn same(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) { true } }`
+  |                                                                                                   ^^^^ return a written proof of the guarantee with the value
+
+error[P0203]: `P` has no method `same`
+##### h14_keyword_names.prvb exit 1 155ms
+error[P0100]: cannot declare this item
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h14_keyword_names.prvb:3:10
+  |
+3 | #[derive(view)] struct P { a: u32 }
+  |          ^^^^ expected unique identifiers and field types independent of local parameters
+##### h12_mutual.prvb exit 1 230ms
+error[P0272]: a macro whose template uses the macro itself
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h12_mutual.prvb:4:20
+  |
+4 | fn main() -> u32 { a!(1u32) }
+  |                    ^^^^^^^^ here
+help: Check the macro's definition and the code supplied at this use.
+##### h13_raw_self.prvb exit 43 212ms
+##### k01_enum_items_plain.prvb exit 43 104ms
+##### h15_linear_field.prvb exit 1 110ms
+warning[W0002]: the parameter `s` is never used
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/h15_linear_field.prvb:3:22
+  |
+3 | macro fn drop_all<S>(s: Struct<S>) -> Impl<S> { `impl S { fn finish(self) -> u32 { 43u32 } }` }
+  |                      ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+  |
+##### k02_enum_items_local.prvb exit 1 184ms
+error[P0100]: cannot declare this item
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k02_enum_items_local.prvb:2:1
+  |
+2 | macro fn tags<S>(e: Enum<S>) -> Items { let n = concat(e.name, "Tag"); `struct $n { v: u32 }` }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected closed declarations or a field type projected from the subject
+
+error[P0100]: nothing named `ETag` is in scope
+##### k04_enum_unit_mirror.prvb exit 1 131ms
+error[P0100]: cannot declare this item
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k04_enum_unit_mirror.prvb:2:1
+  |
+2 | macro fn tags<S>(e: Enum<S>) -> Items {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected closed declarations or a field type projected from the subject
+
+error[P0100]: nothing named `ETag` is in scope
+##### k03_enum_items_helper.prvb exit 1 182ms
+error[P0100]: cannot declare this item
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k03_enum_items_helper.prvb:3:1
+  |
+3 | macro fn tags<S>(e: Enum<S>) -> Items { `struct $(tag_name(e.name)) { v: u32 }` }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected closed declarations or a field type projected from the subject
+
+error[P0100]: nothing named `ETag` is in scope
+##### k05_enum_filter.prvb exit 1 156ms
+error[P0100]: cannot declare this item
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k05_enum_filter.prvb:2:1
+  |
+2 | macro fn tags<S>(e: Enum<S>) -> Items {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected closed declarations or a field type projected from the subject
+
+error[P0100]: nothing named `ETag` is in scope
+##### k06_result_items.prvb exit 1 150ms
+error[P0100]: cannot declare this item
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k06_result_items.prvb:2:1
+  |
+2 | macro fn one<S>(s: Struct<S>) -> Result<Items, Error> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected closed declarations or a field type projected from the subject
+
+error[P0100]: nothing named `POne` is in scope
+##### k07_fn_if.prvb exit 1 198ms
+error[P0100]: cannot declare this item
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k07_fn_if.prvb:2:1
+  |
+2 | macro fn wrap(name: Name, f: Fn) -> Fn {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected closed declarations or a field type projected from the subject
+
+error[P0100]: nothing named `add_w` is in scope
+##### k08_fn_result_wrap.prvb exit 1 89ms
+error[P0100]: cannot declare this item
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k08_fn_result_wrap.prvb:2:1
+  |
+2 | macro fn wrap(name: Name, f: Fn) -> Fn {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected closed declarations or a field type projected from the subject
+
+error[P0100]: nothing named `add_w` is in scope
+##### k09_fn_loop.prvb exit 1 92ms
+error[P0100]: cannot declare this item
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k09_fn_loop.prvb:2:1
+  |
+2 | macro fn wrap(name: Name, f: Fn) -> Fn {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected closed declarations or a field type projected from the subject
+
+error[P0100]: nothing named `add_w` is in scope
+##### k10_items_impl_trait.prvb exit 1 77ms
+##### k11_field_names.prvb exit 1 74ms
+error[P0272]: element 1 of the fragment does not match the array element type
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k11_field_names.prvb:5:5
+  |
+5 |     `impl S { fn names() -> [Static<str>; $(s.fields.len())] { [$ns] } }`
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ here
+help: Check the macro's definition and the code supplied at this use.
+error[P0100]: nothing named `PTag` is in scope
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k10_items_impl_trait.prvb:8:28
+  |
+8 | fn main() -> u32 { let t = PTag { v: 1u32 }; if t.name_len() == 2usize { 43u32 } else { 0u32 } }
+  |                            ^^^^ not found
+
+error[P0271]: expected expression code or a Literal value
+##### k13_lifetime_generic.prvb exit 1 152ms
+error[P0100]: nothing named `Ref` is in scope
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k13_lifetime_generic.prvb:5:47
+  |
+5 | #[derive(getters)] struct P<a: Lifetime> { a: Ref<a, u32> }
+  |                                               ^^^ not found
+help: the module `std::lifetime` declares a struct `Ref`: import it
+  |
+##### k12_debug_like.prvb exit 1 291ms
+##### k14_const_generic_subject.prvb exit 1 256ms
+error[P0271]: this observation needs a concrete receiver
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k14_const_generic_subject.prvb:5:10
+  |
+5 | #[derive(getters)] struct P<const N: usize> { a: [u32; N] }
+  |          ^^^^^^^ expected a non-generic struct
+
+error[P0203]: `P` has no method `get_a`
+error[P0225]: `u32` does not implement `Deref`
+ --> /home/nikhil/.job/work/proverb/2/tree/rv/three/k12_debug_like.prvb:3:49
+  |
+3 | impl Show for u32 { fn show(&self) -> u32 { self.* } }
+  |                                                 ^^ `.*` on `u32`
+  |
+  = `x.*` is the value that `x` leads to, as a `Box` or a `Ref` does

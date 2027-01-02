@@ -1,0 +1,4 @@
+struct N { x: u32 }
+#[derive(Clone)]
+struct P { a: u32, n: N }
+fn main() -> u32 { 0u32 }

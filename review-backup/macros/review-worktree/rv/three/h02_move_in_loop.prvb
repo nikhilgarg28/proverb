@@ -1,0 +1,6 @@
+use std::macros::Expr;
+#[derive(!Discard)] struct Token { id: u32 }
+fn spend(t: Token) -> u32 { let Token { id } = t; id }
+macro fn rep(e: Expr<u32>) -> Expr<u32> { `{ let mut i = 0u32; let mut s = 0u32; while i < 3u32 { s = s.wrapping_add($e); i = i.wrapping_add(1u32); } s }` }
+fn f(t: Token) -> u32 { rep!(spend(t)) }
+fn main() -> u32 { f(Token { id: 1u32 }) }

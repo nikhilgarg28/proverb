@@ -1,0 +1,4 @@
+use std::macros::Expr;
+macro fn inc(x: Expr<u32>) -> Expr<u32> { `{ let v = $x; v + 1u32 }` }
+fn f(n: u32) -> u32 { inc!(n) }
+fn main() -> u32 { f(1u32) }

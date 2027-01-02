@@ -1,0 +1,17 @@
+use std::macros::{Enum, Impl, Stmts, Arms, Expr, Var};
+trait Size { fn size(&self) -> u32; }
+impl Size for u32 { fn size(&self) -> u32 { self.* } }
+derive Size using size_of_it;
+macro fn size_of_it<S>(e: Enum<S>) -> Impl<S: Size> {
+    let mut arms: Arms = ``;
+    for v in e.variants {
+        let b = v.bind();
+        let mut steps: Stmts = ``;
+        let n: Var<u32> = Var::new("n");
+        for x in b.fields { let t: Some<|T: Size| -> Expr<T>> = x.require(); steps += `$n = $n.wrapping_add($t.size());`; }
+        arms += `$(b.pat) => { let mut $n = 0u32; $steps $n },`;
+    }
+    `impl Size for S { fn size(&self) -> u32 { match self { $arms } } }`
+}
+#[derive(Size)] enum E { A, B(u32), C(u32, u32) }
+fn main() -> u32 { E::C(40u32, 2u32).size().wrapping_add(E::B(1u32).size()).wrapping_add(E::A.size()) }

@@ -1,0 +1,323 @@
+796a8719f27e201df5b0ccecc6388b2e1b586181
+CHANGELOG.md
+compiler/crates/core/src/chapter13/check.rs
+compiler/crates/core/src/chapter13/tests.rs
+compiler/crates/driver/src/build.rs
+compiler/crates/driver/src/pipeline.rs
+compiler/crates/elab/src/from_typed.rs
+compiler/crates/elab/src/from_typed/logic.rs
+compiler/crates/eval/README.md
+compiler/crates/eval/src/lib.rs
+compiler/crates/eval/tests/forms.rs
+compiler/crates/fmt/tests/style.rs
+compiler/crates/resolve/src/package.rs
+compiler/crates/resolve/src/resolve.rs
+compiler/crates/syntax/GRAMMAR.md
+compiler/crates/syntax/src/configuration.rs
+compiler/crates/syntax/src/items.rs
+compiler/crates/syntax/tests/configuration.rs
+compiler/crates/testkit/src/litmus.rs
+compiler/crates/testkit/tests/compile_time_runs.rs
+compiler/crates/types/src/check.rs
+compiler/crates/types/src/check/deref.rs
+compiler/crates/types/src/coherence.rs
+compiler/crates/types/src/founded.rs
+compiler/crates/types/src/image.rs
+compiler/crates/types/src/items.rs
+compiler/crates/types/src/lib.rs
+compiler/crates/types/src/replay.rs
+compiler/crates/types/src/typed_out.rs
+compiler/crates/types/src/typed_out/logic.rs
+compiler/crates/types/tests/library-types.txt
+compiler/crates/types/tests/typed/adt_models.json
+compiler/crates/types/tests/typed/arrow_field_argument.json
+compiler/crates/types/tests/typed/assoc_indices.json
+compiler/crates/types/tests/typed/assoc_values.json
+compiler/crates/types/tests/typed/bound_indices.json
+compiler/crates/types/tests/typed/bound_member.json
+compiler/crates/types/tests/typed/call_projections.json
+compiler/crates/types/tests/typed/chains.json
+compiler/crates/types/tests/typed/contract_args.json
+compiler/crates/types/tests/typed/contract_perms.json
+compiler/crates/types/tests/typed/contracts.json
+compiler/crates/types/tests/typed/coverage.txt
+compiler/crates/types/tests/typed/defaults.json
+compiler/crates/types/tests/typed/equivalence.json
+compiler/crates/types/tests/typed/generics.json
+compiler/crates/types/tests/typed/logic_fns.json
+compiler/crates/types/tests/typed/logic_functions.json
+compiler/crates/types/tests/typed/logic_index.json
+compiler/crates/types/tests/typed/logic_unreachable.json
+compiler/crates/types/tests/typed/matching.json
+compiler/crates/types/tests/typed/methods.json
+compiler/crates/types/tests/typed/named_arms.json
+compiler/crates/types/tests/typed/operand_names.json
+compiler/crates/types/tests/typed/param_models.json
+compiler/crates/types/tests/typed/patterns.json
+compiler/crates/types/tests/typed/plain_functions.json
+compiler/crates/types/tests/typed/proof_apply.json
+compiler/crates/types/tests/typed/proof_slots.json
+compiler/crates/types/tests/typed/proofs.json
+compiler/crates/types/tests/typed/runtime_models.json
+compiler/crates/types/tests/typed/self_calls.json
+compiler/crates/types/tests/typed/slice_of_slice.json
+compiler/crates/types/tests/typed/snapshots.json
+compiler/crates/types/tests/typed/std-coverage.txt
+compiler/crates/types/tests/typed/struct_fields.json
+compiler/crates/types/tests/typed/to_nat.json
+compiler/crates/types/tests/typed/trait_wheres.json
+compiler/crates/types/tests/typed/tuple_structs.json
+compiler/crates/types/tests/typed/type_bindings.json
+compiler/crates/types/tests/typed/unit_needs.json
+compiler/crates/types/tests/types.rs
+compiler/crates/types/tests/ui/generic-methods/errors.txt
+design/decisions/README.md
+diagnostics/P0238.md
+foundation/mem/mod.prvb
+lean/Proverb/CoreSpec/Exec.lean
+lean/Proverb/CoreSpec/Rules.lean
+lean/Proverb/CoreSpec/TreeRun.lean
+lean/Reference/Check.lean
+lean/Reference/Parse/Grammar.lean
+lean/Reference/Resolve.lean
+lean/Reference/Types.lean
+lean/Reference/rule-revisions.tsv
+std/mem.prvb
+
+Auto-merging CHANGELOG.md
+CONFLICT (content): Merge conflict in CHANGELOG.md
+Auto-merging compiler/crates/backend_c/src/emit.rs
+Auto-merging compiler/crates/core/src/chapter13/check.rs
+CONFLICT (content): Merge conflict in compiler/crates/core/src/chapter13/check.rs
+Auto-merging compiler/crates/core/src/chapter13/tests.rs
+CONFLICT (content): Merge conflict in compiler/crates/core/src/chapter13/tests.rs
+Auto-merging compiler/crates/driver/src/build.rs
+CONFLICT (content): Merge conflict in compiler/crates/driver/src/build.rs
+Auto-merging compiler/crates/driver/src/jit/program.rs
+Auto-merging compiler/crates/driver/src/pipeline.rs
+CONFLICT (content): Merge conflict in compiler/crates/driver/src/pipeline.rs
+Auto-merging compiler/crates/driver/src/pipeline/callbacks.rs
+Auto-merging compiler/crates/driver/tests/build_commands.rs
+Auto-merging compiler/crates/driver/tests/chapter13_positive_gaps.txt
+Auto-merging compiler/crates/driver/tests/daemon.rs
+Auto-merging compiler/crates/elab/src/diagnostics.rs
+Auto-merging compiler/crates/elab/src/from_source.rs
+Auto-merging compiler/crates/elab/src/from_typed.rs
+CONFLICT (content): Merge conflict in compiler/crates/elab/src/from_typed.rs
+Auto-merging compiler/crates/elab/src/from_typed/logic.rs
+CONFLICT (content): Merge conflict in compiler/crates/elab/src/from_typed/logic.rs
+Auto-merging compiler/crates/elab/src/from_typed/restate.rs
+Auto-merging compiler/crates/elab/src/from_typed/search.rs
+Auto-merging compiler/crates/elab/src/from_typed/strategy.rs
+Auto-merging compiler/crates/elab/src/from_typed/tests.rs
+Auto-merging compiler/crates/erase/src/ir.rs
+Auto-merging compiler/crates/eval/README.md
+CONFLICT (content): Merge conflict in compiler/crates/eval/README.md
+Auto-merging compiler/crates/eval/src/lib.rs
+CONFLICT (content): Merge conflict in compiler/crates/eval/src/lib.rs
+Auto-merging compiler/crates/eval/src/prepare.rs
+Auto-merging compiler/crates/eval/tests/forms.rs
+CONFLICT (content): Merge conflict in compiler/crates/eval/tests/forms.rs
+Auto-merging compiler/crates/fmt/src/commas.rs
+Auto-merging compiler/crates/fmt/src/rules.rs
+Auto-merging compiler/crates/fmt/tests/style.rs
+CONFLICT (content): Merge conflict in compiler/crates/fmt/tests/style.rs
+Auto-merging compiler/crates/resolve/src/comparison_derives.rs
+Auto-merging compiler/crates/resolve/src/comparison_derives/template.rs
+Auto-merging compiler/crates/resolve/src/imports.rs
+Auto-merging compiler/crates/resolve/src/lib.rs
+Auto-merging compiler/crates/resolve/src/names.rs
+Auto-merging compiler/crates/resolve/src/package.rs
+CONFLICT (content): Merge conflict in compiler/crates/resolve/src/package.rs
+Auto-merging compiler/crates/resolve/src/resolve.rs
+CONFLICT (content): Merge conflict in compiler/crates/resolve/src/resolve.rs
+Auto-merging compiler/crates/resolve/src/session.rs
+Auto-merging compiler/crates/resolve/tests/litmus.txt
+Auto-merging compiler/crates/resolve/tests/resolve.rs
+Auto-merging compiler/crates/resolve/tests/session.rs
+Auto-merging compiler/crates/syntax/GRAMMAR.md
+CONFLICT (content): Merge conflict in compiler/crates/syntax/GRAMMAR.md
+Auto-merging compiler/crates/syntax/src/builtin.rs
+Auto-merging compiler/crates/syntax/src/configuration.rs
+CONFLICT (content): Merge conflict in compiler/crates/syntax/src/configuration.rs
+Auto-merging compiler/crates/syntax/src/expansion.rs
+Auto-merging compiler/crates/syntax/src/exprs.rs
+Auto-merging compiler/crates/syntax/src/items.rs
+CONFLICT (content): Merge conflict in compiler/crates/syntax/src/items.rs
+Auto-merging compiler/crates/syntax/src/kind.rs
+Auto-merging compiler/crates/syntax/src/lib.rs
+Auto-merging compiler/crates/syntax/src/parser.rs
+Auto-merging compiler/crates/syntax/src/tree.rs
+Auto-merging compiler/crates/syntax/tests/configuration.rs
+CONFLICT (content): Merge conflict in compiler/crates/syntax/tests/configuration.rs
+Auto-merging compiler/crates/syntax/tests/parse.rs
+Auto-merging compiler/crates/sysroot/src/lib.rs
+Auto-merging compiler/crates/testkit/src/checked.rs
+Auto-merging compiler/crates/testkit/src/litmus.rs
+CONFLICT (content): Merge conflict in compiler/crates/testkit/src/litmus.rs
+Auto-merging compiler/crates/testkit/tests/byte_forms.rs
+CONFLICT (modify/delete): compiler/crates/testkit/tests/compile_time_runs.rs deleted in origin/codex/typed-macros-build and modified in 832293dc6e.  Version 832293dc6e of compiler/crates/testkit/tests/compile_time_runs.rs left in tree.
+Auto-merging compiler/crates/testkit/tests/litmus_marks.txt
+Auto-merging compiler/crates/testkit/tests/source_execution.rs
+Auto-merging compiler/crates/typed/src/lib.rs
+Auto-merging compiler/crates/types/src/advance.rs
+Auto-merging compiler/crates/types/src/check.rs
+CONFLICT (content): Merge conflict in compiler/crates/types/src/check.rs
+Auto-merging compiler/crates/types/src/check/deref.rs
+CONFLICT (content): Merge conflict in compiler/crates/types/src/check/deref.rs
+Auto-merging compiler/crates/types/src/check/patterns.rs
+Auto-merging compiler/crates/types/src/codes.rs
+Auto-merging compiler/crates/types/src/coherence.rs
+CONFLICT (content): Merge conflict in compiler/crates/types/src/coherence.rs
+Auto-merging compiler/crates/types/src/constants.rs
+Auto-merging compiler/crates/types/src/founded.rs
+CONFLICT (content): Merge conflict in compiler/crates/types/src/founded.rs
+Auto-merging compiler/crates/types/src/image.rs
+CONFLICT (content): Merge conflict in compiler/crates/types/src/image.rs
+Auto-merging compiler/crates/types/src/items.rs
+CONFLICT (content): Merge conflict in compiler/crates/types/src/items.rs
+Auto-merging compiler/crates/types/src/keys.rs
+Auto-merging compiler/crates/types/src/lib.rs
+CONFLICT (content): Merge conflict in compiler/crates/types/src/lib.rs
+Auto-merging compiler/crates/types/src/members.rs
+Auto-merging compiler/crates/types/src/queries.rs
+Auto-merging compiler/crates/types/src/record.rs
+Auto-merging compiler/crates/types/src/replay.rs
+CONFLICT (content): Merge conflict in compiler/crates/types/src/replay.rs
+Auto-merging compiler/crates/types/src/revise.rs
+Auto-merging compiler/crates/types/src/typed_out.rs
+CONFLICT (content): Merge conflict in compiler/crates/types/src/typed_out.rs
+Auto-merging compiler/crates/types/src/typed_out/logic.rs
+CONFLICT (content): Merge conflict in compiler/crates/types/src/typed_out/logic.rs
+Auto-merging compiler/crates/types/tests/library-types.txt
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/library-types.txt
+Auto-merging compiler/crates/types/tests/litmus.txt
+Auto-merging compiler/crates/types/tests/type_decisions.rs
+Auto-merging compiler/crates/types/tests/typed/adt_models.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/adt_models.json
+Auto-merging compiler/crates/types/tests/typed/arrow_field_argument.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/arrow_field_argument.json
+Auto-merging compiler/crates/types/tests/typed/assoc_indices.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/assoc_indices.json
+Auto-merging compiler/crates/types/tests/typed/assoc_values.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/assoc_values.json
+Auto-merging compiler/crates/types/tests/typed/bound_indices.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/bound_indices.json
+Auto-merging compiler/crates/types/tests/typed/bound_member.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/bound_member.json
+Auto-merging compiler/crates/types/tests/typed/call_projections.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/call_projections.json
+Auto-merging compiler/crates/types/tests/typed/chains.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/chains.json
+Auto-merging compiler/crates/types/tests/typed/contract_args.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/contract_args.json
+Auto-merging compiler/crates/types/tests/typed/contract_perms.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/contract_perms.json
+Auto-merging compiler/crates/types/tests/typed/contracts.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/contracts.json
+Auto-merging compiler/crates/types/tests/typed/coverage.txt
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/coverage.txt
+Auto-merging compiler/crates/types/tests/typed/defaults.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/defaults.json
+Auto-merging compiler/crates/types/tests/typed/equivalence.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/equivalence.json
+Auto-merging compiler/crates/types/tests/typed/generics.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/generics.json
+Auto-merging compiler/crates/types/tests/typed/logic_fns.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/logic_fns.json
+Auto-merging compiler/crates/types/tests/typed/logic_functions.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/logic_functions.json
+Auto-merging compiler/crates/types/tests/typed/logic_index.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/logic_index.json
+Auto-merging compiler/crates/types/tests/typed/logic_unreachable.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/logic_unreachable.json
+Auto-merging compiler/crates/types/tests/typed/matching.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/matching.json
+Auto-merging compiler/crates/types/tests/typed/methods.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/methods.json
+Auto-merging compiler/crates/types/tests/typed/named_arms.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/named_arms.json
+Auto-merging compiler/crates/types/tests/typed/operand_names.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/operand_names.json
+Auto-merging compiler/crates/types/tests/typed/param_models.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/param_models.json
+Auto-merging compiler/crates/types/tests/typed/patterns.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/patterns.json
+Auto-merging compiler/crates/types/tests/typed/plain_functions.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/plain_functions.json
+Auto-merging compiler/crates/types/tests/typed/proof_apply.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/proof_apply.json
+Auto-merging compiler/crates/types/tests/typed/proof_slots.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/proof_slots.json
+Auto-merging compiler/crates/types/tests/typed/proofs.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/proofs.json
+Auto-merging compiler/crates/types/tests/typed/runtime_models.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/runtime_models.json
+Auto-merging compiler/crates/types/tests/typed/self_calls.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/self_calls.json
+Auto-merging compiler/crates/types/tests/typed/slice_of_slice.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/slice_of_slice.json
+Auto-merging compiler/crates/types/tests/typed/snapshots.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/snapshots.json
+Auto-merging compiler/crates/types/tests/typed/std-coverage.txt
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/std-coverage.txt
+Auto-merging compiler/crates/types/tests/typed/struct_fields.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/struct_fields.json
+Auto-merging compiler/crates/types/tests/typed/to_nat.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/to_nat.json
+Auto-merging compiler/crates/types/tests/typed/trait_wheres.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/trait_wheres.json
+Auto-merging compiler/crates/types/tests/typed/tuple_structs.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/tuple_structs.json
+Auto-merging compiler/crates/types/tests/typed/type_bindings.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/type_bindings.json
+Auto-merging compiler/crates/types/tests/typed/unit_needs.json
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/typed/unit_needs.json
+Auto-merging compiler/crates/types/tests/types.rs
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/types.rs
+Auto-merging compiler/crates/types/tests/ui/generic-methods/errors.txt
+CONFLICT (content): Merge conflict in compiler/crates/types/tests/ui/generic-methods/errors.txt
+Auto-merging compiler/xtask/src/main.rs
+Auto-merging compiler/xtask/src/parse_reference.rs
+Auto-merging compiler/xtask/src/reference.rs
+Auto-merging compiler/xtask/src/runtime.rs
+Auto-merging design/decisions/README.md
+CONFLICT (content): Merge conflict in design/decisions/README.md
+Auto-merging diagnostics/P0002.md
+Auto-merging diagnostics/P0238.md
+CONFLICT (content): Merge conflict in diagnostics/P0238.md
+Auto-merging foundation/cmp/mod.prvb
+Auto-merging foundation/lib.prvb
+Auto-merging foundation/mem/mod.prvb
+CONFLICT (content): Merge conflict in foundation/mem/mod.prvb
+Auto-merging foundation/option/option.prvb
+Auto-merging lean/Proverb/CoreSpec/Exec.lean
+CONFLICT (content): Merge conflict in lean/Proverb/CoreSpec/Exec.lean
+Auto-merging lean/Proverb/CoreSpec/KernelLitmus.lean
+Auto-merging lean/Proverb/CoreSpec/Rules.lean
+CONFLICT (content): Merge conflict in lean/Proverb/CoreSpec/Rules.lean
+Auto-merging lean/Proverb/CoreSpec/TreeRun.lean
+CONFLICT (content): Merge conflict in lean/Proverb/CoreSpec/TreeRun.lean
+Auto-merging lean/Reference/Check.lean
+CONFLICT (content): Merge conflict in lean/Reference/Check.lean
+Auto-merging lean/Reference/GenericQueries.lean
+Auto-merging lean/Reference/Parse/Grammar.lean
+CONFLICT (content): Merge conflict in lean/Reference/Parse/Grammar.lean
+Auto-merging lean/Reference/Parse/Lex.lean
+Auto-merging lean/Reference/Resolve.lean
+CONFLICT (content): Merge conflict in lean/Reference/Resolve.lean
+Auto-merging lean/Reference/Types.lean
+CONFLICT (content): Merge conflict in lean/Reference/Types.lean
+Auto-merging lean/Reference/rule-revisions.tsv
+CONFLICT (content): Merge conflict in lean/Reference/rule-revisions.tsv
+Auto-merging lean/Reference/rule-status.tsv
+Auto-merging lean/lakefile.toml
+Auto-merging litmus/gen-recursion/implementation-for-all-types-grows.reject.prvb
+Auto-merging spec/16-modules.md
+Auto-merging std/clone.prvb
+Auto-merging std/cmp.prvb
+Auto-merging std/lifetime/api.prvb
+Auto-merging std/mem.prvb
+CONFLICT (content): Merge conflict in std/mem.prvb
+Auto-merging std/prim-u8.template
+Auto-merging std/prim.prvb

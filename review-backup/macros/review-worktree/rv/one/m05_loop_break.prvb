@@ -1,0 +1,3 @@
+use std::macros::Expr;
+macro fn l(x: Expr<u32>) -> Expr<u32> { `{ let mut i = 0u32; let mut s = 0u32; while i < 2u32 { s = s.wrapping_add($x); i = i.wrapping_add(1u32); } s }` }
+fn main() -> u32 { let mut n = 0u32; loop { let _v = l!({ if n == 3u32 { break; } n = n.wrapping_add(1u32); 5u32 }); } n.wrapping_add(40u32) }

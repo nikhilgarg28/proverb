@@ -1,0 +1,12 @@
+use std::macros::{Decl, Impl, Arms, Expr};
+trait Show { fn show(&self) -> u32; }
+impl Show for u32 { fn show(&self) -> u32 { self } }
+derive Show using show_any;
+fn arm_body(fields: std::macros::ConstArray<Expr>) -> Expr<u32> { let n = fields.len(); if n == 0usize { `0u32` } else { `43u32` } }
+macro fn show_any<S>(d: Decl<S>) -> Impl<S: Show> {
+    let mut arms: Arms = ``;
+    match d.as_enum() { Some(e) => { for v in e.variants { let b = v.bind(); arms += `$(b.pat) => $(arm_body(b.fields)),`; } }, None => {} }
+    `impl Show for S { fn show(&self) -> u32 { match self { $arms } } }`
+}
+#[derive(Show)] enum E { A, B(u32) }
+fn main() -> u32 { E::B(1u32).show() }

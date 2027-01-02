@@ -1,0 +1,8 @@
+mod inner {
+    use std::macros::Expr;
+    pub struct Secret { v: u32 }
+    pub fn make() -> Secret { Secret { v: 43u32 } }
+    pub macro fn id(e: Expr<u32>) -> Expr<u32> { `$e` }
+}
+use self::inner::{id, make};
+fn main() -> u32 { id!(make().v) }

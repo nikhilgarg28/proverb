@@ -1,0 +1,3 @@
+trait Count { fn count(&self) -> u32 { 43u32 } }
+derive impl<T> Count for T {}
+fn main() -> u32 { 5u32.count() }

@@ -1,0 +1,4 @@
+trait A { fn a(&self) -> u32; }
+trait Count { fn count(&self) -> u32; }
+universal impl<T: A> Count for T { fn count(&self) -> u32 { self.a() } }
+fn main() -> u32 { 0u32 }

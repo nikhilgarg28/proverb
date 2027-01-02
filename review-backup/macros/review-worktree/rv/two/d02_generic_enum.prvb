@@ -1,0 +1,3 @@
+#[derive(Clone)]
+enum Tree<T> { Leaf(T), Pair(T, T), Nil }
+fn main() -> u32 { let t = Tree::Pair(40u32, 3u32); match t.clone() { Tree::Leaf(a) => a, Tree::Pair(a, b) => a.wrapping_add(b), Tree::Nil => 0u32 } }

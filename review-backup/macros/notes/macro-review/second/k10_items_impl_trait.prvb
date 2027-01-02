@@ -1,0 +1,8 @@
+use std::macros::{Struct, Items, concat};
+trait Named { fn name_len(&self) -> usize; }
+macro fn mk<S>(s: Struct<S>) -> Items {
+    let b: Struct = `struct $(concat(s.name, "Tag")) { v: u32 }`;
+    `$b impl Named for $(b.ty) { fn name_len(&self) -> usize { $(s.fields.len()) } }`
+}
+#[derive(mk)] struct P { a: u32, c: u32 }
+fn main() -> u32 { let t = PTag { v: 1u32 }; if t.name_len() == 2usize { 43u32 } else { 0u32 } }

@@ -1,0 +1,4 @@
+trait Out { type O; fn out(&self) -> u32; }
+universal impl<T> Out for T { type O = u32; fn out(&self) -> u32 { 43u32 } }
+fn f(y: <bool as Out>::O) -> u32 { y }
+fn main() -> u32 { f(43u32) }

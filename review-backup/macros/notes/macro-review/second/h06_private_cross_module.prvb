@@ -1,0 +1,9 @@
+mod inner {
+    use std::macros::Expr;
+    struct Secret { v: u32 }
+    fn open(s: Secret) -> u32 { s.v }
+    pub macro fn peek(e: Expr<u32>) -> Expr<u32> { `open(Secret { v: $e })` }
+}
+use self::inner::peek;
+struct Secret { w: bool }
+fn main() -> u32 { let _s = Secret { w: true }; peek!(43u32) }

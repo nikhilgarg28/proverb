@@ -1,0 +1,1442 @@
+compile-time	UNKNOWN STEP	﻿2027-01-01T13:11:15.5703143Z Current runner version: '2.338.2'
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5721133Z ##[group]Runner Image Provisioner
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5721807Z Hosted Compute Agent
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5722358Z Version: 20261111.635
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5722810Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5723349Z Build Date: 2026-11-11T01:49:01Z
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5723843Z Worker ID: {84f0d742-e6f6-4109-a0b2-716eb1be7fcf}
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5724366Z Region: us-west-2
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5724775Z Cloud: AWS
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5725146Z ##[endgroup]
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5726163Z ##[group]Operating System
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5727021Z Ubuntu
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5727403Z 24.04.5
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5727783Z LTS
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5728147Z ##[endgroup]
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5728525Z ##[group]Runner Image
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5728987Z Image: ubuntu-24.04
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5729386Z Version: 20261129.29.1
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5730322Z Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20261129.29/images/ubuntu/Ubuntu2404-Readme.md
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5731386Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20261129.29
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5732231Z ##[endgroup]
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5733177Z ##[group]GITHUB_TOKEN Permissions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5734841Z Contents: read
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5735252Z Metadata: read
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5735672Z PullRequests: read
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5736133Z ##[endgroup]
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5737985Z Secret source: Actions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5738669Z Cache mode: write
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5739165Z Prepare workflow directory
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.5969746Z Prepare all required actions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:15.6022372Z Getting action download info
+compile-time	UNKNOWN STEP	2027-01-01T13:11:16.0270355Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+compile-time	UNKNOWN STEP	2027-01-01T13:11:16.9356495Z Download action repository 'Swatinem/rust-cache@v2' (SHA:d1527c8f67ef9af357290475d4af4b0fab8f12e0)
+compile-time	UNKNOWN STEP	2027-01-01T13:11:17.3595410Z Complete job name: compile-time
+compile-time	UNKNOWN STEP	2027-01-01T13:11:17.4337541Z ##[group]Run actions/checkout@v4
+compile-time	UNKNOWN STEP	2027-01-01T13:11:17.4338750Z with:
+compile-time	UNKNOWN STEP	2027-01-01T13:11:17.4339442Z   fetch-depth: 0
+compile-time	UNKNOWN STEP	2027-01-01T13:11:17.4340208Z   repository: nikhilgarg28/proverb
+compile-time	UNKNOWN STEP	2027-01-01T13:11:17.4346691Z   token: ***
+compile-time	UNKNOWN STEP	2027-01-01T13:11:17.4347461Z   ssh-strict: true
+compile-time	UNKNOWN STEP	2027-01-01T13:11:17.4348226Z   ssh-user: git
+compile-time	UNKNOWN STEP	2027-01-01T13:11:17.4348980Z   persist-credentials: true
+compile-time	UNKNOWN STEP	2027-01-01T13:11:17.4349801Z   clean: true
+compile-time	UNKNOWN STEP	2027-01-01T13:11:17.4350570Z   sparse-checkout-cone-mode: true
+compile-time	UNKNOWN STEP	2027-01-01T13:11:17.4351451Z   fetch-tags: false
+compile-time	UNKNOWN STEP	2027-01-01T13:11:17.4352206Z   show-progress: true
+compile-time	UNKNOWN STEP	2027-01-01T13:11:17.4352978Z   lfs: false
+compile-time	UNKNOWN STEP	2027-01-01T13:11:17.4353685Z   submodules: false
+compile-time	UNKNOWN STEP	2027-01-01T13:11:17.4354472Z   set-safe-directory: true
+compile-time	UNKNOWN STEP	2027-01-01T13:11:17.4355342Z   allow-unsafe-pr-checkout: false
+compile-time	UNKNOWN STEP	2027-01-01T13:11:17.4356547Z ##[endgroup]
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.3078927Z Syncing repository: nikhilgarg28/proverb
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.3080468Z ##[group]Getting Git version info
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.3081061Z Working directory is '/home/runner/work/proverb/proverb'
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.3081797Z [command]/usr/bin/git version
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.3886007Z git version 2.56.1
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.3901972Z ##[endgroup]
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.3913922Z Temporarily overriding HOME='/home/runner/work/_temp/c86e7079-2624-427c-800e-e8eab14c8b78' before making global git config changes
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.3914839Z Adding repository directory to the temporary git global config as a safe directory
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.3918633Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/proverb/proverb
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.3978555Z Deleting the contents of '/home/runner/work/proverb/proverb'
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.3981124Z ##[group]Initializing the repository
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.3984480Z [command]/usr/bin/git init /home/runner/work/proverb/proverb
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4821724Z hint: Using 'master' as the name for the initial branch. This default branch name
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4822330Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4823182Z hint: to use in all of your new repositories, which will suppress this warning,
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4823516Z hint: call:
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4823696Z hint:
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4823969Z hint: 	git config --global init.defaultBranch <name>
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4824223Z hint:
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4824481Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4824871Z hint: 'development'. The just-created branch can be renamed via this command:
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4825184Z hint:
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4825378Z hint: 	git branch -m <name>
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4825577Z hint:
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4825854Z hint: Disable this message with "git config set advice.defaultBranchName false"
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4838614Z Initialized empty Git repository in /home/runner/work/proverb/proverb/.git/
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4847305Z [command]/usr/bin/git remote add origin https://github.com/nikhilgarg28/proverb
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4900948Z ##[endgroup]
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4901554Z ##[group]Disabling automatic garbage collection
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4903794Z [command]/usr/bin/git config --local gc.auto 0
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4927473Z ##[endgroup]
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4928008Z ##[group]Setting up auth
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4932791Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.4960956Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.6492156Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.6519624Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.6672185Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.6694616Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.6847711Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.6877025Z ##[endgroup]
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.6877629Z ##[group]Fetching the repository
+compile-time	UNKNOWN STEP	2027-01-01T13:11:19.6889427Z [command]/usr/bin/git -c protocol.version=2 fetch --prune --no-recurse-submodules origin +refs/heads/*:refs/remotes/origin/* +refs/tags/*:refs/tags/* +cefc6498675d8209d192ba7a55040c0cfddfd54d:refs/remotes/pull/1281/merge
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9116954Z From https://github.com/nikhilgarg28/proverb
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9117789Z  * [new branch]            archive/std-before-fixtures-9e3f20631 -> origin/archive/std-before-fixtures-9e3f20631
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9118724Z  * [new branch]            archive/std-before-sized-22ba44854 -> origin/archive/std-before-sized-22ba44854
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9119704Z  * [new branch]            archive/std-before-thematic-47611d074 -> origin/archive/std-before-thematic-47611d074
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9120302Z  * [new branch]            async-split-stacks      -> origin/async-split-stacks
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9120755Z  * [new branch]            borrow-law-calls        -> origin/borrow-law-calls
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9121221Z  * [new branch]            build-whenever-traits   -> origin/build-whenever-traits
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9121694Z  * [new branch]            capabilities-design     -> origin/capabilities-design
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9122158Z  * [new branch]            chained-hash-map        -> origin/chained-hash-map
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9122635Z  * [new branch]            checker-speed           -> origin/checker-speed
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9123065Z  * [new branch]            claude/753-join-wip     -> origin/claude/753-join-wip
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9123567Z  * [new branch]            claude/admit-program-once -> origin/claude/admit-program-once
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9124334Z  * [new branch]            claude/admitted-std     -> origin/claude/admitted-std
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9124804Z  * [new branch]            claude/any-bound-indices -> origin/claude/any-bound-indices
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9125456Z  * [new branch]            claude/arena-any-allocator -> origin/claude/arena-any-allocator
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9126041Z  * [new branch]            claude/argument-members -> origin/claude/argument-members
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9126840Z  * [new branch]            claude/arith-certificate-trial -> origin/claude/arith-certificate-trial
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9127480Z  * [new branch]            claude/asm-behind-borrow -> origin/claude/asm-behind-borrow
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9127920Z  * [new branch]            claude/asm-borrow       -> origin/claude/asm-borrow
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9128317Z  * [new branch]            claude/asm-core         -> origin/claude/asm-core
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9128759Z  * [new branch]            claude/asm-dev-builds   -> origin/claude/asm-dev-builds
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9129192Z  * [new branch]            claude/asm-labels       -> origin/claude/asm-labels
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9129605Z  * [new branch]            claude/asm-memory       -> origin/claude/asm-memory
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9130024Z  * [new branch]            claude/asm-names        -> origin/claude/asm-names
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9130434Z  * [new branch]            claude/asm-operands     -> origin/claude/asm-operands
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9130894Z  * [new branch]            claude/asm-parse        -> origin/claude/asm-parse
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9131306Z  * [new branch]            claude/asm-types        -> origin/claude/asm-types
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9131779Z  * [new branch]            claude/assign-replace-then-drop -> origin/claude/assign-replace-then-drop
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9132332Z  * [new branch]            claude/assignment-order-text -> origin/claude/assignment-order-text
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9133098Z  * [new branch]            claude/assoc-bindings-core -> origin/claude/assoc-bindings-core
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9133598Z  * [new branch]            claude/atomic-links     -> origin/claude/atomic-links
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9134017Z  * [new branch]            claude/auto-strategy-spike -> origin/claude/auto-strategy-spike
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9134655Z  * [new branch]            claude/basics-into-foundation -> origin/claude/basics-into-foundation
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9135298Z  * [new branch]            claude/bench-parse-source -> origin/claude/bench-parse-source
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9135838Z  * [new branch]            claude/bit-and-bounds   -> origin/claude/bit-and-bounds
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9136588Z  * [new branch]            claude/block-lengths-core -> origin/claude/block-lengths-core
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9137085Z  * [new branch]            claude/borrowed-gives-design -> origin/claude/borrowed-gives-design
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9137499Z  * [new branch]            claude/box-vec-compiler-gaps -> origin/claude/box-vec-compiler-gaps
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9137893Z  * [new branch]            claude/box-vec-wip-handoff -> origin/claude/box-vec-wip-handoff
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9138316Z  * [new branch]            claude/c-single-parens  -> origin/claude/c-single-parens
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9138770Z  * [new branch]            claude/cells-and-transmute -> origin/claude/cells-and-transmute
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9139225Z  * [new branch]            claude/census-typed-stops -> origin/claude/census-typed-stops
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9139677Z  * [new branch]            claude/char-casts       -> origin/claude/char-casts
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9140113Z  * [new branch]            claude/charter-deed-build -> origin/claude/charter-deed-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9140567Z  * [new branch]            claude/charter-deed-design -> origin/claude/charter-deed-design
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9140940Z  * [new branch]            claude/check-main-12fd354a -> origin/claude/check-main-12fd354a
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9141304Z  * [new branch]            claude/ci-bridge-tests  -> origin/claude/ci-bridge-tests
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9141648Z  * [new branch]            claude/ci-no-core-dumps -> origin/claude/ci-no-core-dumps
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9142192Z  * [new branch]            claude/ci-pin-ubuntu-24 -> origin/claude/ci-pin-ubuntu-24
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9142638Z  * [new branch]            claude/ci-speed         -> origin/claude/ci-speed
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9143039Z  * [new branch]            claude/ci-split         -> origin/claude/ci-split
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9143454Z  * [new branch]            claude/claims-and-send  -> origin/claude/claims-and-send
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9143904Z  * [new branch]            claude/clean-build-scaling -> origin/claude/clean-build-scaling
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9144377Z  * [new branch]            claude/clean-build-tools -> origin/claude/clean-build-tools
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9144992Z  * [new branch]            claude/closed-on-implementations-on-main -> origin/claude/closed-on-implementations-on-main
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9145633Z  * [new branch]            claude/closed-terms-judged-once -> origin/claude/closed-terms-judged-once
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9146190Z  * [new branch]            claude/closure-facts    -> origin/claude/closure-facts
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9146877Z  * [new branch]            claude/closure-facts-joined -> origin/claude/closure-facts-joined
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9147237Z  * [new branch]            claude/closure-jobs     -> origin/claude/closure-jobs
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9147560Z  * [new branch]            claude/closure-lists    -> origin/claude/closure-lists
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9147968Z  * [new branch]            claude/closure-lists-complete-joined -> origin/claude/closure-lists-complete-joined
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9148382Z  * [new branch]            claude/closure-logic    -> origin/claude/closure-logic
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9148745Z  * [new branch]            claude/closure-needs-joined -> origin/claude/closure-needs-joined
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9149672Z  * [new branch]            claude/closure-needs-two-modes -> origin/claude/closure-needs-two-modes
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9150184Z  * [new branch]            claude/closure-permissions -> origin/claude/closure-permissions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9150621Z  * [new branch]            claude/closures-borrow-as-calls-do -> origin/claude/closures-borrow-as-calls-do
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9151094Z  * [new branch]            claude/closures-kept-with-borrows -> origin/claude/closures-kept-with-borrows
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9151646Z  * [new branch]            claude/compiler-verification-handoff -> origin/claude/compiler-verification-handoff
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9152153Z  * [new branch]            claude/compound-values  -> origin/claude/compound-values
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9152610Z  * [new branch]            claude/concrete-impl-calls -> origin/claude/concrete-impl-calls
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9153000Z  * [new branch]            claude/const-expressions -> origin/claude/const-expressions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9153345Z  * [new branch]            claude/const-local      -> origin/claude/const-local
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9153674Z  * [new branch]            claude/const-members    -> origin/claude/const-members
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9154036Z  * [new branch]            claude/const-of-applied-type -> origin/claude/const-of-applied-type
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9154410Z  * [new branch]            claude/const-parameters -> origin/claude/const-parameters
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9154774Z  * [new branch]            claude/const-values-core -> origin/claude/const-values-core
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9155139Z  * [new branch]            claude/const-values-source -> origin/claude/const-values-source
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9155544Z  * [new branch]            claude/constant-argument-proof -> origin/claude/constant-argument-proof
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9155966Z  * [new branch]            claude/conversion-values-build -> origin/claude/conversion-values-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9156623Z  * [new branch]            claude/copy-permissions-build -> origin/claude/copy-permissions-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9157110Z  * [new branch]            claude/copy-small-values -> origin/claude/copy-small-values
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9157544Z  * [new branch]            claude/core-conformance-1-lean-rules -> origin/claude/core-conformance-1-lean-rules
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9158066Z  * [new branch]            claude/core-logical-results -> origin/claude/core-logical-results
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9158427Z  * [new branch]            claude/core-model-size  -> origin/claude/core-model-size
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9158775Z  * [new branch]            claude/corp-hole-options -> origin/claude/corp-hole-options
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9159148Z  * [new branch]            claude/dangling-pointer-rfc -> origin/claude/dangling-pointer-rfc
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9159520Z  * [new branch]            claude/decide-build-base -> origin/claude/decide-build-base
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9159907Z  * [new branch]            claude/decide-propositions-ids -> origin/claude/decide-propositions-ids
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9160340Z  * [new branch]            claude/decide-propositions-next -> origin/claude/decide-propositions-next
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9160796Z  * [new branch]            claude/decide-propositions-on-534 -> origin/claude/decide-propositions-on-534
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9161255Z  * [new branch]            claude/decide-propositions-queue -> origin/claude/decide-propositions-queue
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9161718Z  * [new branch]            claude/decide-propositions-round2 -> origin/claude/decide-propositions-round2
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9162171Z  * [new branch]            claude/decide-propositions-slices -> origin/claude/decide-propositions-slices
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9162575Z  * [new branch]            claude/decide-search-ids -> origin/claude/decide-search-ids
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9163016Z  * [new branch]            claude/decider-right-side-recursion-next -> origin/claude/decider-right-side-recursion-next
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9163492Z  * [new branch]            claude/decider-table-on-main -> origin/claude/decider-table-on-main
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9163905Z  * [new branch]            claude/deed-binding     -> origin/claude/deed-binding
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9164294Z  * [new branch]            claude/deed-bound       -> origin/claude/deed-bound
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9164680Z  * [new branch]            claude/definitions-after-evidence -> origin/claude/definitions-after-evidence
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9165066Z  * [new branch]            claude/denied-facts     -> origin/claude/denied-facts
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9165395Z  * [new branch]            claude/denied-facts-534 -> origin/claude/denied-facts-534
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9165747Z  * [new branch]            claude/denied-facts-next -> origin/claude/denied-facts-next
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9166089Z  * [new branch]            claude/dep-cases-agent3 -> origin/claude/dep-cases-agent3
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9166596Z  * [new branch]            claude/deref-as-rust-rfc -> origin/claude/deref-as-rust-rfc
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9166940Z  * [new branch]            claude/deref-steps      -> origin/claude/deref-steps
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9167346Z  * [new branch]            claude/descriptors-by-value-evidence -> origin/claude/descriptors-by-value-evidence
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9167784Z  * [new branch]            claude/dev-loop-etwo4j  -> origin/claude/dev-loop-etwo4j
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9168122Z  * [new branch]            claude/dev-loop-main    -> origin/claude/dev-loop-main
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9168453Z  * [new branch]            claude/dev-loop-q5jiel  -> origin/claude/dev-loop-q5jiel
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9168780Z  * [new branch]            claude/dev-profile      -> origin/claude/dev-profile
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9169143Z  * [new branch]            claude/dev-specialize-tables -> origin/claude/dev-specialize-tables
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9169515Z  * [new branch]            claude/drops-of-parts   -> origin/claude/drops-of-parts
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9169839Z  * [new branch]            claude/edit-costs       -> origin/claude/edit-costs
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9170259Z  * [new branch]            claude/elab-clippy-test-module-1796850900 -> origin/claude/elab-clippy-test-module-1796850900
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9170685Z  * [new branch]            claude/elab-gate-b7     -> origin/claude/elab-gate-b7
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9171112Z  * [new branch]            claude/elab-receiver-indices -> origin/claude/elab-receiver-indices
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9171537Z  * [new branch]            claude/elab-ui-rerecord-1796852419 -> origin/claude/elab-ui-rerecord-1796852419
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9171986Z  * [new branch]            claude/enum-models-at-their-level -> origin/claude/enum-models-at-their-level
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9172399Z  * [new branch]            claude/equal-integers-rfc -> origin/claude/equal-integers-rfc
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9172758Z  * [new branch]            claude/equal-models-lint -> origin/claude/equal-models-lint
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9173104Z  * [new branch]            claude/equiv-law-speed  -> origin/claude/equiv-law-speed
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9173460Z  * [new branch]            claude/erase-growing-types -> origin/claude/erase-growing-types
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9173866Z  * [new branch]            claude/etwo4j-rfc0046   -> origin/claude/etwo4j-rfc0046
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9174229Z  * [new branch]            claude/etwo4j-with-slices -> origin/claude/etwo4j-with-slices
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9174705Z  * [new branch]            claude/fact-table       -> origin/claude/fact-table
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9175066Z  * [new branch]            claude/faster-check-base -> origin/claude/faster-check-base
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9175432Z  * [new branch]            claude/fill-on-ids      -> origin/claude/fill-on-ids
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9175794Z  * [new branch]            claude/final-in-results -> origin/claude/final-in-results
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9176160Z  * [new branch]            claude/fix-main-checks  -> origin/claude/fix-main-checks
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9176735Z  * [new branch]            claude/fix-tuple-past-twelve -> origin/claude/fix-tuple-past-twelve
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9177165Z  * [new branch]            claude/fix-using-eq-span -> origin/claude/fix-using-eq-span
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9177579Z  * [new branch]            claude/fix-written-form-only -> origin/claude/fix-written-form-only
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9178030Z  * [new branch]            claude/fixture-ledger   -> origin/claude/fixture-ledger
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9178381Z  * [new branch]            claude/for-loops        -> origin/claude/for-loops
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9178719Z  * [new branch]            claude/for-loops-2      -> origin/claude/for-loops-2
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9179099Z  * [new branch]            claude/forget-variant-at-end -> origin/claude/forget-variant-at-end
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9179496Z  * [new branch]            claude/foundation-crate -> origin/claude/foundation-crate
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9179885Z  * [new branch]            claude/foundation-memory -> origin/claude/foundation-memory
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9180249Z  * [new branch]            claude/frame-checker    -> origin/claude/frame-checker
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9180601Z  * [new branch]            claude/free-body-terms  -> origin/claude/free-body-terms
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9180984Z  * [new branch]            claude/gate-assoc-instance -> origin/claude/gate-assoc-instance
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9181383Z  * [new branch]            claude/gate-tuple-accessor -> origin/claude/gate-tuple-accessor
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9181755Z  * [new branch]            claude/heap-corp        -> origin/claude/heap-corp
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9182134Z  * [new branch]            claude/heap-corp-wip-handoff -> origin/claude/heap-corp-wip-handoff
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9182511Z  * [new branch]            claude/heap-next        -> origin/claude/heap-next
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9182884Z  * [new branch]            claude/heap-next-deciders -> origin/claude/heap-next-deciders
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9183258Z  * [new branch]            claude/heap-next-search -> origin/claude/heap-next-search
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9183684Z  * [new branch]            claude/hole-steps-on-main -> origin/claude/hole-steps-on-main
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9184097Z  * [new branch]            claude/hub-lean-compare-types -> origin/claude/hub-lean-compare-types
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9184545Z  * [new branch]            claude/impl-method-bounds -> origin/claude/impl-method-bounds
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9184929Z  * [new branch]            claude/index-params     -> origin/claude/index-params
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9185278Z  * [new branch]            claude/index-params-core -> origin/claude/index-params-core
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9185672Z  * [new branch]            claude/inline-through-constants -> origin/claude/inline-through-constants
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9186074Z  * [new branch]            claude/integer-widths-join -> origin/claude/integer-widths-join
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9186608Z  * [new branch]            claude/integrate-etwo4j-q5jiel -> origin/claude/integrate-etwo4j-q5jiel
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9186987Z  * [new branch]            claude/interop-arrays   -> origin/claude/interop-arrays
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9187312Z  * [new branch]            claude/interop-box      -> origin/claude/interop-box
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9187640Z  * [new branch]            claude/interop-c-strings -> origin/claude/interop-c-strings
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9187996Z  * [new branch]            claude/interop-callbacks -> origin/claude/interop-callbacks
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9188348Z  * [new branch]            claude/interop-claims   -> origin/claude/interop-claims
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9188697Z  * [new branch]            claude/interop-entry-build -> origin/claude/interop-entry-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9189051Z  * [new branch]            claude/interop-enums    -> origin/claude/interop-enums
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9189419Z  * [new branch]            claude/interop-import-borrows -> origin/claude/interop-import-borrows
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9189795Z  * [new branch]            claude/interop-imports  -> origin/claude/interop-imports
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9190176Z  * [new branch]            claude/interop-languages-spike -> origin/claude/interop-languages-spike
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9190614Z  * [new branch]            claude/interop-object-parameters -> origin/claude/interop-object-parameters
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9191016Z  * [new branch]            claude/interop-objects  -> origin/claude/interop-objects
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9191392Z  * [new branch]            claude/interop-own      -> origin/claude/interop-own
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9191724Z  * [new branch]            claude/interop-own-roots -> origin/claude/interop-own-roots
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9192098Z  * [new branch]            claude/interop-pointer-calls -> origin/claude/interop-pointer-calls
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9192464Z  * [new branch]            claude/interop-promises -> origin/claude/interop-promises
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9192802Z  * [new branch]            claude/interop-results  -> origin/claude/interop-results
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9193127Z  * [new branch]            claude/interop-threads  -> origin/claude/interop-threads
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9193462Z  * [new branch]            claude/join-651-fixes   -> origin/claude/join-651-fixes
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9193788Z  * [new branch]            claude/join-shape-wip   -> origin/claude/join-shape-wip
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9194114Z  * [new branch]            claude/keep-rewrite     -> origin/claude/keep-rewrite
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9194484Z  * [new branch]            claude/kernel-compare-products -> origin/claude/kernel-compare-products
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9194964Z  * [new branch]            claude/kernel-conversion-speed -> origin/claude/kernel-conversion-speed
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9195455Z  * [new branch]            claude/land-step-01-dryrun -> origin/claude/land-step-01-dryrun
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9195893Z  * [new branch]            claude/land-step-02-dryrun -> origin/claude/land-step-02-dryrun
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9196685Z  * [new branch]            claude/land-step-03-dryrun -> origin/claude/land-step-03-dryrun
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9197139Z  * [new branch]            claude/land-step-04-dryrun -> origin/claude/land-step-04-dryrun
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9197617Z  * [new branch]            claude/land-step-05-dryrun -> origin/claude/land-step-05-dryrun
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9198061Z  * [new branch]            claude/land-step-06-dryrun -> origin/claude/land-step-06-dryrun
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9198493Z  * [new branch]            claude/land-step-07-dryrun -> origin/claude/land-step-07-dryrun
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9199035Z  * [new branch]            claude/land-step-08-dryrun -> origin/claude/land-step-08-dryrun
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9199494Z  * [new branch]            claude/land-step-09-dryrun -> origin/claude/land-step-09-dryrun
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9199990Z  * [new branch]            claude/land-step-10-dryrun -> origin/claude/land-step-10-dryrun
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9200430Z  * [new branch]            claude/land-step-11-dryrun -> origin/claude/land-step-11-dryrun
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9200880Z  * [new branch]            claude/land-step-12-dryrun -> origin/claude/land-step-12-dryrun
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9201373Z  * [new branch]            claude/land-step-13-dryrun -> origin/claude/land-step-13-dryrun
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9201820Z  * [new branch]            claude/land-step-14-dryrun -> origin/claude/land-step-14-dryrun
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9202255Z  * [new branch]            claude/laws-name-models -> origin/claude/laws-name-models
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9202729Z  * [new branch]            claude/layered-library  -> origin/claude/layered-library
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9203148Z  * [new branch]            claude/layout-by-type   -> origin/claude/layout-by-type
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9203600Z  * [new branch]            claude/lean-compare-main -> origin/claude/lean-compare-main
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9204044Z  * [new branch]            claude/lean-compiled-tests -> origin/claude/lean-compiled-tests
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9204535Z  * [new branch]            claude/lean-logical-result-names -> origin/claude/lean-logical-result-names
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9205018Z  * [new branch]            claude/lean-own-model   -> origin/claude/lean-own-model
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9205488Z  * [new branch]            claude/lean-p0230-callee -> origin/claude/lean-p0230-callee
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9205933Z  * [new branch]            claude/lean-paren-type  -> origin/claude/lean-paren-type
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9206460Z  * [new branch]            claude/lean-rfc0080-entry -> origin/claude/lean-rfc0080-entry
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9206973Z  * [new branch]            claude/lean-rfc0080-frontend -> origin/claude/lean-rfc0080-frontend
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9207431Z  * [new branch]            claude/lean-rfc0080-roots -> origin/claude/lean-rfc0080-roots
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9207847Z  * [new branch]            claude/left-side-facts-ids -> origin/claude/left-side-facts-ids
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9208311Z  * [new branch]            claude/left-side-facts-next -> origin/claude/left-side-facts-next
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9208790Z  * [new branch]            claude/left-side-facts-on-534 -> origin/claude/left-side-facts-on-534
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9209245Z  * [new branch]            claude/left-side-facts-queue -> origin/claude/left-side-facts-queue
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9209736Z  * [new branch]            claude/left-side-facts-round2 -> origin/claude/left-side-facts-round2
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9210199Z  * [new branch]            claude/left-side-facts-slices -> origin/claude/left-side-facts-slices
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9210642Z  * [new branch]            claude/less-search      -> origin/claude/less-search
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9211027Z  * [new branch]            claude/leveldb-mutex    -> origin/claude/leveldb-mutex
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9211410Z  * [new branch]            claude/leveldb-sync     -> origin/claude/leveldb-sync
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9211726Z  * [new branch]            claude/linear-int       -> origin/claude/linear-int
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9212050Z  * [new branch]            claude/linear-one-sided -> origin/claude/linear-one-sided
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9212389Z  * [new branch]            claude/linear-says-why  -> origin/claude/linear-says-why
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9212743Z  * [new branch]            claude/linear-says-why-534 -> origin/claude/linear-says-why-534
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9213227Z  * [new branch]            claude/linear-says-why-next -> origin/claude/linear-says-why-next
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9213652Z  * [new branch]            claude/linear-through-definitions -> origin/claude/linear-through-definitions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9214068Z  * [new branch]            claude/list-law-lookup-ids -> origin/claude/list-law-lookup-ids
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9214655Z  * [new branch]            claude/list-law-lookup-next -> origin/claude/list-law-lookup-next
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9215118Z  * [new branch]            claude/litmus-core-reexport-1796854296 -> origin/claude/litmus-core-reexport-1796854296
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9215549Z  * [new branch]            claude/litmus-elab-gaps -> origin/claude/litmus-elab-gaps
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9215966Z  * [new branch]            claude/litmus-run-lines-1796850841 -> origin/claude/litmus-run-lines-1796850841
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9216530Z  * [new branch]            claude/lock-when        -> origin/claude/lock-when
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9216942Z  * [new branch]            claude/logical-results-types -> origin/claude/logical-results-types
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9217381Z  * [new branch]            claude/loop-condition-facts -> origin/claude/loop-condition-facts
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9217826Z  * [new branch]            claude/m1-270-decisions -> origin/claude/m1-270-decisions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9218197Z  * [new branch]            claude/m1-304-179739992730455 -> origin/claude/m1-304-179739992730455
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9218560Z  * [new branch]            claude/m1-305-1797405368 -> origin/claude/m1-305-1797405368
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9218949Z  * [new branch]            claude/m1-305-rebased-1797412034 -> origin/claude/m1-305-rebased-1797412034
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9219333Z  * [new branch]            claude/m1-306-1797414498 -> origin/claude/m1-306-1797414498
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9219691Z  * [new branch]            claude/m1-306-wip-1797413048 -> origin/claude/m1-306-wip-1797413048
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9220048Z  * [new branch]            claude/m1-308-1797427762 -> origin/claude/m1-308-1797427762
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9220387Z  * [new branch]            claude/m1-311-1797435746 -> origin/claude/m1-311-1797435746
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9220717Z  * [new branch]            claude/m1-314-1797446465 -> origin/claude/m1-314-1797446465
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9221199Z  * [new branch]            claude/m1-319-1797537310 -> origin/claude/m1-319-1797537310
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9221531Z  * [new branch]            claude/m1-320-1797547487 -> origin/claude/m1-320-1797547487
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9221948Z  * [new branch]            claude/m1-321-1797563049 -> origin/claude/m1-321-1797563049
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9222334Z  * [new branch]            claude/m1-321-1797576881 -> origin/claude/m1-321-1797576881
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9222689Z  * [new branch]            claude/m1-corpus-1797454292 -> origin/claude/m1-corpus-1797454292
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9223040Z  * [new branch]            claude/m1-integ         -> origin/claude/m1-integ
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9223364Z  * [new branch]            claude/m1-land-01       -> origin/claude/m1-land-01
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9223677Z  * [new branch]            claude/m1-land-02       -> origin/claude/m1-land-02
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9223988Z  * [new branch]            claude/m1-land-03       -> origin/claude/m1-land-03
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9224296Z  * [new branch]            claude/m1-land-04       -> origin/claude/m1-land-04
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9224601Z  * [new branch]            claude/m1-land-05       -> origin/claude/m1-land-05
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9224902Z  * [new branch]            claude/m1-land-06       -> origin/claude/m1-land-06
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9225204Z  * [new branch]            claude/m1-land-07       -> origin/claude/m1-land-07
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9225525Z  * [new branch]            claude/m1-lead-wip      -> origin/claude/m1-lead-wip
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9225849Z  * [new branch]            claude/machine-core     -> origin/claude/machine-core
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9226398Z  * [new branch]            claude/machine-kernel-design -> origin/claude/machine-kernel-design
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9226832Z  * [new branch]            claude/macro-proof-spike -> origin/claude/macro-proof-spike
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9227187Z  * [new branch]            claude/macros-build     -> origin/claude/macros-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9227526Z  * [new branch]            claude/macros-derive    -> origin/claude/macros-derive
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9227956Z  * [new branch]            claude/macros-grammar-text -> origin/claude/macros-grammar-text
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9228316Z  * [new branch]            claude/merge-round-2    -> origin/claude/merge-round-2
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9228662Z  * [new branch]            claude/merge-trial-11   -> origin/claude/merge-trial-11
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9228995Z  * [new branch]            claude/merge-trial-13   -> origin/claude/merge-trial-13
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9229334Z  * [new branch]            claude/merge-trial-next -> origin/claude/merge-trial-next
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9229720Z  * [new branch]            claude/mixed-results-in-source -> origin/claude/mixed-results-in-source
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9230169Z  * [new branch]            claude/mixed-results-in-source-next -> origin/claude/mixed-results-in-source-next
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9230594Z  * [new branch]            claude/moved-body-indices -> origin/claude/moved-body-indices
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9230930Z  * [new branch]            claude/mutex            -> origin/claude/mutex
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9231255Z  * [new branch]            claude/mutex-in-place   -> origin/claude/mutex-in-place
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9231611Z  * [new branch]            claude/nested-type-shapes -> origin/claude/nested-type-shapes
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9231950Z  * [new branch]            claude/nextest          -> origin/claude/nextest
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9232257Z  * [new branch]            claude/nextest-ci       -> origin/claude/nextest-ci
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9232577Z  * [new branch]            claude/nextest-runner   -> origin/claude/nextest-runner
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9232914Z  * [new branch]            claude/node-parent-scan -> origin/claude/node-parent-scan
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9233244Z  * [new branch]            claude/nr89n9-wip       -> origin/claude/nr89n9-wip
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9233621Z  * [new branch]            claude/open-marks-own-functions -> origin/claude/open-marks-own-functions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9234095Z  * [new branch]            claude/open-type-args   -> origin/claude/open-type-args
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9234489Z  * [new branch]            claude/ops-trait-generic-agent3 -> origin/claude/ops-trait-generic-agent3
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9234915Z  * [new branch]            claude/own-model-both-halves -> origin/claude/own-model-both-halves
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9235282Z  * [new branch]            claude/own-model-on-345 -> origin/claude/own-model-on-345
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9235654Z  * [new branch]            claude/parallel-test-corpora -> origin/claude/parallel-test-corpora
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9236039Z  * [new branch]            claude/place-laws-general -> origin/claude/place-laws-general
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9236554Z  * [new branch]            claude/place-proofs-source -> origin/claude/place-proofs-source
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9236956Z  * [new branch]            claude/places-beside-values -> origin/claude/places-beside-values
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9237425Z  * [new branch]            claude/places-beside-values-next -> origin/claude/places-beside-values-next
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9237846Z  * [new branch]            claude/pointer-contracts -> origin/claude/pointer-contracts
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9238225Z  * [new branch]            claude/pointer-type-names -> origin/claude/pointer-type-names
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9238593Z  * [new branch]            claude/pow2-core-wip    -> origin/claude/pow2-core-wip
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9238983Z  * [new branch]            claude/pr-check-litmus-records -> origin/claude/pr-check-litmus-records
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9239372Z  * [new branch]            claude/prefix-star      -> origin/claude/prefix-star
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9239734Z  * [new branch]            claude/prelude-list-wip -> origin/claude/prelude-list-wip
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9240124Z  * [new branch]            claude/project-thread-09vlp8 -> origin/claude/project-thread-09vlp8
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9240543Z  * [new branch]            claude/project-thread-0nm97p -> origin/claude/project-thread-0nm97p
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9241018Z  * [new branch]            claude/project-thread-0ploh3 -> origin/claude/project-thread-0ploh3
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9241430Z  * [new branch]            claude/project-thread-1y8v20 -> origin/claude/project-thread-1y8v20
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9241832Z  * [new branch]            claude/project-thread-3d0ouk -> origin/claude/project-thread-3d0ouk
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9242313Z  * [new branch]            claude/project-thread-3l8w7p -> origin/claude/project-thread-3l8w7p
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9242736Z  * [new branch]            claude/project-thread-3rqmiu -> origin/claude/project-thread-3rqmiu
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9243141Z  * [new branch]            claude/project-thread-426v5c -> origin/claude/project-thread-426v5c
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9243596Z  * [new branch]            claude/project-thread-4cd2jl -> origin/claude/project-thread-4cd2jl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9244120Z  * [new branch]            claude/project-thread-4mvoms -> origin/claude/project-thread-4mvoms
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9244628Z  * [new branch]            claude/project-thread-712mbr -> origin/claude/project-thread-712mbr
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9245158Z  * [new branch]            claude/project-thread-75wiut -> origin/claude/project-thread-75wiut
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9245629Z  * [new branch]            claude/project-thread-9dn856 -> origin/claude/project-thread-9dn856
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9246150Z  * [new branch]            claude/project-thread-aknrxv -> origin/claude/project-thread-aknrxv
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9246757Z  * [new branch]            claude/project-thread-azbxc1 -> origin/claude/project-thread-azbxc1
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9247172Z  * [new branch]            claude/project-thread-bt3wln -> origin/claude/project-thread-bt3wln
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9247579Z  * [new branch]            claude/project-thread-etwo4j -> origin/claude/project-thread-etwo4j
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9248014Z  * [new branch]            claude/project-thread-fr61nh -> origin/claude/project-thread-fr61nh
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9248602Z  * [new branch]            claude/project-thread-gbwazv -> origin/claude/project-thread-gbwazv
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9249066Z  * [new branch]            claude/project-thread-iufks1 -> origin/claude/project-thread-iufks1
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9249459Z  * [new branch]            claude/project-thread-jhctml -> origin/claude/project-thread-jhctml
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9249847Z  * [new branch]            claude/project-thread-jqi9b7 -> origin/claude/project-thread-jqi9b7
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9250233Z  * [new branch]            claude/project-thread-jwqvg2 -> origin/claude/project-thread-jwqvg2
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9250613Z  * [new branch]            claude/project-thread-kdjv6p -> origin/claude/project-thread-kdjv6p
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9250993Z  * [new branch]            claude/project-thread-kzt4w8 -> origin/claude/project-thread-kzt4w8
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9251380Z  * [new branch]            claude/project-thread-nr89n9 -> origin/claude/project-thread-nr89n9
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9251771Z  * [new branch]            claude/project-thread-o6re3f -> origin/claude/project-thread-o6re3f
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9252165Z  * [new branch]            claude/project-thread-om8fww -> origin/claude/project-thread-om8fww
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9252547Z  * [new branch]            claude/project-thread-ota2e4 -> origin/claude/project-thread-ota2e4
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9252930Z  * [new branch]            claude/project-thread-pia7p4 -> origin/claude/project-thread-pia7p4
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9253333Z  * [new branch]            claude/project-thread-q5jiel -> origin/claude/project-thread-q5jiel
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9253715Z  * [new branch]            claude/project-thread-ql41c5 -> origin/claude/project-thread-ql41c5
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9254106Z  * [new branch]            claude/project-thread-qmmnqs -> origin/claude/project-thread-qmmnqs
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9254588Z  * [new branch]            claude/project-thread-s8e8gb -> origin/claude/project-thread-s8e8gb
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9254995Z  * [new branch]            claude/project-thread-sb67bw -> origin/claude/project-thread-sb67bw
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9255394Z  * [new branch]            claude/project-thread-stnr40 -> origin/claude/project-thread-stnr40
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9255852Z  * [new branch]            claude/project-thread-t6vrko -> origin/claude/project-thread-t6vrko
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9256248Z  * [new branch]            claude/project-thread-tep5ov -> origin/claude/project-thread-tep5ov
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9256783Z  * [new branch]            claude/project-thread-v4twux -> origin/claude/project-thread-v4twux
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9257185Z  * [new branch]            claude/project-thread-v64fig -> origin/claude/project-thread-v64fig
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9257584Z  * [new branch]            claude/project-thread-vjj6nm -> origin/claude/project-thread-vjj6nm
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9257990Z  * [new branch]            claude/project-thread-vkg1uu -> origin/claude/project-thread-vkg1uu
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9258389Z  * [new branch]            claude/project-thread-vw5f53 -> origin/claude/project-thread-vw5f53
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9258846Z  * [new branch]            claude/project-thread-xo1nnq -> origin/claude/project-thread-xo1nnq
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9259253Z  * [new branch]            claude/project-thread-xtr1az -> origin/claude/project-thread-xtr1az
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9259648Z  * [new branch]            claude/project-thread-y6ujqe -> origin/claude/project-thread-y6ujqe
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9260041Z  * [new branch]            claude/projected-constants -> origin/claude/projected-constants
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9260416Z  * [new branch]            claude/proof-constants  -> origin/claude/proof-constants
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9260783Z  * [new branch]            claude/proto-loop-labels -> origin/claude/proto-loop-labels
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9261125Z  * [new branch]            claude/queue-552        -> origin/claude/queue-552
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9261448Z  * [new branch]            claude/queue-after-463  -> origin/claude/queue-after-463
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9261840Z  * [new branch]            claude/queue-base-738   -> origin/claude/queue-base-738
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9262397Z  * [new branch]            claude/queue-group-a    -> origin/claude/queue-group-a
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9262898Z  * [new branch]            claude/queue-group-b    -> origin/claude/queue-group-b
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9263372Z  * [new branch]            claude/queue-group-d    -> origin/claude/queue-group-d
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9263876Z  * [new branch]            claude/queue-group-e    -> origin/claude/queue-group-e
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9264366Z  * [new branch]            claude/queue-group-h    -> origin/claude/queue-group-h
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9264846Z  * [new branch]            claude/queue-trial      -> origin/claude/queue-trial
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9265327Z  * [new branch]            claude/queue-with-560   -> origin/claude/queue-with-560
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9265869Z  * [new branch]            claude/range-loop-bound-box -> origin/claude/range-loop-bound-box
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9266479Z  * [new branch]            claude/range-loops-build -> origin/claude/range-loops-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9266956Z  * [new branch]            claude/range-loops-with-q5jiel -> origin/claude/range-loops-with-q5jiel
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9267411Z  * [new branch]            claude/read-match-first-agent3 -> origin/claude/read-match-first-agent3
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9267794Z  * [new branch]            claude/readable-c       -> origin/claude/readable-c
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9268115Z  * [new branch]            claude/readable-rust    -> origin/claude/readable-rust
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9268526Z  * [new branch]            claude/record-repr-examples -> origin/claude/record-repr-examples
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9268987Z  * [new branch]            claude/records-in-tuples -> origin/claude/records-in-tuples
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9269508Z  * [new branch]            claude/recursive-snapshots -> origin/claude/recursive-snapshots
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9269921Z  * [new branch]            claude/remainder-once-equation -> origin/claude/remainder-once-equation
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9270311Z  * [new branch]            claude/remove-rewrite   -> origin/claude/remove-rewrite
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9270785Z  * [new branch]            claude/remove-static-block -> origin/claude/remove-static-block
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9271193Z  * [new branch]            claude/repeated-variants-build -> origin/claude/repeated-variants-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9271605Z  * [new branch]            claude/repr-transmute-build -> origin/claude/repr-transmute-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9271994Z  * [new branch]            claude/rerecord-main-litmus -> origin/claude/rerecord-main-litmus
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9272410Z  * [new branch]            claude/resolver-with-strategies -> origin/claude/resolver-with-strategies
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9272827Z  * [new branch]            claude/rewrite-rules-folded -> origin/claude/rewrite-rules-folded
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9273185Z  * [new branch]            claude/rfc-0003-f23     -> origin/claude/rfc-0003-f23
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9273538Z  * [new branch]            claude/rfc-0016-macros-v2 -> origin/claude/rfc-0016-macros-v2
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9273906Z  * [new branch]            claude/rfc-0019-host-roots -> origin/claude/rfc-0019-host-roots
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9274318Z  * [new branch]            claude/rfc-0022-core-trait-values -> origin/claude/rfc-0022-core-trait-values
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9274721Z  * [new branch]            claude/rfc-0023-erased-fns -> origin/claude/rfc-0023-erased-fns
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9275156Z  * [new branch]            claude/rfc-0024-closures-place-tuples -> origin/claude/rfc-0024-closures-place-tuples
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9275598Z  * [new branch]            claude/rfc-0025-tuple-structs -> origin/claude/rfc-0025-tuple-structs
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9276050Z  * [new branch]            claude/rfc-0026-single-file-packages -> origin/claude/rfc-0026-single-file-packages
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9276652Z  * [new branch]            claude/rfc-0027-generic-defaults -> origin/claude/rfc-0027-generic-defaults
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9277086Z  * [new branch]            claude/rfc-0028-surface-grammar -> origin/claude/rfc-0028-surface-grammar
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9277555Z  * [new branch]            claude/rfc-0029-match-forms -> origin/claude/rfc-0029-match-forms
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9277954Z  * [new branch]            claude/rfc-0030-with-blocks -> origin/claude/rfc-0030-with-blocks
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9278361Z  * [new branch]            claude/rfc-0031-shift-meaning -> origin/claude/rfc-0031-shift-meaning
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9278728Z  * [new branch]            claude/rfc-0032-clear   -> origin/claude/rfc-0032-clear
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9279076Z  * [new branch]            claude/rfc-0034-case-consume -> origin/claude/rfc-0034-case-consume
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9279486Z  * [new branch]            claude/rfc-0035-comparison-chains -> origin/claude/rfc-0035-comparison-chains
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9279944Z  * [new branch]            claude/rfc-0036-proof-slots -> origin/claude/rfc-0036-proof-slots
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9280332Z  * [new branch]            claude/rfc-0039-logical-matches -> origin/claude/rfc-0039-logical-matches
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9280718Z  * [new branch]            claude/rfc-0040-loop-exits -> origin/claude/rfc-0040-loop-exits
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9281081Z  * [new branch]            claude/rfc-0041-range-loops -> origin/claude/rfc-0041-range-loops
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9281460Z  * [new branch]            claude/rfc-0042-operand-facts -> origin/claude/rfc-0042-operand-facts
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9281817Z  * [new branch]            claude/rfc-0043-power   -> origin/claude/rfc-0043-power
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9282190Z  * [new branch]            claude/rfc-0044-impl-termination -> origin/claude/rfc-0044-impl-termination
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9282557Z  * [new branch]            claude/rfc-0046-typer   -> origin/claude/rfc-0046-typer
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9282896Z  * [new branch]            claude/rfc-0046-unfold-term -> origin/claude/rfc-0046-unfold-term
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9283240Z  * [new branch]            claude/rfc-0051-build   -> origin/claude/rfc-0051-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9283640Z  * [new branch]            claude/rfc-0053-trait-values-amendment -> origin/claude/rfc-0053-trait-values-amendment
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9284165Z  * [new branch]            claude/rfc-0056-recorded-dependencies -> origin/claude/rfc-0056-recorded-dependencies
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9284636Z  * [new branch]            claude/rfc-0057-trait-values-grammar -> origin/claude/rfc-0057-trait-values-grammar
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9285056Z  * [new branch]            claude/rfc-0059-any-module -> origin/claude/rfc-0059-any-module
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9285422Z  * [new branch]            claude/rfc-0061-memory-deeds -> origin/claude/rfc-0061-memory-deeds
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9285880Z  * [new branch]            claude/rfc-0062-generic-fn-pointer-calls -> origin/claude/rfc-0062-generic-fn-pointer-calls
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9286445Z  * [new branch]            claude/rfc-0063-build   -> origin/claude/rfc-0063-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9286900Z  * [new branch]            claude/rfc-0063-search-visible-bodies -> origin/claude/rfc-0063-search-visible-bodies
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9287355Z  * [new branch]            claude/rfc-0065-logical-twins -> origin/claude/rfc-0065-logical-twins
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9287726Z  * [new branch]            claude/rfc-0066-some    -> origin/claude/rfc-0066-some
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9288114Z  * [new branch]            claude/rfc-0067-replace-in-place -> origin/claude/rfc-0067-replace-in-place
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9288550Z  * [new branch]            claude/rfc-0068-bounded-numerals -> origin/claude/rfc-0068-bounded-numerals
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9288934Z  * [new branch]            claude/rfc-0068-build   -> origin/claude/rfc-0068-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9289308Z  * [new branch]            claude/rfc-0069-any-binder-forms -> origin/claude/rfc-0069-any-binder-forms
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9289711Z  * [new branch]            claude/rfc-0072-model-impls -> origin/claude/rfc-0072-model-impls
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9290172Z  * [new branch]            claude/rfc-0073-argument-members -> origin/claude/rfc-0073-argument-members
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9290673Z  * [new branch]            claude/rfc-0075-core-records -> origin/claude/rfc-0075-core-records
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9291068Z  * [new branch]            claude/rfc-0076-agent3  -> origin/claude/rfc-0076-agent3
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9291444Z  * [new branch]            claude/rfc-0078-char-snapshot -> origin/claude/rfc-0078-char-snapshot
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9291825Z  * [new branch]            claude/rfc-0082-machine -> origin/claude/rfc-0082-machine
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9292232Z  * [new branch]            claude/rfc-0085-foundation-basics -> origin/claude/rfc-0085-foundation-basics
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9292634Z  * [new branch]            claude/rfc-0089-pair    -> origin/claude/rfc-0089-pair
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9293036Z  * [new branch]            claude/rfc-0094-logical-constants -> origin/claude/rfc-0094-logical-constants
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9293437Z  * [new branch]            claude/rfc-0099-on-463  -> origin/claude/rfc-0099-on-463
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9293796Z  * [new branch]            claude/rfc-0099-on-560  -> origin/claude/rfc-0099-on-560
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9294169Z  * [new branch]            claude/rfc-0101-example-texts -> origin/claude/rfc-0101-example-texts
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9294656Z  * [new branch]            claude/rfc-0108-measure -> origin/claude/rfc-0108-measure
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9295027Z  * [new branch]            claude/rfc-0108-recorded -> origin/claude/rfc-0108-recorded
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9295434Z  * [new branch]            claude/rfc-0111-all-conversions -> origin/claude/rfc-0111-all-conversions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9295858Z  * [new branch]            claude/rfc-0111-lean-proofs -> origin/claude/rfc-0111-lean-proofs
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9296258Z  * [new branch]            claude/rfc-0126-inline-jump -> origin/claude/rfc-0126-inline-jump
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9296800Z  * [new branch]            claude/rfc-0137-copy-permissions -> origin/claude/rfc-0137-copy-permissions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9297224Z  * [new branch]            claude/rfc-0221-tails   -> origin/claude/rfc-0221-tails
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9297632Z  * [new branch]            claude/rfc-0222-repeated-variants -> origin/claude/rfc-0222-repeated-variants
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9298119Z  * [new branch]            claude/rfc-0230-phantom -> origin/claude/rfc-0230-phantom
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9298484Z  * [new branch]            claude/rfc-0231-lock-when -> origin/claude/rfc-0231-lock-when
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9298856Z  * [new branch]            claude/rfc-generic-rust -> origin/claude/rfc-generic-rust
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9299221Z  * [new branch]            claude/rfc-mixed-crates -> origin/claude/rfc-mixed-crates
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9299619Z  * [new branch]            claude/rfc-more-rust-functions -> origin/claude/rfc-more-rust-functions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9300067Z  * [new branch]            claude/rfc-nested-inductives -> origin/claude/rfc-nested-inductives
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9300481Z  * [new branch]            claude/rfc-operator-traits -> origin/claude/rfc-operator-traits
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9300874Z  * [new branch]            claude/rfc-rename-tables -> origin/claude/rfc-rename-tables
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9301246Z  * [new branch]            claude/rfc-rust-crates  -> origin/claude/rfc-rust-crates
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9301631Z  * [new branch]            claude/rfc0080-c-1797553540 -> origin/claude/rfc0080-c-1797553540
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9302037Z  * [new branch]            claude/rfc0080-c-45-1797590952 -> origin/claude/rfc0080-c-45-1797590952
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9302461Z  * [new branch]            claude/rfc0080-c-808-1797558591 -> origin/claude/rfc0080-c-808-1797558591
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9302902Z  * [new branch]            claude/rfc0080-c-810-1797569028 -> origin/claude/rfc0080-c-810-1797569028
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9303348Z  * [new branch]            claude/rfc0080-c-812-wip-1797574999 -> origin/claude/rfc0080-c-812-wip-1797574999
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9303856Z  * [new branch]            claude/rfc0080-c-deed-1797627333 -> origin/claude/rfc0080-c-deed-1797627333
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9304367Z  * [new branch]            claude/rfc0080-c-letpart-1797631129 -> origin/claude/rfc0080-c-letpart-1797631129
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9304891Z  * [new branch]            claude/rfc0080-c-rewrite-1797637773 -> origin/claude/rfc0080-c-rewrite-1797637773
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9305380Z  * [new branch]            claude/rfc0080-c-roots-wip-1797580000 -> origin/claude/rfc0080-c-roots-wip-1797580000
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9305850Z  * [new branch]            claude/rfc0080-c-snap-1797622600 -> origin/claude/rfc0080-c-snap-1797622600
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9306396Z  * [new branch]            claude/rfc0080-c-so-1797617020 -> origin/claude/rfc0080-c-so-1797617020
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9306801Z  * [new branch]            claude/rfc0080-lean     -> origin/claude/rfc0080-lean
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9307170Z  * [new branch]            claude/rfc0080-lean-d1b63b5 -> origin/claude/rfc0080-lean-d1b63b5
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9307617Z  * [new branch]            claude/rfc0080-lean-slice5-1797581149 -> origin/claude/rfc0080-lean-slice5-1797581149
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9308114Z  * [new branch]            claude/rfc0080-lean-snap-1797626814 -> origin/claude/rfc0080-lean-snap-1797626814
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9308618Z  * [new branch]            claude/rfc0080-litmus-fixes-1797546798 -> origin/claude/rfc0080-litmus-fixes-1797546798
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9309111Z  * [new branch]            claude/rfc0081-e-179759590814267 -> origin/claude/rfc0081-e-179759590814267
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9309544Z  * [new branch]            claude/rfc0081-e-907-1797625139 -> origin/claude/rfc0081-e-907-1797625139
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9309967Z  * [new branch]            claude/rfc0081-e-908-1797631557 -> origin/claude/rfc0081-e-908-1797631557
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9310454Z  * [new branch]            claude/rfc0081-lean-components-1797619670 -> origin/claude/rfc0081-lean-components-1797619670
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9310977Z  * [new branch]            claude/rfc0081-lean-parse-1797632458 -> origin/claude/rfc0081-lean-parse-1797632458
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9311471Z  * [new branch]            claude/rfc0081-lean-slice6-1797588372 -> origin/claude/rfc0081-lean-slice6-1797588372
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9311917Z  * [new branch]            claude/rfc0084-build-laws -> origin/claude/rfc0084-build-laws
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9312360Z  * [new branch]            claude/rfc0090-memblock -> origin/claude/rfc0090-memblock
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9312746Z  * [new branch]            claude/ruled-out-speed-534 -> origin/claude/ruled-out-speed-534
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9313150Z  * [new branch]            claude/ruled-out-speed-ids -> origin/claude/ruled-out-speed-ids
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9313548Z  * [new branch]            claude/rust-bridge-status -> origin/claude/rust-bridge-status
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9313936Z  * [new branch]            claude/rust-caller-picks -> origin/claude/rust-caller-picks
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9314311Z  * [new branch]            claude/rust-commands    -> origin/claude/rust-commands
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9314667Z  * [new branch]            claude/rust-crates      -> origin/claude/rust-crates
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9315047Z  * [new branch]            claude/rust-crates-bridge -> origin/claude/rust-crates-bridge
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9315465Z  * [new branch]            claude/rust-crates-manifest -> origin/claude/rust-crates-manifest
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9315842Z  * [new branch]            claude/rust-download    -> origin/claude/rust-download
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9316181Z  * [new branch]            claude/rust-generics    -> origin/claude/rust-generics
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9316637Z  * [new branch]            claude/rust-impl-traits -> origin/claude/rust-impl-traits
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9316997Z  * [new branch]            claude/rust-in-jitter   -> origin/claude/rust-in-jitter
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9317363Z  * [new branch]            claude/rust-kept-closures -> origin/claude/rust-kept-closures
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9317733Z  * [new branch]            claude/rust-key-lookups -> origin/claude/rust-key-lookups
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9318099Z  * [new branch]            claude/rust-module-swap -> origin/claude/rust-module-swap
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9318475Z  * [new branch]            claude/rust-more-crossings -> origin/claude/rust-more-crossings
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9318963Z  * [new branch]            claude/rust-named-through-traits -> origin/claude/rust-named-through-traits
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9319370Z  * [new branch]            claude/rust-on-cells    -> origin/claude/rust-on-cells
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9319731Z  * [new branch]            claude/rust-picked-values -> origin/claude/rust-picked-values
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9320103Z  * [new branch]            claude/rust-same-bytes  -> origin/claude/rust-same-bytes
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9320489Z  * [new branch]            claude/rust-transitive-types -> origin/claude/rust-transitive-types
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9320891Z  * [new branch]            claude/rust-try-results -> origin/claude/rust-try-results
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9321255Z  * [new branch]            claude/rust-whole-slices -> origin/claude/rust-whole-slices
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9321743Z  * [new branch]            claude/rust-wide-arrays -> origin/claude/rust-wide-arrays
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9322087Z  * [new branch]            claude/scope-core       -> origin/claude/scope-core
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9322456Z  * [new branch]            claude/scope-kept       -> origin/claude/scope-kept
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9322783Z  * [new branch]            claude/scope-std        -> origin/claude/scope-std
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9323116Z  * [new branch]            claude/scope-types      -> origin/claude/scope-types
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9323512Z  * [new branch]            claude/scratch-arm-sanitizer -> origin/claude/scratch-arm-sanitizer
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9323916Z  * [new branch]            claude/search-cases-agent3 -> origin/claude/search-cases-agent3
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9324302Z  * [new branch]            claude/search-keeps-scope -> origin/claude/search-keeps-scope
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9324705Z  * [new branch]            claude/search-on-store-terms -> origin/claude/search-on-store-terms
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9325125Z  * [new branch]            claude/search-reads-decisions -> origin/claude/search-reads-decisions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9325584Z  * [new branch]            claude/search-reads-decisions-next -> origin/claude/search-reads-decisions-next
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9326065Z  * [new branch]            claude/search-sealing-wip -> origin/claude/search-sealing-wip
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9326574Z  * [new branch]            claude/search-speed     -> origin/claude/search-speed
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9326951Z  * [new branch]            claude/shared-definitions -> origin/claude/shared-definitions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9327318Z  * [new branch]            claude/shared-places    -> origin/claude/shared-places
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9327665Z  * [new branch]            claude/shared-statics   -> origin/claude/shared-statics
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9328038Z  * [new branch]            claude/shared-statics-whole -> origin/claude/shared-statics-whole
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9328416Z  * [new branch]            claude/shared-term-hash -> origin/claude/shared-term-hash
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9328787Z  * [new branch]            claude/shared-terms-spike -> origin/claude/shared-terms-spike
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9329171Z  * [new branch]            claude/shift-litmus-spec -> origin/claude/shift-litmus-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9329543Z  * [new branch]            claude/shift-search     -> origin/claude/shift-search
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9329931Z  * [new branch]            claude/slice-array-on-evidence -> origin/claude/slice-array-on-evidence
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9330333Z  * [new branch]            claude/slice-copy-within -> origin/claude/slice-copy-within
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9330695Z  * [new branch]            claude/slice-equality   -> origin/claude/slice-equality
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9331035Z  * [new branch]            claude/slice-search     -> origin/claude/slice-search
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9331443Z  * [new branch]            claude/slice-stack-on-round-2 -> origin/claude/slice-stack-on-round-2
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9331836Z  * [new branch]            claude/slice-std-speed  -> origin/claude/slice-std-speed
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9332193Z  * [new branch]            claude/slot-layouts     -> origin/claude/slot-layouts
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9332631Z  * [new branch]            claude/snapshot-cases-agent3 -> origin/claude/snapshot-cases-agent3
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9333052Z  * [new branch]            claude/snapshot-model-facts -> origin/claude/snapshot-model-facts
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9333428Z  * [new branch]            claude/some-build       -> origin/claude/some-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9333780Z  * [new branch]            claude/some-compile-time -> origin/claude/some-compile-time
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9334144Z  * [new branch]            claude/split-stack-rfc  -> origin/claude/split-stack-rfc
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9334591Z  * [new branch]            claude/stack-blocks     -> origin/claude/stack-blocks
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9334955Z  * [new branch]            claude/stack-blocks-next -> origin/claude/stack-blocks-next
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9335337Z  * [new branch]            claude/stack-main-0615  -> origin/claude/stack-main-0615
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9335693Z  * [new branch]            claude/stack-main-0642  -> origin/claude/stack-main-0642
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9336046Z  * [new branch]            claude/star-rewrite     -> origin/claude/star-rewrite
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9336528Z  * [new branch]            claude/star-std         -> origin/claude/star-std
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9336880Z  * [new branch]            claude/std-artifact     -> origin/claude/std-artifact
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9337256Z  * [new branch]            claude/std-assert-truncate -> origin/claude/std-assert-truncate
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9337623Z  * [new branch]            claude/std-lifetime     -> origin/claude/std-lifetime
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9337986Z  * [new branch]            claude/std-logic-pow    -> origin/claude/std-logic-pow
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9338331Z  * [new branch]            claude/std-mutex        -> origin/claude/std-mutex
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9338727Z  * [new branch]            claude/std-partialord-contract -> origin/claude/std-partialord-contract
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9339154Z  * [new branch]            claude/std-partialord-main -> origin/claude/std-partialord-main
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9339596Z  * [new branch]            claude/std-pow-lang     -> origin/claude/std-pow-lang
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9339954Z  * [new branch]            claude/std-range-unfold -> origin/claude/std-range-unfold
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9340320Z  * [new branch]            claude/std-rows-agent3  -> origin/claude/std-rows-agent3
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9340679Z  * [new branch]            claude/std-truncate     -> origin/claude/std-truncate
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9341058Z  * [new branch]            claude/std-truncate-main -> origin/claude/std-truncate-main
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9341444Z  * [new branch]            claude/std-truncate-probe -> origin/claude/std-truncate-probe
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9341878Z  * [new branch]            claude/std-truncate-u32i32-repro -> origin/claude/std-truncate-u32i32-repro
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9342301Z  * [new branch]            claude/std-tuple-impls  -> origin/claude/std-tuple-impls
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9342663Z  * [new branch]            claude/std-unfold-term  -> origin/claude/std-unfold-term
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9343038Z  * [new branch]            claude/std-vec-seq-design -> origin/claude/std-vec-seq-design
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9343404Z  * [new branch]            claude/stderr-trial     -> origin/claude/stderr-trial
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9343785Z  * [new branch]            claude/store-switch-wip -> origin/claude/store-switch-wip
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9344194Z  * [new branch]            claude/stored-bodies-in-a-loop -> origin/claude/stored-bodies-in-a-loop
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9344605Z  * [new branch]            claude/strategies-on-316 -> origin/claude/strategies-on-316
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9344987Z  * [new branch]            claude/strategy-fn-spike -> origin/claude/strategy-fn-spike
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9345425Z  * [new branch]            claude/strategy-reads-fields-stack -> origin/claude/strategy-reads-fields-stack
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9345845Z  * [new branch]            claude/stray-merges     -> origin/claude/stray-merges
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9346406Z  * [new branch]            claude/struct-bounds-in-bodies -> origin/claude/struct-bounds-in-bodies
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9346849Z  * [new branch]            claude/struct-snapshots -> origin/claude/struct-snapshots
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9347261Z  * [new branch]            claude/struct-with-a-ref-claims -> origin/claude/struct-with-a-ref-claims
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9347672Z  * [new branch]            claude/supertrait-types -> origin/claude/supertrait-types
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9348028Z  * [new branch]            claude/syntax-slices    -> origin/claude/syntax-slices
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9348394Z  * [new branch]            claude/sysroot-per-layout -> origin/claude/sysroot-per-layout
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9348761Z  * [new branch]            claude/tail-entries     -> origin/claude/tail-entries
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9349135Z  * [new branch]            claude/test-603-with-records -> origin/claude/test-603-with-records
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9349625Z  * [new branch]            claude/testkit-erased-fields-1796853054 -> origin/claude/testkit-erased-fields-1796853054
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9350087Z  * [new branch]            claude/trait-constants  -> origin/claude/trait-constants
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9350492Z  * [new branch]            claude/trait-values-core-build -> origin/claude/trait-values-core-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9350976Z  * [new branch]            claude/trait-values-design-integrated -> origin/claude/trait-values-design-integrated
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9351483Z  * [new branch]            claude/trait-values-surface-build -> origin/claude/trait-values-surface-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9351942Z  * [new branch]            claude/trial-arithmetic-native -> origin/claude/trial-arithmetic-native
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9352349Z  * [new branch]            claude/trial-call-probe -> origin/claude/trial-call-probe
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9352757Z  * [new branch]            claude/trial-fixed-variables -> origin/claude/trial-fixed-variables
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9353149Z  * [new branch]            claude/trial-steps-off  -> origin/claude/trial-steps-off
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9353522Z  * [new branch]            claude/trial-store-trace -> origin/claude/trial-store-trace
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9353972Z  * [new branch]            claude/truncate-wrap-agent3 -> origin/claude/truncate-wrap-agent3
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9354352Z  * [new branch]            claude/try-build        -> origin/claude/try-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9354700Z  * [new branch]            claude/tuple-arity-rfc  -> origin/claude/tuple-arity-rfc
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9355056Z  * [new branch]            claude/tuple-eq-search  -> origin/claude/tuple-eq-search
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9355407Z  * [new branch]            claude/tuple-models     -> origin/claude/tuple-models
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9355770Z  * [new branch]            claude/typed-gaps       -> origin/claude/typed-gaps
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9356094Z  * [new branch]            claude/unions           -> origin/claude/unions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9356576Z  * [new branch]            claude/using-period-model-wip -> origin/claude/using-period-model-wip
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9356987Z  * [new branch]            claude/val-kernel-prelude -> origin/claude/val-kernel-prelude
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9357354Z  * [new branch]            claude/val-model-spike  -> origin/claude/val-model-spike
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9357711Z  * [new branch]            claude/view-facts-spike -> origin/claude/view-facts-spike
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9358060Z  * [new branch]            claude/where-bounds     -> origin/claude/where-bounds
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9358424Z  * [new branch]            claude/whole-range-spike -> origin/claude/whole-range-spike
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9358786Z  * [new branch]            claude/written-prefix   -> origin/claude/written-prefix
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9359140Z  * [new branch]            clone-copy-guarantee    -> origin/clone-copy-guarantee
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9359488Z  * [new branch]            clone-guarded-impl      -> origin/clone-guarded-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9359833Z  * [new branch]            codex/adjacent-yields   -> origin/codex/adjacent-yields
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9360239Z  * [new branch]            codex/array-call-lengths -> origin/codex/array-call-lengths
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9360633Z  * [new branch]            codex/array-pattern-borrows -> origin/codex/array-pattern-borrows
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9361018Z  * [new branch]            codex/array-slice-source -> origin/codex/array-slice-source
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9361390Z  * [new branch]            codex/array-views-impl  -> origin/codex/array-views-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9361735Z  * [new branch]            codex/array-views-spec  -> origin/codex/array-views-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9362076Z  * [new branch]            codex/ascii-num         -> origin/codex/ascii-num
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9362396Z  * [new branch]            codex/audit-spec        -> origin/codex/audit-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9362728Z  * [new branch]            codex/body-revisions    -> origin/codex/body-revisions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9363092Z  * [new branch]            codex/borrowed-gives-abort -> origin/codex/borrowed-gives-abort
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9363477Z  * [new branch]            codex/borrowed-match-gap -> origin/codex/borrowed-match-gap
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9363857Z  * [new branch]            codex/borrowed-tail-gap -> origin/codex/borrowed-tail-gap
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9364242Z  * [new branch]            codex/borrowed-text-literals -> origin/codex/borrowed-text-literals
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9364608Z  * [new branch]            codex/build-0239        -> origin/codex/build-0239
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9365012Z  * [new branch]            codex/build-logical-extensionality -> origin/codex/build-logical-extensionality
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9365425Z  * [new branch]            codex/build-project     -> origin/codex/build-project
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9365796Z  * [new branch]            codex/build-proof-arguments -> origin/codex/build-proof-arguments
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9366185Z  * [new branch]            codex/build-proof-methods -> origin/codex/build-proof-methods
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9366725Z  * [new branch]            codex/build-proof-tests -> origin/codex/build-proof-tests
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9367200Z  * [new branch]            codex/build-rfc0223-linear-parts -> origin/codex/build-rfc0223-linear-parts
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9367600Z  * [new branch]            codex/build-run-cli     -> origin/codex/build-run-cli
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9367957Z  * [new branch]            codex/build-slice-proofs -> origin/codex/build-slice-proofs
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9368332Z  * [new branch]            codex/capture-full-slice -> origin/codex/capture-full-slice
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9368707Z  * [new branch]            codex/captured-index-impl -> origin/codex/captured-index-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9369088Z  * [new branch]            codex/captured-index-spec -> origin/codex/captured-index-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9369453Z  * [new branch]            codex/character-core    -> origin/codex/character-core
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9369812Z  * [new branch]            codex/checked-add       -> origin/codex/checked-add
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9370215Z  * [new branch]            codex/checker-method-performance -> origin/codex/checker-method-performance
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9370632Z  * [new branch]            codex/clone-fill-impl   -> origin/codex/clone-fill-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9370981Z  * [new branch]            codex/clone-fill-spec   -> origin/codex/clone-fill-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9371373Z  * [new branch]            codex/code-organization-build -> origin/codex/code-organization-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9371796Z  * [new branch]            codex/code-organization-rfc -> origin/codex/code-organization-rfc
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9372228Z  * [new branch]            codex/comparison-direction-impl -> origin/codex/comparison-direction-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9372693Z  * [new branch]            codex/comparison-direction-spec -> origin/codex/comparison-direction-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9373119Z  * [new branch]            codex/compiler-foundations -> origin/codex/compiler-foundations
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9373571Z  * [new branch]            codex/compiler-foundations-part-1 -> origin/codex/compiler-foundations-part-1
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9374082Z  * [new branch]            codex/conditional-enum-fallback -> origin/codex/conditional-enum-fallback
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9374631Z  * [new branch]            codex/conditional-enum-fields -> origin/codex/conditional-enum-fields
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9375076Z  * [new branch]            codex/conditional-enum-places -> origin/codex/conditional-enum-places
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9375497Z  * [new branch]            codex/conservative-extern -> origin/codex/conservative-extern
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9375935Z  * [new branch]            codex/core-semantics-decisions -> origin/codex/core-semantics-decisions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9376553Z  * [new branch]            codex/core-semantics-implementation -> origin/codex/core-semantics-implementation
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9377014Z  * [new branch]            codex/corp-memory-spikes -> origin/codex/corp-memory-spikes
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9377392Z  * [new branch]            codex/cranelift-backend -> origin/codex/cranelift-backend
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9377746Z  * [new branch]            codex/crucible          -> origin/codex/crucible
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9378089Z  * [new branch]            codex/demand-replay     -> origin/codex/demand-replay
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9378485Z  * [new branch]            codex/dependency-visibility -> origin/codex/dependency-visibility
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9378891Z  * [new branch]            codex/empty-array-repeat -> origin/codex/empty-array-repeat
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9379292Z  * [new branch]            codex/enum-payload-drop-order -> origin/codex/enum-payload-drop-order
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9379681Z  * [new branch]            codex/example-issues    -> origin/codex/example-issues
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9380028Z  * [new branch]            codex/example-polish    -> origin/codex/example-polish
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9380424Z  * [new branch]            codex/exclusive-iterator-suffix -> origin/codex/exclusive-iterator-suffix
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9380899Z  * [new branch]            codex/exclusive-iterator-suffix-spec -> origin/codex/exclusive-iterator-suffix-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9381425Z  * [new branch]            codex/executable-entry-design -> origin/codex/executable-entry-design
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9381877Z  * [new branch]            codex/explicit-array-projection -> origin/codex/explicit-array-projection
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9382316Z  * [new branch]            codex/explicit-logic-unfolding -> origin/codex/explicit-logic-unfolding
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9382695Z  * [new branch]            codex/float-bits        -> origin/codex/float-bits
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9383106Z  * [new branch]            codex/foundations-snapshot-follow-up -> origin/codex/foundations-snapshot-follow-up
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9383596Z  * [new branch]            codex/general-permission-transfer -> origin/codex/general-permission-transfer
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9384047Z  * [new branch]            codex/generator-permissions -> origin/codex/generator-permissions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9384452Z  * [new branch]            codex/generic-core-build -> origin/codex/generic-core-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9384868Z  * [new branch]            codex/generic-core-decisions -> origin/codex/generic-core-decisions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9385273Z  * [new branch]            codex/generic-frontend  -> origin/codex/generic-frontend
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9385668Z  * [new branch]            codex/generic-proof-completion -> origin/codex/generic-proof-completion
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9386161Z  * [new branch]            codex/generic-scope-design-reconciliation -> origin/codex/generic-scope-design-reconciliation
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9386759Z  * [new branch]            codex/gravel-latency    -> origin/codex/gravel-latency
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9387142Z  * [new branch]            codex/ignored-linear-parts -> origin/codex/ignored-linear-parts
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9387563Z  * [new branch]            codex/incremental-native-linker -> origin/codex/incremental-native-linker
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9388001Z  * [new branch]            codex/incremental-pipeline -> origin/codex/incremental-pipeline
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9388490Z  * [new branch]            codex/indexed-argument-reference -> origin/codex/indexed-argument-reference
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9388924Z  * [new branch]            codex/indexed-field-shapes -> origin/codex/indexed-field-shapes
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9389334Z  * [new branch]            codex/inherent-proof-indices -> origin/codex/inherent-proof-indices
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9389776Z  * [new branch]            codex/inherited-model-evidence -> origin/codex/inherited-model-evidence
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9390161Z  * [new branch]            codex/int128            -> origin/codex/int128
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9390495Z  * [new branch]            codex/int128-spec       -> origin/codex/int128-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9390862Z  * [new branch]            codex/integer-operations -> origin/codex/integer-operations
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9391256Z  * [new branch]            codex/iteration-proof-status -> origin/codex/iteration-proof-status
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9391666Z  * [new branch]            codex/iterator-path-proofs -> origin/codex/iterator-path-proofs
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9392067Z  * [new branch]            codex/iterator-suffix-impl -> origin/codex/iterator-suffix-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9392458Z  * [new branch]            codex/iterator-suffix-spec -> origin/codex/iterator-suffix-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9392822Z  * [new branch]            codex/jitter-spike      -> origin/codex/jitter-spike
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9393155Z  * [new branch]            codex/leaf-offsets      -> origin/codex/leaf-offsets
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9393504Z  * [new branch]            codex/leaf-projections  -> origin/codex/leaf-projections
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9393880Z  * [new branch]            codex/lean-model-capture -> origin/codex/lean-model-capture
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9394257Z  * [new branch]            codex/lean-owned-followups -> origin/codex/lean-owned-followups
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9394622Z  * [new branch]            codex/lean-owned-round  -> origin/codex/lean-owned-round
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9395020Z  * [new branch]            codex/lifetime-backing-handoff -> origin/codex/lifetime-backing-handoff
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9395489Z  * [new branch]            codex/lifetime-foundations -> origin/codex/lifetime-foundations
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9395899Z  * [new branch]            codex/lifetime-indexed-shapes -> origin/codex/lifetime-indexed-shapes
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9396421Z  * [new branch]            codex/lifetime-lifecycle-build -> origin/codex/lifetime-lifecycle-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9396876Z  * [new branch]            codex/lifetime-source-indices -> origin/codex/lifetime-source-indices
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9397303Z  * [new branch]            codex/linear-arithmetic-spike -> origin/codex/linear-arithmetic-spike
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9397694Z  * [new branch]            codex/list-open-fields  -> origin/codex/list-open-fields
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9398039Z  * [new branch]            codex/llvm-backend      -> origin/codex/llvm-backend
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9398389Z  * [new branch]            codex/llvm-wrapper-moves -> origin/codex/llvm-wrapper-moves
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9398753Z  * [new branch]            codex/local-visibility  -> origin/codex/local-visibility
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9399120Z  * [new branch]            codex/logical-law-witness -> origin/codex/logical-law-witness
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9399504Z  * [new branch]            codex/logical-list-bounds -> origin/codex/logical-list-bounds
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9399878Z  * [new branch]            codex/logical-order-impl -> origin/codex/logical-order-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9400244Z  * [new branch]            codex/logical-order-spec -> origin/codex/logical-order-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9400615Z  * [new branch]            codex/lowering-validation -> origin/codex/lowering-validation
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9400991Z  * [new branch]            codex/m1-erasure-lowering -> origin/codex/m1-erasure-lowering
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9401365Z  * [new branch]            codex/m5-indexed-arguments -> origin/codex/m5-indexed-arguments
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9401729Z  * [new branch]            codex/m5-search-joins   -> origin/codex/m5-search-joins
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9402135Z  * [new branch]            codex/m6-core-mutations -> origin/codex/m6-core-mutations
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9402501Z  * [new branch]            codex/m6-linear-owned   -> origin/codex/m6-linear-owned
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9402855Z  * [new branch]            codex/m6-owned-execution -> origin/codex/m6-owned-execution
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9403207Z  * [new branch]            codex/m7-leaf-edits     -> origin/codex/m7-leaf-edits
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9403585Z  * [new branch]            codex/macro-expression-types -> origin/codex/macro-expression-types
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9404037Z  * [new branch]            codex/macro-fixed-restart -> origin/codex/macro-fixed-restart
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9404413Z  * [new branch]            codex/macro-fixed-syntax -> origin/codex/macro-fixed-syntax
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9404773Z  * [new branch]            codex/macro-place-fixed -> origin/codex/macro-place-fixed
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9405213Z  * [new branch]            codex/macro-readiness-handoff-1184 -> origin/codex/macro-readiness-handoff-1184
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9405661Z  * [new branch]            codex/macro-template-model -> origin/codex/macro-template-model
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9406030Z  * [new branch]            codex/macro-tree-run    -> origin/codex/macro-tree-run
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9406507Z  * [new branch]            codex/method-revisions  -> origin/codex/method-revisions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9406924Z  * [new branch]            codex/model-snapshot-diagnostic -> origin/codex/model-snapshot-diagnostic
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9407355Z  * [new branch]            codex/module-interfaces-rfc -> origin/codex/module-interfaces-rfc
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9407732Z  * [new branch]            codex/mutable-slice     -> origin/codex/mutable-slice
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9408124Z  * [new branch]            codex/name-binding-decisions -> origin/codex/name-binding-decisions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9408569Z  * [new branch]            codex/name-binding-implementation -> origin/codex/name-binding-implementation
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9409020Z  * [new branch]            codex/nested-match-premises -> origin/codex/nested-match-premises
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9409499Z  * [new branch]            codex/owned-permutation-impl -> origin/codex/owned-permutation-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9409926Z  * [new branch]            codex/owned-permutation-spec -> origin/codex/owned-permutation-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9410365Z  * [new branch]            codex/package-management-design -> origin/codex/package-management-design
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9410769Z  * [new branch]            codex/packed-ir-view    -> origin/codex/packed-ir-view
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9411128Z  * [new branch]            codex/partial-build     -> origin/codex/partial-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9411471Z  * [new branch]            codex/partial-design    -> origin/codex/partial-design
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9411824Z  * [new branch]            codex/partial-join-facts -> origin/codex/partial-join-facts
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9412244Z  * [new branch]            codex/permission-transfer-build -> origin/codex/permission-transfer-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9412668Z  * [new branch]            codex/position-revisions -> origin/codex/position-revisions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9413046Z  * [new branch]            codex/prefix-release-impl -> origin/codex/prefix-release-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9413436Z  * [new branch]            codex/prefix-release-spec -> origin/codex/prefix-release-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9413871Z  * [new branch]            codex/projection-proof-bindings -> origin/codex/projection-proof-bindings
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9414414Z  * [new branch]            codex/proof-application-inference -> origin/codex/proof-application-inference
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9414851Z  * [new branch]            codex/proof-binding     -> origin/codex/proof-binding
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9415239Z  * [new branch]            codex/proof-inference-issues -> origin/codex/proof-inference-issues
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9415636Z  * [new branch]            codex/proof-methods     -> origin/codex/proof-methods
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9416126Z  * [new branch]            codex/proverb-apple-silicon-linker -> origin/codex/proverb-apple-silicon-linker
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9416780Z  * [new branch]            codex/proverb-audit-5cf62d1 -> origin/codex/proverb-audit-5cf62d1
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9417200Z  * [new branch]            codex/proverb-linker-kernel -> origin/codex/proverb-linker-kernel
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9417599Z  * [new branch]            codex/proverb-website   -> origin/codex/proverb-website
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9417973Z  * [new branch]            codex/range-content-impl -> origin/codex/range-content-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9418349Z  * [new branch]            codex/range-content-spec -> origin/codex/range-content-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9418761Z  * [new branch]            codex/recover-rfc0202-case395 -> origin/codex/recover-rfc0202-case395
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9419169Z  * [new branch]            codex/refresh-runtime-suite -> origin/codex/refresh-runtime-suite
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9419595Z  * [new branch]            codex/remaining-std-foundations -> origin/codex/remaining-std-foundations
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9420008Z  * [new branch]            codex/replay-stale-joins -> origin/codex/replay-stale-joins
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9420410Z  * [new branch]            codex/representation-proofs -> origin/codex/representation-proofs
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9420803Z  * [new branch]            codex/resource-laws-build -> origin/codex/resource-laws-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9421189Z  * [new branch]            codex/restore-typed-macros -> origin/codex/restore-typed-macros
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9421602Z  * [new branch]            codex/return-checked-partition -> origin/codex/return-checked-partition
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9421988Z  * [new branch]            codex/revision-base     -> origin/codex/revision-base
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9422335Z  * [new branch]            codex/revision-snapshot -> origin/codex/revision-snapshot
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9422685Z  * [new branch]            codex/rfc-0111-chapters -> origin/codex/rfc-0111-chapters
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9423082Z  * [new branch]            codex/rfc-0235-plain-payloads -> origin/codex/rfc-0235-plain-payloads
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9423525Z  * [new branch]            codex/rfc-0236-0237     -> origin/codex/rfc-0236-0237
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9423905Z  * [new branch]            codex/rfc-0236-owned-patterns -> origin/codex/rfc-0236-owned-patterns
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9424321Z  * [new branch]            codex/rfc-0237-break-shapes -> origin/codex/rfc-0237-break-shapes
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9424728Z  * [new branch]            codex/rfc-0239-empty-variants -> origin/codex/rfc-0239-empty-variants
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9425175Z  * [new branch]            codex/rfc-logical-extensionality -> origin/codex/rfc-logical-extensionality
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9425605Z  * [new branch]            codex/rfc-logical-ranges -> origin/codex/rfc-logical-ranges
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9425983Z  * [new branch]            codex/rfc-machinery     -> origin/codex/rfc-machinery
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9426441Z  * [new branch]            codex/rfc-project       -> origin/codex/rfc-project
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9426803Z  * [new branch]            codex/rfc-proof-tests   -> origin/codex/rfc-proof-tests
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9427135Z  * [new branch]            codex/rkyv              -> origin/codex/rkyv
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9427475Z  * [new branch]            codex/runtime-comparison -> origin/codex/runtime-comparison
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9427834Z  * [new branch]            codex/runtime-history   -> origin/codex/runtime-history
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9428236Z  * [new branch]            codex/runtime-integer-benchmarks -> origin/codex/runtime-integer-benchmarks
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9428672Z  * [new branch]            codex/runtime-ir-preparation -> origin/codex/runtime-ir-preparation
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9429059Z  * [new branch]            codex/runtime-main      -> origin/codex/runtime-main
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9429468Z  * [new branch]            codex/runtime-resource-certificates -> origin/codex/runtime-resource-certificates
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9429937Z  * [new branch]            codex/scope-needs       -> origin/codex/scope-needs
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9430316Z  * [new branch]            codex/scoped-exhaustion-impl -> origin/codex/scoped-exhaustion-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9430731Z  * [new branch]            codex/scoped-exhaustion-spec -> origin/codex/scoped-exhaustion-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9431137Z  * [new branch]            codex/scoped-stability-impl -> origin/codex/scoped-stability-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9431534Z  * [new branch]            codex/scoped-stability-spec -> origin/codex/scoped-stability-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9431920Z  * [new branch]            codex/selection-impl    -> origin/codex/selection-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9432262Z  * [new branch]            codex/selection-spec    -> origin/codex/selection-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9432637Z  * [new branch]            codex/selector-normalization -> origin/codex/selector-normalization
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9433028Z  * [new branch]            codex/shared-cursor-impl -> origin/codex/shared-cursor-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9433398Z  * [new branch]            codex/shared-cursor-spec -> origin/codex/shared-cursor-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9433786Z  * [new branch]            codex/shared-ref-model-build -> origin/codex/shared-ref-model-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9434198Z  * [new branch]            codex/shared-ref-model-design -> origin/codex/shared-ref-model-design
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9434603Z  * [new branch]            codex/slice-apart-impl  -> origin/codex/slice-apart-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9434956Z  * [new branch]            codex/slice-apart-spec  -> origin/codex/slice-apart-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9435349Z  * [new branch]            codex/slice-array-native-tests -> origin/codex/slice-array-native-tests
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9435739Z  * [new branch]            codex/slice-clone-impl  -> origin/codex/slice-clone-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9436084Z  * [new branch]            codex/slice-clone-spec  -> origin/codex/slice-clone-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9436551Z  * [new branch]            codex/slice-contracts   -> origin/codex/slice-contracts
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9436966Z  * [new branch]            codex/slice-kept-proofs -> origin/codex/slice-kept-proofs
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9437330Z  * [new branch]            codex/slice-library     -> origin/codex/slice-library
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9437664Z  * [new branch]            codex/slice-model       -> origin/codex/slice-model
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9438001Z  * [new branch]            codex/slice-move-impl   -> origin/codex/slice-move-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9438348Z  * [new branch]            codex/slice-move-spec   -> origin/codex/slice-move-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9438694Z  * [new branch]            codex/slice-order-impl  -> origin/codex/slice-order-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9439037Z  * [new branch]            codex/slice-order-spec  -> origin/codex/slice-order-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9439381Z  * [new branch]            codex/slice-proof-rfc   -> origin/codex/slice-proof-rfc
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9439737Z  * [new branch]            codex/slice-restoration -> origin/codex/slice-restoration
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9440106Z  * [new branch]            codex/slice-traversal   -> origin/codex/slice-traversal
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9440440Z  * [new branch]            codex/slice-views       -> origin/codex/slice-views
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9440779Z  * [new branch]            codex/snapshot-witness  -> origin/codex/snapshot-witness
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9441134Z  * [new branch]            codex/sort-ordered-impl -> origin/codex/sort-ordered-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9441484Z  * [new branch]            codex/sort-ordered-spec -> origin/codex/sort-ordered-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9441847Z  * [new branch]            codex/sorted-search-impl -> origin/codex/sorted-search-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9442210Z  * [new branch]            codex/sorted-search-spec -> origin/codex/sorted-search-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9442579Z  * [new branch]            codex/source-revisions  -> origin/codex/source-revisions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9442957Z  * [new branch]            codex/sparse-revisions  -> origin/codex/sparse-revisions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9443404Z  * [new branch]            codex/stable-reordering-impl -> origin/codex/stable-reordering-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9443829Z  * [new branch]            codex/stable-reordering-spec -> origin/codex/stable-reordering-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9444241Z  * [new branch]            codex/startup-attribution -> origin/codex/startup-attribution
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9444616Z  * [new branch]            codex/startup-reuse     -> origin/codex/startup-reuse
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9444986Z  * [new branch]            codex/step-progress-impl -> origin/codex/step-progress-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9445370Z  * [new branch]            codex/step-progress-spec -> origin/codex/step-progress-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9445784Z  * [new branch]            codex/strategy-source-names -> origin/codex/strategy-source-names
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9446214Z  * [new branch]            codex/structural-model-order -> origin/codex/structural-model-order
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9446710Z  * [new branch]            codex/sum-order-impl    -> origin/codex/sum-order-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9447065Z  * [new branch]            codex/sum-order-spec    -> origin/codex/sum-order-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9447433Z  * [new branch]            codex/symbolic-loop-bounds -> origin/codex/symbolic-loop-bounds
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9447806Z  * [new branch]            codex/threading-spec    -> origin/codex/threading-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9448201Z  * [new branch]            codex/trusted-body-proof-design -> origin/codex/trusted-body-proof-design
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9448616Z  * [new branch]            codex/try-blocks-rfc    -> origin/codex/try-blocks-rfc
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9448969Z  * [new branch]            codex/try-generic-bound -> origin/codex/try-generic-bound
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9449329Z  * [new branch]            codex/tuple-order-impl  -> origin/codex/tuple-order-impl
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9449680Z  * [new branch]            codex/tuple-order-spec  -> origin/codex/tuple-order-spec
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9450074Z  * [new branch]            codex/type-checking-decisions -> origin/codex/type-checking-decisions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9450528Z  * [new branch]            codex/type-numeric-build -> origin/codex/type-numeric-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9450876Z  * [new branch]            codex/typed-heap        -> origin/codex/typed-heap
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9451239Z  * [new branch]            codex/typed-macros-build -> origin/codex/typed-macros-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9451614Z  * [new branch]            codex/typed-macros-design -> origin/codex/typed-macros-design
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9452003Z  * [new branch]            codex/universal-model-logic -> origin/codex/universal-model-logic
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9452398Z  * [new branch]            codex/using-question-mark -> origin/codex/using-question-mark
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9452811Z  * [new branch]            codex/using-question-mark-trial -> origin/codex/using-question-mark-trial
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9453208Z  * [new branch]            codex/v0-correctness    -> origin/codex/v0-correctness
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9453591Z  * [new branch]            codex/whole-array-pattern-rfc -> origin/codex/whole-array-pattern-rfc
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9453982Z  * [new branch]            codex/with-drops-once   -> origin/codex/with-drops-once
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9454404Z  * [new branch]            continue-outer          -> origin/continue-outer
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9454787Z  * [new branch]            core-generics-design    -> origin/core-generics-design
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9455131Z  * [new branch]            core-linear             -> origin/core-linear
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9455452Z  * [new branch]            core-revision           -> origin/core-revision
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9455795Z  * [new branch]            core-revision-lean      -> origin/core-revision-lean
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9456130Z  * [new branch]            cow-contracts           -> origin/cow-contracts
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9456682Z  * [new branch]            design/optimization-hints -> origin/design/optimization-hints
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9457168Z  * [new branch]            drop-tuples             -> origin/drop-tuples
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9457510Z  * [new branch]            elab                    -> origin/elab
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9457792Z  * [new branch]            elab-aliases            -> origin/elab-aliases
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9458101Z  * [new branch]            elab-contracts          -> origin/elab-contracts
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9458463Z  * [new branch]            elab-instance-lowering-issue -> origin/elab-instance-lowering-issue
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9458817Z  * [new branch]            elab-places             -> origin/elab-places
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9459172Z  * [new branch]            fix-associated-class-markers -> origin/fix-associated-class-markers
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9459575Z  * [new branch]            fix-core-integer-admission -> origin/fix-core-integer-admission
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9459965Z  * [new branch]            fmt-compact-proof-matches -> origin/fmt-compact-proof-matches
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9460321Z  * [new branch]            foundation-lifetime     -> origin/foundation-lifetime
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9460679Z  * [new branch]            fungible-contracts-design -> origin/fungible-contracts-design
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9461027Z  * [new branch]            gh-pages                -> origin/gh-pages
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9461324Z  * [new branch]            grounding-design        -> origin/grounding-design
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9461636Z  * [new branch]            haiku/join-1038         -> origin/haiku/join-1038
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9461937Z  * [new branch]            haiku/join-585          -> origin/haiku/join-585
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9462238Z  * [new branch]            haiku/join-695          -> origin/haiku/join-695
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9462540Z  * [new branch]            haiku/join-934          -> origin/haiku/join-934
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9462826Z  * [new branch]            haiku/join-942          -> origin/haiku/join-942
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9463113Z  * [new branch]            haiku/join-944          -> origin/haiku/join-944
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9463409Z  * [new branch]            haiku/join-947          -> origin/haiku/join-947
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9463758Z  * [new branch]            haiku/ready-1061        -> origin/haiku/ready-1061
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9464062Z  * [new branch]            haiku/ready-1079        -> origin/haiku/ready-1079
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9464365Z  * [new branch]            haiku/ready-805         -> origin/haiku/ready-805
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9464671Z  * [new branch]            haiku/ready-827         -> origin/haiku/ready-827
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9464966Z  * [new branch]            haiku/ready-934         -> origin/haiku/ready-934
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9465283Z  * [new branch]            hash-bound-evidence     -> origin/hash-bound-evidence
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9465649Z  * [new branch]            hash-map-random-permission -> origin/hash-map-random-permission
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9466008Z  * [new branch]            indexed-blankets        -> origin/indexed-blankets
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9466439Z  * [new branch]            interned-holds          -> origin/interned-holds
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9466832Z  * [new branch]            issues/slice-length-interop -> origin/issues/slice-length-interop
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9467168Z  * [new branch]            job/1024                -> origin/job/1024
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9467449Z  * [new branch]            job/1082                -> origin/job/1082
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9467765Z  * [new branch]            job/1085                -> origin/job/1085
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9468035Z  * [new branch]            job/1134                -> origin/job/1134
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9468302Z  * [new branch]            job/1147                -> origin/job/1147
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9468569Z  * [new branch]            job/1148                -> origin/job/1148
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9468829Z  * [new branch]            job/1149                -> origin/job/1149
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9469089Z  * [new branch]            job/1150                -> origin/job/1150
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9469349Z  * [new branch]            job/1151                -> origin/job/1151
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9469675Z  * [new branch]            job/1152                -> origin/job/1152
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9469941Z  * [new branch]            job/1173                -> origin/job/1173
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9470205Z  * [new branch]            job/1202                -> origin/job/1202
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9470465Z  * [new branch]            job/1345                -> origin/job/1345
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9470952Z  * [new branch]            job/1378                -> origin/job/1378
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9471307Z  * [new branch]            job/1381                -> origin/job/1381
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9471638Z  * [new branch]            job/1396                -> origin/job/1396
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9471972Z  * [new branch]            job/1398                -> origin/job/1398
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9472298Z  * [new branch]            job/1401                -> origin/job/1401
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9472630Z  * [new branch]            job/1438                -> origin/job/1438
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9472976Z  * [new branch]            job/1439                -> origin/job/1439
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9473330Z  * [new branch]            job/1456                -> origin/job/1456
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9473660Z  * [new branch]            job/1460                -> origin/job/1460
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9473982Z  * [new branch]            job/1470                -> origin/job/1470
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9474315Z  * [new branch]            job/1579                -> origin/job/1579
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9474654Z  * [new branch]            job/1651                -> origin/job/1651
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9474962Z  * [new branch]            job/1658                -> origin/job/1658
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9475304Z  * [new branch]            job/1747                -> origin/job/1747
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9475630Z  * [new branch]            job/755                 -> origin/job/755
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9475993Z  * [new branch]            job/790                 -> origin/job/790
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9476442Z  * [new branch]            job/798                 -> origin/job/798
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9476831Z  * [new branch]            job/806                 -> origin/job/806
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9477196Z  * [new branch]            job/831                 -> origin/job/831
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9477518Z  * [new branch]            job/869                 -> origin/job/869
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9477880Z  * [new branch]            keyed-map-workloads     -> origin/keyed-map-workloads
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9478310Z  * [new branch]            lean-litmus-census      -> origin/lean-litmus-census
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9478725Z  * [new branch]            lean-pipeline-coverage  -> origin/lean-pipeline-coverage
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9479145Z  * [new branch]            lean-references         -> origin/lean-references
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9479509Z  * [new branch]            lean-resolve            -> origin/lean-resolve
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9479864Z  * [new branch]            lean-types              -> origin/lean-types
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9480283Z  * [new branch]            linear-unbounded-numbers -> origin/linear-unbounded-numbers
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9480710Z  * [new branch]            litmus-failure-marks    -> origin/litmus-failure-marks
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9481084Z  * [new branch]            m0-core                 -> origin/m0-core
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9481447Z  * [new branch]            m0-on-main              -> origin/m0-on-main
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9481820Z  * [new branch]            macros-build-1          -> origin/macros-build-1
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9482176Z  * [new branch]            main                    -> origin/main
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9482507Z  * [new branch]            map-api                 -> origin/map-api
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9482882Z  * [new branch]            map-specification       -> origin/map-specification
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9483257Z  * [new branch]            meta-restructure        -> origin/meta-restructure
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9483609Z  * [new branch]            muse/join-1037          -> origin/muse/join-1037
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9484076Z  * [new branch]            muse/join-651           -> origin/muse/join-651
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9484427Z  * [new branch]            muse/join-825           -> origin/muse/join-825
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9484793Z  * [new branch]            muse/join-827           -> origin/muse/join-827
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9485138Z  * [new branch]            muse/join-838           -> origin/muse/join-838
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9485486Z  * [new branch]            muse/join-936           -> origin/muse/join-936
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9485849Z  * [new branch]            muse/join-937           -> origin/muse/join-937
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9486222Z  * [new branch]            muse/join-closure-facts -> origin/muse/join-closure-facts
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9486831Z  * [new branch]            muse/join-closure-main  -> origin/muse/join-closure-main
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9487237Z  * [new branch]            muse/join-closure-needs -> origin/muse/join-closure-needs
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9487657Z  * [new branch]            named-sorted-and-string -> origin/named-sorted-and-string
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9488063Z  * [new branch]            names                   -> origin/names
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9488460Z  * [new branch]            needs-gives-build       -> origin/needs-gives-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9488830Z  * [new branch]            ops-precedence          -> origin/ops-precedence
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9489204Z  * [new branch]            order-contracts         -> origin/order-contracts
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9489590Z  * [new branch]            order-relations         -> origin/order-relations
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9490009Z  * [new branch]            ordered-slice-lookup    -> origin/ordered-slice-lookup
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9490376Z  * [new branch]            parser                  -> origin/parser
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9490749Z  * [new branch]            partial-cleanup-repeat  -> origin/partial-cleanup-repeat
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9491161Z  * [new branch]            partial-empty-exit      -> origin/partial-empty-exit
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9491556Z  * [new branch]            partial-equiv           -> origin/partial-equiv
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9492003Z  * [new branch]            partial-forget-empty    -> origin/partial-forget-empty
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9492392Z  * [new branch]            partial-library         -> origin/partial-library
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9492850Z  * [new branch]            partial-pending-loans-repeats -> origin/partial-pending-loans-repeats
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9493336Z  * [new branch]            partial-primitive-self  -> origin/partial-primitive-self
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9493738Z  * [new branch]            partial-slot-codegen    -> origin/partial-slot-codegen
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9494148Z  * [new branch]            partial-slot-elaboration -> origin/partial-slot-elaboration
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9494660Z  * [new branch]            partial-values-astra    -> origin/partial-values-astra
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9495050Z  * [new branch]            partial-vec-reserve     -> origin/partial-vec-reserve
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9495531Z  * [new branch]            performance-record      -> origin/performance-record
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9495910Z  * [new branch]            questions               -> origin/questions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9496408Z  * [new branch]            questions-in-ci         -> origin/questions-in-ci
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9496819Z  * [new branch]            rename-in-design        -> origin/rename-in-design
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9497170Z  * [new branch]            resolve                 -> origin/resolve
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9497573Z  * [new branch]            rfc-0006-macros         -> origin/rfc-0006-macros
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9497958Z  * [new branch]            rfc-0012-trait-values   -> origin/rfc-0012-trait-values
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9498414Z  * [new branch]            rfc-0013-dev-compile-time -> origin/rfc-0013-dev-compile-time
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9498880Z  * [new branch]            rfc-0014-compile-time-language -> origin/rfc-0014-compile-time-language
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9499397Z  * [new branch]            rfc-0075-exact-equivalence -> origin/rfc-0075-exact-equivalence
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9499946Z  * [new branch]            rfc-rust-interop        -> origin/rfc-rust-interop
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9500350Z  * [new branch]            runtime-results         -> origin/runtime-results
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9500769Z  * [new branch]            rust-literals-and-bits  -> origin/rust-literals-and-bits
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9501216Z  * [new branch]            rust-spellings-build    -> origin/rust-spellings-build
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9501667Z  * [new branch]            rust-spellings-design   -> origin/rust-spellings-design
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9502137Z  * [new branch]            signed-cast-design      -> origin/signed-cast-design
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9502588Z  * [new branch]            signed-cast-implementation -> origin/signed-cast-implementation
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9503043Z  * [new branch]            slice-extent-core       -> origin/slice-extent-core
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9503481Z  * [new branch]            slice-length-at-release -> origin/slice-length-at-release
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9503930Z  * [new branch]            spike-rule-derivations  -> origin/spike-rule-derivations
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9504394Z  * [new branch]            spike/borrow-ends       -> origin/spike/borrow-ends
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9504857Z  * [new branch]            spike/lean-drop-lifetimes -> origin/spike/lean-drop-lifetimes
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9505297Z  * [new branch]            spike/lean-join-release -> origin/spike/lean-join-release
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9505781Z  * [new branch]            spike/lean-pointer-lifetimes -> origin/spike/lean-pointer-lifetimes
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9506237Z  * [new branch]            spike/one-reference     -> origin/spike/one-reference
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9506843Z  * [new branch]            standard-library        -> origin/standard-library
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9507228Z  * [new branch]            std                     -> origin/std
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9507592Z  * [new branch]            std-borrow-laws         -> origin/std-borrow-laws
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9508065Z  * [new branch]            std-borrow-whenever     -> origin/std-borrow-whenever
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9508549Z  * [new branch]            std-convert-hash        -> origin/std-convert-hash
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9508943Z  * [new branch]            std-mem                 -> origin/std-mem
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9509381Z  * [new branch]            std-memory-skeleton     -> origin/std-memory-skeleton
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9509777Z  * [new branch]            std-option-result-try   -> origin/std-option-result-try
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9510185Z  * [new branch]            std-prelude             -> origin/std-prelude
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9510584Z  * [new branch]            std-rust-api-gaps       -> origin/std-rust-api-gaps
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9511047Z  * [new branch]            supertrait-class-evidence -> origin/supertrait-class-evidence
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9511441Z  * [new branch]            syntax                  -> origin/syntax
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9511790Z  * [new branch]            syntax-decisions        -> origin/syntax-decisions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9512214Z  * [new branch]            syntax-reject-fixtures  -> origin/syntax-reject-fixtures
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9512643Z  * [new branch]            trait-values-core       -> origin/trait-values-core
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9513038Z  * [new branch]            tuple-borrow-adapter    -> origin/tuple-borrow-adapter
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9513418Z  * [new branch]            types                   -> origin/types
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9513793Z  * [new branch]            types-decisions         -> origin/types-decisions
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9514184Z  * [new branch]            using-design            -> origin/using-design
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9514570Z  * [new branch]            validated-text          -> origin/validated-text
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9514945Z  * [new branch]            whenever-traits         -> origin/whenever-traits
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9515344Z  * [new ref]               cefc6498675d8209d192ba7a55040c0cfddfd54d -> pull/1281/merge
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9516528Z ##[endgroup]
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9517021Z ##[group]Determining the checkout info
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9517410Z ##[endgroup]
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9517647Z [command]/usr/bin/git sparse-checkout disable
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9518363Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9519095Z ##[group]Checking out the ref
+compile-time	UNKNOWN STEP	2027-01-01T13:11:56.9519431Z [command]/usr/bin/git checkout --progress --force refs/remotes/pull/1281/merge
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4304171Z Note: switching to 'refs/remotes/pull/1281/merge'.
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4304411Z 
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4304760Z You are in 'detached HEAD' state. You can look around, make experimental
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4305176Z changes and commit them, and you can discard any commits you make in this
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4305612Z state without impacting any branches by switching back to a branch.
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4305853Z 
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4306038Z If you want to create a new branch to retain commits you create, you may
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4306633Z do so (now or later) by using -c with the switch command. Example:
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4306876Z 
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4307031Z   git switch -c <new-branch-name>
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4307238Z 
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4307374Z Or undo this operation with:
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4307514Z 
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4307628Z   git switch -
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4307828Z 
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4308034Z Turn off this advice by setting config variable advice.detachedHead to false
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4308288Z 
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4308552Z HEAD is now at cefc649867 Merge 0532a75303a8cea91a4050bd61c674b2d172c6f5 into 6331a59d01f0ee26fd474fd9d2799a0ab65c9ec4
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4350429Z ##[endgroup]
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4389966Z [command]/usr/bin/git log -1 --format=%H
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4411808Z cefc6498675d8209d192ba7a55040c0cfddfd54d
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4579812Z ##[group]Run rustup toolchain install --no-self-update
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.4580247Z ^[[36;1mrustup toolchain install --no-self-update^[[0m
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.8288102Z shell: /usr/bin/bash -e {0}
+compile-time	UNKNOWN STEP	2027-01-01T13:11:57.8288657Z ##[endgroup]
+compile-time	UNKNOWN STEP	2027-01-01T13:11:58.4084253Z info: syncing channel updates for 1.101.0-x86_64-unknown-linux-gnu
+compile-time	UNKNOWN STEP	2027-01-01T13:11:58.5914810Z info: latest update on 2026-12-24 for version 1.101.0 (4fe83d837 2026-12-22)
+compile-time	UNKNOWN STEP	2027-01-01T13:11:58.5915381Z info: downloading 5 components
+compile-time	UNKNOWN STEP	2027-01-01T13:12:06.1434628Z info: the active toolchain `1.101.0-x86_64-unknown-linux-gnu` has been installed
+compile-time	UNKNOWN STEP	2027-01-01T13:12:06.1435319Z info: it's active because: overridden by '/home/runner/work/proverb/proverb/rust-toolchain.toml'
+compile-time	UNKNOWN STEP	2027-01-01T13:12:06.1585627Z ##[group]Run Swatinem/rust-cache@v2
+compile-time	UNKNOWN STEP	2027-01-01T13:12:06.1585904Z with:
+compile-time	UNKNOWN STEP	2027-01-01T13:12:06.1586140Z   workspaces: compiler
+compile-time	UNKNOWN STEP	2027-01-01T13:12:06.1586626Z   save-if: false
+compile-time	UNKNOWN STEP	2027-01-01T13:12:06.1586855Z   prefix-key: v0-rust
+compile-time	UNKNOWN STEP	2027-01-01T13:12:06.1587101Z   add-job-id-key: true
+compile-time	UNKNOWN STEP	2027-01-01T13:12:06.1587343Z   add-rust-environment-hash-key: true
+compile-time	UNKNOWN STEP	2027-01-01T13:12:06.1587610Z   cache-targets: true
+compile-time	UNKNOWN STEP	2027-01-01T13:12:06.1587859Z   cache-all-crates: false
+compile-time	UNKNOWN STEP	2027-01-01T13:12:06.1588130Z   cache-workspace-crates: false
+compile-time	UNKNOWN STEP	2027-01-01T13:12:06.1588405Z   cache-provider: github
+compile-time	UNKNOWN STEP	2027-01-01T13:12:06.1588630Z   cache-bin: true
+compile-time	UNKNOWN STEP	2027-01-01T13:12:06.1588850Z   lookup-only: false
+compile-time	UNKNOWN STEP	2027-01-01T13:12:06.1589094Z   cmd-format: {0}
+compile-time	UNKNOWN STEP	2027-01-01T13:12:06.1589316Z ##[endgroup]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9201979Z ##[group]Cache Configuration
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9202377Z Cache Provider:
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9202609Z     github
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9202813Z Workspaces:
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9203154Z     /home/runner/work/proverb/proverb/compiler
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9203441Z Cache Paths:
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9203647Z     /home/runner/.cargo/bin
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9203918Z     /home/runner/.cargo/.crates.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9204219Z     /home/runner/.cargo/.crates2.json
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9204471Z     /home/runner/.cargo/registry
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9204735Z     /home/runner/.cargo/git
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9205014Z     /home/runner/work/proverb/proverb/compiler/target
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9205282Z Restore Key:
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9205519Z     v0-rust-compile-time-Linux-x64-08f289f8
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9205762Z Cache Key:
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9206032Z     v0-rust-compile-time-Linux-x64-08f289f8-eef9e5dc
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9206422Z .. Prefix:
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9206674Z   - v0-rust-compile-time-Linux-x64
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9206934Z .. Environment considered:
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9207157Z   - Rust Versions:
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9207501Z     - 1.100.1 x86_64-unknown-linux-gnu 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9207899Z     - 1.101.0 x86_64-unknown-linux-gnu 4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9208214Z   - CARGO_INCREMENTAL
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9208431Z .. Lockfiles considered:
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9208711Z   - /home/runner/work/proverb/proverb/compiler/.cargo/config.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9209127Z   - /home/runner/work/proverb/proverb/compiler/Cargo.lock
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9209473Z   - /home/runner/work/proverb/proverb/compiler/crates/backend_c/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9209872Z   - /home/runner/work/proverb/proverb/compiler/crates/backend_cranelift/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9210327Z   - /home/runner/work/proverb/proverb/compiler/crates/backend_llvm/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9210723Z   - /home/runner/work/proverb/proverb/compiler/crates/c_headers/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9211135Z   - /home/runner/work/proverb/proverb/compiler/crates/codegen/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9211505Z   - /home/runner/work/proverb/proverb/compiler/crates/core/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9211856Z   - /home/runner/work/proverb/proverb/compiler/crates/diag/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9212236Z   - /home/runner/work/proverb/proverb/compiler/crates/driver/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9212596Z   - /home/runner/work/proverb/proverb/compiler/crates/elab/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9212972Z   - /home/runner/work/proverb/proverb/compiler/crates/erase/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9213365Z   - /home/runner/work/proverb/proverb/compiler/crates/eval/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9213710Z   - /home/runner/work/proverb/proverb/compiler/crates/fmt/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9214337Z   - /home/runner/work/proverb/proverb/compiler/crates/intern/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9214810Z   - /home/runner/work/proverb/proverb/compiler/crates/layered/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9215302Z   - /home/runner/work/proverb/proverb/compiler/crates/package/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9215682Z   - /home/runner/work/proverb/proverb/compiler/crates/resolve/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9216212Z   - /home/runner/work/proverb/proverb/compiler/crates/source_print/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9216931Z   - /home/runner/work/proverb/proverb/compiler/crates/std/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9217385Z   - /home/runner/work/proverb/proverb/compiler/crates/store/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9217813Z   - /home/runner/work/proverb/proverb/compiler/crates/syntax/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9218266Z   - /home/runner/work/proverb/proverb/compiler/crates/sysroot/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9218715Z   - /home/runner/work/proverb/proverb/compiler/crates/target_config/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9219163Z   - /home/runner/work/proverb/proverb/compiler/crates/testkit/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9219603Z   - /home/runner/work/proverb/proverb/compiler/crates/typed/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9220104Z   - /home/runner/work/proverb/proverb/compiler/crates/types/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9220522Z   - /home/runner/work/proverb/proverb/compiler/crates/unify/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9220892Z   - /home/runner/work/proverb/proverb/compiler/crates/work/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9221261Z   - /home/runner/work/proverb/proverb/compiler/xtask/Cargo.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9221622Z   - /home/runner/work/proverb/proverb/rust-toolchain.toml
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9222151Z ##[endgroup]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9222260Z 
+compile-time	UNKNOWN STEP	2027-01-01T13:12:09.9222365Z ... Restoring cache ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.1858307Z No cache found.
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.1997213Z ##[group]Run sudo apt-get update && sudo apt-get install -y valgrind
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.1997671Z ^[[36;1msudo apt-get update && sudo apt-get install -y valgrind^[[0m
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.2027063Z shell: /usr/bin/bash -e {0}
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.2027382Z env:
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.2027607Z   CACHE_ON_FAILURE: false
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.2027840Z   CARGO_INCREMENTAL: 0
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.2028109Z ##[endgroup]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.3009531Z Get:1 file:/etc/apt/apt-mirrors.txt Mirrorlist [152 B]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.3206219Z Hit:2 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble InRelease
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.3227373Z Get:3 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-updates InRelease [126 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.3292538Z Get:4 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-backports InRelease [126 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.3661111Z Get:5 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-security InRelease [126 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.4048027Z Get:6 https://packages.microsoft.com/ubuntu/24.04/prod noble InRelease [3600 B]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.4719102Z Get:7 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 Packages [1598 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.5039092Z Get:8 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-updates/main Translation-en [336 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.5095628Z Get:9 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-updates/universe amd64 Packages [1762 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.5254983Z Get:10 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-updates/universe Translation-en [366 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.5327185Z Get:11 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-updates/restricted amd64 Packages [2153 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.5495983Z Get:12 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-updates/restricted Translation-en [488 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.5566485Z Get:13 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-updates/multiverse amd64 Packages [50.9 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.5602142Z Get:14 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-updates/multiverse Translation-en [15.2 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.5633669Z Get:15 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-backports/main amd64 Packages [64.9 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.5661445Z Get:16 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-backports/universe amd64 Packages [34.8 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.5709451Z Get:17 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-security/main amd64 Packages [1350 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.5820516Z Get:18 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-security/main Translation-en [265 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.5870368Z Get:19 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-security/universe amd64 Packages [1300 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.5938976Z Get:25 https://packages.microsoft.com/ubuntu/24.04/prod noble/main armhf Packages [12.7 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.5973888Z Get:20 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-security/universe Translation-en [278 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.6025277Z Get:21 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-security/restricted amd64 Packages [2043 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.6142827Z Get:26 https://packages.microsoft.com/ubuntu/24.04/prod noble/main arm64 Packages [962 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.6158795Z Get:22 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-security/restricted Translation-en [467 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.6211843Z Get:23 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-security/multiverse amd64 Packages [46.0 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.6249433Z Get:24 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-security/multiverse Translation-en [13.3 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:10.7059779Z Get:27 https://packages.microsoft.com/ubuntu/24.04/prod noble/main amd64 Packages [1040 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:23.0861606Z Fetched 15.0 MB in 1s (11.7 MB/s)
+compile-time	UNKNOWN STEP	2027-01-01T13:12:24.4312221Z Reading package lists...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:24.4651547Z Reading package lists...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:24.7679095Z Building dependency tree...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:24.7683580Z Reading state information...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:24.9301535Z The following additional packages will be installed:
+compile-time	UNKNOWN STEP	2027-01-01T13:12:24.9302147Z   gdb libbabeltrace1 libc-bin libc-dev-bin libc6 libc6-dbg libc6-dev
+compile-time	UNKNOWN STEP	2027-01-01T13:12:24.9303929Z   libc6-i386 libipt2 libsource-highlight-common libsource-highlight4t64
+compile-time	UNKNOWN STEP	2027-01-01T13:12:24.9306019Z   locales
+compile-time	UNKNOWN STEP	2027-01-01T13:12:24.9313305Z Suggested packages:
+compile-time	UNKNOWN STEP	2027-01-01T13:12:24.9314220Z   gdb-doc gdbserver glibc-doc libnss-nis libnss-nisplus manpages-dev
+compile-time	UNKNOWN STEP	2027-01-01T13:12:24.9316793Z   valgrind-dbg valgrind-mpi kcachegrind alleyoop valkyrie
+compile-time	UNKNOWN STEP	2027-01-01T13:12:24.9317187Z Recommended packages:
+compile-time	UNKNOWN STEP	2027-01-01T13:12:24.9317542Z   manpages-dev libc-devtools
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.0655933Z The following NEW packages will be installed:
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.0661275Z   gdb libbabeltrace1 libc6-dbg libipt2 libsource-highlight-common
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.0664660Z   libsource-highlight4t64 valgrind
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.0669827Z The following packages will be upgraded:
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.0675682Z   libc-bin libc-dev-bin libc6 libc6-dev libc6-i386 locales
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.0842021Z 6 upgraded, 7 newly installed, 0 to remove and 250 not upgraded.
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.0842652Z Need to get 40.1 MB of archives.
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.0843033Z After this operation, 103 MB of additional disk space will be used.
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.0843493Z Get:1 file:/etc/apt/apt-mirrors.txt Mirrorlist [152 B]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.0979308Z Get:2 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 libc6-dev amd64 2.39-0ubuntu8.14 [2124 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.1397490Z Get:3 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 libc-dev-bin amd64 2.39-0ubuntu8.14 [20.4 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.1425992Z Get:4 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 libc6-i386 amd64 2.39-0ubuntu8.14 [2787 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.1859970Z Get:5 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 libc6 amd64 2.39-0ubuntu8.14 [3268 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.2188077Z Get:6 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 libc-bin amd64 2.39-0ubuntu8.14 [682 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.2300798Z Get:7 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 locales all 2.39-0ubuntu8.14 [4237 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.2883052Z Get:8 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble/main amd64 libbabeltrace1 amd64 1.5.11-3build3 [164 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.2914680Z Get:9 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble/main amd64 libipt2 amd64 2.0.6-1build1 [45.7 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.2945657Z Get:10 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble/main amd64 libsource-highlight-common all 3.1.9-4.3build1 [64.2 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.2980238Z Get:11 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble/main amd64 libsource-highlight4t64 amd64 3.1.9-4.3build1 [258 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.3034372Z Get:12 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 gdb amd64 15.1-1ubuntu1~24.04.1 [4083 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.3751017Z Get:13 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble-updates/main amd64 libc6-dbg amd64 2.39-0ubuntu8.14 [7447 kB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:25.4440185Z Get:14 http://us-west-2.ec2.archive.ubuntu.com/ubuntu noble/main amd64 valgrind amd64 1:3.22.0-0ubuntu3 [14.9 MB]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:26.4983699Z Preconfiguring packages ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:26.5584187Z Fetched 40.1 MB in 1s (79.5 MB/s)
+compile-time	UNKNOWN STEP	2027-01-01T13:12:26.7922959Z (Reading database ... 
+compile-time	UNKNOWN STEP	2027-01-01T13:12:26.7923325Z (Reading database ... 5%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:26.7923774Z (Reading database ... 10%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:26.7924016Z (Reading database ... 15%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:26.7924240Z (Reading database ... 20%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:26.7924549Z (Reading database ... 25%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:26.7924836Z (Reading database ... 30%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:26.7925138Z (Reading database ... 35%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:26.7925487Z (Reading database ... 40%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:26.7925721Z (Reading database ... 45%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:26.7925975Z (Reading database ... 50%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:26.9074763Z (Reading database ... 55%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:27.3412717Z (Reading database ... 60%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:27.5287574Z (Reading database ... 65%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:27.7397586Z (Reading database ... 70%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:27.7965340Z (Reading database ... 75%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:28.2605146Z (Reading database ... 80%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:29.6030639Z (Reading database ... 85%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:31.2428566Z (Reading database ... 90%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:32.1578495Z (Reading database ... 95%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:32.1578886Z (Reading database ... 100%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:32.1579479Z (Reading database ... 216822 files and directories currently installed.)
+compile-time	UNKNOWN STEP	2027-01-01T13:12:32.1620970Z Preparing to unpack .../libc6-dev_2.39-0ubuntu8.14_amd64.deb ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:32.1698898Z Unpacking libc6-dev:amd64 (2.39-0ubuntu8.14) over (2.39-0ubuntu8.12) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:32.3122337Z Preparing to unpack .../libc-dev-bin_2.39-0ubuntu8.14_amd64.deb ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:32.3133613Z Unpacking libc-dev-bin (2.39-0ubuntu8.14) over (2.39-0ubuntu8.12) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:32.3702639Z Preparing to unpack .../libc6-i386_2.39-0ubuntu8.14_amd64.deb ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:32.3745067Z Unpacking libc6-i386 (2.39-0ubuntu8.14) over (2.39-0ubuntu8.12) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:32.4894482Z Preparing to unpack .../libc6_2.39-0ubuntu8.14_amd64.deb ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:32.5778035Z Unpacking libc6:amd64 (2.39-0ubuntu8.14) over (2.39-0ubuntu8.12) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:32.6603470Z Setting up libc6:amd64 (2.39-0ubuntu8.14) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0099714Z (Reading database ... 
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0100312Z (Reading database ... 5%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0100633Z (Reading database ... 10%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0100983Z (Reading database ... 15%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0101295Z (Reading database ... 20%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0101625Z (Reading database ... 25%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0101939Z (Reading database ... 30%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0102256Z (Reading database ... 35%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0102548Z (Reading database ... 40%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0102884Z (Reading database ... 45%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0103259Z (Reading database ... 50%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0105904Z (Reading database ... 55%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0125100Z (Reading database ... 60%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0162058Z (Reading database ... 65%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0182539Z (Reading database ... 70%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0203052Z (Reading database ... 75%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0334262Z (Reading database ... 80%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0353117Z (Reading database ... 85%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0494477Z (Reading database ... 90%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0752957Z (Reading database ... 95%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0753407Z (Reading database ... 100%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0754066Z (Reading database ... 216822 files and directories currently installed.)
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0790907Z Preparing to unpack .../libc-bin_2.39-0ubuntu8.14_amd64.deb ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.0810433Z Unpacking libc-bin (2.39-0ubuntu8.14) over (2.39-0ubuntu8.12) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:33.1224486Z Setting up libc-bin (2.39-0ubuntu8.14) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2328586Z (Reading database ... 
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2329047Z (Reading database ... 5%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2329956Z (Reading database ... 10%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2330205Z (Reading database ... 15%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2330494Z (Reading database ... 20%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2330729Z (Reading database ... 25%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2330953Z (Reading database ... 30%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2331233Z (Reading database ... 35%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2331477Z (Reading database ... 40%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2331713Z (Reading database ... 45%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2331950Z (Reading database ... 50%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2334949Z (Reading database ... 55%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2352029Z (Reading database ... 60%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2381594Z (Reading database ... 65%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2396688Z (Reading database ... 70%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2410103Z (Reading database ... 75%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2519849Z (Reading database ... 80%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2538332Z (Reading database ... 85%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2679399Z (Reading database ... 90%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2928659Z (Reading database ... 95%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2929097Z (Reading database ... 100%
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2929680Z (Reading database ... 216822 files and directories currently installed.)
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.2964939Z Preparing to unpack .../0-locales_2.39-0ubuntu8.14_all.deb ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.3003636Z Unpacking locales (2.39-0ubuntu8.14) over (2.39-0ubuntu8.12) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.4126072Z Selecting previously unselected package libbabeltrace1:amd64.
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.4235284Z Preparing to unpack .../1-libbabeltrace1_1.5.11-3build3_amd64.deb ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.4244404Z Unpacking libbabeltrace1:amd64 (1.5.11-3build3) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.4412186Z Selecting previously unselected package libipt2.
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.4512494Z Preparing to unpack .../2-libipt2_2.0.6-1build1_amd64.deb ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.4518000Z Unpacking libipt2 (2.0.6-1build1) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.4659518Z Selecting previously unselected package libsource-highlight-common.
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.4759958Z Preparing to unpack .../3-libsource-highlight-common_3.1.9-4.3build1_all.deb ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.4764795Z Unpacking libsource-highlight-common (3.1.9-4.3build1) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.5000074Z Selecting previously unselected package libsource-highlight4t64:amd64.
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.5098936Z Preparing to unpack .../4-libsource-highlight4t64_3.1.9-4.3build1_amd64.deb ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.5103444Z Unpacking libsource-highlight4t64:amd64 (3.1.9-4.3build1) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.5265052Z Selecting previously unselected package gdb.
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.5362500Z Preparing to unpack .../5-gdb_15.1-1ubuntu1~24.04.1_amd64.deb ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.5366571Z Unpacking gdb (15.1-1ubuntu1~24.04.1) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.5944559Z Selecting previously unselected package libc6-dbg:amd64.
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.6046848Z Preparing to unpack .../6-libc6-dbg_2.39-0ubuntu8.14_amd64.deb ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.6050911Z Unpacking libc6-dbg:amd64 (2.39-0ubuntu8.14) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.6620902Z Selecting previously unselected package valgrind.
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.6724381Z Preparing to unpack .../7-valgrind_1%3a3.22.0-0ubuntu3_amd64.deb ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.6729109Z Unpacking valgrind (1:3.22.0-0ubuntu3) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:38.9202864Z Setting up locales (2.39-0ubuntu8.14) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:39.2359689Z Generating locales (this might take a while)...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:40.1450811Z   en_US.UTF-8... done
+compile-time	UNKNOWN STEP	2027-01-01T13:12:40.1452680Z Generation complete.
+compile-time	UNKNOWN STEP	2027-01-01T13:12:40.1597369Z Setting up libsource-highlight-common (3.1.9-4.3build1) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:40.1608738Z Setting up libc6-dbg:amd64 (2.39-0ubuntu8.14) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:40.1619480Z Setting up libipt2 (2.0.6-1build1) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:40.1630121Z Setting up libbabeltrace1:amd64 (1.5.11-3build3) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:40.1641500Z Setting up libc6-i386 (2.39-0ubuntu8.14) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:40.1666867Z Setting up libc-dev-bin (2.39-0ubuntu8.14) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:40.1678610Z Setting up valgrind (1:3.22.0-0ubuntu3) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:40.1688531Z Setting up libsource-highlight4t64:amd64 (3.1.9-4.3build1) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:40.1698205Z Setting up gdb (15.1-1ubuntu1~24.04.1) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:40.1712563Z Setting up libc6-dev:amd64 (2.39-0ubuntu8.14) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:40.1729804Z Processing triggers for man-db (2.12.0-4build2) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:40.1751437Z Not building database; man-db/auto-update is not 'true'.
+compile-time	UNKNOWN STEP	2027-01-01T13:12:40.1761388Z Processing triggers for libc-bin (2.39-0ubuntu8.14) ...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:40.6377892Z 
+compile-time	UNKNOWN STEP	2027-01-01T13:12:40.6379068Z Running kernel seems to be up-to-date.
+compile-time	UNKNOWN STEP	2027-01-01T13:12:40.6379509Z 
+compile-time	UNKNOWN STEP	2027-01-01T13:12:40.6380111Z Restarting services...
+compile-time	UNKNOWN STEP	2027-01-01T13:12:40.7468198Z  systemctl restart acpid.service chrony.service containerd.service cron.service haveged.service irqbalance.service multipathd.service packagekit.service php8.3-fpm.service polkit.service rsyslog.service snapd.service systemd-journald.service systemd-networkd.service systemd-resolved.service systemd-udevd.service udisks2.service
+compile-time	UNKNOWN STEP	2027-01-01T13:12:43.9230971Z 
+compile-time	UNKNOWN STEP	2027-01-01T13:12:43.9231780Z Service restarts being deferred:
+compile-time	UNKNOWN STEP	2027-01-01T13:12:43.9232468Z  systemctl restart ModemManager.service
+compile-time	UNKNOWN STEP	2027-01-01T13:12:43.9235754Z  /etc/needrestart/restart.d/dbus.service
+compile-time	UNKNOWN STEP	2027-01-01T13:12:43.9236166Z  systemctl restart docker.service
+compile-time	UNKNOWN STEP	2027-01-01T13:12:43.9236772Z  systemctl restart getty@tty1.service
+compile-time	UNKNOWN STEP	2027-01-01T13:12:43.9237101Z  systemctl restart hosted-compute-agent.service
+compile-time	UNKNOWN STEP	2027-01-01T13:12:43.9237475Z  systemctl restart networkd-dispatcher.service
+compile-time	UNKNOWN STEP	2027-01-01T13:12:43.9237876Z  systemctl restart serial-getty@ttyS0.service
+compile-time	UNKNOWN STEP	2027-01-01T13:12:43.9238349Z  systemctl restart systemd-logind.service
+compile-time	UNKNOWN STEP	2027-01-01T13:12:43.9238508Z 
+compile-time	UNKNOWN STEP	2027-01-01T13:12:43.9238635Z No containers need to be restarted.
+compile-time	UNKNOWN STEP	2027-01-01T13:12:43.9238766Z 
+compile-time	UNKNOWN STEP	2027-01-01T13:12:43.9238914Z User sessions running outdated binaries:
+compile-time	UNKNOWN STEP	2027-01-01T13:12:43.9239193Z  runner @ user manager service: systemd[1094]
+compile-time	UNKNOWN STEP	2027-01-01T13:12:43.9305597Z 
+compile-time	UNKNOWN STEP	2027-01-01T13:12:43.9306080Z No VM guests are running outdated hypervisor (qemu) binaries on this host.
+compile-time	UNKNOWN STEP	2027-01-01T13:12:44.9769969Z ##[group]Run cargo xtask bench-gate --base origin/main
+compile-time	UNKNOWN STEP	2027-01-01T13:12:44.9770373Z ^[[36;1mcargo xtask bench-gate --base origin/main^[[0m
+compile-time	UNKNOWN STEP	2027-01-01T13:12:44.9798378Z shell: /usr/bin/bash -e {0}
+compile-time	UNKNOWN STEP	2027-01-01T13:12:44.9798731Z env:
+compile-time	UNKNOWN STEP	2027-01-01T13:12:44.9798941Z   CACHE_ON_FAILURE: false
+compile-time	UNKNOWN STEP	2027-01-01T13:12:44.9799203Z   CARGO_INCREMENTAL: 0
+compile-time	UNKNOWN STEP	2027-01-01T13:12:44.9799422Z ##[endgroup]
+compile-time	UNKNOWN STEP	2027-01-01T13:17:27.2947374Z warning: method `contains` is never used
+compile-time	UNKNOWN STEP	2027-01-01T13:17:27.2977342Z   --> crates/erase/src/chapter13/body/shared/constraints.rs:29:19
+compile-time	UNKNOWN STEP	2027-01-01T13:17:27.3007195Z    |
+compile-time	UNKNOWN STEP	2027-01-01T13:17:27.3037000Z 28 | impl Constraints {
+compile-time	UNKNOWN STEP	2027-01-01T13:17:27.3067177Z    | ---------------- method in this implementation
+compile-time	UNKNOWN STEP	2027-01-01T13:17:27.3097079Z 29 |     pub(crate) fn contains(&self, name: &str) -> bool {
+compile-time	UNKNOWN STEP	2027-01-01T13:17:27.3126988Z    |                   ^^^^^^^^
+compile-time	UNKNOWN STEP	2027-01-01T13:17:27.3156989Z    |
+compile-time	UNKNOWN STEP	2027-01-01T13:17:27.3186118Z    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+compile-time	UNKNOWN STEP	2027-01-01T13:17:27.3216637Z 
+compile-time	UNKNOWN STEP	2027-01-01T13:33:27.1838342Z warning: method `contains` is never used
+compile-time	UNKNOWN STEP	2027-01-01T13:33:27.1839229Z   --> crates/erase/src/chapter13/body/shared/constraints.rs:29:19
+compile-time	UNKNOWN STEP	2027-01-01T13:33:27.1867548Z    |
+compile-time	UNKNOWN STEP	2027-01-01T13:33:27.1879421Z 28 | impl Constraints {
+compile-time	UNKNOWN STEP	2027-01-01T13:33:27.1919880Z    | ---------------- method in this implementation
+compile-time	UNKNOWN STEP	2027-01-01T13:33:27.1927112Z 29 |     pub(crate) fn contains(&self, name: &str) -> bool {
+compile-time	UNKNOWN STEP	2027-01-01T13:33:27.1947109Z    |                   ^^^^^^^^
+compile-time	UNKNOWN STEP	2027-01-01T13:33:27.1976971Z    |
+compile-time	UNKNOWN STEP	2027-01-01T13:33:27.1987100Z    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+compile-time	UNKNOWN STEP	2027-01-01T13:33:27.2016630Z 
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.3073655Z program            base           here   change
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.3074101Z small         246473539      246386993   -0.04%
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.3074372Z long          705731500      705970746   +0.03%
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.3074680Z source        393186546      408617428   +3.92%
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.3074989Z package      8130988934     8351809510   +2.72%
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.3075328Z types       44355839251    44881625749   +1.19%
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.3075600Z elab         1257007658     1291804757   +2.77%
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.3075866Z fill          177092114      178263282   +0.66%
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.3076162Z std/line         530556         525622   -0.93%
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.3290352Z Post job cleanup.
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.4385037Z Post job cleanup.
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.5116937Z [command]/usr/bin/git version
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.5138927Z git version 2.56.1
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.5165265Z Temporarily overriding HOME='/home/runner/work/_temp/36a981df-bd3d-4347-99bf-bc8567f9fce6' before making global git config changes
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.5166869Z Adding repository directory to the temporary git global config as a safe directory
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.5169546Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/proverb/proverb
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.5199819Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.5224696Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.5416404Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.5438156Z http.https://github.com/.extraheader
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.5445943Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.5475473Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.5669985Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.5696248Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.6009843Z Cleaning up orphan processes
+compile-time	UNKNOWN STEP	2027-01-01T13:46:56.6353455Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
