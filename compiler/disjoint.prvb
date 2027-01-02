@@ -1,0 +1,9 @@
+struct G { n: u32 }
+impl Drop for G {
+    type Needs = (); type NeedsMut = (); type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+struct H { g: G, n: u32 }
+fn h(n: u32, g: G) {}
+fn f(a: G, b: G) -> H { H { n: a.n, g: b } }
+fn call(a: G, b: G) { h(a.n, b); }
