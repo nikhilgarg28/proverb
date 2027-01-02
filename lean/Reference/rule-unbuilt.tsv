@@ -108,62 +108,62 @@ refs.shorter	0227	The build comes in steps, and none has finished this rule.
 refs.type	0227	The build comes in steps, and none has finished this rule.
 refs.use	0227	The build comes in steps, and none has finished this rule.
 refs.value	0227	The build comes in steps, and none has finished this rule.
-rust.toolchain	0248	Rust publication and validation remain unbuilt.
+rust.toolchain	0248	Cross compilation of Rust output.
 rustout.abort	0248	Rust publication and validation remain unbuilt.
 rustout.agreement	0248	Rust publication and validation remain unbuilt.
 rustout.allocator	0248	Rust publication and validation remain unbuilt.
-rustout.atomic	0248	Rust publication and validation remain unbuilt.
+rustout.atomic	0248	Extend rollback to dependency and native outputs.
 rustout.callback	0248	Rust publication and validation remain unbuilt.
 rustout.case	0248	Rust publication and validation remain unbuilt.
 rustout.cleanup	0248	Rust publication and validation remain unbuilt.
-rustout.command	0248	Rust publication and validation remain unbuilt.
-rustout.construct	0248	Rust publication and validation remain unbuilt.
+rustout.command	0248	Support additional targets and packages in one workspace.
+rustout.construct	0248	Check construction paths beyond plain Copy C records.
 rustout.copy-allocation	0248	Rust publication and validation remain unbuilt.
 rustout.crates	0248	Rust publication and validation remain unbuilt.
 rustout.cross	0248	Rust publication and validation remain unbuilt.
 rustout.drop	0248	Rust publication and validation remain unbuilt.
 rustout.environment	0248	Rust publication and validation remain unbuilt.
 rustout.feature	0248	Rust publication and validation remain unbuilt.
-rustout.files	0248	Rust publication and validation remain unbuilt.
+rustout.files	0248	Support configured files, macros and targets beyond the library.
 rustout.forget	0248	Rust publication and validation remain unbuilt.
 rustout.generic	0248	Rust publication and validation remain unbuilt.
-rustout.harness	0248	Rust publication and validation remain unbuilt.
+rustout.harness	0248	Integration tests and examples.
 rustout.hidden	0248	Rust publication and validation remain unbuilt.
-rustout.hook	0248	Rust publication and validation remain unbuilt.
+rustout.hook	0248	Handle assertions in closures and tests from additional targets.
 rustout.identity	0248	Rust publication and validation remain unbuilt.
 rustout.import	0248	Rust publication and validation remain unbuilt.
-rustout.inputs	0248	Rust publication and validation remain unbuilt.
+rustout.inputs	0248	Account for native sources, build scripts and dependency paths.
 rustout.language	0248	Rust publication and validation remain unbuilt.
 rustout.layout	0248	Rust publication and validation remain unbuilt.
-rustout.library	0248	Rust publication and validation remain unbuilt.
-rustout.mapping	0248	Rust publication and validation remain unbuilt.
-rustout.modules	0248	Rust publication and validation remain unbuilt.
+rustout.library	0248	Derive alloc and std requirements and check requested ceilings.
+rustout.mapping	0248	Mappings beyond machine types, slices and Option.
+rustout.modules	0248	Multiple crates and package dependencies.
 rustout.moves	0248	Rust publication and validation remain unbuilt.
 rustout.native	0248	Rust publication and validation remain unbuilt.
-rustout.operation	0248	Rust publication and validation remain unbuilt.
+rustout.operation	0248	Extend the closed list beyond integer and byte operations.
 rustout.panic	0248	Rust publication and validation remain unbuilt.
-rustout.projection	0248	Rust publication and validation remain unbuilt.
-rustout.public	0248	Rust publication and validation remain unbuilt.
+rustout.projection	0248	Check ownership, permissions and callback restrictions.
+rustout.public	0248	Explicit ABI markers, Rust-only signatures and methods.
 rustout.reentry	0248	Rust publication and validation remain unbuilt.
-rustout.report	0248	Rust publication and validation remain unbuilt.
+rustout.report	0248	Report additional transformations as the supported syntax grows.
 rustout.rights	0248	Rust publication and validation remain unbuilt.
 rustout.rustabi	0248	Rust publication and validation remain unbuilt.
-rustout.safe	0248	Rust publication and validation remain unbuilt.
+rustout.safe	0248	Check safe clients of allocating, generic and cross-crate interfaces.
 rustout.self	0248	Rust publication and validation remain unbuilt.
 rustout.signature	0248	Rust publication and validation remain unbuilt.
-rustout.source	0248	Rust publication and validation remain unbuilt.
+rustout.source	0248	Named constants and source forms outside the first library subset.
 rustout.spelling	0248	Rust publication and validation remain unbuilt.
-rustout.stable	0248	Rust publication and validation remain unbuilt.
+rustout.stable	0248	Name conflicts and imports for additional item kinds.
 rustout.symbol	0248	Rust publication and validation remain unbuilt.
-rustout.test-selection	0248	Rust publication and validation remain unbuilt.
-rustout.tests	0248	Rust publication and validation remain unbuilt.
+rustout.test-selection	0248	Support cfg selection, test dependencies and integration targets.
+rustout.tests	0248	Test modules, other return types and additional targets.
 rustout.threads	0248	Rust publication and validation remain unbuilt.
-rustout.types	0248	Rust publication and validation remain unbuilt.
+rustout.types	0248	Publication beyond plain Copy C records.
 rustout.unsafe	0248	Rust publication and validation remain unbuilt.
-rustout.unwind	0248	Rust publication and validation remain unbuilt.
+rustout.unwind	0248	Classify operations outside the pure library subset.
 rustout.unwind-safety	0248	Rust publication and validation remain unbuilt.
-rustout.update	0248	Rust publication and validation remain unbuilt.
-rustout.validate	0248	Rust publication and validation remain unbuilt.
+rustout.update	0248	Handle additional output kinds and multi-package updates.
+rustout.validate	0248	Check additional targets and map rustc loan errors to source.
 static.made	0243	Evaluate source initializers and lower the resulting data.
 static.mut.init	0243	Evaluate source initializers and lower the resulting data.
 syntax.data	0248	Rust publication and validation remain unbuilt.

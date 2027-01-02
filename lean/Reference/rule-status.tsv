@@ -1075,7 +1075,7 @@ rust.rights.stated	outside the fragment
 rust.std	outside the fragment
 rust.threads	outside the fragment
 rust.threads.stay	outside the fragment
-rust.toolchain	outside the fragment
+rust.toolchain	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
 rust.types	outside the fragment
 rust.types.arrays	outside the fragment
 rust.types.copied	outside the fragment
@@ -1086,58 +1086,58 @@ rust.waits	outside the fragment
 rustout.abort	outside the fragment
 rustout.agreement	outside the fragment
 rustout.allocator	outside the fragment
-rustout.atomic	outside the fragment
+rustout.atomic	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
 rustout.callback	outside the fragment
 rustout.case	outside the fragment
 rustout.cleanup	outside the fragment
-rustout.command	outside the fragment
-rustout.construct	outside the fragment
+rustout.command	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
+rustout.construct	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
 rustout.copy-allocation	outside the fragment
 rustout.crates	outside the fragment
 rustout.cross	outside the fragment
 rustout.drop	outside the fragment
 rustout.environment	outside the fragment
 rustout.feature	outside the fragment
-rustout.files	outside the fragment
+rustout.files	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
 rustout.forget	outside the fragment
 rustout.generic	outside the fragment
-rustout.harness	outside the fragment
+rustout.harness	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
 rustout.hidden	outside the fragment
-rustout.hook	outside the fragment
+rustout.hook	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
 rustout.identity	outside the fragment
 rustout.import	outside the fragment
-rustout.inputs	outside the fragment
+rustout.inputs	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
 rustout.language	outside the fragment
 rustout.layout	outside the fragment
-rustout.library	outside the fragment
-rustout.mapping	outside the fragment
-rustout.modules	outside the fragment
+rustout.library	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
+rustout.mapping	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
+rustout.modules	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
 rustout.moves	outside the fragment
 rustout.native	outside the fragment
-rustout.operation	outside the fragment
+rustout.operation	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
 rustout.panic	outside the fragment
-rustout.projection	outside the fragment
-rustout.public	outside the fragment
+rustout.projection	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
+rustout.public	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
 rustout.reentry	outside the fragment
-rustout.report	outside the fragment
+rustout.report	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
 rustout.rights	outside the fragment
 rustout.rustabi	outside the fragment
-rustout.safe	outside the fragment
+rustout.safe	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
 rustout.self	outside the fragment
 rustout.signature	outside the fragment
-rustout.source	outside the fragment
+rustout.source	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
 rustout.spelling	outside the fragment
-rustout.stable	outside the fragment
+rustout.stable	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
 rustout.symbol	outside the fragment
-rustout.test-selection	outside the fragment
-rustout.tests	outside the fragment
+rustout.test-selection	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
+rustout.tests	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
 rustout.threads	outside the fragment
-rustout.types	outside the fragment
+rustout.types	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
 rustout.unsafe	outside the fragment
-rustout.unwind	outside the fragment
+rustout.unwind	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
 rustout.unwind-safety	outside the fragment
-rustout.update	outside the fragment
-rustout.validate	outside the fragment
+rustout.update	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
+rustout.validate	outside the fragment		The shared model has no Rust source printer or Cargo workspace.
 select.first	outside the fragment
 select.source	outside the fragment
 select.turns	outside the fragment

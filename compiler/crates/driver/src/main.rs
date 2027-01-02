@@ -18,6 +18,7 @@ mod pipeline;
 mod restart;
 mod rust_bridge;
 mod rust_commands;
+mod rust_output;
 mod session;
 mod sysroot;
 mod testing;

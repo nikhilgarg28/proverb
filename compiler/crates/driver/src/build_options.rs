@@ -30,9 +30,10 @@ Over it, the least recently used ones are removed.
                               native (this one); the default is the oldest that the
                               system runs on; also sets cfg(target_feature = ..), so
                               check takes it
-  --emit <kind>               exe (default), obj, c, header, clif, or llvm-ir;
+  --emit <kind>               exe (default), obj, c, rust, header, clif, or llvm-ir;
                               all except exe are libraries with no host launcher
   -o, --output <path>          output path (default: target/<profile>/<name>[suffix])
+                              --emit rust writes a checked Cargo workspace
                               --emit c writes a directory; a .c path writes one file
   --core                      read core JSON instead of source (explicit file required)
   --manifest-path <path>      select an exact Proverb.toml or .prvb file
@@ -98,6 +99,7 @@ pub enum Emit {
     Exe,
     Object,
     C,
+    Rust,
     Header,
     Clif,
     LlvmIr,
@@ -108,6 +110,7 @@ impl Emit {
             Self::Exe => "",
             Self::Object => ".o",
             Self::C => "-c",
+            Self::Rust => "-rust",
             Self::Header => ".h",
             Self::Clif => ".clif",
             Self::LlvmIr => ".ll",
@@ -118,6 +121,7 @@ impl Emit {
             Self::Exe => "exe",
             Self::Object => "obj",
             Self::C => "c",
+            Self::Rust => "rust",
             Self::Header => "header",
             Self::Clif => "clif",
             Self::LlvmIr => "llvm-ir",
@@ -316,12 +320,13 @@ impl Options {
                         "exe" => Emit::Exe,
                         "obj" => Emit::Object,
                         "c" => Emit::C,
+                        "rust" => Emit::Rust,
                         "header" => Emit::Header,
                         "clif" => Emit::Clif,
                         "llvm-ir" => Emit::LlvmIr,
                         s => {
                             return Err(format!(
-                                "unknown artifact {s:?}; use exe, obj, c, header, clif, or llvm-ir"
+                                "unknown artifact {s:?}; use exe, obj, c, rust, header, clif, or llvm-ir"
                             ));
                         }
                     };
@@ -373,6 +378,18 @@ impl Options {
                 _ => result.paths.push(a.into()),
             }
             i += 1;
+        }
+        if result.emit == Emit::Rust
+            && (mode != Mode::Build
+                || backend.is_some()
+                || result.core
+                || result.standard.is_some()
+                || result.toolchain.is_some()
+                || result.target_cpu.is_some()
+                || result.platform.triple() != proverb_target::Platform::host().triple()
+                || result.target != proverb_target::Target::host())
+        {
+            return Err("--emit rust requires a host library build with the built-in standard library and no --backend, --core or --toolchain".into());
         }
         if result.lib && result.bin.is_some() {
             return Err("select --lib or --bin, not both".into());
