@@ -2790,8 +2790,11 @@ partial def expr (n : Nat) (exp : Option Ty) : B Ty := do
   modify fun s => { s with result := false }
   if (← get).logic then modify fun s => { s with inLogic := s.inLogic.insert n }
   let mode := (← read).sig.retMode
-  let bare := res && mode != .val && ["PathExpr", "CallExpr", "MethodCall"].contains ((← file).kind n)
-  let t ← if bare then borrowExpr n n mode exp else handleOr n exp res
+  if res && mode != .val && ["PathExpr", "CallExpr", "MethodCall"].contains ((← file).kind n) then
+    let t ← borrowExpr n n mode exp
+    if t != .never && t != .error then checkYieldedPlace n (mode == .mut)
+    return t
+  let t ← handleOr n exp res
   let t ← inLogic (← resolvedType t)
   -- in logical code, `unreachable(p)` is a value of the type expected
   -- where it stands (`logic.unreachable.logic`)
@@ -2799,7 +2802,7 @@ partial def expr (n : Nat) (exp : Option Ty) : B Ty := do
     | some e => if (← get).logic && t == .never && (← callsUnreachable n) then pure e else pure t
     | none => pure t
   if res && (← read).sig.retMode != .val && t != .never && t != .error then
-    if ["PathExpr", "CallExpr", "MethodCall", "FieldExpr", "IndexExpr", "WithPerms", "Lit",
+    if ["FieldExpr", "IndexExpr", "WithPerms", "Lit",
         "StructExpr", "ArrayExpr", "RepeatExpr", "BinExpr", "ChainExpr", "PrefixExpr", "CastExpr",
         "DerefExpr"].contains ((← file).kind n) then
       checkYieldedPlace n ((← read).sig.retMode == .mut)

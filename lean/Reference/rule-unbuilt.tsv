@@ -72,9 +72,8 @@ mod.signature	0243	Track computed values and array lengths across module edits.
 ops.assert	0248	Rust publication and validation remain unbuilt.
 ops.deref	0229	A reference kept in a value, which needs RFC 0227.
 ops.deref.auto	0229	A reference kept in a value, which needs RFC 0227. The compiler does the rest, the shared model doesn't yet.
-ops.deref.coerce	0229	The build comes in steps, and none has finished this rule.
-ops.deref.explicit	0229	It goes when `ops.deref.coerce` is built.
-ops.deref.limit	0229	At an argument, with `ops.deref.coerce`. The shared model has no limit yet.
+ops.deref.coerce	0229	Assignments, fields, elements and borrows of temporaries need RFC 0227. The shared model still lacks coercions.
+ops.deref.limit	0229	The shared model has no limit yet.
 ops.deref.operand	0229	Unary and compound operators, other number types, trait selection with a reference type and the shared model remain.
 ops.deref.star	0229	A reference kept in a value, which needs RFC 0227.
 ops.deref.std	0227	The build comes in steps, and none has finished this rule. RFC 0229 changes it too.

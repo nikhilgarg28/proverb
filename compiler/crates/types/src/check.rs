@@ -9103,17 +9103,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// An expression against what it is expected to be.
     fn check(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
-        if self.logic
-            && !self.f.logic
-            && matches!(
-                n.kind(),
-                K::PathExpr | K::CallExpr | K::MethodCall | K::RefExpr | K::StructExpr
-            )
-        {
-            self.in_logic.push(n.index());
-        } else if self.f.const_fn && !self.logic {
-            self.const_expression(n);
-        }
         let result = self.result;
         if result
             && self.f.ret_mode != Mode::Val
@@ -9125,6 +9114,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.check_yielded_place(n, self.f.ret_mode == Mode::Mut);
             }
             return t;
+        }
+        if self.logic
+            && !self.f.logic
+            && matches!(
+                n.kind(),
+                K::PathExpr | K::CallExpr | K::MethodCall | K::RefExpr | K::StructExpr
+            )
+        {
+            self.in_logic.push(n.index());
+        } else if self.f.const_fn && !self.logic {
+            self.const_expression(n);
         }
         // Return evidence wraps the result. Check the enclosed places
         // individually, including each component of a tuple.
@@ -9160,10 +9160,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             && self.f.ret_mode != Mode::Val
             && matches!(
                 n.kind(),
-                K::PathExpr
-                    | K::CallExpr
-                    | K::MethodCall
-                    | K::FieldExpr
+                K::FieldExpr
                     | K::IndexExpr
                     | K::WithPerms
                     | K::Lit

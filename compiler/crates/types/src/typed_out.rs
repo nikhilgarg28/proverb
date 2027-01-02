@@ -5804,13 +5804,13 @@ impl<'a> Emit<'a> {
         let &[m] = Self::modes(sig).as_slice() else {
             return unsupported(n, "a step with other arguments");
         };
-        let place = match from {
-            Some(place) => place,
-            None => self.written_place(base)?,
+        let (at, place) = match from {
+            Some(place) => (n, place),
+            None => (base, self.written_place(base)?),
         };
         let (ty, mode) = (place.ty, mode(m));
         let place = Box::new(place);
-        Ok(self.node_expr(n, ty, t::ExprKind::Borrow { mode, place }))
+        Ok(self.node_expr(at, ty, t::ExprKind::Borrow { mode, place }))
     }
 
     /// `n` without the parentheses around it, and without a `*` that makes
