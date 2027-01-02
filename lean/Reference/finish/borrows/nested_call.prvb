@@ -6,7 +6,7 @@ struct N {
 fn val(x: &mut u32, v: u32) {}
 
 fn id(x: &mut u32) -> u32 {
-    x
+    *x
 }
 
 fn f(n: N) {

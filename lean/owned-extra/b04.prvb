@@ -18,9 +18,9 @@ struct P {
 }
 
 fn s(x: &mut G, y: &mut G) {
-    let t = x;
-    x = y;
-    y = t;
+    let t = *x;
+    *x = *y;
+    *y = t;
 }
 
 fn f(p: &mut P) {

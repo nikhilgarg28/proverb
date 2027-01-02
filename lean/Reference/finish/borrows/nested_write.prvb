@@ -6,7 +6,7 @@ struct N {
 fn three(x: &u32) needs(@(x === 3)) {}
 
 fn inc(x: &mut u32) -> u32 {
-    x = 9;
+    *x = 9;
     1
 }
 

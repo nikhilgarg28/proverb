@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "use std::mem::Ptr;\ntrait Show {}\ntype Pack = Any<|S: Show| -> Ptr<S>>;\ntrait Extra {}\nimpl<T: ?Discard> Extra for T {}\nfn need<X: Extra + ?Discard>(x: &X) {}\nfn test(x: &Pack) { need<Pack>(x) }\n"
+    "app/src/lib.prvb": "use std::mem::Ptr;\ntrait Show {}\ntype Pack = Any<|S: Show| -> Ptr<S>>;\ntrait Extra {}\nimpl<T: ?Discard> Extra for T {}\nfn need<X: Extra + ?Discard>(x: &X) {}\nfn test(x: &Pack) { need<Pack>(&x) }\n"
   }
 }

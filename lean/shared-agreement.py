@@ -486,7 +486,7 @@ def joined_bound(rng, loop, contract):
     assign = f"i = {value};"
     branch = (f"loop {{ {assign} if c {{ break; }} }}" if loop else
               f"if c {{ {assign} }} else {{ {assign} }}")
-    return ("fn set(x: &mut u32, v: u32) { x = v; }\n"
+    return ("fn set(x: &mut u32, v: u32) { *x = v; }\n"
             f"fn f(xs: [u32; {length}], c: bool{param}){needs} {{ "
             f"let mut xs = xs; let mut i = {initial}usize; {branch} set(&mut xs[i], 1); }}\n")
 
@@ -507,7 +507,7 @@ def nested_join(rng, shape):
     body = (f"loop {{ {inner} if c {{ break; }} }}" if shape.startswith("loop") else
             f"if c {{ {inner} }} else {{ {assign} }}")
     if bound:
-        return ("fn set(x: &mut u32, v: u32) { x = v; }\n"
+        return ("fn set(x: &mut u32, v: u32) { *x = v; }\n"
                 f"fn f(xs: [u32; {length}], c: bool, d: bool, k: usize) needs(@(k < {length})) {{ "
                 f"let mut xs = xs; let mut x = {initial}usize; {body} set(&mut xs[x], 1); }}\n")
     return (f"fn f(c: bool, d: bool, k: u32) {{ let mut x = {initial}u32; "
@@ -518,7 +518,7 @@ def joined_call(rng, mutable):
     before = "".join(f"set(&mut z, {rng.randrange(10)}); " for _ in range(rng.randrange(1, 4)))
     call = ("let mut y = v; set(&mut y, v);" if mutable else "let y = get(&v);")
     getter = "" if mutable else "fn get(x: &u32) -> u32 { 4 }\n"
-    return ("fn set(x: &mut u32, v: u32) { x = v; }\n" + getter
+    return ("fn set(x: &mut u32, v: u32) { *x = v; }\n" + getter
             + "fn f(c: bool, d: bool, v: u32) { let mut z = 1u32; let mut x = 0u32; "
             + f"if d {{ {before} }} {call} if c {{ x = y; }} else {{ x = y; }} prove!(x === y); }}\n")
 

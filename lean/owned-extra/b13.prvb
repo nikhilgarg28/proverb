@@ -20,7 +20,7 @@ struct P {
 fn eat(_g: G) {}
 
 fn f(c: bool, x: &mut P) {
-    let t = x;
+    let t = *x;
     eat(t.a);
-    x = P { a: G { n: 7 }, b: t.b };
+    *x = P { a: G { n: 7 }, b: t.b };
 }

@@ -6,7 +6,7 @@ struct N {
 fn three(x: &u32) needs(@(x === 3)) {}
 
 fn put(x: &mut u32, v: u32) gives(@(final!(x) === v)) {
-    x = v;
+    *x = v;
 }
 
 fn keep(x: &mut u32) gives(@(final!(x) === x)) {}
