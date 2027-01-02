@@ -3382,7 +3382,9 @@ impl Types<'_> {
     /// function in the contract before substituting the argument.
     fn needs_conversion(&self, ty: t::TyId) -> bool {
         match self.d.ty(ty) {
-            t::Ty::Param(_) | t::Ty::Assoc { .. } => true,
+            // A float snapshot has the type of its bits. Preserve the
+            // reader when composing a model, as core_needs_conversion does.
+            t::Ty::Param(_) | t::Ty::Assoc { .. } | t::Ty::Float { .. } => true,
             t::Ty::Adt { path, args, .. } => {
                 self.env.declares_own(self.d.path_of(*path))
                     || args.iter().any(|&a| self.needs_conversion(a))
@@ -5886,6 +5888,26 @@ impl Types<'_> {
                 self.construct(e, ctor, values)
             }
             K::Tuple(es) if es.is_empty() => Ok(t_::c("PUnit.unit", &[1])),
+            // Match the right-associated conjunction used by entry_type.
+            K::Tuple(es) if t::is_evidence(&self.d.tys, e.ty) => {
+                let t::Ty::Tuple(parts) = self.d.ty(e.ty) else {
+                    return unsupported(e.node, "a proof tuple without its component types");
+                };
+                let props = self.evidence_parts(e.node, parts, s)?;
+                let proofs = es.iter().map(|v| self.term(v, s)).collect::<R<Vec<_>>>()?;
+                let mut pairs = props.into_iter().zip(proofs).rev();
+                let Some((mut tail, mut proof)) = pairs.next() else {
+                    return unsupported(e.node, "an empty proof tuple");
+                };
+                for (head, part) in pairs {
+                    proof = t_::apps(
+                        t_::c("And.intro", &[]),
+                        [head.clone(), tail.clone(), part, proof],
+                    );
+                    tail = t_::and_prop(head, tail);
+                }
+                Ok(proof)
+            }
             // a tuple in logic is a value of its model, the positional
             // record `()` of its components (`Kernel::model_of_ty`)
             K::Tuple(es) if !es.is_empty() => {

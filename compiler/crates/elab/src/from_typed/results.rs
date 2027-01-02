@@ -412,6 +412,8 @@ impl Body<'_> {
             _ if k > 0 => {
                 return unsupported(e.node, "a dependent result returned without its parts");
             }
+            // A tuple made entirely of proofs is a single conjunction.
+            t::ExprKind::Tuple(_) if layout.tuple.is_none() => None,
             t::ExprKind::Tuple(parts) => Some(&parts[..]),
             _ => None,
         };
