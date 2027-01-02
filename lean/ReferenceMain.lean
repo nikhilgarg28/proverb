@@ -16,7 +16,7 @@ import Reference.Resolve
 import Reference.Parse.Lex
 import Reference.Parse.Grammar
 import Reference.Check
-import Reference.ContractLookup
+import Reference.BorrowCalls
 import Reference.DependentRewrite
 import Reference.Unfolding
 import Reference.Organization.Checks

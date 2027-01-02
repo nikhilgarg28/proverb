@@ -924,10 +924,10 @@ partial.trait	outside the fragment
 partial.trait.array	outside the fragment
 partial.trait.std	outside the fragment
 perm.asset	outside the fragment
-perm.borrows	outside the fragment
-perm.borrows.again	outside the fragment
-perm.borrows.entry	outside the fragment
-perm.borrows.merged	outside the fragment
+perm.borrows	partly	Reference.Borrows.split, Reference.Borrows.Split.copy	Checks resolved groups against declared bounds, splits the two modes and determines Copy and Send. Source and trait checking are pending.
+perm.borrows.again	partly	Reference.Borrows.CallState.invoke, Reference.Borrows.CallState.transfer, Reference.Borrows.CallState.endUse	Models repeated tuple reborrows, fresh origins, moves and result loans given typed inputs and last uses. Source checking and proof translation are pending.
+perm.borrows.entry	partly	Reference.Borrows.CallState.invoke, Reference.Borrows.resolveEntries, Reference.ContractLookup.resolveParts	Checks lookup, reservations and call extents for resolved entries. Source checking, inference of last uses and logical contracts are pending.
+perm.borrows.merged	partly	Reference.Borrows.lookup, Reference.ContractLookup.resolveParts	Selects one compatible side for simultaneous parts and checks nested alternatives, mixed modes and live loans. Source and core translation are pending.
 perm.charter	outside the fragment
 perm.charter.empty	outside the fragment
 perm.deed	outside the fragment
