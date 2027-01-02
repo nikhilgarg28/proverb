@@ -873,13 +873,9 @@ fn bench_package(root: &Path, dir: &Path, exe: &Path) -> Option<Vec<Value>> {
     let valid = elab_package(dir, SPECS[1].fns);
     let mut entries = Vec::new();
     for (stage, threads) in [
-        ("resolve", 1),
         ("resolve", 0),
-        ("types", 1),
         ("types", 0),
-        ("elab", 1),
         ("elab", 0),
-        ("fill", 1),
         ("fill", 0),
     ] {
         let &(ref package, lines, files) = if matches!(stage, "elab" | "fill") {
