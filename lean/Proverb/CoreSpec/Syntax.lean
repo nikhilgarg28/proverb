@@ -866,11 +866,15 @@ component of a tuple an earlier one, outside the struct
 struct is never taken for a field. -/
 def fieldName (f : String) : String := "field " ++ f
 
-/-- A name kept for what `finalName` and `fieldName` name, for what belongs to
-a type parameter, as `T::model` does, or for a binder of a trait value type. -/
+/-- A name kept for what `finalName` and `fieldName` name, or for a binder of a
+trait value type. -/
 def reservedName (x : String) : Bool :=
-  x.startsWith (finalName "") || x.startsWith (fieldName "") || x.startsWith "%any" ||
-    (x.splitOn "::").length > 1
+  x.startsWith (finalName "") || x.startsWith (fieldName "") || x.startsWith "%any"
+
+/-- A name spelled as what belongs to a type parameter, such as `T::model`. No
+declaration binds one, and neither does a body as the name of a type that it
+opens. A body may give one to a value where no type in scope has it. -/
+def belongsToType (x : String) : Bool := (x.splitOn "::").length > 1
 
 /-- A call of an erased function, whose runtime result is `()`: the call
 assigns a local of type `()`, which then ends (RFC 0023; the core's one

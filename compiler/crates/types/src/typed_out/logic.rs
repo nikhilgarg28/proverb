@@ -2091,17 +2091,58 @@ impl<'a> Emit<'a> {
             let is_snap = |k: Kind| matches!(k, Kind::Std(crate::ty::Std::Snap, _));
             if is_snap(self.view.kind(p))
                 && m == Mode::Val
-                && self
-                    .body
-                    .exprs
-                    .get(&a.index())
-                    .is_some_and(|&t| !is_snap(self.view.kind(t)) && !self.view.kind(t).logical())
+                && let Some(&ty) = self.body.exprs.get(&a.index())
+                && !is_snap(self.view.kind(ty))
             {
+                // An exit receiver denotes the place at the end of the
+                // borrow, just like the operand of snap!(final!(x)).
+                let mut place = a;
+                while place.kind() == K::ParenExpr
+                    && let Some(inner) = place.children().find(|c| !c.is_token())
+                {
+                    place = inner;
+                }
+                let k = self.view.kind(ty);
+                // Normalization can hide the model binder: ModelOf<Ptr<T>>
+                // is Ptr<T>. Pass the logical local itself (core.check.snapshot.ptr).
+                if matches!(k, Kind::Std(crate::ty::Std::Ptr, _) | Kind::Bool)
+                    && place.kind() == K::PathExpr
+                    && let Some(Def::Local(l)) = self.def_of_path(place)
+                    && let Some(&id) = self.local_index.get(&l.decl)
+                    && let declared = self.locals[id.0 as usize].ty
+                    && let t::Ty::Assoc { r#trait, .. } = self.tys[declared.0 as usize]
+                    && let Some(model) = self.sigs.model_trait
+                    && self.paths[r#trait.0 as usize].as_str()
+                        == super::item_path(self.resolved, self.sigs, model)
+                {
+                    args.push(t::Expr {
+                        node: t::NodeId(place.index()),
+                        ty: declared,
+                        role: t::Role::Term,
+                        kind: t::ExprKind::Local(id),
+                    });
+                    continue;
+                }
+                // A reduced Snap<T> need not carry a Snap type constructor.
+                // An explicit capture or a logic call already yields a term.
+                if matches!(place.kind(), K::SnapExpr | K::ModelExpr)
+                    || self.calls_logic_fn(place)
+                    || self.sigs.logical_value(k)
+                    || matches!(k, Kind::Param(i) if self.generics.get(i as usize).is_some_and(|g| g.logical))
+                {
+                    args.push(self.term(a)?);
+                    continue;
+                }
                 let was = std::mem::replace(&mut self.logic, false);
-                let inner = self.value(a);
+                let inner = if place.kind() == K::FinalExpr {
+                    self.final_value(place)
+                } else {
+                    self.value(a)
+                };
                 self.logic = was;
                 let inner = inner?;
-                let ty = self.intern(t::Ty::Snap(inner.ty));
+                let of = self.expr_ty(a)?;
+                let ty = self.intern(t::Ty::Snap(of));
                 args.push(t::Expr {
                     node: t::NodeId(a.index()),
                     ty,

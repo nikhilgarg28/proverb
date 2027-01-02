@@ -2204,7 +2204,107 @@ def projectedHeadCases : List TraitCase :=
     one "two implementations for two types of the logic" (logical boolTy) (logical boolTy)
       [impl "second" (logical (c "Nat")) 2] "first" 1 "ok" ]
 
-def traitCases : List TraitCase := openedBoundCases ++ projectedHeadCases ++ noStandInCases ++ idleParameterCases ++ proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ flipCases ++ ownModelCases ++ [
+/-- RFC 0244. These programs go through Program.check, including the
+dictionary witness and the caller's own abstract type parameters. -/
+def blanketCases : List TraitCase :=
+  let t : Ty := .param "T"
+  let u : Ty := .param "U"
+  let decl (name : String) : TraitDecl := { name, interface := .lam (.sort 1) boolTy }
+  let impl (name tr : String) (bs : List Bound) : Impl :=
+    { name, trait := tr, ty := t, typeParams := [{name := "T", bounds := bs}], witness := star }
+  let a := decl "A"
+  let b := decl "B"
+  let via := impl "via" "B" ["A"]
+  let test (name : String) (traits : List TraitDecl) (impls : List Impl) (expect := "ok") : TraitCase :=
+    { name := "blanket 0244 " ++ name, traits, impls, fns := [], bodies := [],
+      sig := callerSig, body := retBool true, expect }
+  let call (name : String) (ty : Ty) (ps : List TyParam) (ev : Ev) (expect := "ok") : TraitCase :=
+    { test name [a, b] [via] expect with
+      fns := [("need", {callerSig with typeParams := [{name := "X", bounds := ["B"]}]})]
+      bodies := [("need", retBool true)]
+      sig := {callerSig with typeParams := ps}
+      body := .var "x" .bool (.assign (loc "x")
+        (.call {callee := .fn "need", types := [ty], evidence := [ev]} [] [] [] []) (retBool true)) }
+  let ps : List TyParam := [{name := "U", bounds := ["A"]}]
+  let proof := fun (ty : Ty) => Ev.impl "via" [ty] [] [.bound ty 0 []]
+  let source := {decl "Source" with interface := flagTrait.interface, assocs := ["Item"]}
+  let item : Ty := .assoc "Source" "Item" [u] [] [.bound u 0 []]
+  let fromSource : List TyParam := [{name := "U", bounds := ["Source"]}]
+  let stream := {source with name := "Stream"}
+  let forward := {impl "forward" "Stream" ["Source"] with
+    assocTys := [("Item", .assoc "Source" "Item" [t] [] [.bound t 0 []])]}
+  let back := {impl "back" "Source" [] with
+    assocTys := [("Item", .assoc "Stream" "Item" [t] [] [.impl "forward" [t] [] [.impl "back" [t] [] []]])]}
+  let over := {a with params := ["X"], interface := flagTrait.interface}
+  let grow := impl "grow" "B" [{trait := "A", args := [.ptr t]}]
+  let fromT := {impl "diagonal" "A" [] with args := [t]}
+  let fromBool : Impl := {name := "other", ty := .char, trait := "A", args := [.bool], witness := star}
+  let law := {b with interface := .lam (.sort 1) (eq boolTy star star)}
+  let sub := {a with supers := ["B"]}
+  let ground : Impl :=
+    {name := "ground", trait := "A", ty := .bool, witness := star,
+     supers := [.impl "via" [.bool] [] [.impl "ground" [] [] []]]}
+  let bad := "core.check.impl.founded"
+  let missing := "core.check.evidence"
+  let concrete := {impl "all" "Source" [] with assocTys := [("Item", .bool)]}
+  let projected : Ty := .assoc "Source" "Item" [u] [] [.impl "all" [u] [] []]
+  let pack : Ty := .any [([("A", [], [])], false)] [] (.ptr (.param (anyBinder 0 0)))
+  let projection (name : String) (scope : List TyParam) (rs : List Ev) (want := "core.check.return") : TraitCase :=
+    {test name [a, source] [{concrete with typeParams := [{name := "T", bounds := ["A"]}]}] want with
+     sig := {callerSig with typeParams := scope, ret := .owned (.assoc "Source" "Item" [u] [] [.impl "all" [u] [] rs])}}
+  let n : TyParam := {name := "N", const := true}
+  let tag := {over with params := ["N"], paramDecls := [n]}
+  let tagged := {fromT with args := [.const (.param "N")], typeParams := [{name := "T"}, n]}
+  [test "const argument" [tag] [tagged],
+   test "type in const position" [tag] [{tagged with args := [t]}] "core.check.const",
+   projection "projection with premise" ps [.bound u 0 []] "ok",
+   projection "projection missing" ps [],
+   projection "projection invented" [{name := "U"}] [.bound u 0 []],
+   projection "projection misplaced" (ps ++ [{name := "V", bounds := ["A"]}]) [.bound (.param "V") 0 []],
+   {call "wrong binding" u ps (proof u) missing with
+     traits := [a, {source with name := "B"}], impls := [{via with assocTys := [("Item", .bool)]}],
+     fns := [("need", {callerSig with typeParams := [{name := "X", bounds := [
+       {trait := "B", bindings := [("Item", .char)]}]}]})]},
+   call "bound on U" u ps (proof u),
+   {call "packed value" pack [] (.impl "via" [pack] [] []) with impls := [impl "via" "B" []]},
+   call "hidden bound" pack [] (proof pack) missing,
+   call "missing premise" u ps (.impl "via" [u] [] []) missing,
+   call "invented premise" u [{name := "U"}] (proof u) missing,
+   call "wrong receiver" u ps (proof .bool) missing,
+   call "linear receiver" u [{name := "U", bounds := ["A"], maybeLinear := true}] (proof u) missing,
+   {call "abstract item" item fromSource (proof item) with
+     traits := [a, b, {source with assocBounds := [("Item", "A")]}]},
+   {call "abstract item without bound" item fromSource (proof item) missing with traits := [a, b, source]},
+   test "shrinking argument closes growth" [over, {over with name := "B"}]
+     [{via with args := [u], typeParams := [{name := "T", bounds := [{trait := "A", args := [.ptr u]}]}, {name := "U"}]},
+      {name := "shrink", trait := "A", ty := t, witness := star, args := [.ptr u],
+       typeParams := [{name := "T", bounds := [{trait := "B", args := [u]}]}, {name := "U"}]}] bad,
+   {test "strict receiver return" [a,b]
+     [via, {impl "smaller" "A" ["B"] with ty := wrapOf t}] with structs := [wrapDecl]},
+   test "two-hop supertrait cycle" [sub, {b with supers := ["C"]}, decl "C"]
+     [impl "last" "C" ["A"]] bad,
+   test "argument growth" [over, b] [grow],
+   test "forward" [source, stream] [forward],
+   {test "named projection" [source] [concrete] with
+     sig := {callerSig with typeParams := [{name := "U"}], ret := .owned projected}},
+   test "nested" [source, stream] [{forward with
+     assocTys := [("Item", .assoc "Source" "Item" [.assoc "Source" "Item" [t] [] []] [] [])]}]
+     "core.check.impl.founded.assoc",
+   test "definition and bound cycle" [source, stream]
+     [{forward with assocTys := [("Item", t)]}, back] bad,
+   test "diagonal" [over] [fromT, fromBool],
+   test "diagonal overlap" [over] [fromT, {fromBool with ty := .bool}] "core.check.trait",
+   test "independent law" [sub, law]
+     [{impl "via" "B" [] with witness := refl boolTy star},
+      {ground with supers := [.impl "via" [.bool] [] []]}],
+   test "law from itself" [sub, {law with interface := .lam (.sort 1) (eq boolTy star no)}]
+     [{via with witness := v "T::B"}, ground] bad,
+   test "mutual" [a, b] [via, impl "other" "A" ["B"]] bad,
+   test "swap" [over, {over with name := "B"}]
+     [{via with args := [u], typeParams := [{name := "T"},
+        {name := "U", bounds := [{trait := "A", args := [t]}]}]}] bad]
+
+def traitCases : List TraitCase := blanketCases ++ openedBoundCases ++ projectedHeadCases ++ noStandInCases ++ idleParameterCases ++ proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ flipCases ++ ownModelCases ++ [
   nestedTupleModelField,
   tupleModelField (c "Nat") "ok" "a field of a tuple's model is its component's model",
   tupleModelField (intTy 8 false) "core.check.join"
@@ -5203,6 +5303,11 @@ def signatureScopeCases : List TraitCase :=
           (.unpack (loc "h") (.bind "q" (.field (loc "h") "pf") (.ret (.const (.bool false)) [.term (v "q")])))))) },
     declared "a logical parameter has a name that belongs to a type parameter"
       { typeParams := [{ name := "T", bounds := ["Flag"] }], generic := [("T::Flag", .ty boolTy)], ret := .owned .bool } yes,
+    declared "a body gives a value a name spelled as a type's, and has no such type" { ret := .owned .bool }
+      (.letE "$some0::model" (.ty boolTy) T yes) "ok",
+    declared "a body opens a type by a name that belongs to its type parameter"
+      { typeParams := [{ name := "T" }], params := [("x", .shr, .any [([("Flag", [], [])], {})] [] (.param (anyBinder 0 0)))], ret := .owned .bool }
+      (.openAny (loc "x") (.any [([("Flag", [], [])], {})] [] (.param (anyBinder 0 0))) ["T::model"] [] yes),
     declared "a body binds the name of its type parameter" { typeParams := [{ name := "T" }], ret := .owned .bool }
       (.letE "T" (.ty boolTy) T yes),
     declared "a body binds the name of its const parameter" { typeParams := [{ name := "N", const := true }], ret := .owned .bool }
@@ -5263,6 +5368,36 @@ def declarationScopeCases : List TraitCase :=
         name := "family_own", ty := .named "Own" [] [v "k"] [], trait := "Family", indices := [("k", nat)], witness := T
         assocTys := [("A", tag (v "n"))], assocBinders := [("A", ["n"])]
         assocEvidence := [("A", [.impl "tagged_tag" [] [at_] []])] }] }
+  let ownTy (k : KTm) : Ty := .named "Own" [] [k] []
+  let ownDecl : StructDecl := { name := "Own", indices := [("k", .ty boolTy)], fields := [("b", .bool)] }
+  -- `impl<k: bool> Family for Own<k> { type A<own: bool> = Pf<own>; }`, where `Family` asks for `A<n>: Tagged<n>`, and a
+  -- function that takes an `Own<true>::A<at_>`, which has a proof of `at_ == true`, and is given a `Pf<true>`
+  let family (name : String) (own : String) (at_ : KTm) (expect : String) : TraitCase :=
+    let proves (x : Ty) (k : KTm) (generic : List (String × KTy)) : Sig :=
+      { generic, params := [("x", .val, x)], ret := .owned .bool, gives := [("pf", claim k)] }
+    let A : Ty := .assoc "Family" "A" [.param "T"] [at_] [.bound (.param "T") 0 []]
+    { name, expect, structs := [pfDecl, ownDecl]
+      traits := [
+        { name := "Tagged", interface := .lam (.sort 1) boolTy, indices := [("k", .ty boolTy)]
+          members := [("prove", proves (.param "Self") (v "k") [])] },
+        { name := "Family", interface := .lam (.sort 1) (.lam (.pi boolTy (.sort 1)) boolTy), assocs := ["A"]
+          assocParams := [("A", [("n", .logical (.ty boolTy) .plain)])], assocBounds := [("A", { trait := "Tagged", indices := [v "n"] })] }]
+      impls := [flagImpl,
+        { name := "tagged_pf", ty := pf (v "k"), trait := "Tagged", indices := [("k", .ty boolTy)], witness := T
+          traitIndices := [v "k"], members := [("prove", "pf_prove")] },
+        { name := "family_own", ty := ownTy (v "k"), trait := "Family", indices := [("k", .ty boolTy)], witness := T
+          assocTys := [("A", pf (v own))], assocBinders := [("A", [own])], assocEvidence := [("A", [.impl "tagged_pf" [] [v own] []])] }]
+      fns := [get, ("pf_prove", proves (pf (v "k")) (v "k") [("k", .ty boolTy)]),
+        ("g", { proves A at_ [] with typeParams := [{ name := "T", bounds := ["Family"] }] })]
+      bodies := [getBody, ("pf_prove", finish "x"),
+        ("g", .var "r" .bool (.assign (loc "r")
+          (.call { callee := .member "Tagged" [A] "prove" [at_], evidence := [.bound A 0 []] } [.val (.move (loc "x"))] [] ["q"] [])
+          (.ret (.copy (loc "r")) [.term (v "q")])))]
+      sig := { ret := .owned .bool, gives := [("pf", claim at_)] }
+      body := .var "x" (pf T) (.assign (loc "x") (.struct (pf T) [("b", .const (.bool true))] [("pf", refl boolTy T)])
+        (.var "r" .bool (.assign (loc "r")
+          (.call { callee := .fn "g", types := [ownTy T], evidence := [.impl "family_own" [] [T] []] } [.val (.move (loc "x"))] [] ["q"] [])
+          (.ret (.copy (loc "r")) [.term (v "q")])))) }
   [ { name := "a field names a variable of one function, and another function has another", expect := scope
       structs := [pfDecl, holder (pf (v "Z"))], sig := falseSig, fns := [get, ("close", { ret := .owned hold })]
       bodies := [getBody, ("close", close (.struct hold [("t", .move (loc "x"))] []))]
@@ -5313,6 +5448,15 @@ def declarationScopeCases : List TraitCase :=
       structs := [holder (.ptr (.assoc "Flag" "Out" [pair] [] [.impl "flag_wrap" [.param "U"] [] []]))] },
     { plain "a trait value type's logical binder names itself" with
       structs := [holder (.ptr (.any [] [.ty (eq (c "Nat") (v (anyLogical 0 0)) (.nat 0))] .bool))] },
+    family "an associated type's own parameter has the name of its implementation's" "k" F scope,
+    family "an associated type names its own parameter in a field's type" "n" T "ok",
+    family "an associated type at a parameter that its value doesn't have" "n" F "core.check.call",
+    { plain "an implementation binds a logical parameter twice" with
+      structs := [ownDecl], impls := [flagImpl, { name := "loose_own", ty := ownTy (v "k"), trait := "Loose", indices := [("k", .ty boolTy), ("k", .ty boolTy)], witness := T }]
+      traits := [loose { name := "", interface := star }] },
+    { plain "an associated type's own parameter has the name of its trait's" with
+      traits := [{ name := "Family", interface := .lam (.sort 1) (.lam (.pi boolTy (.sort 1)) boolTy), indices := [("n", .ty boolTy)]
+                   assocs := ["A"], assocParams := [("A", [("n", .logical (.ty boolTy) .plain)])] }] },
     -- `trait Loose { logic fn fact() -> Pf<Z == 1>; }`, and a function `<const Z: usize, T: Loose>`
     { name := "a trait's interface names an index of its implementation and a const parameter of a function", expect := scope
       structs := [{ name := "Own", indices := [("i", nat), ("h", one (v "i"))], fields := [("b", .bool)], proofIndices := ["h"] }]
@@ -5329,7 +5473,11 @@ def declarationScopeCases : List TraitCase :=
                  evidence := [.impl "loose_own" [] [.nat 1, refl (c "Nat") (.nat 1)] []] } [] [] ["q"] [])
         (.ret (.const (.bool false)) [.term (v "q")])) },
     { plain "a trait's interface names an undeclared variable" with
-      traits := [{ name := "Loose", interface := .lam (.sort 1) (eq (c "Nat") (v "Z") (.nat 1)) }] } ]
+      traits := [{ name := "Loose", interface := .lam (.sort 1) (eq (c "Nat") (v "Z") (.nat 1)) }] },
+    { plain "a trait's interface names the trait's own type parameter" with
+      traits := [{ name := "Loose", params := ["A"], interface := .lam (.sort 1) (.lam (.sort 1) (eq (.sort 1) (v "A") (.bound 0))) }] },
+    { plain "a trait's interface names the trait's logical index" with
+      traits := [{ name := "Loose", indices := [("k", nat)], interface := .lam (.sort 1) (eq (c "Nat") (v "k") (.nat 1)) }] } ]
 
 /-- An exclusive scope (`core.check.enter.exclusive`): `enter` and `exit`
 take the place by `&mut`. Until the exit nothing else reaches the place,

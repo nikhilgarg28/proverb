@@ -1,0 +1,7 @@
+error[P0238]: a blanket implementation of `Model` would replace compiler-supplied implementations
+ --> app/main.prvb:1:1
+  |
+1 | impl<T> Model for T { type M = Nat; logic fn model(s: Snap<Self>) -> Nat { 0 } }
+  | ^^^^^^^^^^^^^^^^^^^^ this implementation covers a type parameter
+help: implement the trait for a specific declared type
+

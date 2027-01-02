@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
-    "app/src/lib.prvb": "pub mod t {\n    pub trait Rank { logic fn rank(self) -> Nat; }\n    impl Rank for u32 { logic fn rank(self) -> Nat { 1 } }\n}\npub spec mod m {\n    pub fn f(x: u32) -> (r: u32) needs(@(x.rank() < 3));\n}\nimpl mod m {\n    use crate::t::Rank as _;\n    fn f(x: u32) -> (r: u32) needs(@(x.rank() < 3)) { x }\n}\n"
+    "app/src/lib.prvb": "pub mod t {\n    use std::logical::ModelOf;\n    pub trait Rank { logic fn rank(self: ModelOf<Self>) -> Nat; }\n    impl Rank for u32 { logic fn rank(self: ModelOf<Self>) -> Nat { 1 } }\n}\npub spec mod m {\n    pub fn f(x: u32) -> (r: u32) needs(@(x.rank() < 3));\n}\nimpl mod m {\n    use crate::t::Rank as _;\n    fn f(x: u32) -> (r: u32) needs(@(x.rank() < 3)) { x }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

@@ -491,7 +491,20 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
         r#const: false,
         bounds: vec![Bound {
             r#trait: t.name.clone().into(),
-            args: t.params.iter().map(|p| Ty::Param { name: (*p) }).collect(),
+            args: t
+                .params
+                .iter()
+                .enumerate()
+                .map(|(j, &name)| {
+                    if t.param_decls.get(j).is_some_and(|q| q.r#const) {
+                        Ty::Const {
+                            arg: super::Len::Param { name },
+                        }
+                    } else {
+                        Ty::Param { name }
+                    }
+                })
+                .collect(),
             indices: indices.into(),
             bindings: List::new(),
         }],
@@ -661,11 +674,16 @@ pub fn field_name(f: &str) -> String {
     format!("field {f}")
 }
 
-/// A name kept for what [`final_name`] and [`field_name`] name, for what
-/// belongs to a type parameter, as `T::model` does, or for a binder of a trait
-/// value type.
+/// A name kept for what [`final_name`] and [`field_name`] name, or for a
+/// binder of a trait value type.
 pub(super) fn is_reserved(x: &str) -> bool {
-    is_final(x) || x.starts_with("field ") || x.starts_with("%any") || x.contains("::")
+    is_final(x) || x.starts_with("field ") || x.starts_with("%any")
+}
+
+/// `belongsToType`: a name spelled as what belongs to a type parameter, such
+/// as `T::model`. A body may give one to a value where no type in scope has it.
+pub(super) fn belongs_to_type(x: &str) -> bool {
+    x.contains("::")
 }
 
 pub use super::terms::mk::{app, apps, c};
@@ -2404,7 +2422,7 @@ pub fn static_mut_value(
 /// trusted by the toolchain. Reuse requires the same declarations and
 /// the same term ids, including in bodies and implementation witnesses.
 pub struct LibraryKernel {
-    founded: std::sync::OnceLock<super::check::Chk<()>>,
+    founded: std::sync::OnceLock<super::check::Chk<super::founded::Graph>>,
     body_types: std::sync::OnceLock<super::any::BodyTypes>,
     env: CheckedLogicEnv,
     prefix: Program,
@@ -2479,16 +2497,30 @@ impl LibraryKernel {
     }
 
     pub(super) fn founded_ok(&self, st: &Store, client: &Program) -> super::check::Chk<()> {
-        // Each termination judgment reads one implementation. Reuse
-        // only the decisions derived from this exact immutable prefix.
-        // The finite-type graph still needs the whole client program.
-        if !client.impls.starts_with(&self.prefix.impls) {
+        let base = &self.prefix;
+        if !client.impls.starts_with(&base.impls)
+            || !client.traits.starts_with(&base.traits)
+            || base.scope_trait != client.scope_trait
+            || base.scope_trait_mut != client.scope_trait_mut
+            || drop_trait(base).map(|t| &t.name) != drop_trait(client).map(|t| &t.name)
+        {
             return super::founded::founded_ok(st, client);
         }
-        self.founded
-            .get_or_init(|| super::founded::founded_ok(st, &self.prefix))
-            .clone()?;
-        super::founded::check_impls(st, client.impls.iter().skip(self.prefix.impls.len()))
+        let graph = self
+            .founded
+            .get_or_init(|| {
+                let mut graph = super::founded::Graph::default();
+                graph.extend(st, base, 0, 0)?;
+                Ok(graph)
+            })
+            .as_ref()
+            .map_err(Clone::clone)?;
+        if client.impls.len() == base.impls.len() && client.traits.len() == base.traits.len() {
+            return Ok(());
+        }
+        graph
+            .clone()
+            .extend(st, client, base.traits.len(), base.impls.len())
     }
 
     /// Only for an extension accepted by `prefix`. The index is derived
@@ -5061,7 +5093,7 @@ impl<'p> Impls<'p, '_> {
                 let Some(m) = self.impl_named(st, name) else {
                     return false;
                 };
-                if abstract_
+                if (abstract_ && !matches!(m.ty, Ty::Param { .. }))
                     || m.r#trait != b.r#trait
                     || !super::kinds_match(&m.type_params, types)
                     || idx.len() != m.indices.len()

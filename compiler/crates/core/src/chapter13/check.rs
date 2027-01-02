@@ -6664,6 +6664,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             fail!(Rule::CheckTrait, "no trait {}", i.r#trait)
         };
         {
+            impl_binds_once(i)?;
             impl_scoped(k, st, i)?;
             let under=k.scoped(i.type_params.clone());
             k.declaration_levels(st,&i.name,&i.type_params,&i.indices,std::iter::once(&i.ty).chain(&i.args).chain(i.assoc_tys.iter().map(|(_,t)|t)))?;
@@ -6671,7 +6672,16 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             let head:Vec<_>=std::iter::once(i.ty.clone()).chain(i.args.iter().cloned()).collect();
             need!(under.levels_ok(st,&i.indices,&lead,&head), Rule::LevelCheck,"the implementation has an argument of the wrong level");
             for (n,u) in &i.assoc_tys {
-                need!(under.assoc_level_ok(st,&i.indices,t,n,u),Rule::LevelCheck,"the associated type has the wrong level");
+                let mut l = i.indices.clone();
+                if let Some((_, xs)) = i.assoc_binders.iter().find(|e| e.0 == *n) {
+                    let own = super::kernel::self_ev(st, i);
+                    let over = under.impls().assoc_index_tys(st, t, n, &i.ty, &i.args, Some(&own));
+                    for (x, a) in xs.iter().zip(over) {
+                        let r#type = under.model_image(st, &a);
+                        l.push((x.to_string(), LogicalTy::Ty { r#type }));
+                    }
+                }
+                need!(under.assoc_level_ok(st,&l,t,n,u),Rule::LevelCheck,"the associated type has the wrong level");
             }
         }
         let vars: Vec<Name> = i
@@ -9442,11 +9452,38 @@ fn binds_once(outer: &[&str], sig: &FnSig) -> Chk<()> {
     }
 }
 
+/// The definition of an associated type takes the implementation's arguments
+/// and its own by name, and so does a bound on one the trait's.
+fn own_bind_once<'a>(
+    decl: &str,
+    outer: &[&'a str],
+    own: impl Iterator<Item = Vec<&'a str>>,
+) -> Chk<()> {
+    for xs in std::iter::once(vec![]).chain(own) {
+        let names: Vec<&str> = outer.iter().copied().chain(xs).collect();
+        if (names.iter().enumerate()).any(|(i, x)| names[..i].contains(x)) {
+            let twice = "the declaration binds a name twice";
+            return Err(CoreError::new(Rule::SyntaxDecls, twice).in_decl(decl));
+        }
+    }
+    Ok(())
+}
+
+fn impl_binds_once(i: &super::Impl) -> Chk<()> {
+    let outer: Vec<&str> = (i.type_params.iter().map(|q| &*q.name))
+        .chain(i.indices.iter().map(|(x, _)| x.as_str()))
+        .collect();
+    let own = (i.assoc_binders.iter()).map(|(_, xs)| xs.iter().map(|x| x.as_str()).collect());
+    own_bind_once(&i.r#trait, &outer, own)
+}
+
 fn members_bind_once(t: &super::TraitDecl) -> Chk<()> {
     let outer: Vec<&str> = (["Self"].into_iter())
         .chain(t.params.iter().map(|x| &**x))
         .chain(t.indices.iter().map(|(x, _)| x.as_str()))
         .collect();
+    let own = (t.assoc_params.iter()).map(|(_, ps)| ps.iter().map(|(x, _)| x.as_str()).collect());
+    own_bind_once(&t.name, &outer, own)?;
     t.members.iter().try_for_each(|(m, sig)| {
         binds_once(&outer, sig).map_err(|e| e.in_decl(&format!("{}::{m}", t.name)))
     })
@@ -10471,6 +10508,12 @@ fn signature_scoped(
 
 /// `Kernel.traitParts`, after the trait's head.
 fn trait_scoped(k: &Kernel<'_>, st: &mut Store, lead: &[TyParam], t: &super::TraitDecl) -> Chk<()> {
+    // A use of an interface gives it its arguments in order and replaces no
+    // name in it, so a name would mean something else in each function.
+    if t.interface.any_var(st, &|_| true) {
+        let named = "the trait's interface names a variable";
+        return Err(CoreError::new(Rule::SyntaxDecls, named));
+    }
     // a bound on an associated type may name the type's own parameters
     let own = |n: &str| {
         let params = t.assoc_params.iter().find(|e| *e.0 == *n).map(|e| &e.1);
@@ -10478,7 +10521,6 @@ fn trait_scoped(k: &Kernel<'_>, st: &mut Store, lead: &[TyParam], t: &super::Tra
     };
     let bounds = t.supers.iter().chain(&t.super_dicts);
     let parts = (head_parts(lead, &t.indices))
-        .chain(std::iter::once(Part::Term(&t.interface)))
         .chain(bound_parts(bounds))
         .chain(
             (t.assoc_bounds.iter())
@@ -11438,9 +11480,12 @@ impl Session {
             }
         }
         if !retyped.is_empty() {
-            let fresh = |&&(table, _): &&Row| table == Table::Impl;
-            let fresh = retyped.fresh.iter().filter(fresh);
-            super::founded::check_impls(st, fresh.map(|&(_, i)| &p.impls[i])).ok()?;
+            if rows
+                .iter()
+                .any(|(table, _)| matches!(table, Table::Impl | Table::Trait))
+            {
+                library?.founded_ok(st, p).ok()?;
+            }
             super::founded::finite_from(p, rows.iter().copied()).ok()?;
         }
         // a circle leads through a changed static
@@ -11984,7 +12029,14 @@ fn check_job(
         let shared = "two types that a body opens have one name";
         return Err(CoreError::new(Rule::AnyOpen, shared).here());
     }
-    if let Some(x) = super::names::of_a_type(body, |x| k.scope.iter().any(|p| *p.name == *x)) {
+    // The logic has variables for each type in scope: `T`, `T::model` and so on.
+    let of_scope = |x: &str| {
+        (k.scope.iter()).any(|p| {
+            x.strip_prefix(&*p.name)
+                .is_some_and(|y| y.is_empty() || y.starts_with("::"))
+        })
+    };
+    if let Some(x) = super::names::of_a_type(body, of_scope) {
         let taken = format!("the name {x} is a type's");
         return Err(CoreError::new(Rule::SyntaxFunctions, taken).here());
     }

@@ -1,0 +1,19 @@
+//~ exit 7
+
+// `A`'s own parameter is in a type that a field of `Pf` names.
+struct Pf<i: Nat> { b: u32, pf: @(i === 1) }
+struct Own<k: Nat> { b: bool }
+trait Family { type A<n: Nat>; }
+impl<k: Nat> Family for Own<k> { type A<m: Nat> = Pf<m>; }
+
+// an own parameter may have the name of the implementation's in source
+struct Other<k: Nat> { b: bool }
+impl<k: Nat> Family for Other<k> { type A<k: Nat> = Pf<k>; }
+
+fn back(x: <Own<1> as Family>::A<2>) -> Pf<2> { x }
+fn other(x: <Other<2> as Family>::A<1>) -> Pf<1> { x }
+
+fn main() -> u32 {
+    let p = other(Pf<1> { b: 7u32, pf: _ });
+    p.b
+}
