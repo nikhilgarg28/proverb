@@ -3443,3 +3443,37 @@ fn main() -> u32 {
         Some(("error[P0200]", "expected `Name`")),
     );
 }
+
+#[test]
+fn stored_snapshot_elements_require_the_exact_payload_type_and_view() {
+    let src = include_str!("../../testkit/tests/source-runs/macro-snapshot-constructor.prvb")
+        .replace("a: Snap<T>, b: Snap<T>, h: @(a === b)", "_b: Snap<T>")
+        .replace("Enum, Impl", "Enum, Stmts, Impl")
+        .replace("let mut args:", "let mut steps: Stmts = ``; let mut args:")
+        .replace(
+            "args += `snap!($t),`;",
+            "let arg: Var<Any> = Var::new(\"arg\"); steps += `let $arg = snap!($t);`; args += `$arg,`;",
+        )
+        .replace("=> true # (seen<S>(snap!($me), $value, _)),", "=> { $steps; true # (seen<S>($value)) },");
+    let run = program_runner();
+    run(&src, 43, None);
+    run(
+        &src.replace(
+            "args += `$arg,`;",
+            "let mut rev: Elems = `$arg,`; rev += args; args = rev;",
+        ),
+        1,
+        Some((
+            "error[P0272]",
+            "argument 1 of variant `Pair` has the wrong type",
+        )),
+    );
+    run(
+        &src.replace("Expr<Snap<S>>", "Expr<S>").replace(
+            "true # (seen<S>($value))",
+            "let built = $value; true # (seen<S>(snap!(built)))",
+        ),
+        1,
+        Some(("error[P0272]", "invalid variable type substitution")),
+    );
+}

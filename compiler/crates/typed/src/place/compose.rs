@@ -185,10 +185,17 @@ pub enum Application<'a> {
     },
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum ElementTarget {
+    Array(TyId),
+    Tuple,
+    Snapshot,
+}
+
 pub(super) enum FrameResult {
     Proof,
     Exact(TyId),
-    Elements(Option<TyId>),
+    Elements(ElementTarget),
 }
 
 pub(super) struct Plan<'a> {
@@ -617,10 +624,11 @@ impl Placer<'_> {
         plan: &Plan<'_>,
         index: u32,
         template: &TypedDecl,
-        params: &[TyParam],
+        snapshot: Option<u32>,
         args: &[u32],
         depth: usize,
     ) -> R<Copy<'static>> {
+        let params = &self.plain_expression(template)?.type_params;
         if params.len() != args.len() {
             return self.refuse("the helper has a different number of type arguments");
         }
@@ -672,10 +680,10 @@ impl Placer<'_> {
                     || p.r#const
                     || !p.maybe_linear
                     || !p.bounds.is_empty()
+                    || (matches!(self.t.tys[ty.0 as usize], Ty::Snap(_)) && snapshot != Some(at))
                     || matches!(
                         self.t.tys[ty.0 as usize],
                         Ty::Proof(_)
-                            | Ty::Snap(_)
                             | Ty::Prop
                             | Ty::Arrow { .. }
                             | Ty::Nat
@@ -786,7 +794,7 @@ impl Placer<'_> {
                 self.entry_scope(plan, shape, &f.type_params)?;
                 Copy::own()
             } else {
-                self.indices(plan, at, shape, &f.type_params, arguments, depth + 1)?
+                self.indices(plan, at, shape, None, arguments, depth + 1)?
             };
             let mut c = Copy {
                 template: Some(shape),
@@ -1106,7 +1114,7 @@ impl Placer<'_> {
         };
         let (elem, len) = (*elem, len.clone());
         let mut out = Vec::with_capacity(entries.len());
-        if self.place_elements(c, Some(elem), entries, &mut out)? {
+        if self.place_elements(c, ElementTarget::Array(elem), entries, &mut out)? {
             let LenKey::Lit(count) = len else {
                 return self.refuse("an array fill needs a known length");
             };
@@ -1132,7 +1140,7 @@ impl Placer<'_> {
         // A tuple assembled from Elems is opaque inside its quote. Bind
         // the index before placing a let pattern or later uses of the local.
         let mut out = Vec::new();
-        if !self.place_elements(c, None, entries, &mut out)? {
+        if !self.place_elements(c, ElementTarget::Tuple, entries, &mut out)? {
             return self.refuse("missing tuple element sequence");
         }
         let actual = self.t.ty(Ty::Tuple(out.iter().map(|e| e.ty).collect()));
@@ -1206,7 +1214,12 @@ impl Placer<'_> {
             return self.refuse("variant descriptor outside the input declaration");
         };
         let mut actual = Vec::new();
-        self.place_elements(c, None, entries, &mut actual)?;
+        let target = if matches!(view, View::Snapshot) {
+            ElementTarget::Snapshot
+        } else {
+            ElementTarget::Tuple
+        };
+        self.place_elements(c, target, entries, &mut actual)?;
         if types.len() != actual.len() {
             return self.refuse(format!(
                 "variant `{name}` expects {} {}, found {}",
@@ -1233,11 +1246,10 @@ impl Placer<'_> {
                     Role::Term,
                 ),
             };
-            // A stored Var<Any> element is initially a move. Once the
-            // binder is known to have exactly the required ModelOf<T>
-            // type, read that logical local directly. No runtime value
-            // or computation can stand for a payload's model here.
-            if matches!(view, View::Model(_))
+            // A stored Var<Any> element is initially a move. Read it
+            // directly only when the declaration, place and argument
+            // have exactly the payload's snapshot or model type.
+            if matches!(view, View::Model(_) | View::Snapshot)
                 && arg.ty == expected
                 && let ExprKind::Use {
                     mode: UseMode::Placed,
@@ -1272,7 +1284,7 @@ impl Placer<'_> {
     fn place_elements(
         &mut self,
         c: &mut Copy<'_>,
-        elem: Option<TyId>,
+        target: ElementTarget,
         entries: &[Expr],
         out: &mut Vec<Expr>,
     ) -> R<bool> {
@@ -1287,7 +1299,7 @@ impl Placer<'_> {
                 )
             {
                 repeated = true;
-                if let Some(elem) = elem
+                if let ElementTarget::Array(elem) = target
                     && self.ty(c, e.ty)? != elem
                 {
                     return self.refuse("array fill has the wrong element type");
@@ -1317,7 +1329,7 @@ impl Placer<'_> {
                         }
                     };
                     let (mut frame, body) =
-                        self.quote_frame(plan, at, FrameResult::Elements(elem), depth, Some(c))?;
+                        self.quote_frame(plan, at, FrameResult::Elements(target), depth, Some(c))?;
                     let Some(Expr {
                         kind: ExprKind::Array(parts) | ExprKind::Tuple(parts),
                         ..
@@ -1325,7 +1337,7 @@ impl Placer<'_> {
                     else {
                         return self.refuse("expected a quoted element list");
                     };
-                    self.place_elements(&mut frame, elem, parts, out)?;
+                    self.place_elements(&mut frame, target, parts, out)?;
                 }
             } else {
                 out.push(self.expr(c, e)?);
@@ -1498,7 +1510,30 @@ impl Placer<'_> {
         };
         let f = self.plain_expression(template)?;
         let sub = if let Some(args) = arguments {
-            self.indices(plan, index, template, &f.type_params, args, depth)?
+            // A bare variable in a constructor's snapshot element can
+            // carry the logical binder of a congruence proof. Keep the
+            // ordinary variable substitution rule for all other uses.
+            let snapshot = if matches!(expected, FrameResult::Elements(ElementTarget::Snapshot))
+                && let ([param], [slot]) = (f.params.as_slice(), splices)
+                && let Some(body) = &f.body
+                && body.stmts.is_empty()
+                && let Some(Expr {
+                    kind: ExprKind::Tuple(parts),
+                    ..
+                }) = body.tail.as_deref()
+                && let [
+                    Expr {
+                        kind: ExprKind::Use { place, .. },
+                        ..
+                    },
+                ] = parts.as_slice()
+                && matches!(place.kind, ExprKind::Local(l) if l == param.local)
+            {
+                Some(*slot)
+            } else {
+                None
+            };
+            self.indices(plan, index, template, snapshot, args, depth)?
         } else {
             self.entry_scope(plan, template, &f.type_params)?;
             Copy::own()
@@ -1592,23 +1627,25 @@ impl Placer<'_> {
                     || (matches!(app, Application::Arms { holes, .. } if !holes.is_empty())
                         && matches!(self.t.tys.get(actual.0 as usize), Some(Ty::Never)))
             }
-            FrameResult::Elements(None) => {
+            FrameResult::Elements(ElementTarget::Tuple | ElementTarget::Snapshot) => {
                 matches!(app, Application::Fragment { .. })
                     && matches!(self.t.tys.get(actual.0 as usize), Some(Ty::Tuple(_)))
             }
-            FrameResult::Elements(Some(ty)) => match self.t.tys.get(actual.0 as usize) {
-                Some(Ty::Array { elem, .. }) => *elem == ty,
-                Some(Ty::Tuple(parts)) if matches!(app, Application::Fragment { .. }) => {
-                    if let Some(i) = parts.iter().position(|part| *part != ty) {
-                        return self.refuse(format!(
-                            "element {} of the fragment does not match the array element type",
-                            i + 1
-                        ));
+            FrameResult::Elements(ElementTarget::Array(ty)) => {
+                match self.t.tys.get(actual.0 as usize) {
+                    Some(Ty::Array { elem, .. }) => *elem == ty,
+                    Some(Ty::Tuple(parts)) if matches!(app, Application::Fragment { .. }) => {
+                        if let Some(i) = parts.iter().position(|part| *part != ty) {
+                            return self.refuse(format!(
+                                "element {} of the fragment does not match the array element type",
+                                i + 1
+                            ));
+                        }
+                        true
                     }
-                    true
+                    _ => false,
                 }
-                _ => false,
-            },
+            }
         };
         if !matches {
             return self.refuse("the computed expression does not match its hole");
