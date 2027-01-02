@@ -328,6 +328,7 @@ fn.closure.needs	outside the fragment
 fn.closure.needs.about	outside the fragment
 fn.closure.needs.lent	outside the fragment
 fn.closure.needs.method	outside the fragment
+fn.closure.needs.one	outside the fragment
 fn.closure.needs.type	outside the fragment
 fn.closure.no-consume	outside the fragment
 fn.closure.result	outside the fragment
@@ -486,6 +487,7 @@ gen.trait.logical	outside the fragment
 gen.trait.members	outside the fragment
 gen.trait.perm	outside the fragment
 gen.trait.perm.modes	outside the fragment
+gen.trait.perm.one	outside the fragment
 gen.trait.super	outside the fragment
 heap.bytes	outside the fragment
 heap.grant	outside the fragment
@@ -922,6 +924,10 @@ partial.trait	outside the fragment
 partial.trait.array	outside the fragment
 partial.trait.std	outside the fragment
 perm.asset	outside the fragment
+perm.borrows	outside the fragment
+perm.borrows.again	outside the fragment
+perm.borrows.entry	outside the fragment
+perm.borrows.merged	outside the fragment
 perm.charter	outside the fragment
 perm.charter.empty	outside the fragment
 perm.deed	outside the fragment
@@ -1397,6 +1403,7 @@ values.drop.discard	outside the fragment
 values.drop.discharges	outside the fragment
 values.drop.fields	outside the fragment
 values.drop.fields-out	applies, not modelled		Drop bodies are read, but the fragment does not model cleanup of live fields inside an opened receiver.
+values.drop.needs	outside the fragment
 values.drop.order	partly	Reference.Shared.endOrder	Orders function and arm cleanup newest first. Permission and gives ordering are deferred.
 values.drop.param	outside the fragment
 values.drop.trait	partly	Reference.Shared.JsonInput.convert	Recognizes the single drop method and mutable receiver. Trait resolution and other signature diagnostics are deferred.

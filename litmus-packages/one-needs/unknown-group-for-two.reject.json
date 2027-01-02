@@ -1,0 +1,21 @@
+{
+  "question": "May generic code give one group to two entries if it may borrow with `&mut`?",
+  "spec": [
+    "perm.borrows",
+    "perm.borrows.entry"
+  ],
+  "rfc": "0245",
+  "issue": "issues/one-needs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::perm::{Borrows, Fungible, Merged};\n\npub trait Source {\n    type Needs<'a>: ?Send + Borrows<'a>;\n    fn next(&mut self) -> u32 needs(Self::Needs<'_>);\n}\n\nfn two<S: Source>() needs(S::Needs<'_>, S::Needs<'_>) {}\npub fn one<S: Source>() needs(S::Needs<'_>) { two<S>(); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "needs two permissions of type `S::Needs<'_>`"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}
