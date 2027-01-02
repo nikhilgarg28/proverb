@@ -1123,9 +1123,23 @@ fn offset_uses_the_target_layout_even_in_a_static() {
         init: vec![Operand::OffsetOf(TypeId(3), 1)],
         variants: vec![],
     });
-    assert_eq!(run_main(&p, Budget::default()), "returns 8");
-    p.target = Some(Target::new(PointerWidth::W32, Endian::Little));
-    assert_eq!(run_main(&p, Budget::default()), "returns 4");
+    for (width, after_word) in [
+        (PointerWidth::W64, "returns 8"),
+        (PointerWidth::W32, "returns 4"),
+    ] {
+        p.target = Some(Target::new(width, Endian::Little));
+        // Field indices stay in declaration order when the pointer moves first.
+        for (fixed, offsets) in [
+            (false, [after_word, "returns 0"]),
+            (true, ["returns 0", after_word]),
+        ] {
+            p.structs[0].fixed = fixed;
+            for (field, expected) in offsets.into_iter().enumerate() {
+                p.statics[0].init[0] = Operand::OffsetOf(TypeId(3), field);
+                assert_eq!(run_main(&p, Budget::default()), expected);
+            }
+        }
+    }
 }
 
 #[test]
