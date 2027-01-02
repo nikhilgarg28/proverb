@@ -402,6 +402,8 @@ impl ValueLists {
 
 /// Hash-consed terms and normalization caches live for one checked logical
 /// environment. A changed body does not mutate a previously admitted name.
+thread_local!{ static MUT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; static CELLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+fn mutant(n: u32) -> bool { MUT.with(|m| m.get() == n) }
 #[derive(Default)]
 struct Kernel {
     store: Store,
@@ -1563,6 +1565,9 @@ impl Kernel {
         if matches!(e.kind(), tag::SORT | tag::NAT | tag::LAM | tag::PI) {
             return Ok(e);
         }
+        if stop(self, e) {
+            return Ok(e);
+        }
         let cache = if self.preserve_definitions {
             &self.comparison_normalized
         } else {
@@ -1672,7 +1677,7 @@ impl Kernel {
         }
     }
     fn is_native_list(&self, name: &str) -> bool {
-        self.definitions.get(name).is_some_and(|d| d.list_operation)
+        mutant(3) || self.definitions.get(name).is_some_and(|d| d.list_operation)
     }
     /// `List.get T l i h` for a numeral `i`, where `l` is written out down to
     /// the element, when the admitted definitions are the prelude's: the same
@@ -1695,7 +1700,7 @@ impl Kernel {
         let Node::Constant(name, _) = self.node(head) else {
             return Ok(None);
         };
-        if name.as_str() != "List.get" || args.len() < 4 {
+        if mutant(5) || name.as_str() != "List.get" || args.len() < 4 {
             return Ok(None);
         }
         for operation in prelude::LIST_OPERATIONS {
@@ -1735,8 +1740,8 @@ impl Kernel {
                         let f = self.whnf(parts[3])?;
                         // A value written past the end is not in the list.
                         if let Node::Lam(_, body) = self.node(f)
-                            && self.binders(body) == 0
-                            && self.known_length(parts[1])?.is_some_and(|n| at < n)
+                            && (mutant(1) || self.binders(body) == 0)
+                            && (mutant(6) || self.known_length(parts[1])?.is_some_and(|n| at < n))
                         {
                             break body;
                         }
@@ -1766,10 +1771,10 @@ impl Kernel {
             }
         };
         let mut element = element;
-        while let Some(f) = over.pop() {
+        while let Some(f) = if mutant(2) && !over.is_empty() { Some(over.remove(0)) } else { over.pop() } {
             element = self.apps(f, &[element]);
         }
-        Ok(Some(self.apps(element, &args[4..])))
+        Ok(Some(if mutant(7) { element } else { self.apps(element, &args[4..]) }))
     }
     /// The value of `e`, where it is a numeral.
     fn known_number(&mut self, e: Id) -> Result<Option<BigUint>> {
@@ -1809,14 +1814,14 @@ impl Kernel {
         while let Some((list, name, parts)) = over.pop() {
             let Some(n) = length else { break };
             let n = match name.as_str() {
-                "List.Cons" => n + 1u32,
+                "List.Cons" => { CELLS.with(|c| c.set(c.get()+1)); if mutant(9) { n } else { n + 1u32 } }
                 "List.modify" => n,
                 cut => {
                     let Some(at) = self.known_number(parts[1])? else {
                         return Ok(None);
                     };
                     let first = at.min(n.clone());
-                    if cut == "List.take" { first } else { n - first }
+                    if mutant(8) { n.clone() } else if cut == "List.take" { first } else { n - first }
                 }
             };
             let kept = self.mk_nat(n.clone());
@@ -2995,7 +3000,7 @@ impl Kernel {
                 opaque: d.opaque_body,
                 params: d.level_params,
                 native,
-                list_operation: !d.opaque_body && prelude::defines_list_operation(d),
+                list_operation: (mutant(4) || !d.opaque_body) && prelude::defines_list_operation(d),
             },
         );
     }
@@ -4804,6 +4809,226 @@ mod quotient_tests {
             }
         }
         assert!(read > 1000, "{read}");
+    }
+
+
+    fn admitted(unfold_native: bool) -> Kernel {
+        let mut k = Kernel { unfold_native, ..Kernel::default() };
+        let prelude = crate::chapter13::prelude();
+        for i in prelude.inductives.iter().filter(|i| i.name == "List") { k.admit_inductive(i).unwrap(); }
+        for d in prelude.definitions.iter() {
+            let _ = k.admit(&Arc::new(d.clone()));
+            if d.name == "List.replicate" { break; }
+        }
+        k
+    }
+    fn c0(name: &str, levels: Vec<u32>) -> Term { Term::Constant { name: name.into(), levels: levels.into_iter().map(Level::Num).collect() } }
+    fn ap(f: Term, args: Vec<Term>) -> Term { args.into_iter().fold(f, |f, a| Term::App { r#fn: Box::new(f), arg: Box::new(a) }) }
+    fn nn(n: u64) -> Term { Term::Nat { value: n.to_string() } }
+    fn nat() -> Term { c0("Nat", vec![]) }
+    fn lam(d: Term, b: Term) -> Term { Term::Lam { domain: Box::new(d), body: Box::new(b) } }
+    fn b(i: u32) -> Term { Term::Bound { index: i } }
+    fn op(name: &str, args: Vec<Term>) -> Term { ap(c0(name, vec![1]), [nat()].into_iter().chain(args).collect()) }
+    fn listnat() -> Term { ap(c0("List", vec![1]), vec![nat()]) }
+    fn val(k: &mut Kernel, t: &Term) -> String {
+        let e = k.input(t).unwrap();
+        match k.whnf(e) {
+            Ok(v) => match k.node(v) { Node::Nat(n) => k.number(n).to_string(), _ => "stuck".into() },
+            Err(e) => format!("ERR {e}"),
+        }
+    }
+    // xorshift
+    fn rnd(s: &mut u64, n: u64) -> u64 { *s ^= *s << 13; *s ^= *s >> 7; *s ^= *s << 17; (*s >> 11) % n }
+    // a random closed list of Nat
+    fn list(s: &mut u64, d: u32) -> Term {
+        if d == 0 { return match rnd(s, 3) { 0 => op("List.Nil", vec![]), 1 => op("List.replicate", vec![nn(rnd(s, 5)), nn(rnd(s, 50))]), _ => op("List.Cons", vec![nn(rnd(s, 50)), op("List.Nil", vec![])]) }; }
+        let l = list(s, d - 1);
+        match rnd(s, 9) {
+            0 | 1 => op("List.Cons", vec![nn(rnd(s, 50)), l]),
+            2 | 3 | 4 | 5 => {
+                let i = rnd(s, 5);
+                let i = if rnd(s, 3) == 0 { ap(c0("Nat.add", vec![]), vec![nn(i), nn(rnd(s, 2))]) } else { nn(i) };
+                let f = match rnd(s, 5) {
+                    0 => c0("Nat.succ", vec![]),
+                    1 => lam(nat(), ap(c0("Nat.mul", vec![]), vec![b(0), nn(3)])),
+                    2 => lam(nat(), ap(c0("Nat.succ", vec![]), vec![b(0)])),
+                    3 => lam(nat(), nn(rnd(s, 50))),
+                    // a let in front, a body that names its argument twice
+                    _ => Term::LetE { r#type: Box::new(nat()), value: Box::new(nn(2)), body: Box::new(lam(nat(), ap(c0("Nat.add", vec![]), vec![ap(c0("Nat.mul", vec![]), vec![b(0), b(1)]), b(0)]))) },
+                };
+                op("List.modify", vec![l, i, f])
+            }
+            6 => op("List.take", vec![nn(rnd(s, 5)), l]),
+            7 => op("List.drop", vec![nn(rnd(s, 4)), l]),
+            _ => Term::LetE { r#type: Box::new(listnat()), value: Box::new(l), body: Box::new(b(0)) },
+        }
+    }
+    fn fuzz(n: u64) -> (u64, u64) {
+        let (mut a, mut z) = (admitted(false), admitted(true));
+        let mut s = 0x9E3779B97F4A7C15u64;
+        let mut read = 0;
+        for t in 0..n {
+            let l = list(&mut s, 1 + (t % 8) as u32);
+            for i in 0..6 {
+                let g = op("List.get", vec![l.clone(), nn(i), nn(0)]);
+                let (x, y) = (val(&mut a, &g), val(&mut z, &g));
+                assert_eq!(x, y, "{g:?}");
+                read += u64::from(x != "stuck");
+            }
+        }
+        (n * 6, read)
+    }
+    #[test]
+    fn rv_fuzz() { eprintln!("FUZZ {:?}", big(|| fuzz(20000))); }
+    fn big<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T { std::thread::Builder::new().stack_size(2 << 30).spawn(f).unwrap().join().unwrap() }
+
+    /// Which mutants the submitted tests notice, and which the fuzz does.
+    #[test]
+    fn rv_mutants() {
+        for m in 0..10u32 {
+            let theirs = big(move || { MUT.with(|c| c.set(m)); std::panic::catch_unwind(|| { native_elements_agree_with_the_definitions(); a_different_list_operation_is_not_native(); }).is_err() });
+            let mine = big(move || { MUT.with(|c| c.set(m)); std::panic::catch_unwind(|| { fuzz(3000); }).is_err() });
+            eprintln!("MUTANT {m}: submitted tests notice {theirs}, fuzz notices {mine}");
+        }
+    }
+    /// n cells made by recursion, as a logic fn that builds a list gives
+    fn made(n: u64) -> Term {
+        ap(c0("Nat.rec", vec![1]), vec![lam(nat(), listnat()), op("List.Nil", vec![]), lam(nat(), lam(listnat(), op("List.Cons", vec![b(1), b(0)]))), nn(n)])
+    }
+    #[test]
+    fn rv_lazy_tail() {
+        let nine = || lam(nat(), nn(9));
+        for n in [1_000u64, 10_000, 100_000, 400_000] {
+            for unf in [false, true] {
+                let r = big(move || {
+                    let mut k = admitted(unf);
+                    CELLS.with(|c| c.set(0));
+                    let t0 = std::time::Instant::now();
+                    let g = op("List.get", vec![op("List.modify", vec![made(n), nn(0), nine()]), nn(0), nn(0)]);
+                    let v = val(&mut k, &g);
+                    let t = t0.elapsed();
+                    let g = op("List.get", vec![op("List.modify", vec![op("List.take", vec![nn(3), made(n + 7)]), nn(0), nine()]), nn(0), nn(0)]);
+                    let t1 = std::time::Instant::now();
+                    let w = val(&mut k, &g);
+                    (v, t, w, t1.elapsed(), CELLS.with(|c| c.get()))
+                });
+                eprintln!("TAIL n={n} unfold={unf}: {r:?}");
+            }
+        }
+    }
+    /// writes to one index of an unknown list, read once
+    #[test]
+    fn rv_unknown_base() {
+        for n in [250u64, 500, 1000, 2000] {
+            for unf in [false, true] {
+                let r = big(move || {
+                    let mut k = admitted(unf);
+                    let ln = k.input(&listnat()).unwrap();
+                    let v = k.local(0, ln, None).unwrap();
+                    let mut l = v;
+                    for i in 0..n {
+                        let m = k.input(&ap(c0("List.modify", vec![1]), vec![nat()])).unwrap();
+                        let i0 = k.mk_nat(BigUint::from(3u32));
+                        let f = k.input(&lam(nat(), nn(i))).unwrap();
+                        l = k.apps(m, &[l, i0, f]);
+                    }
+                    let g = k.input(&ap(c0("List.get", vec![1]), vec![nat()])).unwrap();
+                    let i0 = k.mk_nat(BigUint::from(3u32));
+                    let g = k.apps(g, &[l, i0, i0]);
+                    let t0 = std::time::Instant::now();
+                    k.whnf(g).unwrap();
+                    t0.elapsed()
+                });
+                eprintln!("UNKNOWN n={n} unfold={unf}: {r:?}");
+            }
+        }
+    }
+    /// Every element read after n writes: fresh, or after the list itself was
+    /// put in head normal form, as comparing two arrays does.
+    #[test]
+    fn rv_after_whnf() {
+        for n in [256u64, 512, 1024, 2048] {
+            for first in [false, true] {
+                let r = big(move || {
+                    let mut k = admitted(false);
+                    let mut l = k.input(&op("List.replicate", vec![nn(n), nn(0)])).unwrap();
+                    let m = k.input(&ap(c0("List.modify", vec![1]), vec![nat()])).unwrap();
+                    for i in 0..n {
+                        let i0 = k.mk_nat(BigUint::from(i));
+                        let f = k.input(&lam(nat(), nn(i + 5))).unwrap();
+                        l = k.apps(m, &[l, i0, f]);
+                    }
+                    let t0 = std::time::Instant::now();
+                    if first { k.whnf(l).unwrap(); }
+                    let g = k.input(&ap(c0("List.get", vec![1]), vec![nat()])).unwrap();
+                    for i in 0..n {
+                        let i0 = k.mk_nat(BigUint::from(i));
+                        let e = k.apps(g, &[l, i0, i0]);
+                        let v = k.whnf(e).unwrap();
+                        let want = k.mk_nat(BigUint::from(i + 5));
+                        assert!(v == want);
+                    }
+                    t0.elapsed()
+                });
+                eprintln!("AFTER n={n} whnf_first={first}: {r:?}");
+            }
+        }
+    }
+    /// an unknown list at an index that takes long to compute
+    #[test]
+    fn rv_slow_index() {
+        for unf in [false, true] {
+            let r = big(move || {
+                let mut k = admitted(unf);
+                let ln = k.input(&listnat()).unwrap();
+                let v = k.local(0, ln, None).unwrap();
+                let i = k.input(&op("List.length", vec![made(200_000)])).unwrap();
+                let g = k.input(&ap(c0("List.get", vec![1]), vec![nat()])).unwrap();
+                let g = k.apps(g, &[v, i, i]);
+                let t0 = std::time::Instant::now();
+                k.whnf(g).unwrap();
+                t0.elapsed()
+            });
+            eprintln!("INDEX unfold={unf}: {r:?}");
+        }
+    }
+    /// elements that are functions, opaque operations, trial and roll back
+    #[test]
+    fn rv_other() {
+        let fty = || Term::Pi { domain: Box::new(nat()), body: Box::new(nat()) };
+        let fop = |name: &str, args: Vec<Term>| ap(c0(name, vec![1]), [fty()].into_iter().chain(args).collect());
+        for unf in [false, true] {
+            let mut k = admitted(unf);
+            let l = fop("List.replicate", vec![nn(4), c0("Nat.succ", vec![])]);
+            let g = |x: Term| Term::Pi { domain: Box::new(nat()), body: Box::new(x) };
+            let _ = g;
+            // f |-> fun x => f (f x), so a body returned under a binder is applied
+            let twice = lam(fty(), lam(nat(), ap(b(1), vec![ap(b(1), vec![b(0)])])));
+            let konst = lam(fty(), lam(nat(), ap(c0("Nat.mul", vec![]), vec![b(0), nn(10)])));
+            let m = |l, i, f| fop("List.modify", vec![l, nn(i), f]);
+            let a = val(&mut k, &ap(fop("List.get", vec![m(l.clone(), 2, twice.clone()), nn(2), nn(0)]), vec![nn(5)]));
+            let bb = val(&mut k, &ap(fop("List.get", vec![m(m(l.clone(), 2, konst.clone()), 2, twice.clone()), nn(2), nn(0)]), vec![nn(5)]));
+            let cc = val(&mut k, &ap(fop("List.get", vec![m(m(l, 2, twice), 2, konst), nn(2), nn(0)]), vec![nn(5)]));
+            eprintln!("OTHER unfold={unf}: {a} {bb} {cc}");
+        }
+        // opaque modify
+        for m in [0u32, 4] {
+            let r = big(move || {
+                MUT.with(|c| c.set(m));
+                let mut k = Kernel::default();
+                let prelude = crate::chapter13::prelude();
+                for i in prelude.inductives.iter().filter(|i| i.name == "List") { k.admit_inductive(i).unwrap(); }
+                for d in prelude.definitions.iter() {
+                    let mut d = d.clone();
+                    if d.name == "List.modify" { d.opaque_body = true; }
+                    let _ = k.admit(&Arc::new(d.clone()));
+                    if d.name == "List.replicate" { break; }
+                }
+                let l = op("List.modify", vec![op("List.replicate", vec![nn(4), nn(1)]), nn(2), c0("Nat.succ", vec![])]);
+                val(&mut k, &op("List.get", vec![l, nn(2), nn(0)]))
+            });
+            eprintln!("OPAQUE mutant={m}: {r}");
+        }
     }
 
     /// An operation of the same name with another body is unfolded.
