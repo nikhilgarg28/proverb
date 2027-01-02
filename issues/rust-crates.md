@@ -128,3 +128,11 @@ built: `rust.threads.stay`, which matters only once there are pools of fibers, a
 
 Nikhil [didn't agree](../design/decisions/rust-crates-are-trusted-with-what-they-declare.md) that `#[proverb::needs(..)]` should count only in crates that are listed by their
 path, since the program trusts the crate either way. It counts in every crate.
+
+### 2027-01-01, two wrong results fixed
+
+[The C spike](https://github.com/nikhilgarg28/proverb/blob/codex/rust-output/spikes/rust-output/C.md) found both. Two
+Proverb libraries in one C program called the Rust functions of whichever came first, since the C functions of each
+bridge had the same names. The names now have a part that depends on the packages, their Rust crates and what they use.
+And `CARGO_PROFILE_RELEASE_PANIC=unwind` in the environment let a program go on after a panic in a thread of Rust's. The
+bridge now sets the strategy where the environment can't change it, and the library refuses to build with another one.

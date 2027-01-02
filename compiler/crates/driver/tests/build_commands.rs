@@ -12630,6 +12630,73 @@ fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
     }
 }
 
+/// A cached fallback to the model depends on the absence of a method on Meter.
+#[test]
+fn chapter13_live_logic_method_lookup_rechecks_model_fallback() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"lookup\"\n");
+    w.write(
+        "src/lib.prvb",
+        r#"
+        mod values;
+        use crate::values::Read as _;
+        fn inspect(x: &values::Meter) needs(@(x.read())) {}
+        #[test] fn report() {}
+    "#,
+    );
+    let base = r#"
+        #[derive(Logical)]
+        pub struct View { pub n: Nat }
+        pub struct Meter { pub n: u32 }
+        impl Model for Meter {
+            type M = View;
+            logic fn model(s: Snap<Self>) -> View { View { n: 0 } }
+        }
+        impl View { pub logic fn read(self) -> Prop { true === true } }
+        pub trait Read { logic fn read(self: Snap<Self>) -> Nat; }
+    "#;
+    let direct = "pub logic fn read(self: Snap<Self>) -> Nat { 1 }";
+    let via_trait = "impl Read for Meter { logic fn read(self: Snap<Self>) -> Nat { 1 } }";
+    let command = w.command(&[
+        "test",
+        "--session",
+        "--verify-incremental",
+        "--aot",
+        "report",
+    ]);
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    // Keep the caller untouched. Change a body, add a method to the
+    // existing impl, then supply it through a new impl. Recover after each.
+    for (value, method, extra, rejects) in [
+        (1, "", "", false),
+        (2, "", "", false),
+        (2, direct, "", true),
+        (2, "", "", false),
+        (2, "", via_trait, true),
+        (2, "", "", false),
+    ] {
+        w.write(
+            "src/values.prvb",
+            format!("{base} impl Meter {{ fn other() -> u32 {{ {value} }} {method} }} {extra}"),
+        );
+        let (events, _) = request();
+        assert!(!events.iter().any(|e| e["code"] == "P0906"), "{events:?}");
+        assert_eq!(
+            events.iter().any(|e| e["code"] == "P0200"),
+            rejects,
+            "{events:?}"
+        );
+        assert_eq!(
+            events.iter().any(|e| e["event"] == "finished"),
+            !rejects,
+            "{events:?}"
+        );
+    }
+    drop(request);
+    assert!(child.wait().unwrap().success());
+}
+
 /// Counterpart to lean/ReplayTests.lean. The caller, imports and original
 /// method never change. Only the available implementations do.
 #[test]
@@ -17068,6 +17135,16 @@ fn a_closure_that_asserts_borrows_abort() {
     );
     let out = w.run(&["run"]);
     assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
+/// An impl may restate its trait's contract when it has const parameters
+/// beside type parameters.
+#[test]
+fn an_impl_with_a_const_parameter_restates_its_contract() {
+    returns_42_everywhere(
+        "const_parameter_in_impl_contract",
+        include_str!("../../elab/tests/const-parameter-in-impl-contract.prvb"),
+    );
 }
 
 /// A call takes a free value for an entry of `needs`, and says that the only

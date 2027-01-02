@@ -1,12 +1,13 @@
 //~ question: Is this accepted: union known variant?
 //~ spec: ops.union, core.check.select, core.syntax.terms, core.syntax.decls
 
+use std::logical::ModelOf;
 use std::mem::{replace};
 
 union Slot<T> { Empty, Full(T) }
 
 impl<T> Slot<T> {
-    logic fn is_full(self) -> bool {
+    logic fn is_full(self: ModelOf<Self>) -> bool {
         match self {
             Slot::Full(_) => true,
             Slot::Empty => false,

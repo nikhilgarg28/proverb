@@ -920,8 +920,8 @@ impl<T: ?Discard, const MASK: usize> Tagged<T, MASK> {
         gives(@(t.ptr() === p), @(t.tag() === tag));
     fn get(self) -> (p: Option<Ptr<T>>, tag: usize)
         gives(@(p === self.ptr()), @(tag === self.tag()), @(inside<MASK>(tag)));
-    logic fn ptr(self) -> Option<Ptr<T>>;
-    logic fn tag(self) -> usize;
+    logic fn ptr(self: ModelOf<Self>) -> Option<Ptr<T>>;
+    logic fn tag(self: ModelOf<Self>) -> usize;
 }
 ```
 

@@ -2730,7 +2730,7 @@ pub struct StaticDecl {
     /// `static X: T = c` where `T` holds a cell (`static.shared`): its value
     /// may change while it is lent with `&`. Only the function that gives its
     /// place names it ([`MemOp::SharedStatic`]), and no proof knows its value.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
     pub shared: bool,
 }
 
