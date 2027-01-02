@@ -27,6 +27,7 @@ impl<T: ?Discard + ?Send> Slot<T> {
             @(snap!(final!(self)) === Slot::Init(snap!(x))),
             @(final!(self) === Slot::Init(x)),
             @(matches!(final!(self), Slot::Init(_))),
+            @(matches!(snap!(final!(self)), Slot::Init(_))),
         )
     {
         self = Slot::Init(x);
