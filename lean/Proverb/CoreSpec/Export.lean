@@ -375,6 +375,17 @@ instance (priority := high) : FromJson OwnModel where
     | .obj kvs => instFromJsonOwnModel.fromJson? (.obj (if kvs.contains "form" then kvs else kvs.insert "form" "plain"))
     | _ => instFromJsonOwnModel.fromJson? j
 
+section
+/-- A number of a bound is written in text, as a constant is. -/
+local instance (priority := high) : ToJson Int where toJson n := toJson (toString n)
+local instance (priority := high) : FromJson Int where
+  fromJson? j := do
+    let text ← j.getStr?
+    let some n := text.toInt? | throw s!"not an integer: {text}"
+    return n
+
+deriving instance ToJson, FromJson for SpareValues.Compare, BoundOp, NumBound, Condition
+end
 deriving instance ToJson, FromJson for StructDecl, TraitDecl, Impl, StaticDecl
 
 /-- `shared` is written only when it holds. -/
@@ -442,6 +453,7 @@ instance (priority := high) : ToJson StructDecl where
     | .obj kvs =>
       let kvs := if s.fixedLayout then kvs else kvs.erase "fixedLayout"
       let kvs := if s.cAbi then kvs else kvs.erase "cAbi"
+      let kvs := if s.conditions.isEmpty then kvs.erase "conditions" else kvs
       let kvs := if s.proofs.isEmpty then kvs.erase "proofs" else kvs
       let kvs := if s.proofIndices.isEmpty then kvs.erase "proofIndices" else kvs
       let kvs := if s.phantom then kvs else kvs.erase "phantom"
@@ -462,6 +474,7 @@ instance (priority := high) : FromJson StructDecl where
       let kvs := if kvs.contains "cAbi" then kvs else kvs.insert "cAbi" (.bool false)
       let kvs := if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])
       let kvs := if kvs.contains "proofIndices" then kvs else kvs.insert "proofIndices" (.arr #[])
+      let kvs := if kvs.contains "conditions" then kvs else kvs.insert "conditions" (.arr #[])
       let kvs := if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)
       let kvs := if kvs.contains "foreign" then kvs else kvs.insert "foreign" (.bool false)
       let kvs := if kvs.contains "align" then kvs else kvs.insert "align" .null

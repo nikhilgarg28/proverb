@@ -136,7 +136,16 @@ theorem arrives (way : Direction) (ts : List (Transfer T L)) (e : Site × Flow T
   · rintro ⟨bs,m⟩
     exact ⟨_,List.mem_filter.mpr ⟨m,by simp⟩,rfl⟩
 
+structure TailEntries (L : Type) where
+  dst : String
+  order : Nat
+  slots : Contract.Slots String
+  labels : List String
+  result : String
+  proofs : List (String × L)
+
 structure Context (T L : Type) where
+  tailEntries : Option (TailEntries L) := none
   inLoop : Bool := false
   live : Bool := true
   transfers : List (Transfer T L) := []
@@ -147,6 +156,9 @@ structure Context (T L : Type) where
 
 def Context.binding (s : Context T L) (x : String) : Binding :=
   (s.bindings.lookup x).getD {assigned := .onEveryPath}
+
+def Context.proofName (s : Context T L) (x : String) : String :=
+  ((s.binding x).kept.map Prod.snd).getD x
 
 def Context.uninitialized (s : Context T L) (x : String) : Bool :=
   (s.binding x).assigned != .onEveryPath
@@ -500,6 +512,8 @@ def valuesOpenBorrowed : Rule (SourceInput T L) (SourceAnswer T L) where
       | _,_ => true
     {checks := [("borrowed parameters restored",restored)]}
 
+variable [Connectives L]
+
 -- spec: elab.drop-order
 def elabDropOrder : Rule (SourceInput T L) (SourceAnswer T L) where
   id := "elab.drop-order"
@@ -710,6 +724,7 @@ class JoinOps (T L : Type) where
   refl : T → T
   arbitrary : L → L
   unknown : L → L
+  exitEvidence : List (String × L) → List (String × L) → List (T × String) → List (T × Bool × L)
   renameTerm : (String → String) → T → T
   renameSort : (String → String) → L → L
 
@@ -880,7 +895,7 @@ def reconcile [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World
       args := LArg.term (JoinOps.refl (L := L) rhs) :: args
   ls := ls.reverse
   let facts := h.needs.zipIdx.map fun (_,n) =>
-    let x := "$h" ++ toString n
+    let x := h.needName n
     (x,Origin.before x)
   let entry := shaped.foldl (fun t (x,c) =>
     let read := fun edge fields => do
@@ -915,7 +930,7 @@ inductive Construction (T L : Type) where
   | putPart (place : Place T L) (ty : CTy T L) (value : Operand T L)
       (old : Option (String × Option String))
   | borrowCall (x : String) (ty : CTy T L) (fn : String) (args : List (CallOperand T L))
-      (entry : Flow T L) (needs : List L) (posts outputs : List String)
+      (entry : Flow T L) (needs : List (L × Option String)) (posts outputs : List String)
   | invoke (x : String) (ty : CTy T L) (fn : String) (arg : Operand T L) (result : String)
   | unpack (root : String)
   | save (x : String) (ty : CTy T L) (value : Operand T L)
@@ -923,14 +938,16 @@ inductive Construction (T L : Type) where
   | variant (x : String) (ty : CTy T L) (tag : String) (slots : List (Operand T L))
 
 inductive Plan (T L : Type) where
+  | absurd (flow : Flow T L) (proof : Option String)
   | prepare (steps : List (Construction T L)) (next : Plan T L)
   | done
-  | ret (o : Operand T L) (exits : List (Cleanup T L)) (flow : Flow T L)
+  | ret (o : Operand T L) (exits : List (Cleanup T L)) (flow : Flow T L) (value : T)
+      (proofs : Contract.Slots (Option String) := .omitted)
   | bind (x : String) (ty : CTy T L) (o : Operand T L) (next : Plan T L)
   | declare (x : String) (ty : CTy T L) (next : Plan T L)
   | store (steps : List (Construction T L)) (next : Plan T L)
   | bindCall (x : String) (ty : CTy T L) (c : Call T L) (o : Operand T L) (next : Plan T L)
-  | prove (flow : Flow T L) (goal : L) (next : Plan T L)
+  | prove (flow : Flow T L) (goal : L) (next : Plan T L) (byName : Option String := none) (binder : Option String := none)
   | call (c : Call T L) (o : Operand T L) (next : Plan T L)
   | result (c : Call T L) (o : Operand T L) (ty : CTy T L) (exits : List (Cleanup T L))
   | elements (c : Call T L) (base i j : String) (n : Nat) (next : Plan T L)
@@ -1006,7 +1023,7 @@ def callResultState (K : Logic T L) (p name : String) (ty : CTy T L) (s : Flow T
 private def resultOperand (K : Logic T L) (w : World) (p f : String) (arg : Selected T L) :
     Build (Selected T L) := do
   let some sig := w.functions.lookup f | return ← .blocked (src p "elab.decides") "callee"
-  unless sig.needs.isEmpty && sig.finalEquals.isEmpty do
+  unless sig.needs.isEmpty && sig.finalEquals.isEmpty && sig.gives.isEmpty do
     return ← .blocked (src p "fn.contract.explicit") "nested call with contract"
   let ty : CTy T L := sig.result.core
   let x := "$call." ++ p
@@ -1263,11 +1280,22 @@ def readBorrow (K : Logic T L) (w : World) (flow : Flow T L) (a : Atom) : Option
   let .whole v := part.content | none
   return v
 
+def contractSlots (site : String → Node) (names : List String) (slots : Contract.Slots α) :
+    Build (List (Option α)) :=
+  match Contract.align names slots with
+  | .ok xs => pure xs
+  | .error rule => .reject (site rule)
+
 -- spec: fn.contract.discharge fn.contract.final
 def instantiateCall (K : Logic T L) (w : World) (p : String) (h : Header)
-    (entry after : Flow T L) (args : List Atom) (values : List (String × T)) :
-    Build (List L × List String × Flow T L) := do
-  if h.needs.isEmpty && h.finalEquals.isEmpty then return ([],[],after)
+    (entry after : Flow T L) (args : List Atom) (values : List (String × T))
+    (proofs : Contract.Arguments) (result : String) :
+    Build (List (L × Option String) × List String × Flow T L) := do
+  let sig := h.sig K
+  let inputs ← contractSlots (src p) (sig.needs.map (·.name)) proofs.needs
+  let outputs ← contractSlots (src p) (sig.gives.map Prod.fst) proofs.gives
+  unless proofs.gives.values.Nodup do return ← .reject (src p "fn.contract.scope")
+  if sig.needs.isEmpty && sig.gives.isEmpty then return ([],[],after)
   let mut inst : Inst T L := {}
   let mut saved := values
   for ((name,m,_),a) in h.params.zip args do
@@ -1281,14 +1309,16 @@ def instantiateCall (K : Logic T L) (w : World) (p : String) (h : Header)
       if m == .mut then
         let some v := readBorrow K w after a | return ← RuleSite.modelError .source p "fresh output"
         inst := inst.bind (finalName name) v
-  unless h.needs.all (fun q => match q with | .equal .. => true | _ => false) do
-    return ← .blocked (src p "fn.contract.discharge") "borrow requirement outside equality fragment"
-  let sig := h.sig K
-  let goals := sig.needs.map (fun q => K.subst inst q.ty)
-  let facts := sig.gives.zipIdx.map fun ((_,a),i) => ("$post." ++ p ++ "." ++ toString i,K.subst inst a)
+  let goals := (sig.needs.zip inputs).map fun (q,proof) => (K.subst inst q.ty, proof.join)
+  let post := inst.bind sig.result (K.var result)
+  let facts := (sig.gives.zip outputs).zipIdx.map fun (((_,a),name),i) =>
+    (name.getD ("$post." ++ p ++ "." ++ toString i),K.subst post a)
+  let names := facts.map Prod.fst
+  unless names.Nodup && names.all (fun x => !after.names.contains x && x != result) do
+    return ← RuleSite.modelError .source p "result proof binder not fresh"
   if !goals.isEmpty then Build.act (src p "fn.contract.discharge") ()
-  if !facts.isEmpty then Build.act (src p "fn.contract.final") ()
-  return (goals,facts.map Prod.fst,after.addLogic facts)
+  if !h.finalEquals.isEmpty then Build.act (src p "fn.contract.final") ()
+  return (goals,names,after.addLogic facts)
 
 mutual
 def select [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T L) (p : String)
@@ -1308,21 +1338,24 @@ def select [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World) (
     let selected ← select K rules w {s with flow} (p ++ ".tail") result
     return {selected with setup := some (.inr (steps ++ selected.steps))}
   | .localVar x => selectLocal K rules w s p x
-  | .passing f ms args =>
+  | .passing f ms args proofs =>
     let some sig := w.functions.lookup f | return ← RuleSite.modelError .source p "callee"
     let children ← evaluateArgs K rules w s p ms args
-    if !children.indices.isEmpty && (!sig.needs.isEmpty || !sig.finalEquals.isEmpty) then
+    if !children.indices.isEmpty && (!sig.needs.isEmpty || !sig.finalEquals.isEmpty || !sig.gives.isEmpty) then
       return ← .blocked (src p "fn.contract.discharge") "indexed contract outside swap fragment"
     let (actuals,after) ← passArguments K rules w {s with flow := children.after} p
       (ms.zip args) (children.slots.map Prod.snd) children.indices
     let ty : CTy T L := sig.result.core
     let x := "$call." ++ p
     let outputs := (after.logic.drop children.after.logic.length).map Prod.fst
-    let (needs,posts,after) ← instantiateCall K w p sig children.after after args children.values
     let result := callResultName p x after
+    let (needs,posts,after) ← instantiateCall K w p sig children.after after args children.values {proofs with needs := proofs.needs.rename s.proofName} result
     let steps := children.steps ++ [.borrowCall x ty f actuals children.after needs posts (outputs ++ [result])]
-    -- This fragment has no postconditions on a borrowed call's result.
-    let valueType := JoinOps.arbitrary (T := T) (K.snap ty)
+    let valueType := if sig.comparison.isSome then
+        let inst := (sig.params.zip children.values).foldl
+          (fun σ pair => σ.bind pair.1.1 pair.2.2) ({} : Inst T L)
+        K.resultTy (sig.sig K) inst ty
+      else JoinOps.arbitrary (T := T) (K.snap ty)
     return ⟨ty,savedChild w ty x,K.var result,after.addLogic [(result,valueType)],some (.inr steps)⟩
   | .applied f x => resultOperand K w p f (← selectLocal K rules w s (p ++ ".input") x)
   | .callValue f arg => resultOperand K w p f (← select K rules w s (p ++ ".input") arg)
@@ -1443,6 +1476,119 @@ def loopBody (p : String) (body : Source T L) (base : Context T L) :
     if bindings == start.bindings then return (plan,incoming)
     loopBody p body base fuel {start with bindings}
 
+private def subjects : Need → List String
+  | .conj a b | .disj a b | .imp a b => subjects a ++ subjects b
+  | .neg a => subjects a
+  | .above x _ | .equal x _ | .equalU32 x _ | .bound x _ => [x]
+  | .same x y | .apart x y | .lt x y => [x,y]
+  | .falseProp => []
+
+private def proofGoal (K : Logic T L) (rules : SourceRules T L) (w : World)
+    (s : Context T L) (p : String) (q : Need) : Build L := do
+    let vars := (subjects q).eraseDups
+    let mut inst : Inst T L := {}
+    let mut params : Params := []
+    for x in vars do
+      let v ← selectLocal K rules w s p x
+      let ty ← match v.ty with
+        | .int w signed size => pure (Ty.int w signed size)
+        | .bool => pure Ty.bool
+        | .tuple [] => pure Ty.unit
+        | _ => Build.blocked (src p "logic.prove") "non-scalar proof"
+      params := (x,.val,ty)::params
+      inst := inst.bind x v.value
+    return K.subst inst (q.prop K params)
+
+-- spec: logic.kept, logic.kept.loop
+-- A join carries a proof only when each edge supplies the template at
+-- that edge's versions. Never ask hole search to repair a stale proof.
+private def carryKept (K : Logic T L) (rules : SourceRules T L) (w : World)
+    (p : String) (s : Context T L) (edges : At (Flow T L))
+    (histories : List (List (String × Binding))) (j : JoinSummary T L)
+    (top : Option (List String) := none) :
+    Build (JoinSummary T L × List (String × Binding)) := do
+  let mut out := j
+  let mut bindings := joinedBindings s histories
+  for (x,b) in s.bindings do
+    if let some (q,old) := b.kept then
+      let changed := histories.any fun bs => ((bs.lookup x).bind Binding.kept) != b.kept
+      if b.mutable && (top.map (·.contains x)).getD changed then
+        let mut ok := true
+        let mut args := []
+        for ((tag,flow),bs) in edges.zip histories do
+          let name := (((bs.lookup x).bind Binding.kept).map Prod.snd).getD old
+          let goal ← proofGoal K rules w {s with flow, bindings := bs} p q
+          if flow.logic.lookup name != some goal then ok := false
+          args := (tag,(out.edgeArgs.lookup tag).getD [] ++ [LArg.term (K.var name)]) :: args
+        if ok then
+          let name := "$kept." ++ p ++ "." ++ x
+          let goal ← proofGoal K rules w {s with flow := j.entry} p q
+          out := {out with params := out.params ++ [(name,goal)], edgeArgs := args,
+                           entry := out.entry.addLogic [(name,goal)]}
+          bindings := bindings.map fun (y,v) =>
+            (y,if x == y then {v with kept := some (q,name)} else v)
+        else if top.isSome then return ← .reject (src p "logic.kept.loop")
+  return (out,bindings)
+
+-- spec: logic.facts.exits
+-- Each edge supplies its own evidence. Compare the propositions after
+-- naming the current, whole contents by their join parameters.
+private def carryExits [JoinOps T L] (p : String) (edges : At (Flow T L))
+    (j : JoinSummary T L) : JoinSummary T L := Id.run do
+  let arrivals := edges.map fun (tag,edge) =>
+    let names := j.listed.filterMap fun v => do
+      guard v.fields.isEmpty
+      let .whole t := (← edge.lookup v.place).content | none
+      return (t,v.var)
+    (tag,JoinOps.exitEvidence j.entry.logic edge.logic names)
+  let (_,first) :: _ := arrivals | return j
+  let mut out := j
+  -- Keep the polarity of the source proposition. The false arm of
+  -- n >= k proves n < k in Core, but its source fact is !(n >= k).
+  for (_,negative,goal) in first do
+    let exitPrefix := if negative then "$exitFact.neg." else "$exitFact.pos."
+    if out.entry.logic.any (fun e => e.1.startsWith exitPrefix && decide (e.2 = goal)) then continue
+    let some args := arrivals.mapM (fun (tag,choices) => do
+      let (proof,_) ← choices.find? fun e => e.2.1 == negative && decide (e.2.2 = goal)
+      return (tag,(out.edgeArgs.lookup tag).getD [] ++ [LArg.term proof])) | continue
+    let name := exitPrefix ++ p ++ "." ++ toString out.params.length
+    out := {out with params := out.params ++ [(name,goal)], edgeArgs := args,
+                     entry := out.entry.addLogic [(name,goal)]}
+  return out
+
+-- spec: fn.contract.tail.branches
+-- Transfer the entire proof list or none of it. The first arriving
+-- branch in source order supplies the labels, independently of Core's
+-- variant order. Each jump passes the actual proof from its own call.
+private def carryTail [JoinOps T L] (K : Logic T L) (p : String) (edges : At (Option (TailEntries L)))
+    (j : JoinSummary T L) : Build (JoinSummary T L) := do
+  let offered := edges.filterMap fun (tag,t) => t.map (tag,·)
+  let (_,head)::rest := offered | return j
+  let first := rest.foldl (fun old e => if e.2.order < old.order then e.2 else old) head
+  let some result := j.listed.find? (fun v => v.place == first.dst && v.fields.isEmpty)
+    | return ← .blocked (src p "fn.contract.tail.branches") "unlisted branch value"
+  let types := fun (t : TailEntries L) =>
+    t.proofs.map fun (_,q) =>
+      JoinOps.renameSort (T := T) (fun x => if x == t.result then result.var else x) q
+  let goals := types first
+  unless offered.length == edges.length && offered.all (fun (_,t) =>
+      t.dst == first.dst && t.slots == first.slots && types t == goals) do
+    if !first.slots.values.isEmpty then return ← .reject (src p "fn.contract.tail.branches")
+    return j
+  let bindings ← contractSlots (src p) first.labels first.slots
+  unless first.slots.values.Nodup do return ← .reject (src p "fn.contract.scope")
+  let mut out := j
+  for ((goal,binder),i) in (goals.zip bindings).zipIdx do
+    let name := binder.getD ("$tailFact." ++ p ++ "." ++ toString i)
+    if out.entry.names.contains name then
+      return ← .blocked (src p "fn.contract.scope") "shadowed tail output"
+    let args ← offered.mapM fun (tag,t) => do
+      let some (proof,_) := t.proofs[i]? | return ← RuleSite.modelError .source p "tail arity"
+      return (tag,(out.edgeArgs.lookup tag).getD [] ++ [LArg.term (K.var proof)])
+    out := {out with params := out.params ++ [(name,goal)], edgeArgs := args,
+                     entry := out.entry.addLogic [(name,goal)]}
+  return out
+
 def joinEdges [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header) (p : String) (s a b : Context T L) :
     Build (JoinSummary T L × Context T L) := do
   let changes := fun (q : Context T L) =>
@@ -1452,8 +1598,12 @@ def joinEdges [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World
   let writes := changes a ++ changes b
   let j ← reconcile K rules w h p .ordinary s edges writes
   let bindingEdges := [a,b].filterMap fun t => if t.live then some t.bindings else none
+  let (j,bindings) ← carryKept K rules w p s edges bindingEdges j
+  let j := carryExits p edges j
+  let j ← carryTail K p ([("true",a),("false",b)].filterMap fun (tag,t) =>
+    if t.live then some (tag,t.tailEntries) else none) j
   return (j,{s with flow := j.entry, joined := j.unavailable, writes := j.listed.map (fun v => (v.place,v.fields)) ++ s.writes,
-                    bindings := joinedBindings s bindingEdges
+                    bindings := bindings
                     transfers := a.transfers ++ b.transfers ++ s.transfers})
 
 def scalarCallType (w : World) (p f : String) (initializer : Bool) : Build (CTy T L) := do
@@ -1461,7 +1611,7 @@ def scalarCallType (w : World) (p f : String) (initializer : Bool) : Build (CTy 
   let some sig := w.functions.lookup f | return ← .blocked step "callee"
   if !initializer && !scalar sig.result then
     return ← .blocked step "non-scalar result"
-  if initializer && (!sig.needs.isEmpty || !sig.finalEquals.isEmpty) then
+  if initializer && (!sig.needs.isEmpty || !sig.finalEquals.isEmpty || !sig.gives.isEmpty) then
     return ← .blocked step "call initializer outside scalar fragment"
   return sig.result.core
 
@@ -1538,6 +1688,7 @@ private def sourceEnum [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (
   let mut arrivals := []
   let mut written := []
   let mut histories := []
+  let mut tails := []
   let mut transfers := s.transfers
   for (variant,fields) in decl.variants do
     let some (pat,arm) := arms.find? (fun a => a.1.variant == variant)
@@ -1555,19 +1706,46 @@ private def sourceEnum [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (
     if out.live then
       arrivals := arrivals ++ [(variant,out.flow)]
       histories := histories ++ [out.bindings]
+      tails := tails ++ [(variant,out.tailEntries)]
       written := written ++ out.writes.take (out.writes.length - s.writes.length)
     transfers := transfers ++ out.transfers
   if arrivals.isEmpty then
     return (.matchEnum pick.op tag plans none .done,{s with live := false, transfers})
   let join ← reconcile K rules w h p .ordinary s arrivals written
+  let (join,bindings) ← carryKept K rules w p s arrivals histories join
+  let join := carryExits p arrivals join
+  let join ← carryTail K p tails join
   let updated := {s with
     flow := join.entry
     transfers := transfers
     joined := join.unavailable
     writes := join.listed.map (fun v => (v.place,v.fields)) ++ s.writes
-    bindings := joinedBindings s histories}
+    bindings := bindings}
   let (rest,out) ← next updated
   return (.matchEnum pick.op tag plans (some join) rest,out)
+
+-- spec: logic.prove
+-- A statement supplies evidence to the rest of this block. The generated
+-- proof binder has no source spelling and expires with its scope.
+private def establish (s : Context T L) (p : String) (goal : L) (byName : Option String)
+    (k : Source T L) : Build (Plan T L × Context T L) := do
+  let x := "$proved." ++ p
+  let (rest,u) ← k {s with flow := s.flow.addLogic [(x,goal)]}
+  return (.prove s.flow goal rest (byName.map s.proofName) (some x),u)
+
+private def refreshProof (K : Logic T L) (rules : SourceRules T L) (w : World)
+    (s : Context T L) (p x : String) (written : Option Need) (byName : Option String)
+    (k : Source T L) : Build (Plan T L × Context T L) := do
+  let b := s.binding x
+  let some (q,_) := b.kept | return ← .blocked (src p "logic.kept") "not a proof binding"
+  unless b.mutable do return ← .reject (src p "logic.kept")
+  let goal ← proofGoal K rules w s p q
+  if let some prop := written then
+    unless (← proofGoal K rules w s p prop) == goal do return ← .reject (src p "logic.kept")
+  let name := "$kept." ++ p
+  let t := {s with flow := s.flow.addLogic [(name,goal)]}
+  let (rest,u) ← k (t.setBinding x {b with kept := some (q,name)})
+  return (.prove s.flow goal rest (byName.map s.proofName) (some name),u)
 
 def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header) (p : String)
     (node : Layer (Source T L)) : Source T L := fun s => do
@@ -1577,7 +1755,7 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
   | .implicitReturn =>
     Build.stage (select K rules w s p .unit) fun v =>
     Build.stage (exits rules w p s.flow) fun cs =>
-    pure (.ret v.op cs s.flow,s)
+    pure (.ret v.op cs s.flow v.value,s)
   | .afterTerminal t _ => t s
   | .transfer d =>
     RuleSite.check .source p ["loop target"] ⟨.transfer d,w,s⟩ rules
@@ -1593,70 +1771,94 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
     let names := (s.flow.locals.map Prod.fst).filter fun x => (headWrites.map Prod.fst).contains x
     let ls := listedAt top s.flow headWrites names
     let start := markSnapshots (enterFlow K (declarations K w) s.flow ls []) ls [] []
-    let (b,ts) ← loopBody p body s (s.bindings.length + 1)
-      {s with flow := start, inLoop := true, transfers := []}
+    let assigned := some (paths.top.map Prod.fst)
+    let seed : JoinSummary T L := {incoming := [], unavailable := [], moved := [], facts := [], entry := start}
+    let (seed,initial) ← carryKept K rules w top s [("entry",s.flow)] [s.bindings] seed assigned
+    let base := {s with bindings := initial}
+    let (b,ts) ← loopBody p body base (s.bindings.length + 1)
+      {base with flow := seed.entry, inLoop := true, transfers := []}
     let backs := ("entry",s.flow) :: addressed .again ts
     let head ← reconcile K rules w h top .top s backs headWrites
+    let histories := s.bindings :: (ts.filter fun t => t.way == .again).map Transfer.bindings
+    let (head,_) ← carryKept K rules w top s backs histories head assigned
     let breaks := addressed .leave ts
     if breaks.isEmpty then
       let exit : JoinSummary T L := {incoming := [], unavailable := [], moved := [], facts := [], entry := s.flow}
       return (.loop head exit b .done,{s with live := false})
     let exit ← reconcile K rules w h (p ++ ".exit") .exit s breaks writes
     let histories := (ts.filter fun t => t.way == .leave).map Transfer.bindings
+    let (exit,bindings) ← carryKept K rules w (p ++ ".exit") s breaks histories exit
+    let exit := carryExits (p ++ ".exit") breaks exit
     let next := {s with
       flow := exit.entry
       joined := exit.unavailable
       writes := writes ++ s.writes
-      bindings := joinedBindings s histories}
+      bindings := bindings}
     let (rest,u) ← k next
     return (.loop head exit b rest,u)
-  | .ret (.applied f x) =>
+  -- spec: logic.unreachable
+  | .ret (.absurd proof) .omitted =>
+    return (.absurd s.flow (proof.map s.proofName),{s with live := false})
+  | .ret (.applied f x) .omitted =>
     Build.stage (scalarCallType w p f false) fun ty =>
     Build.stage (select K rules w s p (.localVar x)) fun a =>
     let c := {target := f,before := s.flow,after := a.after : Call T L}
     Build.stage (exits rules w p a.after) fun cs =>
     pure (.result c a.op ty cs,{s with flow := a.after, live := false})
-  | .ret (.callValue f arg) =>
+  | .ret (.callValue f arg) .omitted =>
     Build.stage (scalarCallType w p f false) fun ty =>
     Build.stage (select K rules w s p arg) fun a =>
     let c := {target := f,before := s.flow,after := a.after : Call T L}
     Build.stage (exits rules w p a.after) fun cs =>
     pure (a.wrap (.result c a.op ty cs),{s with flow := a.after, live := false})
-  | .ret a =>
+  | .ret a proofs =>
     Build.stage (select K rules w s p a) fun v =>
     Build.stage (exits rules w p v.after) fun cs =>
-    pure (v.wrap (.ret v.op cs v.after),{s with flow := v.after, live := false})
+    pure (v.wrap (.ret v.op cs v.after v.value (proofs.rename s.proofName)),{s with flow := v.after, live := false})
   | .letPlace pat root k => do
     unless (s.flow.lookup root).any (fun l => l.access == .owned) do
       return ← .blocked (src p "ops.pat.let-place") "let pattern on borrowed place"
     let .preserve ← RuleSite.one .source p "ignored parts" ⟨.letPlace root pat,w,s⟩ rules
       | return ← RuleSite.modelError .source p "ignored parts"
     bindLetFields K rules w root p (finishTemporary rules w p root k) s pat.bindings
+  | .bind x (.proofInput (some y)) k m => do
+    if m then return ← .blocked (src p "logic.kept") "mutable proof copy without template"
+    let prior := s.proofName y
+    let some goal := s.flow.logic.lookup prior | return ← .reject (src p "fn.contract.scope")
+    let (rest,u) ← k {s with flow := s.flow.addLogic [(x,goal)]}
+    return (.prove s.flow goal rest (some prior) (some x),u)
+  | .bind x (.prove q byName) k m => do
+    let goal ← proofGoal K rules w s p q
+    let t := {s with flow := s.flow.addLogic [(x,goal)]}
+    let (rest,u) ← k (t.setBinding x ⟨m,.onEveryPath,some (q,x)⟩)
+    return (.prove s.flow goal rest (byName.map s.proofName) (some x),u)
+  | .assign x (.proofInput h) k [] => refreshProof K rules w s p x none h k
+  | .assign x (.prove q byName) k [] => refreshProof K rules w s p x (some q) byName k
   | .bind x (.applied f arg) k m =>
     Build.stage (scalarCallType w p f true) fun ty =>
     Build.stage (select K rules w s p (.localVar arg)) fun v =>
     Build.stage (bindName rules w {s with flow := v.after} p x) fun () =>
     let t := {s with flow := callResultState K p x ty v.after}
-    Build.stage (k (if m then t.setBinding x ⟨true,.onEveryPath⟩ else t)) fun (rest,u) =>
+    Build.stage (k (if m then t.setBinding x ⟨true,.onEveryPath,none⟩ else t)) fun (rest,u) =>
     pure (.bindCall x ty {target := f,before := s.flow,after := v.after} v.op rest,u)
   | .bind x (.callValue f arg) k m =>
     Build.stage (scalarCallType w p f true) fun ty =>
     Build.stage (select K rules w s p arg) fun v =>
     Build.stage (bindName rules w {s with flow := v.after} p x) fun () =>
     let t := {s with flow := callResultState K p x ty v.after, writes := arg.written ++ s.writes}
-    Build.stage (k (if m then t.setBinding x ⟨true,.onEveryPath⟩ else t)) fun (rest,u) =>
+    Build.stage (k (if m then t.setBinding x ⟨true,.onEveryPath,none⟩ else t)) fun (rest,u) =>
     pure (v.wrap (.bindCall x ty {target := f,before := s.flow,after := v.after} v.op rest),u)
   | .bind x a k m =>
     Build.stage (select K rules w s p a) fun v =>
     Build.stage (bindName rules w {s with flow := v.after} p x) fun () =>
     let t := {s with flow := v.after.addLocal x {ty := v.ty,content := .whole v.value}, writes := a.written ++ s.writes}
-    Build.stage (k (if m then t.setBinding x ⟨true,.onEveryPath⟩ else t)) fun (rest,u) =>
+    Build.stage (k (if m then t.setBinding x ⟨true,.onEveryPath,none⟩ else t)) fun (rest,u) =>
     pure (v.wrap (.bind x v.ty v.op rest),u)
   | .pending x (some ty) m k => do
     bindName rules w s p x
     let t := s.flow.addLocal x {ty := ty.core,content := .moved}
     let next := {s with flow := t}
-    let (rest,u) ← k (next.setBinding x ⟨m,.onNoPath⟩)
+    let (rest,u) ← k (next.setBinding x ⟨m,.onNoPath,none⟩)
     return (.declare x ty.core rest,u)
   | .assign x rhs k fields => do
     let key := src p "values.open.assign"
@@ -1677,6 +1879,18 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
         {next with joined := s.joined.filter (· != x)}.setBinding x {s.binding x with assigned := .onEveryPath}
       else next
     let (rest,u) ← k next
+    if let .passing callee _ _ args := rhs then
+      if let some (order,slots) := args.tail then
+        let some sig := w.functions.lookup callee | return ← RuleSite.modelError .source p "tail callee"
+        let some (result,_) := v.after.logic.getLast? | return ← RuleSite.modelError .source p "tail result"
+        unless v.value == K.var result && sig.finalEquals.isEmpty do
+          return ← .blocked (src p "fn.contract.tail.branches") "non-scalar tail"
+        let proofs ← sig.gives.zipIdx.mapM fun (_,i) => do
+          let proof := "$post." ++ p ++ "." ++ toString i
+          let some goal := v.after.logic.lookup proof | return ← RuleSite.modelError .source p "tail proof"
+          return (proof,goal)
+        let entries : TailEntries L := ⟨x,order,slots,sig.gives.map Prod.fst,result,proofs⟩
+        return (.store steps rest,{u with tailEntries := some entries})
     return (.store steps rest,u)
   | .call f x k =>
     Build.stage (select K rules w s p (.localVar x)) fun a =>
@@ -1684,20 +1898,22 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
     Build.stage (k {s with flow := a.after}) fun (rest,u) =>
     pure (.call c a.op rest,u)
   -- spec: logic.prove
+  | .statement (.prove q byName) k => do
+    let goal ← proofGoal K rules w s p q
+    establish s p goal byName k
   | .statement (.proveEq x f rhs) k => do
     let a ← select K rules w s p (f.elim (Atom.localVar x) (Atom.field x))
     let b ← match rhs with
       | .localVar y => do pure (← select K rules w s p (.localVar y)).value
-      | .literal n =>
+      | .literal n | .u32Literal n =>
         let size := match a.ty with | .int _ false true => true | _ => false
         pure (K.const (.int n (if size then 64 else 32) false size))
     let some goal := K.eqAt s.flow.logic a.value b
       | return ← .blocked (src p "logic.prove") "equality unavailable"
-    let (rest,u) ← k s
-    return (.prove s.flow goal rest,u)
-  | .statement (.passing f ms args) k => do
-    let a ← select K rules w s p (.passing f ms args)
-    let (rest,u) ← k {s with flow := a.after,writes := Atom.written (.passing f ms args) ++ s.writes}
+    establish s p goal none k
+  | .statement (.passing f ms args proofs) k => do
+    let a ← select K rules w s p (.passing f ms args proofs)
+    let (rest,u) ← k {s with flow := a.after,writes := Atom.written (.passing f ms args proofs) ++ s.writes}
     return (.store a.steps rest,u)
   | .statement (.callValue f arg) k =>
     Build.stage (select K rules w s p arg) fun a =>
@@ -1737,8 +1953,12 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
     return (.tail c l r,s)
   | _ => .blocked step "statement"
 
+def initialContext (K : Logic T L) (h : Header) : Context T L :=
+  {flow := initial K h, bindings := h.mutableParams.map fun x =>
+    (x,{mutable := true, assigned := .onEveryPath})}
+
 def source [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (p : Input) : Build (Plan T L) :=
-  Build.stage (p.body.fold (sourceNode K rules p.world p.header) "body" {flow := initial K p.header})
+  Build.stage (p.body.fold (sourceNode K rules p.world p.header) "body" (initialContext K p.header))
     (fun (plan,_) => pure plan)
 
 end Reference.Shared

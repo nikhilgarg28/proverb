@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "struct Table { sizes: [u32; 8] }\nconst fn powers() -> Table {\n    let mut t = Table { sizes: [1u32; 8] };\n    let mut i = 0usize;\n    while i < 7 { t.sizes[i + 1] = t.sizes[i].wrapping_mul(2); i += 1; }\n    t\n}\nstatic mut TABLE: Table = powers();\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
   }
 }
