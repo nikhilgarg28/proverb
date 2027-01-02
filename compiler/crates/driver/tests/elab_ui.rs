@@ -100,6 +100,27 @@ fn packages_check_as_recorded() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+#[test]
+fn a_stale_proof_at_an_asm_label_reports_p0292() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../litmus-packages/asm-code/label-with-a-stale-kept-fact.reject.json"
+    ))
+    .unwrap();
+    let work = workspace::Workspace::new();
+    work.write(
+        "main.prvb",
+        fixture["files"]["app/src/lib.prvb"].as_str().unwrap(),
+    );
+    let output = work.run(&["check", "--target", "x86_64-unknown-linux-gnu", "main.prvb"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let expected = fixture["error"]["contains"].as_str().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!("error[P0292]: {expected}")),
+        "{stderr}"
+    );
+}
+
 /// An editor applies a suggested change by its byte offsets. Expansion
 /// moves and copies code near closures, and the offsets are in the file as
 /// it is written.

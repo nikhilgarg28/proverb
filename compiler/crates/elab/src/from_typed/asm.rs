@@ -765,7 +765,7 @@ impl Body<'_> {
             construct: "a proof about an earlier value at a jump".into(),
             diagnostic: Some(SourceError {
                 file: self.tys.d.file,
-                code: 299,
+                code: proverb_types::codes::ASM_CODE.0,
                 message: SourceMessage::Text(
                     format!("`{h}` is a proof about what `{read}` held before: assign it again before this jump").into(),
                 ),
