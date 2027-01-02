@@ -10319,7 +10319,19 @@ fn intrinsic_body(
         let g = format!("${item}");
         let mut prim = sig.clone();
         prim.intrinsic = Some(i);
-        prim.gives = vec![];
+        // `size_of` and `align_of` also say that the type fits the target.
+        // That clause is taken from the declaration, since no value proves
+        // it: the build refuses a call at a type that does not fit. Every
+        // other clause has to be proved from what the kernel defines.
+        let says_it_fits = matches!(
+            prim.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::SizeOf | c::MemOp::AlignOf,
+                ..
+            })
+        );
+        prim.gives
+            .retain(|(_, a)| says_it_fits && !a.any_var(st, &|x| x == sig.result));
         prim.results = 0;
         let types = sig.type_params.iter().map(c::TyParam::arg).collect();
         // at the declaration's own logical parameters, moving each argument
@@ -10418,7 +10430,11 @@ fn prim_call_body(
                 t: c::tree::id(st, &c::TmTree::Var { x: q.name.clone() }),
             })
             .collect(),
-        binds: vec![],
+        binds: prim
+            .gives
+            .iter()
+            .map(|(x, _)| format!("$prim.{x}"))
+            .collect(),
         apart: vec![],
     };
     let gives = (0..sig.gives.len() as u32)
@@ -10460,8 +10476,8 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.tag_bits" => c::MemOp::TagBits,
         "mem.ptr_address" | "mem.slice_address" => c::MemOp::PtrAddress,
         "mem.grants_aligned" => c::MemOp::GrantsAligned,
-        "mem.coerce_cells" => c::MemOp::CoerceCells,
         "mem.recast" => c::MemOp::Recast,
+        "mem.convert" => c::MemOp::Convert,
         "mem.ptr_cast" => c::MemOp::PtrCast,
         "mem.coerce" => c::MemOp::Coerce,
         "mem.common" => c::MemOp::Common,

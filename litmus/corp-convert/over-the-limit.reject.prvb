@@ -1,0 +1,60 @@
+//~ question: May a call of `convert_at` leave open whether the old type fits the target?
+//~ spec: corp.convert, corp.convert.values
+//~ rfc: 0247
+
+use foundation::corp::convert;
+use foundation::corp::{Corp, Holding, convert_at, related, relabels};
+use foundation::logical::{List, Nat};
+use foundation::mem::{
+    Loc,
+    layout_align,
+    layout_fits,
+    layout_size,
+    reinterprets,
+    request,
+    same_parts,
+};
+use foundation::option::Option;
+use foundation::perm::Charter;
+
+// Everything `convert_at` asks for is here but `layout_fits<T>()`.
+#[attr(Erase)]
+fn convert<
+    T: ?Discard + ?Send,
+    U: ?Discard + ?Send,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    x: S,
+>(h: Holding<S, K, x>, a: Loc, old: List<Option<Snap<T>>>, after: List<Option<Snap<U>>> -> S) -> (
+    new: List<Option<Snap<U>>>,
+    z: S,
+    ok: @(
+        related<T, U>(old, new, |l: Snap<T>| |r: Snap<U>| same_parts<T, U>(l, r))
+            && z === after(new)
+    ),
+    h2: Holding<S, K, z>,
+)
+    needs(
+        to: @(layout_fits<U>()),
+        same_size: @(layout_size<T>() === layout_size<U>()),
+        same_align: @(layout_align<T>() === layout_align<U>()),
+        images: @(
+            forall |i: Nat|
+                forall |u: Snap<T>|
+                    convert::holds<T>(old, i, u)
+                        ==> request<U>(
+                            |w: Snap<U>| reinterprets<T, U>(u, w),
+                            |w: Snap<U>| same_parts<T, U>(u, w),
+                        )
+        ),
+        books: @(
+            forall |new: List<Option<Snap<U>>>|
+                related<T, U>(old, new, |l: Snap<T>| |r: Snap<U>| same_parts<T, U>(l, r))
+                    ==> relabels<K, T, U>(x, a, old, new, after(new))
+        ),
+    )
+{
+    convert_at<T, U, S, K, x>(h, a, old, |l: Snap<T>| |r: Snap<U>| same_parts<T, U>(l, r), after)
+}
+
+fn main() {}

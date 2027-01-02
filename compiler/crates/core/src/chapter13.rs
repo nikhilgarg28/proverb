@@ -1929,9 +1929,11 @@ pub enum MemOp {
     Coerce,
     CoerceRef,
     CoerceMut,
-    /// Erased changes of full cell permissions (RFC 0111).
-    CoerceCells,
+    /// Erased change of full cell permissions (RFC 0111).
     Recast,
+    /// Erased change of the type of a run of cells, for the claim of any
+    /// Corp (RFC 0247).
+    Convert,
     /// The first cell of a nonempty borrowed grant is aligned.
     GrantsAligned,
     /// Reborrow the same region, retaining its mode.

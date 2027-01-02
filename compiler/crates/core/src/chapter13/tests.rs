@@ -2462,11 +2462,7 @@ fn changing_cell_records_is_erased_and_consumes_only_permissions() {
             &|_| None,
         )
     };
-    assert!(ok(MemOp::CoerceCells, &sig));
     assert!(!ok(MemOp::Recast, &sig));
-    sig.erased = false;
-    assert!(!ok(MemOp::CoerceCells, &sig));
-    sig.erased = true;
     sig.params.push(("rest".into(), (Mode::Val, Ty::unit())));
     sig.ret = FnResult::Owned {
         ty: Ty::Tuple {
@@ -2475,7 +2471,9 @@ fn changing_cell_records_is_erased_and_consumes_only_permissions() {
         },
     };
     assert!(ok(MemOp::Recast, &sig));
-    assert!(!ok(MemOp::CoerceCells, &sig));
+    sig.erased = false;
+    assert!(!ok(MemOp::Recast, &sig));
+    sig.erased = true;
     sig.params[0].1.0 = Mode::Shr;
     assert!(!ok(MemOp::Recast, &sig));
     sig.params[0].1 = (Mode::Val, Ty::Bool);

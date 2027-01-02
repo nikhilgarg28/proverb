@@ -7190,17 +7190,24 @@ fn mem_op_ok(
             && unit
             && matches!(ps.as_slice(), [(Mode::Shr, g)] if phantom(g));
     }
+    // The claim of a run goes in and comes back with its new stake. The
+    // Corp and its stake type have no run-time part.
+    if op == M::Convert {
+        return sig.erased
+            && !sig.c_abi
+            && tps.len() == 4
+            && matches!(ps.as_slice(), [(Mode::Val, h)] if phantom(h))
+            && matches!(&sig.ret, FnResult::Owned { ty } if phantom(ty));
+    }
     // Owned casts change the records only. The recast also transfers the
     // permission recording the carve. Neither may touch a runtime value.
-    if matches!(op, M::CoerceCells | M::Recast) {
+    if op == M::Recast {
         return sig.erased
             && !sig.c_abi
             && tps.len() == 2
             && by_val
-            && match (op, ps.as_slice(), &sig.ret) {
-                (M::CoerceCells, [(_, g)], FnResult::Owned { ty: h }) => phantom(g) && phantom(h),
+            && match (ps.as_slice(), &sig.ret) {
                 (
-                    M::Recast,
                     [(_, g), (_, s)],
                     FnResult::Owned {
                         ty: Ty::Tuple { elems, proofs },

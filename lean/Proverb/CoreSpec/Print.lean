@@ -382,7 +382,7 @@ def intrinsic : CoreSpec.Intrinsic → String
       | .transmute => "transmute"
       | .common => "common"
       | .grantsAligned => "grants_aligned"
-      | .coerceCells => "coerce_cells" | .recast => "recast"
+      | .convert => "convert" | .recast => "recast"
       | .coerce => "coerce" | .coerceRef => "coerce_ref" | .coerceMut => "coerce_mut"
       | .view => "view" | .viewMut => "view_mut"
       | .zeroed => "zeroed"

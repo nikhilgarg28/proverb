@@ -1,0 +1,13 @@
+{
+  "question": "Does a `Vec` of structs that own a block change to another struct that owns the same block?",
+  "spec": [
+    "corp.convert.values"
+  ],
+  "rfc": "0247",
+  "issue": "issues/change-cells-for-any-corp.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::boxed::Box;\nuse std::heap::Malloc;\nuse std::vec::Vec;\n\n#[repr(C)]\nstruct Owner { n: u64, b: Box<u64, Malloc> }\n#[repr(C)]\nstruct Entry { id: u64, data: Box<u64, Malloc> }\n\nfn send(v: Vec<Owner, Malloc>) -> Vec<Entry, Malloc> {\n    v.reinterpret_inner(|x| Entry { id: x.n, data: x.b })\n}\n"
+  }
+}

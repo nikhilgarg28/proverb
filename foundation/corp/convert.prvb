@@ -1,0 +1,423 @@
+// Changing the type of a run of stored values (RFC 0247 `corp.convert`),
+// for the claim of any Corp. No byte changes: the record of each full cell
+// is replaced, as by a take and then a store of the new value. The Lean
+// model is `Proverb/Machine/Convert.lean` and `Owns.lean`.
+
+use foundation::corp::{Access, Corp, Holding, keeps, may, view};
+use foundation::logical;
+use foundation::logical::{List, ModelOf, Nat, Snap, get, len};
+use foundation::marker::typeid;
+use foundation::mem::{layout_align, layout_fits, layout_size, reinterprets, request};
+use foundation::option::Option;
+use foundation::perm::Charter;
+use foundation::proof::Goal;
+use foundation::typed::{Loc, Mem, copyable, store, stored, take, with_rec};
+
+// What the cells of a run hold before and after: an empty cell stays empty,
+// and the values of a full one are related by `post`.
+pub logic fn related<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    old: List<Option<Snap<T>>>,
+    new: List<Option<Snap<U>>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+) -> Prop {
+    match old {
+        List::Nil => match new {
+            List::Nil => true,
+            List::Cons(_, _) => false,
+        },
+        List::Cons(x, xs) => match new {
+            List::Nil => false,
+            List::Cons(y, ys) => related_cell<T, U>(x, y, post) && related<T, U>(xs, ys, post),
+        },
+    }
+}
+
+pub logic fn related_cell<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    old: Option<Snap<T>>,
+    new: Option<Snap<U>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+) -> Prop {
+    match old {
+        Option::None => match new {
+            Option::None => true,
+            Option::Some(_) => false,
+        },
+        Option::Some(v) => match new {
+            Option::None => false,
+            Option::Some(w) => post(v)(w),
+        },
+    }
+}
+
+// Cell `i` is full and holds `v`.
+pub logic fn holds<T: ?Discard + ?Send>(xs: List<Option<Snap<T>>>, i: Nat, v: Snap<T>) -> Prop {
+    i < len(xs) && (forall |inside: @(i < len(xs))| get(xs, i) # (inside) === Option::Some(v))
+}
+
+// The memory after one cell. `stored` changes records and no byte.
+pub logic fn changed_cell<U: ?Discard + ?Send>(m: Mem, a: Loc, new: Option<Snap<U>>) -> Mem {
+    match new {
+        Option::None => m,
+        Option::Some(w) => stored(with_rec(m, a, Option::None), a, w, copyable<U>()),
+    }
+}
+
+// The memory after a run, whose cells are as far apart as `T`s.
+pub logic fn changed<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    new: List<Option<Snap<U>>>,
+) -> Mem {
+    match new {
+        List::Nil => m,
+        List::Cons(y, ys) => changed<T, U>(changed_cell<U>(m, a, y), a.elem<T>(1), ys),
+    }
+}
+
+// No take or store of the run faults, and each is in a block of `K`'s.
+pub logic fn step_cell<K: ?Send + Corp, T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    old: Option<Snap<T>>,
+    new: Option<Snap<U>>,
+) -> Prop {
+    match old {
+        Option::None => match new {
+            Option::None => true,
+            Option::Some(_) => false,
+        },
+        Option::Some(v) => match new {
+            Option::None => false,
+            Option::Some(w) => (m.tags)(a.addr().blk) === typeid<K>()
+                && take(m, a, v, copyable<T>(), with_rec(m, a, Option::None))
+                && store(
+                    with_rec(m, a, Option::None),
+                    a,
+                    w,
+                    copyable<U>(),
+                    stored(with_rec(m, a, Option::None), a, w, copyable<U>()),
+                ),
+        },
+    }
+}
+
+pub logic fn steps<K: ?Send + Corp, T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    old: List<Option<Snap<T>>>,
+    new: List<Option<Snap<U>>>,
+) -> Prop {
+    match old {
+        List::Nil => match new {
+            List::Nil => true,
+            List::Cons(_, _) => false,
+        },
+        List::Cons(x, xs) => match new {
+            List::Nil => false,
+            List::Cons(y, ys) => step_cell<K, T, U>(m, a, x, y)
+                && steps<K, T, U>(changed_cell<U>(m, a, y), a.elem<T>(1), xs, ys),
+        },
+    }
+}
+
+// What a Corp allows: the run changed in any memory its books accept with
+// `x`, after which they accept it with `y`. Between the cells they need not.
+pub logic fn relabels<K: ?Send + Corp, T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    old: List<Option<Snap<T>>>,
+    new: List<Option<Snap<U>>>,
+    y: <K as Corp>::Stake,
+) -> Prop {
+    (
+        forall |i: Nat|
+            forall |v: Snap<T>|
+                holds<T>(old, i, v) ==> may<K>(x, a.elem<T>(i), layout_size<T>(), Access::Write)
+    )
+        && (
+            forall |i: Nat|
+                forall |w: Snap<U>| holds<U>(new, i, w) ==> keeps<K>(y, a.elem<T>(i), copyable<U>())
+        )
+        && (
+            forall |m: Mem|
+                forall |rest: <K as Corp>::Stake|
+                    K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
+                        ==> (
+                            steps<K, T, U>(m, a, old, new)
+                                && K::books(
+                                    view(changed<T, U>(m, a, new), typeid<K>()),
+                                    <<K as Corp>::Stake as Charter>::join(y, rest),
+                                )
+                        )
+        )
+}
+
+// The laws of the definitions above. The author of a Corp proves `relabels`
+// with them, outside this module.
+
+pub logic fn holds_nil<T: ?Discard + ?Send>(
+    i: Nat,
+    v: Snap<T>,
+    h: @(holds<T>(List::Nil, i, v)),
+) -> @(false) {
+    let in_: @(unfold!(holds<T>(List::Nil, i, v))) = h;
+    let none = logical::len_nil<ModelOf<Option<Snap<T>>>>();
+    unreachable(_)
+}
+
+pub logic fn holds_first<T: ?Discard + ?Send>(
+    x: Option<Snap<T>>,
+    xs: List<Option<Snap<T>>>,
+    v: Snap<T>,
+    h: @(holds<T>(List::Cons(x, xs), 0, v)),
+) -> @(x === Option::Some(v)) {
+    let in_: @(unfold!(holds<T>(List::Cons(x, xs), 0, v))) = h;
+    let inside: @(0 < len(List::Cons(x, xs))) = _;
+    let all: @(
+        forall |b: @(0 < len(List::Cons(x, xs)))|
+            get(List::Cons(x, xs), 0) # (b) === Option::Some(v)
+    ) = _;
+    let at =
+        logical::get_from_suffix(
+            List::Cons(x, xs),
+            0,
+            x,
+            xs,
+            inside,
+            logical::skip_start(List::Cons(x, xs)),
+        );
+    logical::trans(logical::sym(at), all(inside))
+}
+
+pub logic fn holds_next<T: ?Discard + ?Send>(
+    x: Option<Snap<T>>,
+    xs: List<Option<Snap<T>>>,
+    i: Nat,
+    v: Snap<T>,
+    h: @(holds<T>(List::Cons(x, xs), i + 1, v)),
+) -> @(holds<T>(xs, i, v)) {
+    let in_: @(unfold!(holds<T>(List::Cons(x, xs), i + 1, v))) = h;
+    let inside: @(i + 1 < len(List::Cons(x, xs))) = _;
+    let all: @(
+        forall |b: @(i + 1 < len(List::Cons(x, xs)))|
+            get(List::Cons(x, xs), i + 1) # (b) === Option::Some(v)
+    ) = _;
+    let size = logical::len_cons(x, xs);
+    let less: @(i < len(xs)) = _;
+    let each: @(forall |c: @(i < len(xs))| get(xs, i) # (c) === Option::Some(v)) =
+        |c: @(i < len(xs))| logical::trans(
+            logical::sym(logical::get_next(x, xs, i, inside, c)),
+            all(inside),
+        );
+    prove!(_) by |g: Goal| g.open(names!(holds)).check()
+}
+
+pub logic fn related_nil_cons<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    y: Option<Snap<U>>,
+    ys: List<Option<Snap<U>>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    h: @(related<T, U>(List::Nil, List::Cons(y, ys), post)),
+) -> @(false) {
+    let no: @(unfold!(related<T, U>(List::Nil, List::Cons(y, ys), post))) = h;
+    no
+}
+
+pub logic fn related_cons_nil<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    x: Option<Snap<T>>,
+    xs: List<Option<Snap<T>>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    h: @(related<T, U>(List::Cons(x, xs), List::Nil, post)),
+) -> @(false) {
+    let no: @(unfold!(related<T, U>(List::Cons(x, xs), List::Nil, post))) = h;
+    no
+}
+
+pub logic fn related_cons<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    x: Option<Snap<T>>,
+    xs: List<Option<Snap<T>>>,
+    y: Option<Snap<U>>,
+    ys: List<Option<Snap<U>>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+) -> @(
+    related<T, U>(List::Cons(x, xs), List::Cons(y, ys), post)
+        <==> related_cell<T, U>(x, y, post) && related<T, U>(xs, ys, post)
+) {
+    prove!(_) by |g: Goal| g.open(names!(related)).check()
+}
+
+pub logic fn related_none_some<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    w: Snap<U>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    h: @(related_cell<T, U>(Option::None, Option::Some(w), post)),
+) -> @(false) {
+    let no: @(unfold!(related_cell<T, U>(Option::None, Option::Some(w), post))) = h;
+    no
+}
+
+pub logic fn related_some_none<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    v: Snap<T>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    h: @(related_cell<T, U>(Option::Some(v), Option::None, post)),
+) -> @(false) {
+    let no: @(unfold!(related_cell<T, U>(Option::Some(v), Option::None, post))) = h;
+    no
+}
+
+pub logic fn related_some<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    v: Snap<T>,
+    w: Snap<U>,
+    post: Snap<T> -> Snap<U> -> Prop,
+) -> @(related_cell<T, U>(Option::Some(v), Option::Some(w), post) <==> post(v)(w)) {
+    prove!(_) by |g: Goal| g.open(names!(related_cell)).check()
+}
+
+pub logic fn changed_none<U: ?Discard + ?Send>(m: Mem, a: Loc) -> @(
+    changed_cell<U>(m, a, Option::None) === m
+) {
+    prove!(_) by |g: Goal| g.open(names!(changed_cell)).check()
+}
+
+pub logic fn changed_some<U: ?Discard + ?Send>(m: Mem, a: Loc, w: Snap<U>) -> @(
+    changed_cell<U>(m, a, Option::Some(w))
+        === stored(with_rec(m, a, Option::None), a, w, copyable<U>())
+) {
+    prove!(_) by |g: Goal| g.open(names!(changed_cell)).check()
+}
+
+pub logic fn changed_nil<T: ?Discard + ?Send, U: ?Discard + ?Send>(m: Mem, a: Loc) -> @(
+    changed<T, U>(m, a, List::Nil) === m
+) {
+    prove!(_) by |g: Goal| g.open(names!(changed)).check()
+}
+
+pub logic fn changed_cons<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    y: Option<Snap<U>>,
+    ys: List<Option<Snap<U>>>,
+) -> @(
+    changed<T, U>(m, a, List::Cons(y, ys))
+        === changed<T, U>(changed_cell<U>(m, a, y), a.elem<T>(1), ys)
+) {
+    prove!(_) by |g: Goal| g.open(names!(changed)).check()
+}
+
+pub logic fn step_none<K: ?Send + Corp, T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+) -> @(step_cell<K, T, U>(m, a, Option::None, Option::None)) {
+    prove!(_) by |g: Goal| g.open(names!(step_cell)).check()
+}
+
+pub logic fn step_some<K: ?Send + Corp, T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    v: Snap<T>,
+    w: Snap<U>,
+    own: @((m.tags)(a.addr().blk) === typeid<K>()),
+    out: @(take(m, a, v, copyable<T>(), with_rec(m, a, Option::None))),
+    back: @(
+        store(
+            with_rec(m, a, Option::None),
+            a,
+            w,
+            copyable<U>(),
+            stored(with_rec(m, a, Option::None), a, w, copyable<U>()),
+        )
+    ),
+) -> @(step_cell<K, T, U>(m, a, Option::Some(v), Option::Some(w))) {
+    prove!(_) by |g: Goal| g.open(names!(step_cell)).check()
+}
+
+pub logic fn steps_nil<K: ?Send + Corp, T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+) -> @(steps<K, T, U>(m, a, List::Nil, List::Nil)) {
+    prove!(_) by |g: Goal| g.open(names!(steps)).check()
+}
+
+pub logic fn steps_cons<K: ?Send + Corp, T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    x: Option<Snap<T>>,
+    xs: List<Option<Snap<T>>>,
+    y: Option<Snap<U>>,
+    ys: List<Option<Snap<U>>>,
+    one: @(step_cell<K, T, U>(m, a, x, y)),
+    more: @(steps<K, T, U>(changed_cell<U>(m, a, y), a.elem<T>(1), xs, ys)),
+) -> @(steps<K, T, U>(m, a, List::Cons(x, xs), List::Cons(y, ys))) {
+    prove!(_) by |g: Goal| g.open(names!(steps)).check()
+}
+
+pub logic fn relabels_of<K: ?Send + Corp, T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    old: List<Option<Snap<T>>>,
+    new: List<Option<Snap<U>>>,
+    y: <K as Corp>::Stake,
+    may_all: @(
+        forall |i: Nat|
+            forall |v: Snap<T>|
+                holds<T>(old, i, v) ==> may<K>(x, a.elem<T>(i), layout_size<T>(), Access::Write)
+    ),
+    keeps_all: @(
+        forall |i: Nat|
+            forall |w: Snap<U>| holds<U>(new, i, w) ==> keeps<K>(y, a.elem<T>(i), copyable<U>())
+    ),
+    books: @(
+        forall |m: Mem|
+            forall |rest: <K as Corp>::Stake|
+                K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
+                    ==> (
+                        steps<K, T, U>(m, a, old, new)
+                            && K::books(
+                                view(changed<T, U>(m, a, new), typeid<K>()),
+                                <<K as Corp>::Stake as Charter>::join(y, rest),
+                            )
+                    )
+    ),
+) -> @(relabels<K, T, U>(x, a, old, new, y)) {
+    prove!(_) by |g: Goal| g.open(names!(relabels)).check()
+}
+
+// The claim stays at the same place and covers the same bytes. Both types
+// have to fit the target's size limit, as a condition: this call is erased,
+// so no build would refuse a type that does not.
+// `new` and the stake come before the proofs, and those are one, because a
+// result's logical parts stand first and it has at most one proof.
+#[attr(Erase)]
+#[attr(Lang { item: "mem.convert" })]
+pub fn convert_at<
+    T: ?Discard + ?Send,
+    U: ?Discard + ?Send,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    x: S,
+>(
+    h: Holding<S, K, x>,
+    a: Loc,
+    old: List<Option<Snap<T>>>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    after: List<Option<Snap<U>>> -> S,
+) -> (
+    new: List<Option<Snap<U>>>,
+    y: S,
+    ok: @(related<T, U>(old, new, post) && y === after(new)),
+    h2: Holding<S, K, y>,
+)
+    needs(
+        @(layout_fits<T>()),
+        @(layout_fits<U>()),
+        @(layout_size<T>() === layout_size<U>()),
+        @(layout_align<T>() === layout_align<U>()),
+        @(
+            forall |i: Nat|
+                forall |v: Snap<T>|
+                    holds<T>(old, i, v)
+                        ==> request<U>(|w: Snap<U>| reinterprets<T, U>(v, w), post(v))
+        ),
+        @(
+            forall |new: List<Option<Snap<U>>>|
+                related<T, U>(old, new, post) ==> relabels<K, T, U>(x, a, old, new, after(new))
+        ),
+    );

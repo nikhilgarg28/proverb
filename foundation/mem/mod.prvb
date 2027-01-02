@@ -151,12 +151,16 @@ pub logic fn layout_align_is_pow2<T: ?Discard + ?Send>() -> @(is_pow2(layout_ali
 }
 
 // The size and alignment of `T` on the target, in bytes: constants of the
-// target (`mach.value`), the machine's `size_of` and `align_of`.
+// target (`mach.value`), the machine's `size_of` and `align_of`. A build
+// refuses a call at a type that does not fit the target, so a call that
+// returned says that `T` does.
 #[attr(Lang { item: "mem.size_of" })]
-pub fn size_of<T: ?Discard + ?Send>() -> (s: usize) gives(@(s === layout_size<T>()));
+pub fn size_of<T: ?Discard + ?Send>() -> (s: usize)
+    gives(@(s === layout_size<T>()), @(layout_fits<T>()));
 
 #[attr(Lang { item: "mem.align_of" })]
-pub fn align_of<T: ?Discard + ?Send>() -> (s: usize) gives(@(s === layout_align<T>()));
+pub fn align_of<T: ?Discard + ?Send>() -> (s: usize)
+    gives(@(s === layout_align<T>()), @(layout_fits<T>()));
 
 // An address and a location are layer 0's and layer 1's (RFC 0082
 // `mach.model`).
@@ -791,7 +795,7 @@ logic fn mismatch(fuel: Nat, x: Shape, y: Shape) -> Disagreement {
 
 // A consuming operation fixes the result predicate before the move.
 // Keep the witness inside Prop. Erasure never extracts a value from it.
-logic fn request<B: ?Discard + ?Send>(accepts: Snap<B> -> Prop, post: Snap<B> -> Prop) -> Prop {
+pub logic fn request<B: ?Discard + ?Send>(accepts: Snap<B> -> Prop, post: Snap<B> -> Prop) -> Prop {
     exists |b: Snap<B>| accepts(b) && post(b) && (forall |c: Snap<B>| post(c) ==> b === c)
 }
 
@@ -854,6 +858,17 @@ logic fn request_exact<B: ?Discard + ?Send>(
     h: @(accepts(y)),
 ) -> @(exists |b: Snap<B>| accepts(b) && b === y && (forall |c: Snap<B>| c === y ==> b === c)) {
     Exists::Witness(y) @ _
+}
+
+// The request of `convert_at` for a value known as a whole, such as the
+// image of a struct under a map of its fields.
+pub logic fn request_image<A: ?Discard + ?Send, B: ?Discard + ?Send>(
+    a: Snap<A>,
+    y: Snap<B>,
+    h: @(reinterprets<A, B>(a, y)),
+) -> @(request<B>(|b: Snap<B>| reinterprets<A, B>(a, b), |b: Snap<B>| b === y)) {
+    let found = request_exact<B>(|b: Snap<B>| reinterprets<A, B>(a, b), y, h);
+    prove!(_) by |g: Goal| g.open(names!(request)).check()
 }
 
 logic fn request_parts<A: ?Discard + ?Send, B: ?Discard + ?Send>(
@@ -972,6 +987,17 @@ pub logic fn structural_reading<A: ?Discard + ?Send, B: ?Discard + ?Send>(a: Sna
                 |b: Snap<B>| reinterprets<A, B>(a, b),
                 |b: Snap<B>| same_parts<A, B>(a, b),
             )
+}
+
+// What such a reading says, for a run's owner to hand to `convert_at`.
+pub logic fn reading_request<A: ?Discard + ?Send, B: ?Discard + ?Send>(
+    a: Snap<A>,
+    h: @(structural_reading<A, B>(a)),
+    from: @(layout_fits<A>()),
+    to: @(layout_fits<B>()),
+) -> @(request<B>(|b: Snap<B>| reinterprets<A, B>(a, b), |b: Snap<B>| same_parts<A, B>(a, b))) {
+    let given: @(unfold!(structural_reading<A, B>(a))) = h;
+    given(from)(to)
 }
 
 pub logic fn select_parts<A: ?Discard + ?Send, B: ?Discard + ?Send>(

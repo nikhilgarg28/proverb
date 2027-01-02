@@ -1,0 +1,18 @@
+{
+  "question": "Does an empty `Vec` change to elements of another size, since it holds no value to check?",
+  "spec": [
+    "reprchange.inner"
+  ],
+  "rfc": "0247",
+  "issue": "issues/change-cells-for-any-corp.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::heap::Malloc;\nuse std::vec::Vec;\n\nfn grow(v: Vec<[u8; 1], Malloc>) -> Vec<[u8; 64], Malloc>\n    needs(@(std::logical::len(Vec::elems(snap!(v))) === 0))\n{\n    v.reinterpret_inner(|x| [0; 64])\n}\n"
+  },
+  "error": {
+    "code": "P0312",
+    "path": "app/main.prvb",
+    "contains": "v.reinterpret_inner"
+  }
+}

@@ -448,13 +448,20 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
   else
   -- A change of records has no run-time arguments or result. Recasting
   -- also takes and returns the description of the carve.
-  if op == .coerceCells || op == .recast then
+  if op == .recast then
     sig.erased && !sig.cAbi && sig.typeParams.length == 2 && byVal &&
-    match op, ps, sig.ret with
-    | .coerceCells, [(_, g)], .owned h => phantom g && phantom h
-    | .recast, [(_, g), (_, s)], .owned (.tuple [h, r] []) =>
+    match ps, sig.ret with
+    | [(_, g), (_, s)], .owned (.tuple [h, r] []) =>
       phantom g && phantom s && phantom h && phantom r
-    | _, _, _ => false
+    | _, _ => false
+  else
+  -- The claim of a run goes in and comes back with its new stake. The
+  -- Corp and its stake type have no run-time part.
+  if op == .convert then
+    sig.erased && !sig.cAbi && sig.typeParams.length == 4 &&
+    match ps, sig.ret with
+    | [(.val, h)], .owned k => phantom h && phantom k
+    | _, _ => false
   else
   !sig.erased && !sig.cAbi &&
   if let some ok := viaShare then ok else

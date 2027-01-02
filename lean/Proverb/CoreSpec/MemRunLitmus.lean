@@ -60,12 +60,13 @@ def memSig (op : MemOp) : Sg :=
   | .grantsAligned =>
     { typeParams := [{ name := "T" }], erased := true, params := [("g", .shr, permission)]
       ret := .owned unit, intrinsic := some (.mem op) }
-  | .coerceCells | .recast =>
-    let carve := op == .recast
+  | .recast =>
     { typeParams := [{ name := "T" }, { name := "U" }], erased := true
-      params := ("g", .val, permission) :: (if carve then [("rest", .val, permission)] else [])
-      ret := .owned (if carve then .tuple [permission, permission] else permission)
-      intrinsic := some (.mem op) }
+      params := [("g", .val, permission), ("rest", .val, permission)]
+      ret := .owned (.tuple [permission, permission]), intrinsic := some (.mem op) }
+  | .convert =>
+    { typeParams := ["T", "U", "S", "K"].map fun x => { name := x }, erased := true
+      params := [("h", .val, permission)], ret := .owned permission, intrinsic := some (.mem op) }
   | .common =>
     { typeParams := [{name := "T"}, {name := "U"}], params := [("x", .shr, T), ("o", .val, usize)]
       ret := .owned (.param "U"), intrinsic := some (.mem .common) }
@@ -111,10 +112,12 @@ example : memOpOk .grantsAligned (memSig .grantsAligned) (fun _ => false) = fals
 
 -- The casts move only permissions. Neither an ordinary call nor a
 -- recast without the carve has the signature of this operation.
-example : memOpOk .coerceCells (memSig .coerceCells) (fun t => t matches .named "Permission" ..) = true := by decide
+example : memOpOk .convert (memSig .convert) (fun t => t matches .named "Permission" ..) = true := by decide
 example : memOpOk .recast (memSig .recast) (fun t => t matches .named "Permission" ..) = true := by decide
-example : memOpOk .recast (memSig .coerceCells) (fun t => t matches .named "Permission" ..) = false := by decide
-example : memOpOk .coerceCells { memSig .coerceCells with erased := false }
+example : memOpOk .recast (memSig .convert) (fun t => t matches .named "Permission" ..) = false := by decide
+example : memOpOk .convert (memSig .recast) (fun t => t matches .named "Permission" ..) = false := by decide
+example : memOpOk .convert (memSig .convert) (fun _ => false) = false := by decide
+example : memOpOk .convert { memSig .convert with erased := false }
     (fun t => t matches .named "Permission" ..) = false := by decide
 
 def memFns : List (String × Sg) :=

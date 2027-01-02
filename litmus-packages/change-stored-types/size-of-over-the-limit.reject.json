@@ -1,0 +1,18 @@
+{
+  "question": "Is a program built that asks for the size of a type over the limit and ignores it?",
+  "spec": [
+    "mach.value.fits"
+  ],
+  "rfc": "0247",
+  "issue": "issues/change-cells-for-any-corp.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::size_of;\n\n#[repr(C)]\nstruct Big { a: [u8; 9223372036854775807], b: u32 }\n\nfn main() {\n    let _ = size_of<Big>();\n}\n"
+  },
+  "error": {
+    "code": "P0901",
+    "path": "app/main.prvb",
+    "contains": "size_of<Big>()"
+  }
+}

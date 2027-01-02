@@ -688,7 +688,10 @@ inductive MemOp where
   | coerce | coerceRef | coerceMut
   /-- Change just the full permissions and the records they describe.
   The pointer cast is a separate, ordinary operation. -/
-  | coerceCells | recast | grantsAligned
+  | recast | grantsAligned
+  /-- Change the type of a run of cells, for the claim of any Corp
+  (RFC 0247 `corp.convert`). -/
+  | convert
   /-- Borrow the same extent at a different type. The mode of the loan
   is preserved. Its proof obligations belong to the library signature. -/
   | view | viewMut

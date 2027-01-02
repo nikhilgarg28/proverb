@@ -2,14 +2,39 @@
 // A program's own Corp keeps values that may not be lost (`corp.owns`). A
 // claim to a block of the `Shelf` says every value in the block, so it owns
 // each of them: one can be put there and taken back, and nobody else's claim
-// has a part of it.
+// has a part of it. A value there can also change its type in place
+// (`corp.convert`).
 use foundation::bytes::{Addr, Block, fresh_bytes};
 use foundation::corp;
-use foundation::corp::{Access, Corp, Fresh, View, clash, keeps, may, view};
+use foundation::corp::convert;
+use foundation::corp::{
+    Access,
+    Corp,
+    Fresh,
+    Holding,
+    View,
+    clash,
+    convert_at,
+    keeps,
+    may,
+    related,
+    relabels,
+    view,
+};
 use foundation::logical;
-use foundation::logical::{False, Nat, Snap, funext, sym};
+use foundation::logical::{False, List, Nat, Snap, funext, sym};
 use foundation::marker::{id_eq, id_eq_sound, typeid};
-use foundation::mem::{Loc, is_pow2, layout_align, layout_size};
+use foundation::mem::{
+    Loc,
+    is_pow2,
+    layout_align,
+    layout_fits,
+    layout_size,
+    reinterprets,
+    request,
+    request_image,
+    size_of,
+};
 use foundation::perm::Charter;
 use foundation::typed;
 use foundation::typed::{Mem, Rec, copyable, rec_of, same, with_rec};
@@ -1416,6 +1441,66 @@ logic fn only_at(a: Loc, r: Rec) -> @(only(a, r)(a) === Option::Some(r)) {
     prove!(_) by |g: Goal| g.open(names!(only)).simplify(names!(put_at, typed::same_refl)).check()
 }
 
+// What a store there does to any memory of the books.
+logic fn put_in<T: ?Discard>(
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    v: Snap<T>,
+    cp: bool,
+    start: @(a.addr().off === 0),
+    size: @(layout_size<T>() <= n),
+    align: @(typed::block_aligned(al, layout_align<T>())),
+    m: Mem,
+    rest: Blocks,
+    h: @(
+        <Shelf as Corp>::books(
+            view(m, typeid<Shelf>()),
+            <Blocks as Charter>::join(block(a.addr().blk, n, al, bare()), rest),
+        )
+    ),
+) -> @(
+    (m.tags)(a.addr().blk) === typeid<Shelf>()
+        && typed::store(m, a, v, cp, typed::stored(m, a, v, cp))
+        && <Shelf as Corp>::books(
+            view(typed::stored(m, a, v, cp), typeid<Shelf>()),
+            <Blocks as Charter>::join(block(a.addr().blk, n, al, only(a, rec_of(v, cp))), rest),
+        )
+) {
+    let held: @(
+        books(view(m, typeid<Shelf>()), merge(rest, block(a.addr().blk, n, al, bare())))
+    ) = prove!(_) by |g: Goal| g.learn(names!(turned)).check();
+    let there = claimed_block(view(m, typeid<Shelf>()), rest, a.addr().blk, n, al, bare(), held);
+    let mine: @((m.tags)(a.addr().blk) === typeid<Shelf>()) = ours(m, a.addr().blk, n, al, there);
+    let miss =
+        empty_misses(
+            m,
+            a,
+            layout_size<T>(),
+            mine,
+            claimed_says(view(m, typeid<Shelf>()), rest, a.addr().blk, n, al, bare(), held),
+        );
+    let done =
+        typed::store_of(
+            m,
+            a,
+            v,
+            cp,
+            room<T>(m, a, n, al, start, size, align, mine, there),
+            typed::clear_of_misses(m, a, layout_size<T>(), miss),
+        );
+    let is: @(typed::stored(m, a, v, cp) === with_rec(m, a, Option::Some(rec_of(v, cp)))) =
+        typed::stored_record(m, a, v, cp, miss);
+    let after = written(m, rest, a, n, al, bare(), Option::Some(rec_of(v, cp)), held);
+    let kept: @(
+        <Shelf as Corp>::books(
+            view(typed::stored(m, a, v, cp), typeid<Shelf>()),
+            <Blocks as Charter>::join(block(a.addr().blk, n, al, only(a, rec_of(v, cp))), rest),
+        )
+    ) = prove!(_) by |g: Goal| g.simplify(names!(turned, only)).substitute().check();
+    _
+}
+
 // A value can be put at the start of an empty block.
 logic fn may_store<T: ?Discard>(
     a: Loc,
@@ -1450,45 +1535,7 @@ logic fn may_store<T: ?Discard>(
                     <Blocks as Charter>::join(block(a.addr().blk, n, al, bare()), rest),
                 )
             ),
-        | {
-            let held: @(
-                books(view(m, typeid<Shelf>()), merge(rest, block(a.addr().blk, n, al, bare())))
-            ) = prove!(_) by |g: Goal| g.learn(names!(turned)).check();
-            let there =
-                claimed_block(view(m, typeid<Shelf>()), rest, a.addr().blk, n, al, bare(), held);
-            let mine: @((m.tags)(a.addr().blk) === typeid<Shelf>()) =
-                ours(m, a.addr().blk, n, al, there);
-            let miss =
-                empty_misses(
-                    m,
-                    a,
-                    layout_size<T>(),
-                    mine,
-                    claimed_says(view(m, typeid<Shelf>()), rest, a.addr().blk, n, al, bare(), held),
-                );
-            let done =
-                typed::store_of(
-                    m,
-                    a,
-                    v,
-                    cp,
-                    room<T>(m, a, n, al, start, size, align, mine, there),
-                    typed::clear_of_misses(m, a, layout_size<T>(), miss),
-                );
-            let is: @(typed::stored(m, a, v, cp) === with_rec(m, a, Option::Some(rec_of(v, cp)))) =
-                typed::stored_record(m, a, v, cp, miss);
-            let after = written(m, rest, a, n, al, bare(), Option::Some(rec_of(v, cp)), held);
-            let kept: @(
-                <Shelf as Corp>::books(
-                    view(typed::stored(m, a, v, cp), typeid<Shelf>()),
-                    <Blocks as Charter>::join(
-                        block(a.addr().blk, n, al, only(a, rec_of(v, cp))),
-                        rest,
-                    ),
-                )
-            ) = prove!(_) by |g: Goal| g.simplify(names!(turned, only)).substitute().check();
-            _
-        },
+        | put_in<T>(a, n, al, v, cp, start, size, align, m, rest, h),
     )
 }
 
@@ -1505,6 +1552,89 @@ logic fn emptied(a: Loc, r: Rec) -> @(put(only(a, r), a, Option::None) === bare(
             }
         },
     )
+}
+
+// What a take there does to any memory of the books.
+logic fn taken_out<T: ?Discard>(
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    v: Snap<T>,
+    cp: bool,
+    start: @(a.addr().off === 0),
+    size: @(layout_size<T>() <= n),
+    align: @(typed::block_aligned(al, layout_align<T>())),
+    m: Mem,
+    rest: Blocks,
+    h: @(
+        <Shelf as Corp>::books(
+            view(m, typeid<Shelf>()),
+            <Blocks as Charter>::join(block(a.addr().blk, n, al, only(a, rec_of(v, cp))), rest),
+        )
+    ),
+) -> @(
+    (m.tags)(a.addr().blk) === typeid<Shelf>()
+        && typed::take(m, a, v, cp, with_rec(m, a, Option::None))
+        && <Shelf as Corp>::books(
+            view(with_rec(m, a, Option::None), typeid<Shelf>()),
+            <Blocks as Charter>::join(block(a.addr().blk, n, al, bare()), rest),
+        )
+) {
+    let held: @(
+        books(
+            view(m, typeid<Shelf>()),
+            merge(rest, block(a.addr().blk, n, al, only(a, rec_of(v, cp)))),
+        )
+    ) = prove!(_) by |g: Goal| g.learn(names!(turned)).check();
+    let there =
+        claimed_block(
+            view(m, typeid<Shelf>()),
+            rest,
+            a.addr().blk,
+            n,
+            al,
+            only(a, rec_of(v, cp)),
+            held,
+        );
+    let mine: @((m.tags)(a.addr().blk) === typeid<Shelf>()) = ours(m, a.addr().blk, n, al, there);
+    let own: @((view(m, typeid<Shelf>()).recs)(a) === (m.recs)(a)) =
+        corp::view_recs_own(m, typeid<Shelf>(), a, mine);
+    let says: @((view(m, typeid<Shelf>()).recs)(a) === only(a, rec_of(v, cp))(a)) =
+        says_at(
+            view(m, typeid<Shelf>()),
+            a.addr().blk,
+            only(a, rec_of(v, cp)),
+            a,
+            claimed_says(
+                view(m, typeid<Shelf>()),
+                rest,
+                a.addr().blk,
+                n,
+                al,
+                only(a, rec_of(v, cp)),
+                held,
+            ),
+            _,
+        );
+    let is: @(only(a, rec_of(v, cp))(a) === Option::Some(rec_of(v, cp))) =
+        only_at(a, rec_of(v, cp));
+    let done =
+        typed::take_stored(
+            m,
+            a,
+            v,
+            cp,
+            room<T>(m, a, n, al, start, size, align, mine, there),
+            logical::trans(sym(own), logical::trans(says, is)),
+        );
+    let after = written(m, rest, a, n, al, only(a, rec_of(v, cp)), Option::None, held);
+    let kept: @(
+        <Shelf as Corp>::books(
+            view(with_rec(m, a, Option::None), typeid<Shelf>()),
+            <Blocks as Charter>::join(block(a.addr().blk, n, al, bare()), rest),
+        )
+    ) = prove!(_) by |g: Goal| g.learn(names!(emptied)).simplify(names!(turned)).check();
+    _
 }
 
 // The value a claim says is there can be taken out.
@@ -1543,64 +1673,7 @@ logic fn may_take<T: ?Discard>(
                     ),
                 )
             ),
-        | {
-            let held: @(
-                books(
-                    view(m, typeid<Shelf>()),
-                    merge(rest, block(a.addr().blk, n, al, only(a, rec_of(v, cp)))),
-                )
-            ) = prove!(_) by |g: Goal| g.learn(names!(turned)).check();
-            let there =
-                claimed_block(
-                    view(m, typeid<Shelf>()),
-                    rest,
-                    a.addr().blk,
-                    n,
-                    al,
-                    only(a, rec_of(v, cp)),
-                    held,
-                );
-            let mine: @((m.tags)(a.addr().blk) === typeid<Shelf>()) =
-                ours(m, a.addr().blk, n, al, there);
-            let own: @((view(m, typeid<Shelf>()).recs)(a) === (m.recs)(a)) =
-                corp::view_recs_own(m, typeid<Shelf>(), a, mine);
-            let says: @((view(m, typeid<Shelf>()).recs)(a) === only(a, rec_of(v, cp))(a)) =
-                says_at(
-                    view(m, typeid<Shelf>()),
-                    a.addr().blk,
-                    only(a, rec_of(v, cp)),
-                    a,
-                    claimed_says(
-                        view(m, typeid<Shelf>()),
-                        rest,
-                        a.addr().blk,
-                        n,
-                        al,
-                        only(a, rec_of(v, cp)),
-                        held,
-                    ),
-                    _,
-                );
-            let is: @(only(a, rec_of(v, cp))(a) === Option::Some(rec_of(v, cp))) =
-                only_at(a, rec_of(v, cp));
-            let done =
-                typed::take_stored(
-                    m,
-                    a,
-                    v,
-                    cp,
-                    room<T>(m, a, n, al, start, size, align, mine, there),
-                    logical::trans(sym(own), logical::trans(says, is)),
-                );
-            let after = written(m, rest, a, n, al, only(a, rec_of(v, cp)), Option::None, held);
-            let kept: @(
-                <Shelf as Corp>::books(
-                    view(with_rec(m, a, Option::None), typeid<Shelf>()),
-                    <Blocks as Charter>::join(block(a.addr().blk, n, al, bare()), rest),
-                )
-            ) = prove!(_) by |g: Goal| g.learn(names!(emptied)).simplify(names!(turned)).check();
-            _
-        },
+        | taken_out<T>(a, n, al, v, cp, start, size, align, m, rest, h),
     )
 }
 
@@ -1624,6 +1697,393 @@ logic fn returns_clean(i: Nat, n: Nat, al: Nat) -> @(
                 bare_at(l),
             )
         },
+    )
+}
+
+// The claim to a block whose start holds the cell `new` describes.
+logic fn shelf_of<U: ?Discard>(a: Loc, n: Nat, al: Nat, new: List<Option<Snap<U>>>) -> Blocks {
+    match new {
+        List::Nil => block(a.addr().blk, n, al, bare()),
+        List::Cons(y, _ys) => match y {
+            Option::None => block(a.addr().blk, n, al, bare()),
+            Option::Some(w) => block(a.addr().blk, n, al, only(a, rec_of(w, copyable<U>()))),
+        },
+    }
+}
+
+logic fn shelf_one<U: ?Discard>(a: Loc, n: Nat, al: Nat, w: Snap<U>) -> @(
+    shelf_of<U>(a, n, al, List::Cons(Option::Some(w), List::Nil))
+        === block(a.addr().blk, n, al, only(a, rec_of(w, copyable<U>())))
+) {
+    prove!(_) by |g: Goal| g.open(names!(shelf_of)).check()
+}
+
+// One full cell becomes one full cell, with the value that `f` says.
+logic fn one_result<T: ?Discard, U: ?Discard>(
+    v: Snap<T>,
+    f: Snap<T> -> Snap<U>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    law: @(forall |l: Snap<T>| forall |r: Snap<U>| post(l)(r) ==> r === f(l)),
+    new: List<Option<Snap<U>>>,
+) -> @(
+    related<T, U>(List::Cons(Option::Some(v), List::Nil), new, post)
+        ==> new === List::Cons(Option::Some(f(v)), List::Nil)
+) {
+    match new {
+        List::Nil => |
+            h: @(related<T, U>(List::Cons(Option::Some(v), List::Nil), List::Nil, post)),
+        | {
+            let no = convert::related_cons_nil<T, U>(Option::Some(v), List::Nil, post, h);
+            unreachable(_)
+        },
+        List::Cons(y, ys) => |
+            h: @(related<T, U>(List::Cons(Option::Some(v), List::Nil), List::Cons(y, ys), post)),
+        | {
+            let both = convert::related_cons<T, U>(Option::Some(v), List::Nil, y, ys, post);
+            let first = one_value<T, U>(v, f, post, law, y)(_);
+            let rest = no_more<T, U>(post, ys)(_);
+            _
+        },
+    }
+}
+
+logic fn one_value<T: ?Discard, U: ?Discard>(
+    v: Snap<T>,
+    f: Snap<T> -> Snap<U>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    law: @(forall |l: Snap<T>| forall |r: Snap<U>| post(l)(r) ==> r === f(l)),
+    y: Option<Snap<U>>,
+) -> @(convert::related_cell<T, U>(Option::Some(v), y, post) ==> y === Option::Some(f(v))) {
+    match y {
+        Option::None => |h: @(convert::related_cell<T, U>(Option::Some(v), Option::None, post))| {
+            let no = convert::related_some_none<T, U>(v, post, h);
+            unreachable(_)
+        },
+        Option::Some(w) => |
+            h: @(convert::related_cell<T, U>(Option::Some(v), Option::Some(w), post)),
+        | value_is<T, U>(v, w, f, post, law, h),
+    }
+}
+
+logic fn value_is<T: ?Discard, U: ?Discard>(
+    v: Snap<T>,
+    w: Snap<U>,
+    f: Snap<T> -> Snap<U>,
+    post: Snap<T> -> Snap<U> -> Prop,
+    law: @(forall |l: Snap<T>| forall |r: Snap<U>| post(l)(r) ==> r === f(l)),
+    h: @(convert::related_cell<T, U>(Option::Some(v), Option::Some(w), post)),
+) -> @(Option::Some(w) === Option::Some(f(v))) {
+    let both = convert::related_some<T, U>(v, w, post);
+    let is: @(post(v)(w)) = _;
+    logical::congr(law(v)(w)(is), |q: Snap<U>| Option::Some(q))
+}
+
+logic fn no_more<T: ?Discard, U: ?Discard>(
+    post: Snap<T> -> Snap<U> -> Prop,
+    ys: List<Option<Snap<U>>>,
+) -> @(related<T, U>(List::Nil, ys, post) ==> ys === List::Nil) {
+    match ys {
+        List::Nil => |_h: @(related<T, U>(List::Nil, List::Nil, post))| _,
+        List::Cons(z, zs) => |h: @(related<T, U>(List::Nil, List::Cons(z, zs), post))| {
+            let no = convert::related_nil_cons<T, U>(z, zs, post, h);
+            unreachable(_)
+        },
+    }
+}
+
+// The Shelf lets the value at the start of a block change its type: that is
+// a take and then a store there.
+logic fn may_change<T: ?Discard, U: ?Discard>(
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    v: Snap<T>,
+    w: Snap<U>,
+    start: @(a.addr().off === 0),
+    size_t: @(layout_size<T>() <= n),
+    align_t: @(typed::block_aligned(al, layout_align<T>())),
+    size_u: @(layout_size<U>() <= n),
+    align_u: @(typed::block_aligned(al, layout_align<U>())),
+) -> @(
+    relabels<Shelf, T, U>(
+        block(a.addr().blk, n, al, only(a, rec_of(v, copyable<T>()))),
+        a,
+        List::Cons(Option::Some(v), List::Nil),
+        List::Cons(Option::Some(w), List::Nil),
+        block(a.addr().blk, n, al, only(a, rec_of(w, copyable<U>()))),
+    )
+) {
+    convert::relabels_of<Shelf, T, U>(
+        block(a.addr().blk, n, al, only(a, rec_of(v, copyable<T>()))),
+        a,
+        List::Cons(Option::Some(v), List::Nil),
+        List::Cons(Option::Some(w), List::Nil),
+        block(a.addr().blk, n, al, only(a, rec_of(w, copyable<U>()))),
+        |i: Nat| |u: Snap<T>| |
+            _h: @(convert::holds<T>(List::Cons(Option::Some(v), List::Nil), i, u)),
+        | may_all(a.elem<T>(i), n, al, only(a, rec_of(v, copyable<T>())), layout_size<T>()),
+        |i: Nat| |u: Snap<U>| |
+            _h: @(convert::holds<U>(List::Cons(Option::Some(w), List::Nil), i, u)),
+        | keeps_all(a.elem<T>(i), n, al, only(a, rec_of(w, copyable<U>())), copyable<U>()),
+        |m: Mem| |rest: Blocks| |
+            h: @(
+                <Shelf as Corp>::books(
+                    view(m, typeid<Shelf>()),
+                    <Blocks as Charter>::join(
+                        block(a.addr().blk, n, al, only(a, rec_of(v, copyable<T>()))),
+                        rest,
+                    ),
+                )
+            ),
+        | {
+            let gone = with_rec(m, a, Option::None);
+            let one: @(
+                (m.tags)(a.addr().blk) === typeid<Shelf>()
+                    && typed::take(m, a, v, copyable<T>(), gone)
+                    && <Shelf as Corp>::books(
+                        view(gone, typeid<Shelf>()),
+                        <Blocks as Charter>::join(block(a.addr().blk, n, al, bare()), rest),
+                    )
+            ) =
+                taken_out<T>(a, n, al, v, copyable<T>(), start, size_t, align_t, m, rest, h);
+            let two: @(
+                (gone.tags)(a.addr().blk) === typeid<Shelf>()
+                    && typed::store(
+                        gone,
+                        a,
+                        w,
+                        copyable<U>(),
+                        typed::stored(gone, a, w, copyable<U>()),
+                    )
+                    && <Shelf as Corp>::books(
+                        view(typed::stored(gone, a, w, copyable<U>()), typeid<Shelf>()),
+                        <Blocks as Charter>::join(
+                            block(a.addr().blk, n, al, only(a, rec_of(w, copyable<U>()))),
+                            rest,
+                        ),
+                    )
+            ) =
+                put_in<U>(a, n, al, w, copyable<U>(), start, size_u, align_u, gone, rest, _);
+            let step = convert::step_some<Shelf, T, U>(m, a, v, w, _, _, _);
+            let run =
+                convert::steps_cons<Shelf, T, U>(
+                    m,
+                    a,
+                    Option::Some(v),
+                    List::Nil,
+                    Option::Some(w),
+                    List::Nil,
+                    step,
+                    convert::steps_nil<Shelf, T, U>(
+                        convert::changed_cell<U>(m, a, Option::Some(w)),
+                        a.elem<T>(1),
+                    ),
+                );
+            let end: @(
+                convert::changed<T, U>(m, a, List::Cons(Option::Some(w), List::Nil))
+                    === typed::stored(gone, a, w, copyable<U>())
+            ) =
+                logical::trans(
+                    convert::changed_cons<T, U>(m, a, Option::Some(w), List::Nil),
+                    logical::trans(
+                        convert::changed_nil<T, U>(
+                            convert::changed_cell<U>(m, a, Option::Some(w)),
+                            a.elem<T>(1),
+                        ),
+                        convert::changed_some<U>(m, a, w),
+                    ),
+                );
+            let kept =
+                logical::subst(
+                    sym(end),
+                    |q: Mem| <Shelf as Corp>::books(
+                        view(q, typeid<Shelf>()),
+                        <Blocks as Charter>::join(
+                            block(a.addr().blk, n, al, only(a, rec_of(w, copyable<U>()))),
+                            rest,
+                        ),
+                    ),
+                    _,
+                );
+            _
+        },
+    )
+}
+
+// Changes the type of the value at the start of a block, where it is.
+#[attr(Erase)]
+fn change<T: ?Discard, U: ?Discard, a: Loc, n: Nat, al: Nat, v: Snap<T>>(
+    f: Snap<T> -> Snap<U>,
+    claim: Holding<
+        Blocks,
+        Shelf,
+        {
+            block(a.addr().blk, n, al, only(a, rec_of(v, copyable<T>())))
+        },
+    >,
+) -> (
+    after: Holding<
+        Blocks,
+        Shelf,
+        {
+            block(a.addr().blk, n, al, only(a, rec_of(f(v), copyable<U>())))
+        },
+    >,
+)
+    needs(
+        from: @(layout_fits<T>()),
+        to: @(layout_fits<U>()),
+        same_size: @(layout_size<T>() === layout_size<U>()),
+        same_align: @(layout_align<T>() === layout_align<U>()),
+        image: @(forall |x: Snap<T>| reinterprets<T, U>(x, f(x))),
+        start: @(a.addr().off === 0),
+        size: @(layout_size<T>() <= n),
+        align: @(typed::block_aligned(al, layout_align<T>())),
+    )
+{
+    let old: List<Option<Snap<T>>> = List::Cons(Option::Some(v), List::Nil);
+    let size_u: @(layout_size<U>() <= n) = _;
+    let align_u: @(typed::block_aligned(al, layout_align<U>())) =
+        logical::subst(same_align, |q: Nat| typed::block_aligned(al, q), align);
+    let images: @(
+        forall |i: Nat|
+            forall |u: Snap<T>|
+                convert::holds<T>(old, i, u)
+                    ==> request<U>(|w: Snap<U>| reinterprets<T, U>(u, w), |w: Snap<U>| w === f(u))
+    ) =
+        |_i: Nat| |u: Snap<T>| |_h: @(convert::holds<T>(old, _i, u))| request_image<T, U>(
+            u,
+            f(u),
+            image(u),
+        );
+    let books: @(
+        forall |new: List<Option<Snap<U>>>|
+            related<T, U>(old, new, |l: Snap<T>| |r: Snap<U>| r === f(l))
+                ==> relabels<Shelf, T, U>(
+                    block(a.addr().blk, n, al, only(a, rec_of(v, copyable<T>()))),
+                    a,
+                    old,
+                    new,
+                    shelf_of<U>(a, n, al, new),
+                )
+    ) =
+        |new: List<Option<Snap<U>>>| |
+            h: @(related<T, U>(old, new, |l: Snap<T>| |r: Snap<U>| r === f(l))),
+        | changes<T, U>(
+            a,
+            n,
+            al,
+            v,
+            f,
+            new,
+            may_change<T, U>(a, n, al, v, f(v), start, size, align, size_u, align_u),
+            h,
+        );
+    let (new, y, ok, after) =
+        convert_at<
+            T,
+            U,
+            Blocks,
+            Shelf,
+            {
+                block(a.addr().blk, n, al, only(a, rec_of(v, copyable<T>())))
+            },
+        >(
+            claim,
+            a,
+            old,
+            |l: Snap<T>| |r: Snap<U>| r === f(l),
+            |q: List<Option<Snap<U>>>| shelf_of<U>(a, n, al, q),
+        );
+    let made: @(y === shelf_of<U>(a, n, al, new)) = _;
+    let is =
+        one_result<T, U>(
+            v,
+            f,
+            |l: Snap<T>| |r: Snap<U>| r === f(l),
+            |l: Snap<T>| |r: Snap<U>| |same: @(r === f(l))| same,
+            new,
+        )(_);
+    let moved: @(
+        shelf_of<U>(a, n, al, new)
+            === shelf_of<U>(a, n, al, List::Cons(Option::Some(f(v)), List::Nil))
+    ) =
+        logical::congr(is, |q: List<Option<Snap<U>>>| shelf_of<U>(a, n, al, q));
+    let now: @(y === block(a.addr().blk, n, al, only(a, rec_of(f(v), copyable<U>())))) =
+        logical::trans(logical::trans(made, moved), shelf_one<U>(a, n, al, f(v)));
+    Holding::exchange(
+        after,
+        block(a.addr().blk, n, al, only(a, rec_of(f(v), copyable<U>()))),
+        corp::exchanges_equal<Shelf>(
+            y,
+            block(a.addr().blk, n, al, only(a, rec_of(f(v), copyable<U>()))),
+            now,
+        ),
+    )
+}
+
+logic fn changes<T: ?Discard, U: ?Discard>(
+    a: Loc,
+    n: Nat,
+    al: Nat,
+    v: Snap<T>,
+    f: Snap<T> -> Snap<U>,
+    new: List<Option<Snap<U>>>,
+    may_be: @(
+        relabels<Shelf, T, U>(
+            block(a.addr().blk, n, al, only(a, rec_of(v, copyable<T>()))),
+            a,
+            List::Cons(Option::Some(v), List::Nil),
+            List::Cons(Option::Some(f(v)), List::Nil),
+            block(a.addr().blk, n, al, only(a, rec_of(f(v), copyable<U>()))),
+        )
+    ),
+    h: @(
+        related<T, U>(
+            List::Cons(Option::Some(v), List::Nil),
+            new,
+            |l: Snap<T>| |r: Snap<U>| r === f(l),
+        )
+    ),
+) -> @(
+    relabels<Shelf, T, U>(
+        block(a.addr().blk, n, al, only(a, rec_of(v, copyable<T>()))),
+        a,
+        List::Cons(Option::Some(v), List::Nil),
+        new,
+        shelf_of<U>(a, n, al, new),
+    )
+) {
+    let is =
+        one_result<T, U>(
+            v,
+            f,
+            |l: Snap<T>| |r: Snap<U>| r === f(l),
+            |l: Snap<T>| |r: Snap<U>| |same: @(r === f(l))| same,
+            new,
+        )(h);
+    let at =
+        logical::subst(
+            sym(shelf_one<U>(a, n, al, f(v))),
+            |q: Blocks| relabels<Shelf, T, U>(
+                block(a.addr().blk, n, al, only(a, rec_of(v, copyable<T>()))),
+                a,
+                List::Cons(Option::Some(v), List::Nil),
+                List::Cons(Option::Some(f(v)), List::Nil),
+                q,
+            ),
+            may_be,
+        );
+    logical::subst(
+        sym(is),
+        |q: List<Option<Snap<U>>>| relabels<Shelf, T, U>(
+            block(a.addr().blk, n, al, only(a, rec_of(v, copyable<T>()))),
+            a,
+            List::Cons(Option::Some(v), List::Nil),
+            q,
+            shelf_of<U>(a, n, al, q),
+        ),
+        at,
     )
 }
 
@@ -1704,11 +2164,110 @@ fn shelve<a: Loc>(p: Ptr<u8>, t: Ticket) -> (back: Ticket)
     t # (f)
 }
 
+// Two structs with the same bytes and other names.
+#[repr(C)]
+struct Row {
+    id: u32,
+    data: u32,
+}
+
+#[repr(C)]
+struct Entry {
+    key: u32,
+    value: u32,
+}
+
+// Keeps a row in a block of the Shelf, makes it an entry where it is, and has
+// the entry and the block back.
+fn restyle<a: Loc>(p: Ptr<u8>, t: Row) -> (back: Entry)
+    needs(f: Fresh<a, 64, 16, INLINE>, @(p.loc() === a && is_pow2(16)))
+    gives(Fresh<a, 64, 16, INLINE>)
+{
+    let whole = Shelf::born_is(a.addr().blk, 64, 16);
+    let (born, claim, start) =
+        corp::adopt<Blocks, Shelf>(a, 64, 16, INLINE, block(a.addr().blk, 64, 16, bare()), f);
+    let v = snap!(t);
+    let entry: Snap<Row> -> Snap<Entry> = |x: Snap<Row>| Entry { key: x.id, value: x.data };
+    let size: @(layout_size<Row>() <= 64) = _;
+    let size_after: @(layout_size<Entry>() <= 64) = _;
+    let align_after = typed::block_alignment<Entry>(16, _, _);
+    let align = typed::block_alignment<Row>(16, _, _);
+    let into = may_store<Row>(a, 64, 16, v, copyable<Row>(), start, size, align);
+    let out =
+        may_take<Entry>(a, 64, 16, entry(v), copyable<Entry>(), start, size_after, align_after);
+    let place = p.cast<Row>();
+    let after = p.cast<Entry>();
+    let there_after: @(a === after.loc()) = _;
+    let there: @(a === place.loc()) = _;
+    let _may_put =
+        logical::subst(
+            there,
+            |q: Loc| corp::stores<Shelf, Row>(
+                block(a.addr().blk, 64, 16, bare()),
+                q,
+                v,
+                copyable<Row>(),
+                block(a.addr().blk, 64, 16, only(a, rec_of(v, copyable<Row>()))),
+            ),
+            into,
+        );
+    let _may_get =
+        logical::subst(
+            there_after,
+            |q: Loc| corp::takes<Shelf, Entry>(
+                block(a.addr().blk, 64, 16, only(a, rec_of(entry(v), copyable<Entry>()))),
+                q,
+                entry(v),
+                copyable<Entry>(),
+                block(a.addr().blk, 64, 16, bare()),
+            ),
+            out,
+        );
+    let claim =
+        corp::store_at<
+            Row,
+            Blocks,
+            Shelf,
+            {
+                block(a.addr().blk, 64, 16, bare())
+            },
+            {
+                block(a.addr().blk, 64, 16, only(a, rec_of(v, copyable<Row>())))
+            },
+        >(place, t, claim);
+    let _fits = size_of<Row>();
+    let _fits_after = size_of<Entry>();
+    let claim = change<Row, Entry, a, 64, 16, v>(entry, claim);
+    let (t, claim) =
+        corp::take_at<
+            Entry,
+            Blocks,
+            Shelf,
+            {
+                block(a.addr().blk, 64, 16, only(a, rec_of(entry(v), copyable<Entry>())))
+            },
+            {
+                entry(v)
+            },
+            {
+                block(a.addr().blk, 64, 16, bare())
+            },
+        >(after, claim);
+    let clean = returns_clean(a.addr().blk, 64, 16);
+    let f = corp::release(born, claim);
+    t # (f)
+}
+
 fn main() -> u32 {
     let mut room = MemBlock<64, 16>::new();
-    using <a> &mut room as p {
-        let t = shelve<a>(p, Ticket { number: 42 });
+    let kept = using <a> &mut room as p {
+        let t = shelve<a>(p, Ticket { number: 30 });
         let Ticket { number } = t;
         number
-    }
+    };
+    let changed = using <a> &mut room as p {
+        let e = restyle<a>(p, Row { id: 5, data: 7 });
+        e.key.wrapping_add(e.value)
+    };
+    kept.wrapping_add(changed)
 }

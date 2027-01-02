@@ -1,0 +1,13 @@
+{
+  "question": "Does generic code learn from `size_of` that its type fits?",
+  "spec": [
+    "mach.value.fits"
+  ],
+  "rfc": "0247",
+  "issue": "issues/change-cells-for-any-corp.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::{layout_fits, size_of};\n\nfn fits<T>() -> (n: usize, p: @(layout_fits<T>())) {\n    let n = size_of<T>();\n    (n, _)\n}\n"
+  }
+}
