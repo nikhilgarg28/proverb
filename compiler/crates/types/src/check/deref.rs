@@ -649,7 +649,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// of a trait to import counts, and its call says so.
     fn has_method(&mut self, ty: Ty, name: &str, holds: bool) -> bool {
         let sigs = self.cx.sigs;
-        if sigs.derived_methods.contains_key(name) {
+        if sigs.derived_methods.contains_key(name)
+            || sigs
+                .blanket_methods(name)
+                .is_some_and(|ms| ms.iter().any(|&m| !holds || self.method_holds(ty, m)))
+        {
             return true;
         }
         let ty = self.zonk(ty);
@@ -705,7 +709,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// Whether the bounds of a method, or of the implementation that gives
     /// it, hold for a receiver of the type `ty`. What this stage cannot
     /// tell counts as held: the call then reports it.
-    fn method_holds(&mut self, ty: Ty, (fid, owner): (FnId, Option<ImplId>)) -> bool {
+    pub(super) fn method_holds(&mut self, ty: Ty, (fid, owner): (FnId, Option<ImplId>)) -> bool {
         let sigs = self.cx.sigs;
         let f = &sigs.fns[fid.0 as usize];
         let free = |g: &Generic| {

@@ -1,0 +1,16 @@
+{
+  "question": "Can an unresolved projection decide which implementation applies?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Source { type Item; }\ntrait Tag<X> {}\nimpl<T: Source> Tag<T::Item> for T {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "associated type"
+  }
+}

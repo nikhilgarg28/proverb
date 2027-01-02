@@ -1,12 +1,8 @@
 # 44. Proposed: termination of implementations by their form (RFC 0044)
 
-**Every rule in this chapter is from
-[RFC 0044](../design/rfcs/0044-impl-termination.md), which the owner accepted
-on 2026-12-09. None is implemented yet.** When it is built,
-`core.check.impl.founded` in chapter 17 is replaced by the revision
-below, `core.check.impl.founded.assoc` and `core.check.trait.acyclic`
-follow it there, and `gen.derive.impl` in chapter 7 is replaced by its
-revision.
+[RFC 0044](../design/rfcs/0044-impl-termination.md) gives the structural
+test. [RFC 0244](244-proposed-blanket-impls.md#search) extends it to
+blanket implementations.
 
 ## Sizes
 
@@ -22,11 +18,11 @@ Either relation then holds for every choice of the parameters.
 A goal is a receiver with the trait's type arguments, `X, B..` for
 `X: Tr<B..>` or for `<X as Tr<B..>>::N`. One goal is *below* another,
 `H, A..`, when `X` is smaller than `H`, or `X` is not larger than `H` and
-the whole list `X, B..` is smaller than `H, A..`. Both rules below use this
-one relation, so finding implementations and working out associated types,
-which call on each other, go down together: along any chain of steps the
-pair (receiver's size, goal's size) decreases in lexicographic order, which
-cannot go on forever, and each step has finitely many next steps.
+the whole list `X, B..` is smaller than `H, A..`. For steps that keep receiver size,
+order the components of the [trait graph](244-proposed-blanket-impls.md#search)
+by the longest outgoing path. Each search or normalization step lowers
+receiver size, component rank or whole goal size, in that order.
+Within a component only steps below the head are permitted.
 Logical and constant arguments take no part: the search matches
 implementations by types only, and a logical argument's equality is a
 proof obligation (`gen.trait.logical`), not a search step.
@@ -64,7 +60,8 @@ a bound, `ModelOf<..>` is the associated type that it is written as.
 `core.check.impl.founded`, revised: Every bound of an implementation `impl<..> Tr<A..> for H`,
 written in its parameter list or its `where` clause, `X: Tr2<B..>`, has
 this form: `X` and `B..` name no associated type; every type parameter
-of the bound occurs in `H` or `A..`; and `X, B..` is below `H, A..`.
+of the bound occurs in `H` or `A..`; and `X, B..` is below `H, A..`
+or the same-parameter step passes chapter 244’s graph check.
 A bound may fix an associated type, `Tr2<N = U>`, when `U`
 names no associated type and its parameters occur in `H` or `A..`. So
 `impl<T: Eq> Eq for Option<T>` and
@@ -77,14 +74,16 @@ error: `I::Item` may be any type, larger than `Peekable<I>`. The
 `where` clause of an implementation with no trait (`impl<T> Wrap<T> ..`)
 is an assumption of its members, not a step of the search, and is not
 limited. The compiler checks the form once per implementation and
-runs no other termination analysis, and no limit on depth is a rule of
-the language.
+checks the combined graph before use. The separate projected-bound
+limits of chapter 99 apply.
 
 r[core.check.impl.founded.assoc]
 An associated type an implementation defines, `type N = R` in
 `impl<..> Tr<A..> for H`, may name an associated type,
 `<X as Tr2<B..>>::M` or `X::M`, only when `X` and `B..` name none and
-`X, B..` is below `H, A..`. A default written in the trait obeys this
+either `X, B..` is below `H, A..` or the implementation is a blanket,
+`X` is its implemented parameter and the step passes chapter 244’s
+graph check. A default written in the trait obeys this
 rule at each implementation that takes it, with that implementation's
 `H` and `A..` in place of `Self` and the trait's parameters. A definition that names
 no associated type may be any type: `type Next = Wrap<Wrap<T>>`. So
@@ -112,7 +111,10 @@ arguments. The bound of an associated type declared in a trait,
 is used where the program names that associated type. What an
 implementation's own trait requires is never given by that
 implementation while it is being checked: it is met from other
-implementations and the bounds in scope, or not at all.
+implementations and the bounds in scope, or not at all. Reject cycles
+through other implementations too. Follow every implementation named
+in the evidence of each requirement, including nested premises, by
+declaration identity across substitutions before using any laws.
 
 `gen.derive.impl`, revised: A trait is made derivable by implementing it for the shape types
 and writing one `derive impl`, which says how the implementation for a

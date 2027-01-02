@@ -402,7 +402,7 @@ impl Member<'_, '_> {
             }
             _ => {}
         }
-        // A bare logical receiver means ModelOf<Self>. When only one
+        // Where bare self is allowed, Self is its own model. When only one
         // side spells a type, compare in the same scopes as the parameters.
         let mut actual = own.written_receiver;
         let mut expected = declared.written_receiver;
