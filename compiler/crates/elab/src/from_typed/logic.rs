@@ -6644,6 +6644,12 @@ impl Types<'_> {
     /// reads (`logic.prove.strategy`).
     pub(super) fn hole_at(&self, id: u32, node: t::NodeId, s: &mut Scope) -> R<c::TmTree> {
         use super::strategy::{COMPUTE, LINEAR, crate_of, request};
+        // A proof nested below a logical binder bypasses the runtime hole path.
+        if matches!(&self.d.kind, t::DeclKind::Fn(f) | t::DeclKind::LogicFn(f)
+            if f.attrs.module_output)
+        {
+            return Ok(super::strategy::exact_request(id));
+        }
         let within = crate_of(self.d.path_of(self.d.path));
         let strategy = match self.d.strategy(node) {
             None => return Ok(c::TmTree::Hole { id }),

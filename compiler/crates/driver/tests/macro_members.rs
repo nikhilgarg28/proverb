@@ -3147,3 +3147,17 @@ fn main() -> u32 { let _tag = MyTag {}; new_answer() }"#;
         None,
     );
 }
+
+#[test]
+fn generated_search_cannot_prove_a_placed_goal() {
+    let src = include_str!("../../testkit/tests/source-runs/macro-function-fact.prvb");
+    let src = format!("use std::proof::search;\n{src}");
+    let run = program_runner();
+    run(&src, 43, None);
+    let goal = "prove!(x === 43u32 || x === 43u32) by search;";
+    run(
+        &src.replace("prove!(x === 43u32);", goal),
+        1,
+        Some(("error[P0312]", "matching fact in scope")),
+    );
+}

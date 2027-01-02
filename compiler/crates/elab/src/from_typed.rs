@@ -21430,12 +21430,12 @@ impl<'a> Body<'a> {
     /// A hole that is left at `node`, for the strategy written there.
     fn hole_at(&mut self, node: t::NodeId) -> R<c::TmTree> {
         let id = self.next();
+        // A strategy written in a template cannot initiate search at placement.
+        if self.module_output {
+            return Ok(strategy::exact_request(id));
+        }
         if self.tys.d.strategy(node).is_none() {
-            return Ok(if self.module_output {
-                strategy::exact_request(id)
-            } else {
-                c::TmTree::Hole { id }
-            });
+            return Ok(c::TmTree::Hole { id });
         }
         let parts = self.alias_parts();
         let mut s = logic::Scope::in_body(&self.contract, &self.names, self.next_id);
