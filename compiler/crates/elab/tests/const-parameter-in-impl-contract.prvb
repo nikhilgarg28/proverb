@@ -1,0 +1,28 @@
+// An impl with a type and a const parameter, whose contract is its trait's
+// with the trait's logic unfolded.
+trait Counted {
+    logic fn ready(x: Snap<Self>) -> Prop;
+    fn count(self) -> (n: u32)
+        needs(@(Self::ready(snap!(self))));
+}
+
+struct Row<T, const N: usize> {
+    first: T,
+}
+
+impl<T, const N: usize> Counted for Row<T, N> {
+    logic fn ready(x: Snap<Self>) -> Prop {
+        N === 3
+    }
+
+    fn count(self) -> (n: u32)
+        needs(@(N === 3))
+    {
+        42
+    }
+}
+
+fn main() -> u32 {
+    let row: Row<u8, 3> = Row { first: 7 };
+    row.count()
+}

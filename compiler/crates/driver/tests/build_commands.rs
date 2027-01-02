@@ -17070,6 +17070,16 @@ fn a_closure_that_asserts_borrows_abort() {
     assert_eq!(out.status.code(), Some(42), "{}", text(&out));
 }
 
+/// An impl may restate its trait's contract when it has const parameters
+/// beside type parameters.
+#[test]
+fn an_impl_with_a_const_parameter_restates_its_contract() {
+    returns_42_everywhere(
+        "const_parameter_in_impl_contract",
+        include_str!("../../elab/tests/const-parameter-in-impl-contract.prvb"),
+    );
+}
+
 /// A call takes a free value for an entry of `needs`, and says that the only
 /// one is held when there is no other.
 #[test]

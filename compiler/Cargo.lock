@@ -1043,6 +1043,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "proverb-eval"
+version = "0.0.0"
+dependencies = [
+ "proverb-codegen",
+ "proverb-erase",
+ "proverb-target",
+]
+
+[[package]]
 name = "proverb-fmt"
 version = "0.0.0"
 dependencies = [
@@ -1165,6 +1174,7 @@ dependencies = [
  "proverb-core",
  "proverb-elab",
  "proverb-erase",
+ "proverb-eval",
  "proverb-resolve",
  "proverb-store",
  "proverb-syntax",
@@ -1705,6 +1715,7 @@ dependencies = [
  "proverb-core",
  "proverb-elab",
  "proverb-erase",
+ "proverb-eval",
  "proverb-fmt",
  "proverb-resolve",
  "proverb-std",
