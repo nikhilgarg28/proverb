@@ -5,13 +5,12 @@
 ## The guarantee
 
 r[rustout.safe]
-Safe Rust outside the generated crates cannot break any property Proverb proved about them. Bypassing this boundary requires the caller to use `unsafe`.
+Safe Rust outside the generated crates cannot break a property Proverb proved about them, except when a panic unwinds through generated code in the test configuration of `rustout.feature`. Memory safety has no exception.
 
-For example, a safe sequence `open(); close(); close();` must never
-invalidate a fact used by a later call. Include hidden names, inferred
-types, trait methods, callbacks, concurrent calls and test builds. Check
-the whole reachable interface before erasure. Reject a requested safe
-interface if any sequence could invalidate a relied-on fact.
+For example, `open(); close(); close();` must preserve every fact
+used by a later call. Check the whole reachable interface before
+erasure, including hidden names, inferred types, callbacks and
+concurrent calls. Refuse a requested safe interface that fails.
 
 ## Running the printer
 
@@ -202,9 +201,9 @@ r[rustout.cross]
 A proof-taking `pub fn` used by another crate must cross as `#[doc(hidden)] pub unsafe fn`, with the required fact documented at the entry and justified at each generated call.
 
 ```rust
-#[doc(hidden)]
 /// # Safety
 /// The caller must establish `i < bytes.len()`.
+#[doc(hidden)]
 pub unsafe fn at(bytes: &[u8], i: usize) -> u8 {
     bytes[i]
 }
@@ -243,7 +242,7 @@ This is an error under `foreign.roots`. Hiding `bad` would lose a requested expo
 An ordinary proof-taking function is valid inside its crate.
 
 r[rustout.rights]
-A safe Rust caller supplies only shared loans from `&Rust` as defined by `rust.rights` and `rust.generic.implement`.
+A safe Rust caller supplies only shared loans from `&Rust`. Generated code may satisfy a destructor's `&mut Malloc` locally under `fn.contract.ambient`.
 
 ```proverb
 pub extern "C" fn shared() needs(&Heap, &Abort) {}
@@ -354,28 +353,36 @@ a checked implementation or refuse. Check retained callbacks, drop and
 re-entry under RFC 0234.
 
 r[rustout.forget]
-A signature that can give safe Rust a `!Discard` value, even nested, through `&mut` or to a callback, is an error for `extern "Rust"` and C-only for `extern "C"`.
+A signature that hands safe Rust a `!Discard` value at any depth, including through `&mut` or a callback, is an error for `extern "Rust"` and C-only for `extern "C"`.
 
-For example, `Option<Ticket>` fails if `Ticket` is `!Discard`. Report
-the path to the value. A generated cross-crate call that transfers such
-a value requires an unsafe entry and a checked disposition at the caller.
+For example, reject `Option<Ticket>` when `Ticket` is linear. Check
+type arguments, captured values and every projection the caller can
+obtain. A private field consumed by the enclosing type's checked
+`Drop` stays internal only if Rust cannot extract it and forgetting
+the enclosing value cannot invalidate a proved fact. Neither a private
+name nor a destructor alone suffices. Report the path to the duty.
 
-Apply [`values.drop.discard` and `mem.containers.drop`](49-proposed-drop-contracts.md)
-before deciding which case applies. A value with a conditional drop
-can be neither linear nor `Discard`. The result must still meet
-[`rust.generic.types`](234-proposed-generic-rust.md). For example,
-`Box<u8, Malloc>` needs `&mut Malloc` to drop. A caller in Proverb
-can find that allocator implicitly. Safe Rust cannot lend it under
-`rustout.rights`. A mapping for internal use grants no export.
+r[rustout.drop]
+A result given to safe Rust must drop with at most shared parts of `&Rust` and ambient `Malloc`, give nothing and use no other allocator.
 
-For a record of counters and `Vec<u8, Malloc>`, replacing
-`#[derive(!Discard)]` with `#[derive(Drop)]` permits local cleanup.
-Deleting the attribute alone fails `values.drop.fields`. A written
-`Drop` with empty needs and gives can instead use the ambient allocator
-and leave the vectors to field cleanup. Consume any `Foreign<T>` with
-its foreign release function in that body under
-[`foreign.own`](115-proposed-foreign-boundary.md). Never rely on Rust
-running a destructor to maintain a proved fact.
+Check the instantiated drop, including elements, fields and all sides
+of `Merged`. Apply the same test to hidden safe results, callbacks and
+mutable outputs. A generated transfer that requires stronger guarantees
+needs a hidden unsafe entry and a caller that checks the disposition.
+
+[`values.drop.discard` and `mem.containers.drop`](49-proposed-drop-contracts.md)
+distinguish conditional drop from linearity. `Box<u8, Malloc>` passes.
+`Vec<u8, Arena<k, Malloc>>` fails even when a particular Proverb
+caller could lend the arena. A drop giving back a permission fails too.
+This check grants no [`Type`](234-proposed-generic-rust.md) implementation.
+
+[`fn.contract.ambient`](90-proposed-allocators.md) and
+[`mem.alloc.malloc`](139-proposed-named-allocators.md) allow a fresh
+fieldless `Malloc` at each drop. Borrow that value exclusively. Never
+reuse a live mutable loan. Two threads, or a callback and its caller,
+may each have one. Their snapshots are equal under `perm.fungible.held`.
+Neither loan proves exclusive access to the system heap. `heap.bytes`
+requires the matching receipt and the whole allocation for release.
 
 ## Dependencies
 
@@ -432,6 +439,31 @@ For example, `Vec::push` can return the original element on failure.
 Try to reserve first. Check the allocator and observable capacity
 before choosing Rust's vector. The [RFC table](../design/rfcs/0248-readable-rust.md#dependencies)
 lists the candidate mappings.
+
+A C-allocated box can print as `MallocBox<T>` with private fields.
+For example, on a target where C's `free` matches the allocation,
+keep the pointer to the initialized value separately from the optional
+allocation base.
+
+```rust
+impl<T> Drop for MallocBox<T> {
+    fn drop(&mut self) {
+        // SAFETY: this box uniquely owns one live, aligned T.
+        unsafe { self.value.as_ptr().drop_in_place() }
+        if let Some(base) = self.base {
+            // SAFETY: original base from this C runtime, still owned here.
+            unsafe { free(base.as_ptr()) }
+        }
+    }
+}
+```
+
+For a synthetic empty allocation, `base` is `None`. Only construct
+this wrapper after initialization. A consuming move must prevent a
+second drop. Never build a Rust vector from a C buffer on
+the strength of an address alone. If the mapping holds throughout the
+value's lifetime, create and grow a Rust `Vec<T>` with its own allocator
+and let its normal destructor run.
 
 r[rustout.native]
 Each native import must resolve to the selected provider or an explicit final host requirement under `pkg.native.link`.
@@ -531,26 +563,39 @@ paths, without enabling optional dependencies. Use resolver 3. The final workspa
 A mixed build of tests and programs, `--all-features` or explicitly
 selecting the feature can admit an unwinding program if its profile
 allows it. Both profiles in a generated workspace specify abort.
+The test configuration means `panic = "unwind"` together with `cfg(test)`
+or the feature, even for a shipped executable. It does not exempt a
+normal return, including a panic caught entirely inside a dependency.
 
-r[rustout.barrier]
-Even when unwinding is enabled, no panic may escape a potentially unwinding call into a generated continuation.
+r[rustout.unwind-safety]
+Every safe call must remain memory-safe during unwinding, during cleanup and on every later use of the affected state.
 
-For example, if `replace` calls a closure between its two writes,
-run that call inside a private non-unwinding Rust `extern "C"` function.
-A Rust panic leaving it aborts even on `resume_unwind`. Keep captures,
-results and caller-owned cleanup on the protected side as required.
-Cover implicit calls and destructors too. This needs no exported symbol.
-An abort-on-drop guard in the caller alone may run too late.
+Print ordinary calls. For example, in a build admitted by the test
+exception a caller can use `catch_unwind` around
+
+```rust
+fn replace(x: &mut u32, f: impl FnOnce()) {
+    *x = 0;
+    f();
+    *x = 1;
+}
+```
+
+If `f` resumes an unwind, the caller can see zero. This loss of a
+proved fact is allowed only on that exceptional path. It must never
+permit an uninitialized read, invalid pointer use or double free.
+Check destructors, foreign adapters and later hidden unsafe calls
+without relying on facts an unwind can destroy. Restore or recheck
+facts needed for safety, or refuse emission. A hook cannot prove them.
 
 r[rustout.reentry]
 At every point where outside code can run, every fact it can observe or change must already be protected.
 
 A panic hook, a destructor or a concurrent reader may run before abort.
-Check observers even under `panic = "abort"`. With unwinding, allow
-for both running and skipping destructors up to the call boundary.
+Protect observers before the panic even under `panic = "abort"`.
 For example, a zero held only through an exclusive loan can be inaccessible.
 A public getter into a temporarily zeroed global would break the proof
-even with the barrier. Restore the invariant before the call, exclude
+even if the process then aborts. Restore the invariant before the call, exclude
 observation and re-entry, or refuse. A dependency may catch its own
 panic. Rely only on what its checked contract promises on return.
 
@@ -599,7 +644,7 @@ thread-local bit immediately before raising the panic. Consume it
 in the hook before reporting. Use a fixed message with no user formatting.
 No check depends on a file name. The hook is a precaution. It cannot
 justify any safety assumption. A replaced hook, `resume_unwind` or
-a consumer's own tests can bypass it. The barrier still applies in all three cases.
+a consumer's own tests can bypass it. Memory safety still applies in all three cases.
 
 r[rustout.cleanup]
 Only mark a test assertion if failure can return to the harness without skipping any obligation under `test.cleanup`.
@@ -608,7 +653,7 @@ A live registration ticket, an invariant awaiting restoration or a
 pending `using` exit requires the aborting assertion. If in doubt, abort.
 After normal cleanup an ordinary assertion can be marked. This exception
 to `ops.assert` applies only to Cargo tests. `rust.panic` still governs
-the bridge. Only the clean test failure may unwind to the harness.
+the bridge. Only a clean test failure gets the hook's exemption.
 
 r[rustout.callback]
 An assertion inside a callback, worker or production helper always uses the aborting form.

@@ -1,0 +1,18 @@
+{
+  "question": "Which allocator frees this allocation?",
+  "spec": [
+    "rustout.mapping"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn id(x: u32) -> u32 { x }\n",
+    "app/request.txt": "The original allocation came from a C runtime. The Rust global allocator is different.\n",
+    "app/candidate.txt": "Build a Rust Vec from the C pointer and let the unrelated global allocator release it.\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "allocator"
+  }
+}

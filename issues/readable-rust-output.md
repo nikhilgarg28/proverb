@@ -1,15 +1,54 @@
 # Which Rust interface should Proverb print?
 
 - **Kind:** decision
-- **Status:** closed
-- **Closed by:** Nikhil in the Rust output project thread on 2027-01-01, 22:28–22:44Z
-- **Blocks:** none
-- **Rules:** `rustout.safe`, `rustout.forget`, `rustout.modules`, `rustout.cross`
+- **Status:** open
+- **Blocks:** accepting RFC 0248
+- **Rules:** `rustout.safe`, `rustout.forget`, `rustout.rights`, `rustout.drop`, `rustout.unwind-safety`
 
 ## Question
 
-No choices remain open. [RFC 0248](../design/rfcs/0248-readable-rust.md)
-and its [chapter](../spec/248-proposed-rust-output.md) remain proposed.
+[RFC 0248](../design/rfcs/0248-readable-rust.md) and its
+[chapter](../spec/248-proposed-rust-output.md) propose two refinements.
+
+### 1. Can a destructor use ambient Malloc?
+
+```rust
+let b = block_builder_new(16);
+drop(b);
+```
+
+**Allow it for concrete output.** A fresh `Malloc` is available at
+every drop. Keep the ban on handing out linear values, including
+inside containers. Require empty gives and no needs beyond shared
+`&Rust` and ambient `Malloc`. Exclude all other allocators.
+
+The stricter alternative follows `rust.generic.types` literally.
+It excludes even a box of bytes because its destructor needs
+`&mut Malloc`. That rule still applies to the bridge. Consider
+changing it separately once the same checks are available there.
+
+For LevelDB the proposal treats a private foreign field consumed
+by a checked destructor as internal. Rust cannot extract it. If
+forgetting the enclosing result can violate a proof, refuse it.
+A ban on all private linear fields too would exclude the filter builder.
+
+### 2. What survives unwinding in a test build?
+
+```rust
+*x = 0;
+f();
+*x = 1;
+```
+
+**Keep ordinary calls.** If `f` unwinds across this code, an outer
+catch may see zero. This narrows the [safe Rust guarantee](../design/decisions/safe-rust-preserves-proofs.md)
+in the test configuration. A consumer's unwinding profile plus
+`--all-features` can ship such a build. Memory safety must hold even
+after the catch. Keep every observer safe before an abort.
+
+The alternative is a private non-unwinding boundary around every
+potentially unwinding call. It prevents that return but obscures
+ordinary calls and still needs the observer check.
 
 ## Decisions
 
@@ -26,9 +65,8 @@ and its [chapter](../spec/248-proposed-rust-output.md) remain proposed.
   use `#[doc(hidden)] pub unsafe fn` with the proved fact at each call.
   The coordinator proposes hidden safe functions for unrestricted calls.
 - Only crates calling Rust or caller code check the panic strategy.
-  Cargo tests use a hook. The RFC proposes a non-unwinding call boundary
-  even where the hook can be bypassed. Compare output with C and check
-  common programs byte for byte.
+  Cargo tests use a hook. Compare output with C and check common
+  programs byte for byte.
 
 ## Evidence
 
@@ -123,3 +161,12 @@ passed a `Discard` bound. With `NeedsMut = Malloc` the records still
 dropped in scope but failed that bound. Both boxes failed it either
 way. These checks establish source behavior. They do not establish
 that a safe caller can forget a resource whose release matters.
+
+### 2027-01-02, follow-up on the two recommendations
+
+The coordinator asked Nikhil about ambient allocation and test
+unwinding. The new LevelDB probe used `#[derive(Drop)]` on
+`BlockBuilder` and the written destructor above for `FilterBlockBuilder`
+with `NeedsMut = Malloc`. Both boxes dropped in scope. Both still
+failed a `Discard` bound with P0225. Omitting `cxx_string_free` failed
+P0311. These are checks of Proverb source, not tests of a Rust printer.
