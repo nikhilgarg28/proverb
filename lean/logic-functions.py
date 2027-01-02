@@ -73,6 +73,14 @@ def structural_cases():
     for file, verdict in [("lexgrow2.accept", "accept"), ("loop1.reject", "reject")]:
         path = HERE.parent / "litmus/logic-recursion" / (file + ".prvb")
         yield file.split(".")[0], path.read_text(), verdict
+    for suffix in ("flip", "fixed", "second", "renamed", "field"):
+        name = "repeated-match-" + suffix
+        path = HERE.parent / "litmus/types-logical" / (name + ".accept.prvb")
+        yield name, path.read_text(), "accept"
+    # The first arm still shrinks. A call under addition in the other
+    # arm that keeps the list must rule out the order for the whole body.
+    source = (HERE.parent / "litmus/types-logical/repeated-match-flip.accept.prvb").read_text()
+    yield "repeated_non_decreasing", source.replace("g(Flag::On, t)", "1 + g(Flag::On, xs)"), "reject"
     pair = enum + "logic fn f(x: Chain, y: Chain) -> bool { "
     for name, body, expected in [
         ("loop2", split("x", split("y", "true", "f(Chain::Link(true, x), ty)"),

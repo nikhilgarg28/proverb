@@ -134,6 +134,7 @@ inductive Expr where
   | var (name : String)
   | boolean (b : Bool)
   | numeral (n : Nat)
+  | add (lhs rhs : Expr)
   | call (name : String) (args : List Expr) (opening : Bool)
   | unfoldVariable (name : String)
   | ctor (typeName variant : String) (args : List Expr)
@@ -149,6 +150,7 @@ private inductive Change where
 -- type check also requires the argument to have the parameter's type.
 private def callRows (owner : String) (roots : List String)
     (parts : List (String × String)) : Expr → List (List Change)
+  | .add lhs rhs => callRows owner roots parts lhs ++ callRows owner roots parts rhs
   | .call name xs opening =>
     let nested := xs.flatMap (callRows owner roots parts)
     if name != owner || opening then nested else
@@ -194,6 +196,14 @@ def infer (ctx : Context) : Expr → Build Term
     return ⟨ty, .slot i, [.slot i], []⟩
   | .boolean b => pure ⟨.bool, .boolean b, [.boolean b], []⟩
   | .numeral n => pure ⟨.nat, .numeral n, [.numeral n], []⟩
+  | .add lhs rhs => do
+    -- Keep addition opaque. The recursion check needs the calls in both
+    -- operands, and opening the definition must retain the surrounding sum.
+    let args := [← infer ctx lhs, ← infer ctx rhs]
+    Build.test (atType ctx.owner "logic.fn") (args.all (·.sort == .nat))
+    let add := Value.call "Nat.add"
+    return ⟨.nat, add (args.map Term.value), (← choices ctx args).map add,
+            args.flatMap Term.dependencies⟩
   | .unfoldVariable name => do
     unless ctx.params.any (·.1 == name) do
       return ← .reject (atType ctx.owner "mod.names.lookup")
@@ -313,6 +323,7 @@ def signatures (decls : List Decl) : World :=
     (d.name, {params := d.params.map fun (x,_) => (x,.val,.unit)})}
 
 def Expr.calls : Expr → List String
+  | .add lhs rhs => lhs.calls ++ rhs.calls
   | .call name xs _ => name :: xs.flatMap Expr.calls
   | .ctor _ _ xs => xs.flatMap Expr.calls
   | .cases _ src _ arms => src.calls ++ arms.flatMap Expr.calls

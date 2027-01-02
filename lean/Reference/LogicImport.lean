@@ -25,7 +25,7 @@ private def logicalPattern (f : File) (n : Nat) : Except String (String × List 
   let #[a,b] := (f.children n).filter (fun i => f.kind i == "Ident")
     | throw "expected an enum variant"
   let names ← (f.nodes n).toList.mapM fun pat => do
-    if f.kind pat == "WildcardPat" then return "$unused." ++ toString pat
+    if f.kind pat == "WildPat" then return "$unused." ++ toString pat
     unless f.kind pat == "IdentPat" && (f.children pat).size == 1 do throw "expected field binder"
     ident f pat
   return (f.text a ++ "::" ++ f.text b, names)
@@ -61,6 +61,11 @@ private def expression (f : File) : Nat → Nat → Except String Expr
       let some k := (f.text (← child f n "Int")).toNat? | throw "unsupported logical numeral"
       return .numeral k
     | "ParenExpr" => expression f fuel (← node f n 0)
+    | "BinExpr" =>
+      unless ((f.children n).filter f.isToken).map f.kind == #["Plus"] do
+        throw "unsupported logical operator"
+      let #[a,b] := f.nodes n | throw "expected two operands"
+      return .add (← expression f fuel a) (← expression f fuel b)
     | "CallExpr" | "UnfoldExpr" =>
       let opening := f.kind n == "UnfoldExpr"
       let call ← if opening then node f n 0 else pure n

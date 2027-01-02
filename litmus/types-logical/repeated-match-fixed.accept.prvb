@@ -1,0 +1,21 @@
+//~ question: Does a call on the tail remain structural in both arms when the flag is unchanged?
+//~ spec: logic.fn.total.nested
+
+#[derive(Logical)]
+enum Flag { On, Off }
+
+#[derive(Logical)]
+enum L { Nil, Cons(Nat, L) }
+
+logic fn g(flag: Flag, xs: L) -> Nat {
+    match flag {
+        Flag::On => match xs {
+            L::Nil => 0,
+            L::Cons(_, t) => 1 + g(flag, t),
+        },
+        Flag::Off => match xs {
+            L::Nil => 0,
+            L::Cons(_, t) => g(flag, t),
+        },
+    }
+}

@@ -1,0 +1,21 @@
+//~ question: May both arms change the flag when each matches the same list and takes its tail?
+//~ spec: logic.fn.total.nested
+
+#[derive(Logical)]
+enum Flag { On, Off }
+
+#[derive(Logical)]
+enum L { Nil, Cons(Nat, L) }
+
+logic fn g(flag: Flag, xs: L) -> Nat {
+    match flag {
+        Flag::On => match xs {
+            L::Nil => 0,
+            L::Cons(_, t) => 1 + g(Flag::Off, t),
+        },
+        Flag::Off => match xs {
+            L::Nil => 0,
+            L::Cons(_, t) => g(Flag::On, t),
+        },
+    }
+}

@@ -1,0 +1,24 @@
+//~ question: Do differently named fields of repeated list matches refer to the same head and tail?
+//~ spec: logic.fn.total.nested
+
+#[derive(Logical)]
+enum Flag { On, Off }
+
+#[derive(Logical)]
+enum L { Nil, Cons(Nat, L) }
+
+logic fn g(flag: Flag, xs: L) -> Nat {
+    match flag {
+        Flag::On => match xs {
+            L::Nil => 0,
+            L::Cons(_, t) => g(Flag::Off, t),
+        },
+        Flag::Off => match xs {
+            L::Cons(head, rest) => match xs {
+                L::Nil => 0,
+                L::Cons(value, tail) => head + value + g(Flag::On, tail) + g(flag, rest),
+            },
+            L::Nil => 0,
+        },
+    }
+}

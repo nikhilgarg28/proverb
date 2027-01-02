@@ -28,6 +28,14 @@ as a direct field of `xs`. The second exposes `tail` as a direct field
 of `rest`. Both fields have the type of the same parameter. Calling
 the function on `xs` itself is refused by both checkers.
 
+The same descent can be written in one pattern,
+`Chain::Link(_, Chain::Link(_, tail)) => skip(tail)`. The compiler can
+find the order in either spelling. Its recursor gives the arm a result
+for `rest` only. Lowering still needs a way to obtain the result for
+`tail` from the existing kernel primitives. The driver's
+`nested_direct_fields_count_as_descent` checks that P0312 is reserved
+for a call that fails the order test.
+
 ## Which equation does one opening give?
 
 Use the same `Chain` declaration and check each goal separately.
@@ -77,7 +85,7 @@ the function terminates.
 
 [Nikhil decided](https://github.com/nikhilgarg28/proverb/pull/1354#issuecomment-8299047199)
 to allow this pair of calls on 2 January 2027 at 04:33 UTC.
-At 05:16 UTC he [accepted](https://github.com/nikhilgarg28/proverb/pull/1367#issuecomment-8299632739)
+At 05:16 UTC they [accepted](https://github.com/nikhilgarg28/proverb/pull/1367#issuecomment-8299632739)
 [RFC 0257](../design/rfcs/0257-structural-order.md) for any number of
 parameters. One order must work across all calls, regardless of match
 order.

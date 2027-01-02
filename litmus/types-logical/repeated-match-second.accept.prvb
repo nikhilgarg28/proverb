@@ -1,0 +1,18 @@
+//~ question: Can both arms descend on the second list when one call grows the first?
+//~ spec: logic.fn.total.nested
+
+#[derive(Logical)]
+enum L { Nil, Cons(Nat, L) }
+
+logic fn f(xs: L, ys: L) -> Nat {
+    match xs {
+        L::Nil => match ys {
+            L::Nil => 0,
+            L::Cons(_, t) => f(L::Cons(0, L::Nil), t),
+        },
+        L::Cons(_, s) => match ys {
+            L::Nil => 0,
+            L::Cons(_, t) => f(s, t),
+        },
+    }
+}

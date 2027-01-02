@@ -1,0 +1,24 @@
+//~ question: Can a renamed tail be used under a match on a renamed sibling field?
+//~ spec: logic.fn.total.nested
+
+#[derive(Logical)]
+enum Flag { On, Off }
+
+#[derive(Logical)]
+enum L { Nil, Cons(Flag, L) }
+
+logic fn g(flag: Flag, xs: L) -> bool {
+    match flag {
+        Flag::On => match xs {
+            L::Nil => true,
+            L::Cons(_, t) => g(Flag::Off, t),
+        },
+        Flag::Off => match xs {
+            L::Nil => false,
+            L::Cons(other, rest) => match other {
+                Flag::On => g(Flag::On, rest),
+                Flag::Off => false,
+            },
+        },
+    }
+}
