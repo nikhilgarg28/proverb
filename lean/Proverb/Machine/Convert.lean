@@ -31,15 +31,15 @@ structure Converts (S : Setting) (b : Block S.Vs) (a : Loc) (s d : S.Vs.Ty) (v w
   clear : (b.emptied a).clearable a (S.Vs.size d) 1
 
 /-- The steps of a run of `s` cells from `a`. `none` is an empty cell. -/
-inductive Steps (S : Setting) (c : Nat) (s d : S.Vs.Ty) :
+inductive CellSteps (S : Setting) (c : Nat) (s d : S.Vs.Ty) :
     Loc → List (Option (S.Vs.V × S.Vs.V)) → Mem S.Vs → Mem S.Vs → Prop
-  | nil a m : Steps S c s d a [] m m
-  | skip {a xs m m'} : Steps S c s d (a.elem (S.Vs.size s) 1) xs m m' →
-      Steps S c s d a (none :: xs) m m'
+  | nil a m : CellSteps S c s d a [] m m
+  | skip {a xs m m'} : CellSteps S c s d (a.elem (S.Vs.size s) 1) xs m m' →
+      CellSteps S c s d a (none :: xs) m m'
   | cell {a v w xs m m' b} : m.live a.addr.blk = some b → b.tag = c → Converts S b a s d v w →
-      Steps S c s d (a.elem (S.Vs.size s) 1) xs
+      CellSteps S c s d (a.elem (S.Vs.size s) 1) xs
         (m.set a.addr.blk (b.retyped a d (S.Vs.ghost w))) m' →
-      Steps S c s d a (some (v, w) :: xs) m m'
+      CellSteps S c s d a (some (v, w) :: xs) m m'
 
 variable {S : Setting} {c : Nat} {s d : S.Vs.Ty}
 
@@ -93,7 +93,7 @@ theorem view_retyped {m : Mem S.Vs} {i : Nat} {b : Block S.Vs} (hl : m.live i = 
 
 /-- What a run keeps: memory stays well formed, no raw byte or block
     changes, no holding comes or goes, and no other Corp sees it. -/
-theorem Steps.keeps {a : Loc} {xs} {m m' : Mem S.Vs} (r : Steps S c s d a xs m m') (hm : m.wf) :
+theorem CellSteps.keeps {a : Loc} {xs} {m m' : Mem S.Vs} (r : CellSteps S c s d a xs m m') (hm : m.wf) :
     m'.wf ∧ m'.raw = m.raw ∧ (∀ t, recTotal S m' t = recTotal S m t) ∧
       (∀ t, t ≠ c → m'.view t = m.view t) := by
   induction r with
@@ -132,13 +132,13 @@ theorem Steps.keeps {a : Loc} {xs} {m m' : Mem S.Vs} (r : Steps S c s d a xs m m
 def Relabels (S : Setting) (c : Nat) (s d : S.Vs.Ty) (a : Loc)
     (xs : List (Option (S.Vs.V × S.Vs.V))) (x y : S.F.S c) : Prop :=
   ∀ m rest, m.wf → (S.C c).books (m.view c) (join x rest) →
-    ∃ m', Steps S c s d a xs m m' ∧ (S.C c).books (m'.view c) (join y rest)
+    ∃ m', CellSteps S c s d a xs m m' ∧ (S.C c).books (m'.view c) (join y rest)
 
 /-- `corp.convert`: every Corp's books hold after the call, and the raw
     memory is the same. -/
 theorem convert_step {w : World S} (hw : Inv S w) {a : Loc} {xs} {x y : S.F.S c} {o : Holding S.F}
     (ho : w.own = join (Holding.single c x) o) (R : Relabels S c s d a xs x y) :
-    ∃ m', Steps S c s d a xs w.mem m' ∧ m'.raw = w.mem.raw ∧
+    ∃ m', CellSteps S c s d a xs w.mem m' ∧ m'.raw = w.mem.raw ∧
       Inv S ⟨m', join (Holding.single c y) o⟩ := by
   obtain ⟨hm, hb⟩ := hw
   have hc := hb c
@@ -160,8 +160,8 @@ theorem convert_step {w : World S} (hw : Inv S w) {a : Loc} {xs} {x y : S.F.S c}
     exact h
 
 /-- The steps leave one memory: a run has one result. -/
-theorem Steps.det {a : Loc} {xs} {m m₁ m₂ : Mem S.Vs} (r₁ : Steps S c s d a xs m m₁)
-    (r₂ : Steps S c s d a xs m m₂) : m₁ = m₂ := by
+theorem CellSteps.det {a : Loc} {xs} {m m₁ m₂ : Mem S.Vs} (r₁ : CellSteps S c s d a xs m m₁)
+    (r₂ : CellSteps S c s d a xs m m₂) : m₁ = m₂ := by
   induction r₁ with
   | nil => cases r₂; rfl
   | skip _ ih => cases r₂ with | skip r => exact ih r
@@ -174,10 +174,10 @@ theorem Steps.det {a : Loc} {xs} {m m₁ m₂ : Mem S.Vs} (r₁ : Steps S c s d 
 
 /-- Two runs, one after the other (`relabels_then`). The stake between them
     need not be anyone's. -/
-theorem Steps.append {xs ys} {m₂ m₃ : Mem S.Vs} :
-    ∀ {a : Loc} {m₁}, Steps S c s d a xs m₁ m₂ →
-      Steps S c s d (a.elem (S.Vs.size s) xs.length) ys m₂ m₃ →
-      Steps S c s d a (xs ++ ys) m₁ m₃ := by
+theorem CellSteps.append {xs ys} {m₂ m₃ : Mem S.Vs} :
+    ∀ {a : Loc} {m₁}, CellSteps S c s d a xs m₁ m₂ →
+      CellSteps S c s d (a.elem (S.Vs.size s) xs.length) ys m₂ m₃ →
+      CellSteps S c s d a (xs ++ ys) m₁ m₃ := by
   intro a m₁ r
   have shift : ∀ (a : Loc) n, (a.elem (S.Vs.size s) 1).elem (S.Vs.size s) n =
       a.elem (S.Vs.size s) (n + 1) := by

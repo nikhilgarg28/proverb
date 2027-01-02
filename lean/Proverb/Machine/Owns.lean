@@ -427,7 +427,7 @@ def Made {V : Values} (s d : V.Ty) : Loc → List (Option (V.V × V.V)) → Nat 
     (i = a.addr.blk ∧ r = ⟨a.addr.off, a.cell, d, V.ghost w⟩) ∨
       Made s d (a.elem (V.size s) 1) xs i r
 
-theorem Steps.records {c : Nat} {s d : S.Vs.Ty} {a : Loc} {xs} {m m' : Mem S.Vs} (r : Steps S c s d a xs m m')
+theorem CellSteps.records {c : Nat} {s d : S.Vs.Ty} {a : Loc} {xs} {m m' : Mem S.Vs} (r : CellSteps S c s d a xs m m')
     {t i : Nat} {q : Rec S.Vs} (h : Stored m' t i q) :
     (t = c ∧ Made s d a xs i q) ∨ Stored m t i q := by
   induction r with
@@ -449,7 +449,7 @@ theorem convert_rooted (O : ∀ t, Owning (S.C t)) {w : World S} (hw : Inv S w)
     (hr : Rooted O w.mem) {c : Nat} {s d : S.Vs.Ty} {a : Loc} {xs} {x y : S.F.S c} {o : Holding S.F}
     (ho : w.own = join (Holding.single c x) o) (R : Relabels S c s d a xs x y)
     (K : ∀ i r, Made s d a xs i r → ¬ S.Vs.copyable r.g → (O c).Alone y (r.loc i)) :
-    ∃ m', Steps S c s d a xs w.mem m' ∧ m'.raw = w.mem.raw ∧
+    ∃ m', CellSteps S c s d a xs w.mem m' ∧ m'.raw = w.mem.raw ∧
       Inv S ⟨m', join (Holding.single c y) o⟩ ∧ Rooted O m' := by
   obtain ⟨m', run, raw, inv⟩ := convert_step hw ho R
   refine ⟨m', run, raw, inv, hr.step (fun i r => Made s d a xs i r ∧ Stored m' c i r) ?_ ?_⟩
@@ -485,7 +485,7 @@ inductive Runs (O : ∀ t, Owning (S.C t)) : World S → World S → Prop
       {o : Holding S.F} {m' : Mem S.Vs} :
       Runs O w w' → w'.own = join (Holding.single c x) o → Relabels S c s d a xs x y →
       (∀ i r, Made s d a xs i r → ¬ S.Vs.copyable r.g → (O c).Alone y (r.loc i)) →
-      Steps S c s d a xs w'.mem m' → Runs O w ⟨m', join (Holding.single c y) o⟩
+      CellSteps S c s d a xs w'.mem m' → Runs O w ⟨m', join (Holding.single c y) o⟩
 
 theorem run_rooted (O : ∀ t, Owning (S.C t)) {w0 w : World S} (h0 : Inv S w0)
     (r0 : Rooted O w0.mem) (run : Run S (Keeps O) w0 w) : Rooted O w.mem := by
