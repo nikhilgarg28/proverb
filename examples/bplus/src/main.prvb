@@ -1,0 +1,41 @@
+use bplus::{new, insert, remove, scan};
+
+fn key(seed: u32, i: u32) -> u32 {
+    (seed % 61).wrapping_add(i.wrapping_mul(17)) % 61
+}
+
+// Different traversal orders for insert, delete, and readback.
+pub extern fn bench(seed: u32) -> u32 {
+    let mut tree = new();
+    let mut i = 0u32;
+    while i < 60 {
+        if insert(&mut tree, key(seed, i)) != Some(true) {
+            return 0;
+        }
+        i += 1;
+    }
+    i = 0;
+    while i < 60 {
+        if !remove(&mut tree, key(seed, i)) {
+            return 0;
+        }
+        i += 2;
+    }
+    let mut out = [0u32; 64];
+    let n = scan(&tree, 5, 56, &mut out[..]);
+    let mut sum = n as u32;
+    let mut j = 0usize;
+    while j < n {
+        sum = sum.wrapping_mul(31).wrapping_add(out[j]);
+        j += 1;
+    }
+    sum
+}
+
+fn main() -> u32 {
+    if bench(42) == 2980072629 {
+        0
+    } else {
+        1
+    }
+}

@@ -1,0 +1,52 @@
+--- a/examples/lz4/src/impl.prvb
++++ b/examples/lz4/src/impl.prvb
+@@ -81,4 +81,29 @@
+ }
+
++logic fn from_read(
++    bytes: Bytes,
++    data: Bytes,
++    n: Nat,
++    fits: @(n <= length(data)),
++    _read: @(
++        n + 1 === length(bytes)
++            && forall |j: Nat|
++                j < n
++                    ==> j < length(data)
++                        ==> 1 + j < length(bytes)
++                            ==> u8::model(read_at(data, j, _))
++                                === u8::model(read_at(bytes, 1 + j, _))
++    ),
++) -> @Payload(bytes, data, n) {
++    let copy: @(
++        forall |j: Nat|
++            j < n
++                ==> j < length(data)
++                    ==> 1 + j < length(bytes)
++                        ==> u8::model(read_at(data, j, _)) === u8::model(read_at(bytes, 1 + j, _))
++    ) = _;
++    Payload::Literals @ (_, fits, |j, h| std::logical::sym(copy(j, h, _, _)))
++}
++
+ fn unpack(input: &[u8], out: &mut [u8]) -> (size: usize)
+     needs(
+@@ -120,17 +145,9 @@
+                     )
+             ) = _;
+-            let _all = read(room);
++            let all = read(room);
+             let _size: @(size + 1 === input.len()) = _;
+-            let copy: @(
+-                forall |j: Nat|
+-                    j < size ==> j < out.len() ==> 1 + j < input.len() ==> out[j] === input[1 + j]
+-            ) = _;
+             let data = snapshots(snap!(out));
+             let _length: @(out.len() === length(data)) = _;
+-            let result: @Payload(bytes, data, size) = Payload::Literals @ (
+-                _,
+-                _,
+-                |j, h| std::logical::sym(copy(j, h, _, _)),
+-            );
++            let result = from_read(bytes, data, model!(size), _, all);
+             return size # (_size, _, result);
+         },

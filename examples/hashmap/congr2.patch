@@ -1,0 +1,24 @@
+--- a/examples/hashmap/src/lib.prvb
++++ b/examples/hashmap/src/lib.prvb
+@@ -10,8 +10,8 @@
+     written,
+     kept,
+     modified_length,
+-    trans,
+     congr,
++    congr2,
+     subst,
+     sym,
+ };
+@@ -269,10 +269,7 @@
+     let mut i = hash % slots.len();
+     let home = model!(i);
+     let home_eq: @(K::hash_code(query) % n === home) =
+-        trans(
+-            congr(size, |m: Nat| K::hash_code(query) % m),
+-            congr(sym(hash_eq), |z: Nat| z % slots.len()),
+-        );
++        congr2(sym(hash_eq), size, |h: Nat, d: Nat| h % d);
+     let mut deleted = slots.len();
+     let mut valid: @(deleted <= n) = _;
+     let mut steps = 0usize;

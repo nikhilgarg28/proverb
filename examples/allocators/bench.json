@@ -1,0 +1,6 @@
+{
+  "workload": "replay 96 mixed requests each for an 8-byte pool and a binary buddy arena",
+  "input": 42,
+  "expected": [1338395517, 189463131, 2697806198, 2525202530],
+  "calls": 16384
+}

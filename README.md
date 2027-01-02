@@ -42,6 +42,7 @@ Two rules shape the design:
 | `design/rfcs/` | Numbered proposals, decisions and their rule/example traceability |
 | `litmus/` | Small programs that must be accepted or rejected, one question each |
 | `litmus-packages/` | Declarative multi-package design cases; not yet an executable test suite |
+| [examples/](examples/README.md) | Working programs, proofs, client tests, benchmarks and design studies |
 | [packages/](packages/README.md) | Packages kept and tested with the compiler, such as `mimalloc` and `jemalloc` |
 | `issues/` | Open decisions, design work, tasks and soundness questions |
 | `diagnostics/` | One page per error code |
@@ -49,7 +50,6 @@ Two rules shape the design:
 | `compiler/` | The compiler and the repository's checks |
 | [jitter/](jitter/README.md) | Standalone demand-driven native execution engine and shared artifact store |
 | [website/](website/README.md) | Static website generator, local preview and publishing instructions |
-| `examples/` | Larger programs from the design studies |
 
 Anyone changing the repository starts with [AGENTS.md](AGENTS.md).
 

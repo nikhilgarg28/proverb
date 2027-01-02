@@ -1,0 +1,385 @@
+use json::{Projection, compact, project, valid};
+use json::api::{LastValue, selected, emit, Counter};
+use std::logical::{snapshots, length, Model, read_at};
+
+fn check(input: &[u8], expected: &[u8]) needs(&Abort) {
+    let mut buffer = [0xa5u8; 64];
+    let mut out = &mut buffer[..];
+    let size = compact(&input, &mut out);
+    let n = match size {
+        Some(n) => n,
+        None => return assert(false),
+    };
+    let _trace: @json::Compact(
+        std::logical::snapshots<u8>(snap!(input)),
+        std::logical::snapshots<u8>(snap!(out)),
+        n,
+    ) = _;
+    assert(n == expected.len());
+    let mut i = 0usize;
+    while i < n {
+        assert(out[i] == expected[i]);
+        i += 1;
+    }
+    if n < 64 {
+        assert(out[n] == 0xa5);
+    }
+}
+
+#[test]
+fn numbers_are_tokens() needs(Abort) {
+    let number = [b'-', b'0', b'.', b'0', b'1', b'E', b'+', b'0', b'2'];
+    check(&number[..], &number[..]);
+    let leading = [b'0', b'1'];
+    let exponent = [b'3', b'e', b'-'];
+    let fraction = [b'1', b'.'];
+    let extra = [b'0', b' ', b'1'];
+    assert(!valid(&leading[..]));
+    assert(!valid(&exponent[..]));
+    assert(!valid(&fraction[..]));
+    assert(!valid(&extra[..]));
+    assert(!valid(&number[..0]));
+}
+
+#[test]
+fn whitespace_and_escaped_quote() needs(Abort) {
+    let input = [
+        b'\n',
+        b'[',
+        b' ',
+        b'"',
+        b'\\',
+        b'"',
+        b' ',
+        b'\\',
+        b'\\',
+        b'"',
+        b'\t',
+        b']',
+        b'\r',
+    ];
+    let expected = [b'[', b'"', b'\\', b'"', b' ', b'\\', b'\\', b'"', b']'];
+    check(&input[..], &expected[..]);
+    let mut exact = [0u8; 9];
+    assert(compact(&input[..], &mut exact[..]).is_some());
+    assert(compact(&input[..], &mut exact[..8]).is_none());
+}
+
+#[test]
+fn last_equal_key_wins() needs(Abort) {
+    // {"a":1,"\u0061":[ 2 ]}
+    let document = [
+        b'{',
+        b'"',
+        b'a',
+        b'"',
+        b':',
+        b'1',
+        b',',
+        b'"',
+        b'\\',
+        b'u',
+        b'0',
+        b'0',
+        b'6',
+        b'1',
+        b'"',
+        b':',
+        b'[',
+        b' ',
+        b'2',
+        b' ',
+        b']',
+        b'}',
+    ];
+    let key = [b'a'];
+    let missing = [b'b'];
+    let mut out = [0u8; 3];
+    let n = last_value(&document[..], &key[..], &mut out[..]);
+    assert(
+        match n {
+            Some(count) => count == 3,
+            None => false,
+        },
+    );
+    assert(out[0] == b'[' && out[1] == b'2' && out[2] == b']');
+    assert(project(&document[..], &key[..], &mut out[..2]).is_none());
+    assert(project(&document[..], &missing[..], &mut out[..]).is_none());
+}
+
+#[test]
+fn validate_after_match() needs(Abort) {
+    let document = [b'{', b'"', b'x', b'"', b':', b'1', b',', b'}'];
+    let key = [b'x'];
+    let mut out = [0xa5u8];
+    assert(project(&document[..], &key[..], &mut out[..]).is_none());
+    assert(out[0] == 0xa5);
+    let nested = [b'[', b'{', b'"', b'x', b'"', b':', b'1', b'}', b']'];
+    assert(valid(&nested[..]));
+    assert(project(&nested[..], &key[..], &mut out[..]).is_none());
+}
+
+#[test]
+fn unicode_scalars_only() needs(Abort) {
+    // {"\uD834\uDD1E":0} with a literal UTF-8 key.
+    let document = [
+        b'{',
+        b'"',
+        b'\\',
+        b'u',
+        b'D',
+        b'8',
+        b'3',
+        b'4',
+        b'\\',
+        b'u',
+        b'D',
+        b'D',
+        b'1',
+        b'E',
+        b'"',
+        b':',
+        b'0',
+        b'}',
+    ];
+    let key = [0xf0u8, 0x9d, 0x84, 0x9e];
+    let mut out = [0u8];
+    assert(project(&document[..], &key[..], &mut out[..]).is_some());
+    assert(out[0] == b'0');
+    let lone = [b'"', b'\\', b'u', b'd', b'8', b'0', b'0', b'"'];
+    let surrogate = [34u8, 0xed, 0xa0, 0x80, 34];
+    let overlong = [34u8, 0xe0, 0x80, 0x80, 34];
+    let too_large = [34u8, 0xf4, 0x90, 0x80, 0x80, 34];
+    let control = [b'"', b'\t', b'"'];
+    assert(!valid(&lone[..]));
+    assert(!valid(&surrogate[..]));
+    assert(!valid(&overlong[..]));
+    assert(!valid(&too_large[..]));
+    assert(!valid(&control[..]));
+}
+
+#[test]
+fn nesting_limit() needs(Abort) {
+    let mut input = [b'['; 130];
+    let mut i = 65usize;
+    while i < 130 {
+        input[i] = b']';
+        i += 1;
+    }
+    assert(valid(&input[1..129]));
+    assert(!valid(&input[..]));
+}
+
+fn last_value(input: &[u8], key: &[u8], out: &mut [u8]) -> (size: Option<usize>)
+    gives(
+        @(
+            match size {
+                Some(n) => n <= out.len()
+                    && LastValue(
+                        snapshots<u8>(snap!(input)),
+                        snapshots<u8>(snap!(key)),
+                        snapshots<u8>(snap!(final!(out))),
+                        n,
+                    ),
+                None => true,
+            }
+        ),
+    )
+{
+    let n = project(&input, &key, &mut out)?;
+    let xs = snapshots<u8>(snap!(input));
+    let query = snapshots<u8>(snap!(key));
+    let result = snapshots<u8>(snap!(out));
+    let success: @Projection(xs, query, result, n) = _;
+    let _last = selected(xs, query, result, model!(n), success);
+    Some(n)
+}
+
+#[test]
+fn later_unrelated_names() needs(Abort) {
+    // {"a":1,"a":2,"b":{"a":3}}
+    let doc = [
+        b'{',
+        b'"',
+        b'a',
+        b'"',
+        b':',
+        b'1',
+        b',',
+        b'"',
+        b'a',
+        b'"',
+        b':',
+        b'2',
+        b',',
+        b'"',
+        b'b',
+        b'"',
+        b':',
+        b'{',
+        b'"',
+        b'a',
+        b'"',
+        b':',
+        b'3',
+        b'}',
+        b'}',
+    ];
+    let key = [b'a'];
+    let mut out = [0u8; 1];
+    assert(last_value(&doc[..], &key[..], &mut out[..]) == Some(1));
+    assert(out[0] == b'2');
+    let xs = &doc[..];
+    let target = &key[..];
+    let s = match json::locate(&xs, &target) {
+        Some(s) => s,
+        None => return assert(false),
+    };
+    if s.start < s.end {
+        // A document-sized buffer always suffices. The call uses only
+        // locate's range and parse evidence and the nonempty branch.
+        let mut second = [0u8; 25];
+        assert(emit(&xs, &target, s, &mut second[..]) == 1);
+        assert(second[0] == b'2');
+        assert(s.start == 11 && s.end == 12);
+    } else {
+        assert(false);
+    }
+}
+
+#[test]
+fn key_must_match_through_the_end() needs(Abort) {
+    // {"a":0,"aa":1,"a\u0000":2}
+    let doc = [
+        b'{',
+        b'"',
+        b'a',
+        b'"',
+        b':',
+        b'0',
+        b',',
+        b'"',
+        b'a',
+        b'a',
+        b'"',
+        b':',
+        b'1',
+        b',',
+        b'"',
+        b'a',
+        b'\\',
+        b'u',
+        b'0',
+        b'0',
+        b'0',
+        b'0',
+        b'"',
+        b':',
+        b'2',
+        b'}',
+    ];
+    let mut out = [0u8; 1];
+    let key = [b'a', 0u8];
+    assert(last_value(&doc[..], &key[..1], &mut out[..]) == Some(1));
+    assert(out[0] == b'0');
+    assert(last_value(&doc[..], &key[..], &mut out[..]) == Some(1));
+    assert(out[0] == b'2');
+    let invalid = [b'a', 0xc2u8];
+    assert(project(&doc[..], &invalid[..], &mut out[..]).is_none());
+}
+
+// Outside the package this result needs no failure case.
+fn counter(input: &[u8], key: &[u8], out: &mut [u8]) -> (n: usize)
+    needs(
+        @Counter(snapshots(snap!(input)), snapshots(snap!(key))),
+        @(input.len() <= out.len() + key.len() + 5),
+    )
+    gives(
+        @(n <= out.len()),
+        @LastValue(
+            snapshots(snap!(input)),
+            snapshots(snap!(key)),
+            snapshots(snap!(final!(out))),
+            n,
+        ),
+    )
+{
+    let n = match project(&input, &key, &mut out) {
+        Some(n) => n,
+        None => std::ops::unreachable(_),
+    };
+    let xs = snapshots(snap!(input));
+    let k = snapshots(snap!(key));
+    let result = snapshots(snap!(out));
+    let _last = selected(xs, k, result, model!(n), _);
+    n
+}
+
+// Exhibit a family of requests without assuming any fact about a parser.
+fn single_digit(c: u8, d: u8) needs(&Abort, @(97 <= c), @(c <= 122), @(48 <= d), @(d <= 57)) {
+    let doc = [b'{', b'"', c, b'"', b':', d, b'}'];
+    let name = [c];
+    let mut buffer = [0u8];
+    let input = &doc[..];
+    let key = &name[..];
+    let xs = snapshots(snap!(input));
+    let k = snapshots(snap!(key));
+    let _len: @(length(xs) === 7) = _;
+    let _one: @(length(k) === 1) = _;
+    let _key: @(u8::model(read_at(k, 0, _)) === c) = _;
+    let _name: @(u8::model(read_at(xs, 2, _)) === c) = _;
+    let _d: @(u8::model(read_at(xs, 5, _)) === d) = _;
+    let _valid: @Counter(xs, k) = Counter::Object(6) @ (
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        |i: Nat, _b, _z| {
+            let _at: @(i === 0) = _;
+            prove!(_) by |g: std::proof::Goal| g.search(names!())
+        },
+        |i: Nat, _a, _b, _h| {
+            let _at: @(i === 5) = _;
+            prove!(_) by |g: std::proof::Goal| g.search(names!())
+        },
+    );
+    let n = counter(&input, &key, &mut buffer[..]);
+    assert(n == 1);
+    assert(buffer[0] == d);
+}
+
+#[test]
+fn counter_witnesses() needs(Abort) {
+    single_digit(b'a', b'0');
+    single_digit(b'z', b'9');
+}
+
+#[test]
+fn counter_exact_space_and_exclusions() needs(Abort) {
+    let doc = [b'{', b'"', b'i', b'd', b'"', b':', b'1', b'0', b'2', b'}'];
+    let name = [b'i', b'd'];
+    let mut out = [0u8; 3];
+    let n = match project(&doc[..], &name[..], &mut out[..]) {
+        Some(n) => n,
+        None => return assert(false),
+    };
+    assert(n == 3);
+    assert(out[0] == b'1' && out[1] == b'0' && out[2] == b'2');
+    assert(project(&doc[..], &name[..], &mut out[..2]).is_none());
+    let other = [b'i', b'x'];
+    assert(project(&doc[..], &other[..], &mut out[..]).is_none());
+    let leading = [b'{', b'"', b'i', b'd', b'"', b':', b'0', b'2', b'}'];
+    assert(project(&leading[..], &name[..], &mut out[..]).is_none());
+    let extra = [b'{', b'"', b'i', b'd', b'"', b':', b'2', b'x', b'}'];
+    assert(project(&extra[..], &name[..], &mut out[..]).is_none());
+    let empty = [b'{', b'"', b'"', b':', b'0', b'}'];
+    assert(project(&empty[..], &name[..0], &mut out[..1]).is_some());
+    assert(out[0] == b'0');
+    let signed = [b'{', b'"', b'i', b'd', b'"', b':', b'-', b'2', b'}'];
+    assert(project(&signed[..], &name[..], &mut out[..2]).is_some());
+    assert(out[0] == b'-' && out[1] == b'2');
+}

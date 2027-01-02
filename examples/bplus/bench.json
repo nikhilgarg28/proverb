@@ -1,0 +1,6 @@
+{
+  "workload": "insert 60 permuted keys, erase 30, scan [5, 56) and fold the results",
+  "input": 42,
+  "expected": [2980072629, 215472390, 987594898, 387772807],
+  "calls": 16384
+}

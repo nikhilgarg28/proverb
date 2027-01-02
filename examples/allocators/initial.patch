@@ -1,0 +1,96 @@
+--- a/examples/allocators/src/impl.prvb
++++ b/examples/allocators/src/impl.prvb
+@@ -592,13 +592,28 @@
+ }
+
+ fn reclaim(width: u8) needs(@(0 < width), @(width <= 64)) {
+-    let mut bytes = [0u8; 64];
++    let zero = 0u8;
++    let mut bytes = [zero; 64];
+     let mut tags = &mut bytes[..];
+-    reset(&mut tags);
+     let initial = snapshots(snap!(tags));
++    prove!(Free(initial, 0, 64))
++        by {
++            let x = snap!(zero);
++            let val: @(u8::model(x) === 0) = _;
++            let len: @(length(initial) === 64) = _;
++            Free::Clear @ (
++                _,
++                |j: Nat, _p, _q| {
++                    let b: @(j < length(initial)) = _;
++                    let same: @(read_at(initial, j, b) === x) =
++                        std::logical::repeated_at(64, x, j)(b);
++                    trans(congr(same, |byte: Snap<u8>| u8::model(byte)), val)
++                },
++            )
++        };
+     prove!(Fit(initial, 0, width))
+         by {
+-            let fits: @(forall |w: Nat| 0 < w ==> w <= 64 ==> Fit(initial, 0, w)) = _;
++            let fits = prefix_fits(initial, 64, _);
+             fits(model!(width), _, _)
+         };
+     let Some(p) =
+@@ -622,9 +637,12 @@
+                 _,
+             )
+         };
+-    let Some(base) =
+-        take(&mut tags, 64) else {
+-            std::ops::unreachable(_)
+-        };
+-    prove!(base === 0);
++    let last = take(&mut tags, 64);
++    prove!(last === Some(0))
++        by {
++            match last {
++                Some(_base) => _,
++                None => std::ops::unreachable(_),
++            }
++        };
+ }
+--- a/examples/allocators/src/spec.prvb
++++ b/examples/allocators/src/spec.prvb
+@@ -157,10 +157,14 @@
+ // No allocation may strand bytes once it is released.
+ #[cfg(false)]
+ fn reclaim(width: u8) needs(@(0 < width), @(width <= 64)) {
+-    let mut bytes = [0u8; 64];
++    let zero = 0u8;
++    let mut bytes = [zero; 64];
+     let mut tags = &mut bytes[..];
+-    reset(&mut tags);
+     let initial = snapshots(snap!(tags));
++    prove!(Free(initial, 0, 64))
++        by {
++            todo
++        };
+     prove!(Fit(initial, 0, width))
+         by {
+             todo
+@@ -175,9 +179,9 @@
+         by {
+             todo
+         };
+-    let Some(base) =
+-        take(&mut tags, 64) else {
+-            std::ops::unreachable(_)
++    let last = take(&mut tags, 64);
++    prove!(last === Some(0))
++        by {
++            todo
+         };
+-    prove!(base === 0);
+ }
+--- a/examples/check_scenarios.py
++++ b/examples/check_scenarios.py
+@@ -16,7 +16,7 @@
+     "lz4": {"encode_then_decode": 1, "long_roundtrip": 0},
+     "json": {"locate_then_emit": 1},
+     "bplus": {"round_trip": 1, "partition": 1},
+-    "allocators": {"two_sizes": 1, "reclaim": 2, "first_fit": 1},
++    "allocators": {"two_sizes": 1, "reclaim": 4, "first_fit": 1},
+ }
+ TEMPLATE = re.compile(rb"(?m)^#\[cfg\(false\)\]\nfn (\w+)\b")
+ HOLE = re.compile(rb"(?m)^( +)by \{\n\1    (todo)\n\1\};")

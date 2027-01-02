@@ -1,0 +1,441 @@
+use super::{Child, Tree};
+use super::api::{Page, Ordered, Slot, Member, Increasing, Covered, Prefix};
+use super::pages::{Found, cell};
+use std::logical::{length, read_at, Model, ModelOf, subst, congr, sym, kept, written};
+use std::proof::Goal;
+
+// Earlier qualifying positions have an output rank. Later ones follow
+// every value already emitted.
+pub(crate) prop Progress(xs: Page, n: Nat, i: Nat, j: Nat, a: Nat, b: Nat, x: Nat) {
+    Passed(r: Nat) => {
+        (8 * a + b < 8 * i + j) && r < n && n <= length(xs) && x === u32::model(read_at(xs, r, _))
+    }
+    Ahead => {
+        (8 * i + j <= 8 * a + b) && n <= length(xs)
+            && forall |p: Nat| p < n ==> u32::model(read_at(xs, p, _)) < x
+    }
+}
+
+pub(crate) prop Cursor(t: ModelOf<Tree>, lo: Nat, hi: Nat, xs: Page, n: Nat, i: Nat, j: Nat) {
+    At => {
+        Increasing(xs, n)
+            && forall |a: Nat, b: Nat, x: Nat|
+                Slot(t, a, b, x) ==> lo <= x ==> x < hi ==> Progress(xs, n, i, j, a, b, x)
+    }
+}
+
+pub(crate) logic fn begin_at(
+    t: ModelOf<Tree>,
+    lo: Nat,
+    hi: Nat,
+    xs: Page,
+    i: Nat,
+    start: @(
+        Ordered(t) ==> forall |a: Nat, b: Nat, x: Nat| Slot(t, a, b, x) ==> lo <= x ==> i <= a
+    ),
+) -> @(Ordered(t) ==> Cursor(t, lo, hi, xs, 0, i, 0)) {
+    |ok| {
+        let sorted: @Increasing(xs, 0) = Increasing::Strict @ (
+            _,
+            |_p, _q, _lt, _end| unreachable(_),
+        );
+        Cursor::At @ (
+            sorted,
+            |a: Nat, b: Nat, x: Nat, slot, lower, _upper| {
+                let _page = start(ok, a, b, x, slot, lower);
+                Progress::Ahead @ (_, _, |_p, _h| unreachable(_))
+            },
+        )
+    }
+}
+
+// If a qualifying slot were still ahead on this page, its index
+// would contradict either the used count or the physical capacity.
+pub(crate) logic fn after_leaf<lo: Nat, hi: Nat, xs: Page, n: Nat, i: Nat, j: Nat>(
+    t: ModelOf<Tree>,
+    page: ModelOf<Child>,
+    row: @Found(t, i, page),
+    bounded: @(j <= 8),
+    done: @(j < 8 ==> page.used <= j),
+    prev: @(Ordered(t) ==> Cursor(t, lo, hi, xs, n, i, j)),
+) -> @(Ordered(t) ==> Cursor(t, lo, hi, xs, n, i + 1, 0)) {
+    |ok| {
+        let Ordered::Pages @ (_, fits, _, _) = ok;
+        let Cursor::At @ (sorted, advance) = prev(ok);
+        Cursor::At @ (
+            sorted,
+            |a: Nat, b: Nat, x: Nat, slot, l, h| {
+                let prior = advance(a, b, x, slot, l, h);
+                match prior {
+                    Progress::Passed(r) @ (_passed, bound, len, key) => Progress::Passed(r) @ (
+                        _,
+                        bound,
+                        len,
+                        key,
+                    ),
+                    Progress::Ahead @ (_next, len, less) => {
+                        let _bound8 = fits(a, b, x, slot);
+                        if decide!(a === i) {
+                            let _end = done(_);
+                            let index: @(a === i) = _;
+                            let here: @Slot(t, i, b, x) =
+                                subst(index, |p: Nat| Slot(t, p, b, x), slot);
+                            let Slot::At(p) @ (_active, _root, _eq, _bound, _, _) = here;
+                            let Found::Here @ (_, _read) = row;
+                            let same: @(p === page) = _;
+                            let _size = congr(same, |c: ModelOf<Child>| c.used);
+                            unreachable(_)
+                        } else {
+                            Progress::Ahead @ (_, len, less)
+                        }
+                    },
+                }
+            },
+        )
+    }
+}
+
+logic fn less(
+    t: ModelOf<Tree>,
+    a: Nat,
+    b: Nat,
+    x: Nat,
+    i: Nat,
+    j: Nat,
+    y: Nat,
+    ok: @Ordered(t),
+    left: @Slot(t, a, b, x),
+    right: @Slot(t, i, j, y),
+    position: @(8 * a + b < 8 * i + j),
+) -> @(x < y) {
+    let Ordered::Pages @ (_, _, order, _) = ok;
+    let _lt = order(a, b, x, i, j, y, left, right);
+    _
+}
+
+logic fn at_most(
+    t: ModelOf<Tree>,
+    a: Nat,
+    b: Nat,
+    x: Nat,
+    i: Nat,
+    j: Nat,
+    y: Nat,
+    ok: @Ordered(t),
+    left: @Slot(t, a, b, x),
+    right: @Slot(t, i, j, y),
+    position: @(8 * a + b <= 8 * i + j),
+) -> @(x <= y) {
+    let Ordered::Pages @ (_, _, order, _) = ok;
+    let _gt = order(i, j, y, a, b, x, right, left);
+    _
+}
+
+pub(crate) logic fn skip_key<lo: Nat, hi: Nat, xs: Page, n: Nat, i: Nat, j: Nat, key: Nat>(
+    t: ModelOf<Tree>,
+    prev: @(Ordered(t) ==> Cursor(t, lo, hi, xs, n, i, j)),
+    current: @Slot(t, i, j, key),
+    below: @(key < lo),
+) -> @(Ordered(t) ==> Cursor(t, lo, hi, xs, n, i, j + 1)) {
+    |ok| {
+        let Cursor::At @ (sorted, advance) = prev(ok);
+        Cursor::At @ (
+            sorted,
+            |a: Nat, b: Nat, x: Nat, slot, l, h| {
+                let prior = advance(a, b, x, slot, l, h);
+                match prior {
+                    Progress::Passed(r) @ (_passed, bound, len, value) => Progress::Passed(r) @ (
+                        _,
+                        bound,
+                        len,
+                        value,
+                    ),
+                    Progress::Ahead @ (_next, len, smaller) => {
+                        if decide!(8 * a + b <= 8 * i + j) {
+                            let _early = at_most(t, a, b, x, i, j, key, ok, slot, current, _);
+                            unreachable(_)
+                        } else {
+                            Progress::Ahead @ (_, len, smaller)
+                        }
+                    },
+                }
+            },
+        )
+    }
+}
+
+pub(crate) prop Added(old: Page, xs: Page, n: Nat, key: Nat) {
+    Cell => {
+        n < length(xs) && n < length(old) && key === u32::model(read_at(xs, n, _))
+            && forall |p: Nat|
+                p < n ==> u32::model(read_at(xs, p, _)) === u32::model(read_at(old, p, _))
+    }
+}
+
+logic fn append_sorted(
+    old: Page,
+    xs: Page,
+    n: Nat,
+    key: Nat,
+    write: @Added(old, xs, n, key),
+    sorted: @Increasing(old, n),
+    smaller: @(
+        forall |p: Nat|
+            p < n ==> forall |h: @(p < length(old))| u32::model(read_at(old, p, h)) < key
+    ),
+) -> @Increasing(xs, n + 1) {
+    let Added::Cell @ (_room, _space, _put, kept) = write;
+    let Increasing::Strict @ (_, ordered) = sorted;
+    Increasing::Strict @ (
+        _,
+        |p: Nat, q: Nat, _lt, _end| {
+            let _at = kept(p, _);
+            if decide!(q < n) {
+                let _also = kept(q, _);
+                let _less = ordered(p, q, _, _);
+                prove!(_) by |g: Goal| g.search(names!())
+            } else {
+                let _eq: @(q === n) = _;
+                let _before = smaller(p, _, _);
+                prove!(_) by |g: Goal| g.search(names!())
+            }
+        },
+    )
+}
+
+// The current slot is eligible, so it was ahead. Its proof places
+// the new key above every previous output. Advance each query in turn.
+pub(crate) logic fn emit<lo: Nat, hi: Nat, old: Page, xs: Page, n: Nat, i: Nat, j: Nat, key: Nat>(
+    t: ModelOf<Tree>,
+    prev: @(Ordered(t) ==> Cursor(t, lo, hi, old, n, i, j)),
+    current: @Slot(t, i, j, key),
+    lower: @(lo <= key),
+    upper: @(key < hi),
+    write: @Added(old, xs, n, key),
+) -> @(Ordered(t) ==> Cursor(t, lo, hi, xs, n + 1, i, j + 1)) {
+    |ok| {
+        let Cursor::At @ (sorted, advance) = prev(ok);
+        let Added::Cell @ (_room, _space, _put, kept) = write;
+        let here = advance(i, j, key, current, lower, upper);
+        let after: @Increasing(xs, n + 1) = match here {
+            Progress::Passed(_r) @ (_early, _, _, _) => unreachable(_),
+            Progress::Ahead @ (_, _, smaller) => append_sorted(
+                old,
+                xs,
+                n,
+                key,
+                write,
+                sorted,
+                |p, h, _bound| smaller(p, h),
+            ),
+        };
+        Cursor::At @ (
+            after,
+            |a: Nat, b: Nat, x: Nat, slot, l, h| {
+                let prior = advance(a, b, x, slot, l, h);
+                match prior {
+                    Progress::Passed(r) @ (_passed, bound, _len, _value) => {
+                        let _same = kept(r, bound);
+                        Progress::Passed(r) @ (_, _, _, _)
+                    },
+                    Progress::Ahead @ (_next, _len, smaller) => {
+                        if decide!(8 * a + b <= 8 * i + j) {
+                            let _first = at_most(t, a, b, x, i, j, key, ok, slot, current, _);
+                            let _last = at_most(t, i, j, key, a, b, x, ok, current, slot, _);
+                            Progress::Passed(n) @ (_, _, _, _)
+                        } else {
+                            let _lt = less(t, i, j, key, a, b, x, ok, current, slot, _);
+                            Progress::Ahead @ (
+                                _,
+                                _,
+                                |p: Nat, _before| {
+                                    if decide!(p < n) {
+                                        let _same = kept(p, _);
+                                        let _smaller = smaller(p, _);
+                                        prove!(_) by |g: Goal| g.search(names!())
+                                    } else {
+                                        let _eq: @(p === n) = _;
+                                        prove!(_) by |g: Goal| g.search(names!())
+                                    }
+                                },
+                            )
+                        }
+                    },
+                }
+            },
+        )
+    }
+}
+
+// At either exit, a qualifying slot still ahead implies a full buffer.
+// Earlier slots keep their output rank.
+logic fn finish<lo: Nat, hi: Nat, xs: Page, n: Nat, i: Nat, j: Nat>(
+    t: ModelOf<Tree>,
+    prev: @(Ordered(t) ==> Cursor(t, lo, hi, xs, n, i, j)),
+    stopped: @(
+        Ordered(t)
+            ==> forall |a: Nat, b: Nat, x: Nat|
+                Slot(t, a, b, x) ==> x < hi ==> 8 * i + j <= 8 * a + b ==> n === length(xs)
+    ),
+) -> @(Ordered(t) ==> Prefix(t, lo, hi, xs, n)) {
+    |ok| {
+        let Cursor::At @ (sorted, advance) = prev(ok);
+        Prefix::First @ (
+            sorted,
+            |x, member, lower, upper| {
+                let query: @Member(t, x) = member;
+                let Member::At(a, b) @ slot = query;
+                let progress = advance(a, b, x, slot, lower, upper);
+                let answer: @Covered(xs, n, x) = match progress {
+                    Progress::Passed(r) @ (_, bound, len, key) => Covered::Hit(r) @ (
+                        bound,
+                        len,
+                        key,
+                    ),
+                    Progress::Ahead @ (next, _, smaller) => {
+                        let full = stopped(ok, a, b, x, slot, upper, next);
+                        Covered::Full @ (full, smaller)
+                    },
+                };
+                answer
+            },
+        )
+    }
+}
+
+pub(crate) logic fn at_end<lo: Nat, hi: Nat, xs: Page, n: Nat, i: Nat>(
+    t: ModelOf<Tree>,
+    prev: @(Ordered(t) ==> Cursor(t, lo, hi, xs, n, i, 0)),
+    done: @(t.count <= i),
+) -> @(Ordered(t) ==> Prefix(t, lo, hi, xs, n)) {
+    finish(
+        t,
+        prev,
+        |ok, a, b, x, slot, _upper, _next| {
+            let Ordered::Pages @ (_, fits, _, _) = ok;
+            let _eight = fits(a, b, x, slot);
+            let Slot::At(_p) @ (_active, _, _, _, _, _) = slot;
+            unreachable(_)
+        },
+    )
+}
+
+pub(crate) logic fn at_limit<lo: Nat, hi: Nat, xs: Page, n: Nat, i: Nat, j: Nat, key: Nat>(
+    t: ModelOf<Tree>,
+    prev: @(Ordered(t) ==> Cursor(t, lo, hi, xs, n, i, j)),
+    current: @Slot(t, i, j, key),
+    done: @(key < hi ==> n === length(xs)),
+) -> @(Ordered(t) ==> Prefix(t, lo, hi, xs, n)) {
+    finish(
+        t,
+        prev,
+        |ok, a, b, x, slot, _upper, next| {
+            let _le = at_most(t, i, j, key, a, b, x, ok, current, slot, next);
+            done(_)
+        },
+    )
+}
+
+pub(crate) logic fn vacuous(
+    t: ModelOf<Tree>,
+    lo: Nat,
+    hi: Nat,
+    xs: Page,
+    empty: @(0 < t.count ==> t.count <= 16 ==> hi <= lo),
+) -> @(Ordered(t) ==> Prefix(t, lo, hi, xs, 0)) {
+    |ok| {
+        let Ordered::Pages @ (cap, _, _, _) = ok;
+        let sorted: @Increasing(xs, 0) = Increasing::Strict @ (
+            _,
+            |_p, _q, _lt, _end| unreachable(_),
+        );
+        Prefix::First @ (
+            sorted,
+            |_x, member, _low, _high| {
+                let Member::At(_a, _b) @ slot = member;
+                let Slot::At(_p) @ (_active, _, _, _, _, _) = slot;
+                let _stop = empty(_, cap);
+                unreachable(_)
+            },
+        )
+    }
+}
+
+pub(crate) logic fn added(old: Page, k: Nat, v: Snap<u32>, fits: @(k < length(old))) -> @Added(
+    old,
+    std::logical::modify(old, k, |_x: Snap<u32>| v),
+    k,
+    u32::model(v),
+) {
+    let xs = std::logical::modify(old, k, |_x: Snap<u32>| v);
+    let eq = std::logical::modified_length(old, k, |_x: Snap<u32>| v);
+    let still: @(k < length(xs)) = subst(sym(eq), |n: Nat| k < n, fits);
+    let put: @(read_at(xs, k, still) === v) = written(old, k, |_x: Snap<u32>| v)(fits, still);
+    let value = congr(sym(put), |z: Snap<u32>| u32::model(z));
+    Added::Cell @ (
+        still,
+        fits,
+        value,
+        |p, _earlier| {
+            let h: @(read_at(xs, p, _) === read_at(old, p, _)) =
+                kept(old, k, |_x: Snap<u32>| v, p)(_, _, _);
+            congr(h, |z: Snap<u32>| u32::model(z))
+        },
+    )
+}
+
+// With one active slot, every membership proof identifies that same
+// position and key. This gives a concrete witness for Ordered.
+pub(crate) logic fn single_slot(
+    t: ModelOf<Tree>,
+    row: ModelOf<Child>,
+    key: Nat,
+    count: @(t.count === 1),
+    page: @Found(t, 0, row),
+    used: @(row.used === 1),
+    index: @(0 < length(row.keys)),
+    value: @(key === read_at<Nat>(row.keys, 0, index)),
+    a: Nat,
+    b: Nat,
+    x: Nat,
+    slot: @Slot(t, a, b, x),
+) -> @(a === 0 && b === 0 && x === key) {
+    let Slot::At(_p) @ (_active, _in_root, _get, _bound, _in_keys, _read) = slot;
+    let first: @(a === 0) = _;
+    let here: @Slot(t, 0, b, x) = subst(first, |i: Nat| Slot(t, i, b, x), slot);
+    let Slot::At(q) @ (_, _, _other, _less, _within, _actual) = here;
+    let Found::Here @ (_, _the_page) = page;
+    let eq: @(q === row) = _;
+    let _size = congr(eq, |c: ModelOf<Child>| c.used);
+    let _only: @(b === 0) = _;
+    let same = congr(eq, |c: ModelOf<Child>| c.keys);
+    let read = cell<Nat>(same, b, x, _within, _, _actual);
+    let _expected: @(x === key) = prove!(_) by |g: Goal| g.search(names!());
+    _
+}
+
+pub(crate) logic fn single_order(
+    t: ModelOf<Tree>,
+    key: Nat,
+    count: @(t.count === 1),
+    unique: @(
+        forall |a: Nat, b: Nat, x: Nat| Slot(t, a, b, x) ==> (a === 0 && b === 0 && x === key)
+    ),
+) -> @Ordered(t) {
+    Ordered::Pages @ (
+        _,
+        |a, b, x, slot| {
+            let _first = unique(a, b, x, slot);
+            _
+        },
+        |a, b, x, i, j, y, left, right| {
+            let _first = unique(a, b, x, left);
+            let _second = unique(i, j, y, right);
+            _
+        },
+        |a, b, x, _i, _page, slot, _lt, _active, _bound, _here| {
+            let _first = unique(a, b, x, slot);
+            unreachable(_)
+        },
+    )
+}

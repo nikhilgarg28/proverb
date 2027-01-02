@@ -1,0 +1,75 @@
+use std::logical::{List, length, read_at, trans};
+
+pub prop RangeEq<X: Logical + Copy>(a: List<X>, u: Nat, b: List<X>, w: Nat, n: Nat) {
+    ByIndex => {
+        u + n <= length(a) && w + n <= length(b)
+            && forall |i: Nat| i < n ==> read_at(a, u + i, _) === read_at(b, w + i, _)
+    }
+}
+
+pub logic fn compose<
+    X: Logical + Copy,
+    a: List<X>,
+    u: Nat,
+    b: List<X>,
+    w: Nat,
+    c: List<X>,
+    z: Nat,
+    n: Nat,
+>(ab: @(RangeEq(a, u, b, w, n)), bc: @(RangeEq(b, w, c, z, n))) -> @(RangeEq(a, u, c, z, n)) {
+    let RangeEq::ByIndex @ (a_fits, _, left) = ab;
+    let RangeEq::ByIndex @ (_, c_fits, right) = bc;
+    RangeEq::ByIndex @ (
+        a_fits,
+        c_fits,
+        |i: Nat, h: @(i < n)| {
+            let ab_i: @(read_at(a, u + i, _) === read_at(b, w + i, _)) = left(i, h);
+            let bc_i: @(read_at(b, w + i, _) === read_at(c, z + i, _)) = right(i, h);
+            trans(ab_i, bc_i)
+        },
+    )
+}
+
+pub logic fn join<
+    X: Logical + Copy,
+    a: List<X>,
+    u: Nat,
+    b: List<X>,
+    w: Nat,
+    m: Nat,
+    p: Nat,
+    q: Nat,
+    n: Nat,
+>(left: @(RangeEq(a, u, b, w, m)), right: @(RangeEq(a, p, b, q, n))) -> @(
+    RangeEq(a, u, b, w, m + n)
+)
+    needs(@(u + m === p), @(w + m === q))
+{
+    let RangeEq::ByIndex @ (_, _, first) = left;
+    let RangeEq::ByIndex @ (_, _, second) = right;
+    RangeEq::ByIndex @ (
+        _,
+        _,
+        |i, _p| {
+            if decide!(i < m) {
+                first(i, _)
+            } else {
+                let j: Nat = i - m;
+                let _ix: @(p + j === u + i) = _;
+                let _iy: @(q + j === w + i) = _;
+                let _same = second(j, _);
+                prove!(_) by |g: std::proof::Goal| g.search(names!())
+            }
+        },
+    )
+}
+
+pub logic fn at<X: Logical + Copy, a: List<X>, u: Nat, b: List<X>, w: Nat, n: Nat, j: Nat>(
+    same: @(RangeEq(a, u, b, w, n)),
+    inside: @(j < n),
+) -> @(read_at(a, u + j, _) === read_at(b, w + j, _))
+    needs(@(u + j < length(a)), @(w + j < length(b)))
+{
+    let RangeEq::ByIndex @ (_, _, cells) = same;
+    cells(j, inside)
+}

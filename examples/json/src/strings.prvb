@@ -1,0 +1,532 @@
+use std::logical::{length, List, snapshots, pow};
+use super::{take, eat, Byte};
+
+// Accumulate one scalar. A continuation byte is permitted only when
+// there is still a slot for it in the encoding selected by the lead.
+pub prop Pending(xs: List<Snap<u8>>, start: Nat, pos: Nat, n: Nat, min: Nat, code: Nat) {
+    Lead(c: Nat) => {
+        Byte(xs, start, c) && pos === start + 1 && 194 <= c && c <= 244
+            && (c < 224 ==> n === 1 && min === 128 && code === (c & 31))
+            && (224 <= c ==> c < 240 ==> n === 2 && min === 2048 && code === (c & 15))
+            && (240 <= c ==> n === 3 && min === 65536 && code === (c & 7))
+    }
+    More(i: Nat, prev: Nat, k: Nat, c: Nat) => {
+        Pending(xs, start, i, k, min, prev) && k === n + 1 && Byte(xs, i, c) && 128 <= c && c <= 191
+            && pos === i + 1
+            && code === (((prev * 64) % pow(2, 32)) | (c & 63))
+    }
+}
+
+pub prop Scalar(xs: List<Snap<u8>>, start: Nat, end: Nat, v: Nat) {
+    Ascii => {
+        Byte(xs, start, v) && v < 128 && end === start + 1
+    }
+    Multi(n: Nat, min: Nat) => {
+        Pending(xs, start, end, n, min, v) && n === 0 && min <= v && v <= 1114111
+            && !(55296 <= v && v <= 57343)
+    }
+}
+
+// A failed read of the requested key has to explain the mismatch too.
+pub prop NoScalar(xs: List<Snap<u8>>, start: Nat) {
+    End => {
+        start === length(xs)
+    }
+    Invalid(c: Nat) => {
+        Byte(xs, start, c) && 128 <= c && (c < 194 || c > 244)
+    }
+    Short(i: Nat, n: Nat, min: Nat, v: Nat) => {
+        Pending(xs, start, i, n, min, v) && 0 < n && i === length(xs)
+    }
+    BadByte(i: Nat, n: Nat, min: Nat, v: Nat, c: Nat) => {
+        Pending(xs, start, i, n, min, v) && 0 < n && Byte(xs, i, c) && (c < 128 || c > 191)
+    }
+    BadCode(n: Nat, min: Nat, v: Nat, i: Nat) => {
+        Pending(xs, start, i, n, min, v) && n === 0
+            && (v < min || v > 1114111 || (55296 <= v && v <= 57343))
+    }
+}
+
+fn initial(lead: u8) -> (code: u32, count: u8, min: u32)
+    gives(
+        @(lead < 224 ==> count === 1 && min === 128 && code === (lead & 31)),
+        @(224 <= lead ==> lead < 240 ==> count === 2 && min === 2048 && code === (lead & 15)),
+        @(240 <= lead ==> count === 3 && min === 65536 && code === (lead & 7)),
+    )
+{
+    if lead < 0xe0 {
+        return ((lead & 31) as u32, 1u8, 0x80u32);
+    }
+    if lead < 0xf0 {
+        return ((lead & 15) as u32, 2u8, 0x800u32);
+    }
+    ((lead & 7) as u32, 3u8, 0x10000u32)
+}
+
+fn utf8(input: &[u8], pos: &mut usize) -> (result: Option<u32>)
+    needs(@(pos <= input.len()))
+    gives(
+        @(pos <= final!(pos)),
+        @(final!(pos) <= input.len()),
+        @(
+            match result {
+                Some(v) => Scalar(snapshots<u8>(snap!(input)), pos, final!(pos), v),
+                None => NoScalar(snapshots<u8>(snap!(input)), pos),
+            }
+        ),
+    )
+{
+    let xs = snapshots<u8>(snap!(input));
+    let origin = model!(pos);
+    let lead = match take(&input, &mut pos) {
+        None => {
+            let _end: @NoScalar(xs, origin) = NoScalar::End @ _;
+            return None;
+        },
+        Some(c) => c,
+    };
+    let at: @Byte(xs, origin, lead) = _;
+    if lead < 0x80 {
+        let _ascii: @Scalar(xs, origin, pos, lead) = Scalar::Ascii @ (at, _, _);
+        return Some(lead as u32);
+    }
+    if lead < 0xc2 || lead > 0xf4 {
+        let _bad: @NoScalar(xs, origin) = NoScalar::Invalid(model!(lead)) @ (at, _, _);
+        return None;
+    }
+    let (mut code, mut count, minimum) # (two, three, four) = initial(lead);
+    let min = model!(minimum);
+    let mut pending: @Pending(xs, origin, pos, count, min, code) = Pending::Lead(model!(lead)) @ (
+        at,
+        _,
+        _,
+        _,
+        two,
+        three,
+        four,
+    );
+    let mut bounds: @(origin <= pos && pos <= input.len()) = _;
+    while count > 0 {
+        let prev = pending;
+        let v = model!(code);
+        let n = model!(count);
+        let i = model!(pos);
+        let byte = match take(&input, &mut pos) {
+            None => {
+                let _bad: @NoScalar(xs, origin) = NoScalar::Short(i, n, min, v) @ (prev, _, _);
+                return None;
+            },
+            Some(c) => c,
+        };
+        bounds = _;
+        let c = model!(byte);
+        let here: @Byte(xs, i, c) = _;
+        if byte < 0x80 || byte > 0xbf {
+            let _bad: @NoScalar(xs, origin) = NoScalar::BadByte(i, n, min, v, c) @ (
+                prev,
+                _,
+                here,
+                _,
+            );
+            return None;
+        }
+        let shifted = code.wrapping_mul(64);
+        let eq: @(shifted === (v * 64) % pow(2, 32)) = _;
+        code = shifted | ((byte & 63) as u32);
+        count -= 1;
+        let sum: @(code === (((v * 64) % pow(2, 32)) | (c & 63))) =
+            std::logical::congr(eq, |s: Nat| s | (c & 63));
+        pending = Pending::More(i, v, n, c) @ (prev, _, here, _, _, _, sum);
+    }
+    if code < minimum || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) {
+        let _bad: @NoScalar(xs, origin) = NoScalar::BadCode(
+            model!(count),
+            min,
+            model!(code),
+            model!(pos),
+        ) @ (pending, _, _);
+        return None;
+    }
+    let _ok: @Scalar(xs, origin, pos, code) = Scalar::Multi(model!(count), min) @ (
+        pending,
+        _,
+        _,
+        _,
+        _,
+    );
+    Some(code)
+}
+
+// JSON hex escapes, including an optional second code unit.
+pub prop Hex(xs: List<Snap<u8>>, start: Nat, end: Nat, n: Nat, code: Nat) {
+    Zero => {
+        start === end && n === 0 && code === 0
+    }
+    Digit(i: Nat, p: Nat, k: Nat, c: Nat, d: Nat) => {
+        Hex(xs, start, i, k, p) && Byte(xs, i, c) && end === i + 1 && n === k + 1
+            && (
+                (48 <= c && c <= 57 && d + 48 === c) || (97 <= c && c <= 102 && d + 87 === c)
+                    || (65 <= c && c <= 70 && d + 55 === c)
+            )
+            && code === (((p * 16) % pow(2, 32)) | d)
+    }
+}
+
+pub prop Escape(xs: List<Snap<u8>>, start: Nat, end: Nat, v: Nat) {
+    Simple(c: Nat) => {
+        Byte(xs, start, c) && end === start + 1
+            && (
+                ((c === 34 || c === 92 || c === 47) && v === c) || (c === 98 && v === 8)
+                    || (c === 102 && v === 12)
+                    || (c === 110 && v === 10)
+                    || (c === 114 && v === 13)
+                    || (c === 116 && v === 9)
+            )
+    }
+    Unit(j: Nat) => {
+        Byte(xs, start, 117) && j === start + 1 && Hex(xs, j, end, 4, v) && (v < 55296 || v > 57343)
+    }
+    Pair(j: Nat, mid: Nat, k: Nat, m: Nat, high: Nat, low: Nat) => {
+        Byte(xs, start, 117) && j === start + 1 && Hex(xs, j, mid, 4, high) && 55296 <= high
+            && high <= 56319
+            && Byte(xs, mid, 92)
+            && k === mid + 1
+            && Byte(xs, k, 117)
+            && m === mid + 2
+            && Hex(xs, m, end, 4, low)
+            && 56320 <= low
+            && low <= 57343
+            && v === 65536 + ((high - 55296) * 1024) + (low - 56320)
+    }
+}
+
+fn digit(c: u8) -> (r: Option<u8>)
+    gives(
+        @(
+            match r {
+                Some(d) => (48 <= c && c <= 57 && d + 48 === c)
+                    || (97 <= c && c <= 102 && d + 87 === c)
+                    || (65 <= c && c <= 70 && d + 55 === c),
+                None => true,
+            }
+        ),
+    )
+{
+    if b'0' <= c && c <= b'9' {
+        return Some(c - b'0');
+    }
+    if b'a' <= c && c <= b'f' {
+        return Some(c - b'a' + 10);
+    }
+    if b'A' <= c && c <= b'F' {
+        return Some(c - b'A' + 10);
+    }
+    None
+}
+
+fn quad(input: &[u8], pos: &mut usize) -> (r: Option<u32>)
+    needs(@(pos <= input.len()))
+    gives(
+        @(pos <= final!(pos)),
+        @(final!(pos) <= input.len()),
+        @(
+            match r {
+                Some(code) => Hex(snapshots<u8>(snap!(input)), pos, final!(pos), 4, code),
+                None => true,
+            }
+        ),
+    )
+{
+    let xs = snapshots<u8>(snap!(input));
+    let mut code = 0u32;
+    let start = model!(pos);
+    let mut bounds: @(start <= pos && pos <= input.len()) = _;
+    let mut i = 0usize;
+    let mut small: @(i <= 4) = _;
+    let mut hex: @Hex(xs, start, pos, i, code) = Hex::Zero @ _;
+    while i < 4 {
+        let prev = hex;
+        let k = model!(i);
+        let p = model!(code);
+        let j = model!(pos);
+        let c = take(&input, &mut pos)?;
+        bounds = _;
+        let d = digit(c)?;
+        let shifted = code.wrapping_mul(16);
+        let eq: @(shifted === (p * 16) % pow(2, 32)) = _;
+        code = shifted | (d as u32);
+        let sum: @(code === (((p * 16) % pow(2, 32)) | d)) =
+            std::logical::congr(eq, |s: Nat| s | d);
+        i += 1;
+        small = _;
+        hex = Hex::Digit(j, p, k, model!(c), model!(d)) @ (prev, _, _, _, _, sum);
+    }
+    let _all: @Hex(xs, start, pos, 4, code) =
+        std::logical::subst(prove!(i === 4), |n: Nat| Hex(xs, start, pos, n, code), hex);
+    Some(code)
+}
+
+fn short_escape(c: u8) -> (result: Option<u32>)
+    gives(
+        @(
+            match result {
+                Some(v) => ((c === 34 || c === 92 || c === 47) && v === c) || (c === 98 && v === 8)
+                    || (c === 102 && v === 12)
+                    || (c === 110 && v === 10)
+                    || (c === 114 && v === 13)
+                    || (c === 116 && v === 9),
+                None => true,
+            }
+        ),
+    )
+{
+    if c == 34 || c == 92 || c == 47 {
+        return Some(c as u32);
+    }
+    match c {
+        b'b' => Some(8),
+        b'f' => Some(12),
+        b'n' => Some(10),
+        b'r' => Some(13),
+        b't' => Some(9),
+        _ => None,
+    }
+}
+
+fn escape(input: &[u8], pos: &mut usize) -> (r: Option<u32>)
+    needs(@(pos <= input.len()))
+    gives(
+        @(pos <= final!(pos)),
+        @(final!(pos) <= input.len()),
+        @(
+            match r {
+                Some(v) => Escape(snapshots<u8>(snap!(input)), pos, final!(pos), v),
+                None => true,
+            }
+        ),
+    )
+{
+    let xs = snapshots<u8>(snap!(input));
+    let start = model!(pos);
+    let c = take(&input, &mut pos)?;
+    let at: @Byte(xs, start, c) = _;
+    if c != b'u' {
+        let v = short_escape(c)?;
+        let _step: @Escape(xs, start, pos, v) = Escape::Simple(model!(c)) @ (at, _, _);
+        return Some(v);
+    }
+    let u: @Byte(xs, start, 117) =
+        std::logical::subst(prove!(c === 117), |x: Nat| Byte(xs, start, x), at);
+    let j = model!(pos);
+    let high = quad(&input, &mut pos)?;
+    let mid = model!(pos);
+    let hi: @Hex(xs, j, mid, 4, high) = _;
+    if high < 0xd800 || high > 0xdfff {
+        let _unit: @Escape(xs, start, pos, high) = Escape::Unit(j) @ (u, _, hi, _);
+        return Some(high);
+    }
+    if high > 0xdbff {
+        return None;
+    }
+    if !eat(&input, &mut pos, 92) {
+        return None;
+    }
+    let slash: @Byte(xs, mid, 92) = _;
+    let k = model!(pos);
+    if !eat(&input, &mut pos, 117) {
+        return None;
+    }
+    let second: @Byte(xs, k, 117) = _;
+    let m = model!(pos);
+    let low = quad(&input, &mut pos)?;
+    if low < 0xdc00 || low > 0xdfff {
+        return None;
+    }
+    let v = 0x10000 + ((high - 0xd800) * 1024) + (low - 0xdc00);
+    let _pair: @Escape(xs, start, pos, v) = Escape::Pair(
+        j,
+        mid,
+        k,
+        m,
+        model!(high),
+        model!(low),
+    ) @ (u, _, hi, _, _, slash, _, second, _, _, _, _, _);
+    Some(v)
+}
+
+pub prop Character(xs: List<Snap<u8>>, start: Nat, end: Nat, v: Nat) {
+    Raw(c: Nat) => {
+        Byte(xs, start, c) && 32 <= c && !(c === 34) && !(c === 92) && Scalar(xs, start, end, v)
+    }
+    Escaped(j: Nat) => {
+        Byte(xs, start, 92) && j === start + 1 && Escape(xs, j, end, v)
+    }
+}
+
+fn character(input: &[u8], pos: &mut usize) -> (r: Option<u32>)
+    needs(@(pos <= input.len()))
+    gives(
+        @(pos <= final!(pos)),
+        @(final!(pos) <= input.len()),
+        @(
+            match r {
+                Some(v) => Character(snapshots<u8>(snap!(input)), pos, final!(pos), v),
+                None => true,
+            }
+        ),
+    )
+{
+    let xs = snapshots<u8>(snap!(input));
+    let _size: @(length(xs) === input.len()) = _;
+    let i = model!(pos);
+    if pos >= input.len() {
+        return None;
+    }
+    let c = input[pos];
+    if c < 32 || c == 34 {
+        return None;
+    }
+    let b: @(i < length(xs)) = _;
+    let here: @Byte(xs, i, c) = Byte::At(b) @ _;
+    if eat(&input, &mut pos, 92) {
+        let j = model!(pos);
+        let v = escape(&input, &mut pos)?;
+        let _step: @Character(xs, i, pos, v) = Character::Escaped(j) @ (_, _, _);
+        return Some(v);
+    }
+    let raw: @(!(c === 92)) = _;
+    let cur = model!(pos);
+    let same: @(cur === i) = _;
+    let v = utf8(&input, &mut pos)?;
+    let read: @Scalar(xs, cur, pos, v) = _;
+    let scalar: @Scalar(xs, i, pos, v) =
+        std::logical::subst(same, |j: Nat| Scalar(xs, j, pos, v), read);
+    let _step: @Character(xs, i, pos, v) = Character::Raw(model!(c)) @ (here, _, _, raw, scalar);
+    Some(v)
+}
+
+// Continue decoding the name even after the first unequal scalar. A
+// mismatch cannot be revoked by a matching suffix.
+pub prop Compared(
+    xs: List<Snap<u8>>,
+    key: List<Snap<u8>>,
+    start: Nat,
+    pos: Nat,
+    k: Nat,
+    equal: bool,
+) {
+    Open => {
+        Byte(xs, start, 34) && pos === start + 1 && k === 0 && equal
+    }
+    Compare(i: Nat, j: Nat, v: Nat, w: Nat) => {
+        Compared(xs, key, start, i, j, true) && Character(xs, i, pos, v) && Scalar(key, j, k, w)
+            && (equal <==> v === w)
+    }
+    Missing(i: Nat, j: Nat, v: Nat) => {
+        Compared(xs, key, start, i, j, true) && Character(xs, i, pos, v) && NoScalar(key, j)
+            && !equal
+    }
+    Skip(i: Nat, v: Nat) => {
+        Compared(xs, key, start, i, k, false) && Character(xs, i, pos, v) && !equal
+    }
+}
+
+pub prop Quoted(xs: List<Snap<u8>>, key: List<Snap<u8>>, start: Nat, end: Nat, matched: bool) {
+    Close(pos: Nat, k: Nat, equal: bool) => {
+        Compared(xs, key, start, pos, k, equal) && Byte(xs, pos, 34) && end === pos + 1
+            && (matched <==> (equal && k === length(key)))
+    }
+}
+
+pub(crate) fn string(input: &[u8], pos: &mut usize, key: &[u8]) -> (r: Option<bool>)
+    needs(@(pos <= input.len()))
+    gives(
+        @(pos <= final!(pos)),
+        @(final!(pos) <= input.len()),
+        @(
+            match r {
+                Some(m) => pos < final!(pos)
+                    && Quoted(
+                        snapshots<u8>(snap!(input)),
+                        snapshots<u8>(snap!(key)),
+                        pos,
+                        final!(pos),
+                        m,
+                    ),
+                None => true,
+            }
+        ),
+    )
+{
+    let xs = snapshots<u8>(snap!(input));
+    let wanted = snapshots<u8>(snap!(key));
+    let _size: @(length(wanted) === key.len()) = _;
+    let start = model!(pos);
+    if !eat(&input, &mut pos, 34) {
+        return None;
+    }
+    let mut k = 0usize;
+    let mut equal = true;
+    let mut bounds: @(start < pos && pos <= input.len()) = _;
+    let mut inside: @(k <= key.len()) = _;
+    let mut text: @Compared(xs, wanted, start, pos, k, equal) = Compared::Open @ _;
+    loop {
+        let i = model!(pos);
+        let j = model!(k);
+        let prev = text;
+        let e = model!(equal);
+        if eat(&input, &mut pos, 34) {
+            let matched = complete(equal, k, key.len());
+            let test: @(matched <==> (e && j === length(wanted))) = _;
+            let _close: @Quoted(xs, wanted, start, pos, matched) = Quoted::Close(i, j, e) @ (
+                prev,
+                _,
+                _,
+                test,
+            );
+            return Some(matched);
+        }
+        let cur = model!(pos);
+        let same: @(cur === i) = _;
+        let v = character(&input, &mut pos)?;
+        let read: @Character(xs, cur, pos, v) = _;
+        let step: @Character(xs, i, pos, v) =
+            std::logical::subst(same, |n: Nat| Character(xs, n, pos, v), read);
+        bounds = _;
+        if equal {
+            let yes: @Compared(xs, wanted, start, i, j, true) =
+                std::logical::subst(
+                    prove!(e === true),
+                    |x: bool| Compared(xs, wanted, start, i, j, x),
+                    prev,
+                );
+            match utf8(&key, &mut k) {
+                Some(w) => {
+                    equal = v == w;
+                    text = Compared::Compare(i, j, model!(v), model!(w)) @ (yes, step, _, _);
+                    inside = _;
+                },
+                None => {
+                    equal = false;
+                    text = Compared::Missing(i, j, model!(v)) @ (yes, step, _, _);
+                    inside = _;
+                },
+            }
+        } else {
+            let no: @Compared(xs, wanted, start, i, j, false) =
+                std::logical::subst(
+                    prove!(e === false),
+                    |x: bool| Compared(xs, wanted, start, i, j, x),
+                    prev,
+                );
+            text = Compared::Skip(i, model!(v)) @ (no, step, _);
+        }
+    }
+}
+
+fn complete(equal: bool, k: usize, n: usize) -> (r: bool) gives(@(r <==> (equal && k === n))) {
+    if !equal {
+        return false;
+    }
+    k == n
+}

@@ -1,0 +1,228 @@
+use super::{Child, Tree};
+use super::api::{merge, split, Ordered, Slot};
+use super::pages::{child, Found};
+use std::logical::Model;
+
+fn empty() -> Child {
+    Child { fence: 0, used: 0, keys: [0u32; 8] }
+}
+
+pub fn new() -> Tree {
+    Tree { root: [empty(); 16], count: 1 }
+}
+
+pub fn leaves(tree: &Tree) -> usize {
+    tree.count
+}
+
+// Each time descent skips earlier pages it has compared this fence.
+pub(crate) fn descend(tree: &Tree, key: u32, n: usize) -> (i: usize)
+    needs(@(0 < n), @(n <= 16), @(n === tree.count))
+    gives(
+        @(i < n),
+        @(
+            Ordered(model!(tree))
+                ==> forall |a: Nat, b: Nat, x: Nat|
+                    Slot(model!(tree), a, b, x) ==> key <= x ==> i <= a
+        ),
+    )
+{
+    let t = Tree::model(snap!(tree));
+    let mut lo = 0usize;
+    let mut hi = n;
+    let mut bounds: @(lo < hi && hi <= n) = _;
+    let mut first: @(
+        Ordered(t) ==> forall |a: Nat, b: Nat, x: Nat| Slot(t, a, b, x) ==> key <= x ==> lo <= a
+    ) =
+        |_ok, _a, _b, _x, _slot, _lower| _;
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2;
+        let _inside: @(lo < mid && mid < hi) = _;
+        let page = child(&tree, mid);
+        if page.fence <= key {
+            let row = Child::model(snap!(page));
+            let found: @Found(t, mid, row) = _;
+            let Found::Here @ (bound, eq) = found;
+            lo = mid;
+            first = |ok, a: Nat, b, x, slot, _lower| {
+                if decide!(a < model!(mid)) {
+                    let Ordered::Pages @ (_, _, _, fence) = ok;
+                    let _before = fence(a, b, x, model!(mid), row, slot, _, _, bound, eq);
+                    unreachable(_)
+                } else {
+                    _
+                }
+            };
+            bounds = _;
+        } else {
+            hi = mid;
+            bounds = _;
+        }
+    }
+    lo
+}
+
+fn lower(page: &[u32], key: u32) -> (pos: usize) gives(@(pos <= page.len())) {
+    let mut i = 0usize;
+    let mut fits: @(i <= page.len()) = _;
+    while i < page.len() {
+        if key <= page[i] {
+            break;
+        }
+        i += 1;
+        fits = _;
+    }
+    i
+}
+
+pub fn contains(tree: &Tree, key: u32) -> bool {
+    let n = tree.count;
+    if n == 0 || n > 16 {
+        return false;
+    }
+    let page = tree.root[descend(&tree, key, n)];
+    let len = page.used;
+    if len > 8 {
+        return false;
+    }
+    let at = lower(&page.keys[..len], key);
+    at < len && page.keys[at] == key
+}
+
+fn add(page: Child, key: u32, at: usize, n: usize) -> Child needs(@(at <= n), @(n < 8)) {
+    let mut keys = page.keys;
+    let mut i = n;
+    let mut fits: @(i < 8) = _;
+    while i > at {
+        keys[i] = keys[i - 1];
+        i -= 1;
+        fits = _;
+    }
+    keys[at] = key;
+    Child { fence: keys[0], used: n + 1, keys: keys }
+}
+
+// Split an ordered run into two half-full or better leaves.
+fn divide(keys: &[u32]) -> (Child, Child) needs(@(8 <= keys.len()), @(keys.len() <= 16)) {
+    let cut = keys.len() / 2;
+    let rest = keys.len() - cut;
+    let mut left = [0u32; 8];
+    let mut right = [0u32; 8];
+    let pivot = split(&keys, cut, &mut right[..rest]);
+    merge(&mut left[..], 0, &keys[..cut]);
+    (
+        Child { fence: keys[0], used: cut, keys: left },
+        Child { fence: pivot, used: rest, keys: right },
+    )
+}
+
+// None means the target leaf must split but the root has no spare slot.
+// Duplicate insertion returns Some(false) even at capacity.
+pub fn insert(tree: &mut Tree, key: u32) -> Option<bool> {
+    let n = tree.count;
+    if n == 0 || n > 16 {
+        return None;
+    }
+    let pos = descend(&tree, key, n);
+    let page = tree.root[pos];
+    let len = page.used;
+    if len > 8 {
+        return None;
+    }
+    let at = lower(&page.keys[..len], key);
+    if at < len && page.keys[at] == key {
+        return Some(false);
+    }
+    if len < 8 {
+        tree.root[pos] = add(page, key, at, len);
+        return Some(true);
+    }
+    if n == 16 {
+        return None;
+    }
+    let (left, right) = divide(&page.keys[..]);
+    let mut i = n;
+    let mut fits: @(i < 16) = _;
+    while i > pos + 1 {
+        tree.root[i] = tree.root[i - 1];
+        i -= 1;
+        fits = _;
+    }
+    if at < 4 {
+        tree.root[pos] = add(left, key, at, 4);
+        tree.root[pos + 1] = right;
+    } else {
+        tree.root[pos] = left;
+        tree.root[pos + 1] = add(right, key, at - 4, 4);
+    }
+    tree.count = n + 1;
+    Some(true)
+}
+
+pub fn remove(tree: &mut Tree, key: u32) -> bool {
+    let n = tree.count;
+    if n == 0 || n > 16 {
+        return false;
+    }
+    let pos = descend(&tree, key, n);
+    let page = tree.root[pos];
+    let len = page.used;
+    if len > 8 {
+        return false;
+    }
+    let at = lower(&page.keys[..len], key);
+    if at >= len || page.keys[at] != key {
+        return false;
+    }
+    let mut keys = page.keys;
+    let mut i = at;
+    let mut fits: @(i < len) = _;
+    while i + 1 < len {
+        keys[i] = keys[i + 1];
+        i += 1;
+        fits = _;
+    }
+    tree.root[pos] = Child { fence: keys[0], used: len - 1, keys: keys };
+    if n == 1 || len > 4 {
+        return true;
+    }
+
+    // Underflow. Prefer the right sibling. If both pages won't fit in
+    // one, redistribute the combined run and replace the separator.
+    let a = pair_start(pos, n);
+    let left = tree.root[a];
+    let right = tree.root[a + 1];
+    let x = left.used;
+    let y = right.used;
+    if x > 8 || y > 8 {
+        return false;
+    }
+    if x + y > 8 {
+        let mut pair = [0u32; 16];
+        merge(&mut pair[..], 0, &left.keys[..x]);
+        merge(&mut pair[..], x, &right.keys[..y]);
+        let (l, r) = divide(&pair[..x + y]);
+        tree.root[a] = l;
+        tree.root[a + 1] = r;
+    } else {
+        let mut combined = left.keys;
+        merge(&mut combined[..], x, &right.keys[..y]);
+        tree.root[a] = Child { fence: combined[0], used: x + y, keys: combined };
+        let mut j = a + 1;
+        let mut inside: @(j < n) = _;
+        while j + 1 < n {
+            tree.root[j] = tree.root[j + 1];
+            j += 1;
+            inside = _;
+        }
+        tree.count = n - 1;
+    }
+    true
+}
+
+fn pair_start(pos: usize, n: usize) -> (a: usize) needs(@(pos < n), @(1 < n)) gives(@(a + 1 < n)) {
+    if pos + 1 < n {
+        return pos;
+    }
+    pos - 1
+}

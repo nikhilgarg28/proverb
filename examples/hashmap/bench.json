@@ -1,0 +1,6 @@
+{
+  "workload": "grow 16 to 64 slots, insert 48 colliding keys, remove and reinsert 16, look up all 48",
+  "input": 42,
+  "expected": [1550033400, 2124773328, 2699513256, 3274253184],
+  "calls": 16384
+}
