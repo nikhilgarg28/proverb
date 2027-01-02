@@ -96,19 +96,23 @@ struct Node {
 struct Known {
     node: NodeId,
     proof: Tm,
-    // A proof built from parts of this formula can prove a different
-    // formula, but cannot be fed back to decide its own parts.
-    from_parts: bool,
+    // Remember the part used to build this proof, even through equations.
+    // For introductions requiring both parts, mark the whole formula.
+    origin: Option<NodeId>,
 }
 
 impl Known {
     fn independent(self, n: NodeId) -> bool {
-        self.node != n || !self.from_parts
+        self.node != n || self.origin.is_none()
+    }
+
+    fn uses(self, table: &Table, part: NodeId) -> bool {
+        self.origin.is_some_and(|source| table.same(source, part))
     }
 
     fn prefer(a: Option<Self>, b: Option<Self>) -> Option<Self> {
         match (a, b) {
-            (Some(x), Some(y)) if x.from_parts && !y.from_parts => Some(y),
+            (Some(x), Some(y)) if x.origin.is_some() && y.origin.is_none() => Some(y),
             _ => a.or(b),
         }
     }
@@ -117,7 +121,7 @@ impl Known {
         Self {
             node,
             proof,
-            from_parts: false,
+            origin: None,
         }
     }
 }
@@ -550,21 +554,21 @@ impl Table {
 
     /// `proof` proves the term of `n`.
     fn hold(&mut self, st: &mut Store, n: NodeId, proof: Tm) {
-        self.record_hold(st, n, proof, false);
+        self.record_hold(st, n, proof, None);
     }
 
-    fn record_hold(&mut self, st: &mut Store, n: NodeId, proof: Tm, from_parts: bool) {
+    fn record_hold(&mut self, st: &mut Store, n: NodeId, proof: Tm, origin: Option<NodeId>) {
         let class = self.class(n);
         let old = self.of(class).holds;
         // An independent fact can appear after the formula was built.
         // Restore the earlier proof when that fact leaves scope.
-        if old.is_some_and(|k| from_parts || !k.from_parts) {
+        if old.is_some_and(|k| origin.is_some() || k.origin.is_none()) {
             return;
         }
         self.nodes[class as usize].holds = Some(Known {
             node: n,
             proof,
-            from_parts,
+            origin,
         });
         self.undo.push(Undo::Holds(class, old));
         self.decided(st, class);
@@ -572,19 +576,19 @@ impl Table {
 
     /// `proof` proves that the term of `n` is false.
     fn fail(&mut self, st: &mut Store, n: NodeId, proof: Tm) {
-        self.record_failure(st, n, proof, false);
+        self.record_failure(st, n, proof, None);
     }
 
-    fn record_failure(&mut self, st: &mut Store, n: NodeId, proof: Tm, from_parts: bool) {
+    fn record_failure(&mut self, st: &mut Store, n: NodeId, proof: Tm, origin: Option<NodeId>) {
         let class = self.class(n);
         let old = self.of(class).fails;
-        if old.is_some_and(|k| from_parts || !k.from_parts) {
+        if old.is_some_and(|k| origin.is_some() || k.origin.is_none()) {
             return;
         }
         self.nodes[class as usize].fails = Some(Known {
             node: n,
             proof,
-            from_parts,
+            origin,
         });
         self.undo.push(Undo::Fails(class, old));
         let term = self.term(n);

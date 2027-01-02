@@ -93,8 +93,8 @@ impl Table {
         self.again.extend_from_slice(&theirs);
         self.nodes[into as usize].uses.extend(theirs);
         // A previously built formula may now have an independent proof.
-        if holds.map(|k| k.from_parts) != yes.map(|k| k.from_parts)
-            || fails.map(|k| k.from_parts) != no.map(|k| k.from_parts)
+        if holds.map(|k| k.origin) != yes.map(|k| k.origin)
+            || fails.map(|k| k.origin) != no.map(|k| k.origin)
         {
             self.decided(st, into);
         }
@@ -617,18 +617,29 @@ impl Table {
             let node = t.of(t.class(n));
             (node.holds.is_some(), node.fails.is_some())
         };
-        let independent = self
-            .of(self.class(n))
-            .holds
-            .is_some_and(|k| k.independent(n));
+        let independent = |part| {
+            self.of(self.class(n))
+                .holds
+                .is_some_and(|k| k.independent(n) && !k.uses(self, part))
+        };
         match (class(self, n), class(self, p), class(self, q)) {
-            ((true, _), (true, _), (false, _)) if independent => {
+            ((true, _), (true, _), _)
+                if independent(p)
+                    && self
+                        .of(self.class(q))
+                        .holds
+                        .is_none_or(|k| k.origin.is_some()) =>
+            {
                 let (f, x) = (self.holds(st, n).unwrap(), self.holds(st, p).unwrap());
                 let proof = tm!(st, [f x]);
                 self.hold(st, q, proof);
             }
             ((true, _), (_, _), (_, true))
-                if independent && self.of(self.class(p)).fails.is_none_or(|k| k.from_parts) =>
+                if independent(q)
+                    && self
+                        .of(self.class(p))
+                        .fails
+                        .is_none_or(|k| k.origin.is_some()) =>
             {
                 let (f, no) = (self.holds(st, n).unwrap(), self.fails(st, q).unwrap());
                 let proof = tm!(st, [fun from [no [f {0}]]]);
@@ -640,18 +651,18 @@ impl Table {
             ((false, _), _, (true, _)) if !is_const(st, to, "False") => {
                 let y = self.holds(st, q).unwrap();
                 let proof = mk::lam(st, from, y);
-                self.record_hold(st, n, proof, true);
+                self.record_hold(st, n, proof, Some(q));
             }
             ((false, _), (_, true), _) => {
                 let no = self.fails(st, p).unwrap();
                 let proof = tm!(st, [fun from ["False.elim" @[0] to [no {0}]]]);
-                self.record_hold(st, n, proof, true);
+                self.record_hold(st, n, proof, Some(p));
             }
             ((_, false), (true, _), (_, true)) => {
                 let (x, no) = (self.holds(st, p).unwrap(), self.fails(st, q).unwrap());
                 let whole = self.term(n);
                 let proof = tm!(st, [fun whole [no [{0} x]]]);
-                self.record_failure(st, n, proof, true);
+                self.record_failure(st, n, proof, Some(n));
             }
             _ => {}
         }
@@ -661,32 +672,36 @@ impl Table {
     pub(super) fn conjunction(&mut self, st: &mut Store, n: NodeId, p: NodeId, q: NodeId) {
         let (whole, a, b) = (self.term(n), self.term(p), self.term(q));
         let state = self.of(self.class(n));
-        let (holds, fails) = (state.holds.is_some(), state.fails.is_some());
-        let independent = state.fails.is_some_and(|k| k.independent(n));
+        let holds = state.holds.is_some();
+        let denial = state.fails;
         let (hp, hq) = (self.holds(st, p), self.holds(st, q));
         if !holds && let (Some(x), Some(y)) = (hp, hq) {
             let proof = tm!(st, ["And.intro" a b x y]);
-            self.record_hold(st, n, proof, true);
+            self.record_hold(st, n, proof, Some(n));
         }
-        if fails {
-            if !independent {
+        if let Some(known) = denial {
+            if !known.independent(n) {
                 return;
             }
             let no = self.fails(st, n).unwrap();
-            if let Some(x) = hp {
+            if let Some(x) = hp
+                && !known.uses(self, p)
+            {
                 let proof = tm!(st, [fun b [no ["And.intro" a b x {0}]]]);
                 self.fail(st, q, proof);
             }
-            if let Some(y) = hq {
+            if let Some(y) = hq
+                && !known.uses(self, q)
+            {
                 let proof = tm!(st, [fun a [no ["And.intro" a b {0} y]]]);
                 self.fail(st, p, proof);
             }
         } else if let Some(no) = self.fails(st, p) {
             let proof = tm!(st, [fun whole [no ["And.left" a b {0}]]]);
-            self.record_failure(st, n, proof, true);
+            self.record_failure(st, n, proof, Some(p));
         } else if let Some(no) = self.fails(st, q) {
             let proof = tm!(st, [fun whole [no ["And.right" a b {0}]]]);
-            self.record_failure(st, n, proof, true);
+            self.record_failure(st, n, proof, Some(q));
         }
     }
 
@@ -696,11 +711,15 @@ impl Table {
         if let Some(known) = self.of(self.class(n)).holds {
             if known.independent(n) {
                 let either = self.holds(st, n).unwrap();
-                if let Some(no) = self.fails(st, p) {
+                if let Some(no) = self.fails(st, p)
+                    && !known.uses(self, p)
+                {
                     let left = tm!(st, [fun a ["False.elim" @[0] b [no {0}]]]);
                     let proof = tm!(st, ["Or.elim" a b b either left [fun b {0}]]);
                     self.hold(st, q, proof);
-                } else if let Some(no) = self.fails(st, q) {
+                } else if let Some(no) = self.fails(st, q)
+                    && !known.uses(self, q)
+                {
                     let right = tm!(st, [fun b ["False.elim" @[0] a [no {0}]]]);
                     let proof = tm!(st, ["Or.elim" a b a either [fun a {0}] right]);
                     self.hold(st, p, proof);
@@ -708,10 +727,10 @@ impl Table {
             }
         } else if let Some(x) = self.holds(st, p) {
             let proof = tm!(st, ["Or.inl" a b x]);
-            self.record_hold(st, n, proof, true);
+            self.record_hold(st, n, proof, Some(p));
         } else if let Some(y) = self.holds(st, q) {
             let proof = tm!(st, ["Or.inr" a b y]);
-            self.record_hold(st, n, proof, true);
+            self.record_hold(st, n, proof, Some(q));
         }
         if let Some(known) = self.of(self.class(n)).fails {
             if !known.independent(n) {
@@ -724,7 +743,7 @@ impl Table {
             self.fail(st, q, right);
         } else if let (Some(x), Some(y)) = (self.fails(st, p), self.fails(st, q)) {
             let proof = tm!(st, [fun whole ["Or.elim" a b ["False"] {0} x y]]);
-            self.record_failure(st, n, proof, true);
+            self.record_failure(st, n, proof, Some(n));
         }
     }
 

@@ -222,4 +222,24 @@ fn connective_origins_distinguish_given_from_built() {
         "logic fn late_imp(p: Prop, q: Prop, s: Prop, a: @(q), b: @(!q), m: @((p ==> q) ==> s), h: @(p ==> q)) -> @(!p) { _ }",
         None,
     );
+    check(
+        "logic fn lc2(p: Prop, q: Prop, t: Prop, a: @(p), b: @(!p), h: @(t ==> (p || q)), u: @(t)) -> @(q) { _ }",
+        None,
+    );
+    check(
+        "logic fn eq_two(p: Prop, q: Prop, t: Prop, a: @(p), b: @(!p), r: Prop, e: @(r === (p || q)), d: @(r === (p || t))) -> @(t) { _ }",
+        Some("P0312"),
+    );
+    check(
+        "logic fn other(p: Prop, q: Prop, u: Prop, w: Prop, a: @(p), e: @((p || q) === (u || w)), n: @(!u)) -> @(w) { _ }",
+        None,
+    );
+    check(
+        "logic fn unrelated(p: Prop, q: Prop, r: Prop, h: @(p), n: @(!p), o: @(q || r), m: @(!q)) -> @(r) { _ }",
+        None,
+    );
+    check(
+        "logic fn missing_denial(p: Prop, q: Prop, r: Prop, h: @(p), n: @(!p), o: @(q || r)) -> @(r) { _ }",
+        Some("P0312"),
+    );
 }
