@@ -30,7 +30,31 @@ call. Both sides then read as `pick(a, pick(b, a))`.
 The compiler accepts the nearby example `id(id(a)) === unfold!(id(id(a)))`.
 These examples require no implicit opening of a closed definition.
 
+## Question for Nikhil
+
+Does each written `unfold!` in a goal give the hole the equation
+`f(args) === body` as a fact?
+
+```rust
+logic fn pick(x: bool, y: bool) -> bool { x }
+logic fn leak_fact(a: bool, b: bool) -> @(pick(unfold!(pick(a, b)), b) === a) { _ }
+```
+
+The compiler accepts this proof. With `pick(a, b) === a` as a fact,
+`logic.hole.equal` identifies `pick(pick(a, b), b)` with `pick(a, b)`
+and then with `a`. The model refuses it. The two readings of the left
+side are `pick(pick(a, b), b)` and `pick(a, b)`. Neither is `a`.
+
+Treating the equation as a fact would also explain why the five
+programs above should pass. The comparison records both directions
+of disagreement while this question is open.
+
 ## Log
+
+### 2027-01-02, follow-up on PR #1354
+
+[The second review](https://github.com/nikhilgarg28/proverb/pull/1354#issuecomment-8297873046)
+identified `leak_fact`. Both checkers retain their existing behavior.
 
 ### 2027-01-02, PR #1354
 
