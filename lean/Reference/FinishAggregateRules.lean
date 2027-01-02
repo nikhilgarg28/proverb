@@ -55,7 +55,7 @@ theorem call (f : String) (args : List (Mode × Option Ty)) (found : w.functions
     ↓reduceIte,valuesModesCallSite,found]
   constructor <;> rfl
 
-variable {T L : Type} (K : Logic T L) (s : Context T L)
+variable {T L : Type} [Connectives L] (K : Logic T L) (s : Context T L)
 
 theorem enumArm (ty : CTy T L) (binds moves : Bool) :
     complete (sourceRules K) ⟨.enumArm ty binds moves,w,s⟩ ["owned payload access","arm payload"] := by constructor <;> rfl
@@ -98,6 +98,7 @@ theorem field (x f : String) (found : s.flow.lookup x = some owner)
       Option.any_some,Bool.not_true,Bool.not_false] <;>
     constructor <;> rfl
 
+omit [Connectives L] in
 theorem dropField [DecidableEq T] (x : String) (path : List String)
     (found : s.flow.lookup x = some ⟨ty,.owned,c⟩) (whole : wholePart c path = true) :
     complete (lowerRules K) ⟨.dropField x path,s.flow⟩ ["drop place"] := by
@@ -109,6 +110,7 @@ theorem dropField [DecidableEq T] (x : String) (path : List String)
 theorem bind (x : String) :
     complete (sourceRules K) ⟨.bind x,w,s⟩ ["initialized local"] := by constructor <;> rfl
 
+omit [Connectives L] in
 theorem wholeDrop [DecidableEq T] (x : String)
     (found : s.flow.lookup x = some ⟨ty,.owned,.whole v⟩) :
     complete (lowerRules K) ⟨.drop x,s.flow⟩ ["drop place"] := by
