@@ -73,7 +73,9 @@ def structural_cases():
     for file, verdict in [("lexgrow2.accept", "accept"), ("loop1.reject", "reject")]:
         path = HERE.parent / "litmus/logic-recursion" / (file + ".prvb")
         yield file.split(".")[0], path.read_text(), verdict
-    for suffix in ("flip", "fixed", "second", "renamed", "field"):
+    # repeated-match-field uses a second enum as a payload, outside the
+    # model's fragment. The driver checks its two concrete results.
+    for suffix in ("flip", "fixed", "second", "renamed"):
         name = "repeated-match-" + suffix
         path = HERE.parent / "litmus/types-logical" / (name + ".accept.prvb")
         yield name, path.read_text(), "accept"
