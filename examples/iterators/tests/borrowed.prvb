@@ -15,7 +15,7 @@ fn immediate_generic_function() needs(Abort) {
             3u32,
             [&limit, &mut count] |x| {
                 count = count.wrapping_add(1u32);
-                x > limit
+                *x > limit
             },
             7u32,
         );
@@ -27,7 +27,7 @@ fn immediate_generic_function() needs(Abort) {
 fn borrowed_predicate() needs(Abort) {
     let limit = 3u32;
     let mut cursor = 0u32..8u32;
-    assert(cursor.any([&limit] |n| n > limit));
+    assert(cursor.any([&limit] |n| *n > limit));
     assert(cursor.next() == Some(5u32));
     let mut calls = 0u32;
     assert(
@@ -35,7 +35,7 @@ fn borrowed_predicate() needs(Abort) {
             .any(
                 [&mut calls] |n| {
                     calls = calls.wrapping_add(1u32);
-                    n == 7u32
+                    *n == 7u32
                 },
             ),
     );
@@ -46,7 +46,7 @@ fn borrowed_predicate() needs(Abort) {
 fn mapped_receiver() needs(Abort) {
     let limit = 3u32;
     let mut m = (0u32..6u32).map(|x| x.wrapping_add(1u32));
-    assert(m.any([&limit] |x| x > limit));
+    assert(m.any([&limit] |x| *x > limit));
     assert(m.next() == Some(5u32));
 }
 
@@ -54,9 +54,9 @@ fn mapped_receiver() needs(Abort) {
 fn borrowed_on_temporary() needs(Abort) {
     let x = 1u32..6u32;
     let limit = 3u32;
-    assert(x.iter().any([&limit] |n| n == limit));
-    assert(x.iter().map(|x| x.wrapping_add(1u32)).any([&limit] |n| n == limit));
-    assert((1u32..6u32).any([&limit] |n| n == limit));
+    assert(x.iter().any([&limit] |n| *n == limit));
+    assert(x.iter().map(|x| x.wrapping_add(1u32)).any([&limit] |n| *n == limit));
+    assert((1u32..6u32).any([&limit] |n| *n == limit));
 }
 
 #[test]
@@ -69,7 +69,7 @@ fn borrowed_find_and_empty() needs(Abort) {
             .find(
                 [&mut calls, limit] |n| {
                     calls = calls.wrapping_add(1u32);
-                    n == limit
+                    *n == limit
                 },
             )
             == Some(1u32),
@@ -96,7 +96,7 @@ fn named_borrowed_predicate() needs(Abort) {
         let test =
             [&limit, &mut n] |x| {
                 n = n.wrapping_add(1usize);
-                x == limit
+                *x == limit
             };
         let mut r = 0u32..4u32;
         assert(r.any(test));
@@ -106,14 +106,14 @@ fn named_borrowed_predicate() needs(Abort) {
 }
 
 fn increase(n: &mut u32) -> u32 {
-    n = n.wrapping_add(1u32);
-    n
+    *n = n.wrapping_add(1u32);
+    *n
 }
 
 #[test]
 fn earlier_effects_happen_before_capture() needs(Abort) {
     let mut n = 40u32;
-    assert(either(increase(&mut n), [&n] |x| x == n, 0u32));
+    assert(either(increase(&mut n), [&n] |x| *x == n, 0u32));
     assert(n == 41u32);
 }
 
@@ -153,7 +153,7 @@ fn borrowed_reduction() needs(Abort) {
 fn generic_source<I: Iterator<Item = u32>>(mut it: I, limit: u32) -> bool
     needs(&I::Needs, &mut I::NeedsMut)
 {
-    it.any([&limit] |x| x == limit)
+    it.any([&limit] |x| *x == limit)
 }
 
 #[test]
@@ -166,7 +166,7 @@ fn borrowed_in_generic_context() needs(Abort) {
 fn borrowed_position() needs(Abort) {
     let mut it = 1u32..8u32;
     let n = 4u32;
-    let index = it.position([&n] |x| x == n);
+    let index = it.position([&n] |x| *x == n);
     assert(index == Some(3usize));
     assert(it.next() == Some(5u32));
 }
@@ -203,14 +203,14 @@ impl Source for Override {
 
 fn through_source<S: Source>(s: S) -> bool {
     let n = 1u32;
-    s.ask([&n] |x| n == x)
+    s.ask([&n] |x| n == *x)
 }
 
 #[test]
 fn borrowed_override_dispatch() needs(Abort) {
     let n = 1u32;
     let s = Override {};
-    assert(s.ask([&n] |x| n == x));
+    assert(s.ask([&n] |x| n == *x));
     assert(through_source(s));
     assert(!through_source(DefaultSource {}));
 }
@@ -235,7 +235,7 @@ fn borrowed_through_generic_functions() needs(Abort) {
         let check =
             [&limit, &mut count] |x| {
                 count = count.wrapping_add(1u32);
-                x > limit
+                *x > limit
             };
         assert(dispatch(false, check));
         assert(dispatch(true, check));
@@ -261,7 +261,7 @@ fn recursive_borrowed_callback() needs(Abort) {
         retry(
             [&mut attempts, &target] |x| {
                 attempts = attempts.wrapping_add(1usize);
-                x == target
+                *x == target
             },
             5u32,
         ),
@@ -282,9 +282,9 @@ fn ask_source<S: Source>(s: S, f: |&u32| -> bool) -> bool {
 #[test]
 fn forwarded_alias_and_override() needs(Abort) {
     let n = 1u32;
-    assert(alias_then_forward(0u32, 1u32, [&n] |x| x == n));
-    assert(ask_source(Override {}, [&n] |x| x == n));
-    assert(!ask_source(DefaultSource {}, [&n] |x| x == n));
+    assert(alias_then_forward(0u32, 1u32, [&n] |x| *x == n));
+    assert(ask_source(Override {}, [&n] |x| *x == n));
+    assert(!ask_source(DefaultSource {}, [&n] |x| *x == n));
 }
 
 trait CheckedAction {
@@ -383,7 +383,7 @@ fn named_callback_through_alias() needs(Abort) {
         let callback =
             [&mut count] |x| {
                 count = count.wrapping_add(1usize);
-                x == 2u32
+                *x == 2u32
             };
         let alias = callback;
         let moved = alias;
@@ -464,9 +464,9 @@ fn comparison_and_key_callbacks_can_borrow() needs(Abort) {
         (1u32..4u32)
             .min_by(
                 [&reverse] |x, y| if reverse {
-                    x > y
+                    *x > *y
                 } else {
-                    x < y
+                    *x < *y
                 },
             );
     assert(smallest == Some(3u32));
@@ -475,7 +475,7 @@ fn comparison_and_key_callbacks_can_borrow() needs(Abort) {
             .max_by_key(
                 [&mut calls] |x| {
                     calls = calls.wrapping_add(1u32);
-                    x
+                    *x
                 },
             );
     assert(largest == Some(3u32));
@@ -507,7 +507,7 @@ fn borrowed_short_circuit() needs(Abort) {
 #[test]
 fn scoped_capture_supplies_a_user_defined_callback_permission() needs(Abort) {
     let n = 1u32;
-    using <k> n.lend() as r {
+    using <k> *n.lend() as r {
         assert(
             run_action(
                 [r] |x| needs(&Alive<k>) {

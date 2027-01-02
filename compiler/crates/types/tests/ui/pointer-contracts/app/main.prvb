@@ -38,7 +38,7 @@ fn closure() { let _t: fn(u32) -> u32 needs(&Abort) = |n: u32| n; }
 fn count(t: fn(u32) -> u32 needs(&Abort), a: &Abort) { let _x = t(1) # (&a, &a); }
 fn none(t: fn(u32) -> u32, a: &Abort) { let _x = t(1) # (&a); }
 fn named(t: fn(u32) -> u32 needs(&Abort), a: &Abort) { let _x = t(1) # {a: &a}; }
-fn argument(t: fn(u32) -> u32 needs(&Abort), a: &Abort) { let _x = t(1, &a); }
+fn argument(t: fn(u32) -> u32 needs(&Abort), a: &Abort) { let _x = t(1, &*a); }
 fn moded(t: fn(u32) -> u32 needs(&mut Abort), a: &Abort) { let _x = t(1) # (&a); }
 // rejected: more names than it gives, and a label
 fn outputs(t: fn() -> u32 gives(Abort)) { let _x # (_a, _b) = t(); }

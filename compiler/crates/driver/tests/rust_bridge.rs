@@ -766,7 +766,7 @@ fn books() needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) {
         let mut big = larger(a, b);
         big.add(\"pear\");
         let mut c = Book::new(9);
-        std::mem::swap(&mut big.*, &mut c);
+        std::mem::swap(&mut *big, &mut c);
         c.n()
     };
     check(n == 2 && moved.b.n() == 9);
@@ -1578,9 +1578,9 @@ fn a_generic_value_that_borrows_is_read() {
     t.add(3, 30); t.add(4, 40);
     let n = using t.lend_mut() as r {
         let mut e = Table::entry(r, 1);
-        let k = using e.lend() as b { let k = Entry::key(b); k.* };
-        using e.lend_mut() as b { let mut v = Entry::get_mut(b); v.* = (v.*).wrapping_add(2); };
-        let v = using e.lend_mut() as b { let v = Entry::get_mut(b); v.* };
+        let k = using e.lend() as b { let k = Entry::key(b); *k };
+        using e.lend_mut() as b { let mut v = Entry::get_mut(b); *v = (*v).wrapping_add(2); };
+        let v = using e.lend_mut() as b { let v = Entry::get_mut(b); *v };
         if k == 4 { v } else { 0 }
     };
     check(n == 42);",

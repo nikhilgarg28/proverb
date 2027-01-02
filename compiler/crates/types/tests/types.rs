@@ -2119,7 +2119,7 @@ fn a_stored_body_follows_an_edit_above_it() {
             fn a_field(pair: &Pair) { same(&pair.x, &pair.x); }
             const FULL: Nat = 10;
             fn a_constant(of: &Of<FULL>) { same(&of, &of); }
-            fn a_scope<S: Scope<Inside = u32>>(s: &S) -> u32 { using s as v { v } }"
+            fn a_scope<S: Scope<Inside = u32>>(s: &S) -> u32 { using *s as v { v } }"
             .to_string(),
     )];
     for path in sorted(&here().join("tests/typed")) {
@@ -2621,7 +2621,7 @@ fn edit<a: Loc>(p: Ptr<u32>, g: &mut Grant<u32, a, FULL>)
     needs(@(p.loc() === a), @(matches!(snap!(g).slot(), Slot::Init(_))))
 {
     let mut e = g.get_mut(p);
-    e = 42u32;
+    *e = 42u32;
 }
 fn main() {}
 "#;
@@ -2680,7 +2680,7 @@ fn a_half_cannot_be_retagged_or_used_for_an_indexed_write() {
              -> (q: Ptr<f32>, new: Snap<f32>, out: Grant<f32, a, FULL>)
            { convert_at<u32, u32, f32>(a, g, p, old) }"#,
         r#"fn write<a: Loc>(p: Ptr<u32>, g: &mut Grants<u32, a, 1, HALF>)
-           { g.get_mut(p, 0) = 42u32; }"#,
+           { *g.get_mut(p, 0) = 42u32; }"#,
     ] {
         let source = format!(
             "use foundation::mem::{{Loc, FULL, HALF}}; use std::heap::{{convert_at, Grant, Grants}}; {code} fn main() {{}}"
@@ -2830,7 +2830,7 @@ fn only_the_three_projections_build_or_change_a_reference() {
         // a fourth function marked `trusted`
         (
             "trusted \"any reason\" fn forge<k: Lifetime, T>(x: &T) -> Ref<k, T> { \
-             using x.lend() as r { \
+             using *x.lend() as r { \
              return Ref { pointer: r.pointer, captured: r.captured } } }"
                 .to_string(),
             marked,
@@ -3068,8 +3068,8 @@ fn unsized_wrappers_are_places() {
             true,
         ),
         ("fn take(p: Path) {}", false),
-        ("fn give(p: &Buffer<u8>) -> Buffer<u8> { p }", false),
-        ("fn local(p: &Path) { let x = p; }", false),
+        ("fn give(p: &Buffer<u8>) -> Buffer<u8> { *p }", false),
+        ("fn local(p: &Path) { let x = *p; }", false),
         // Plain records keep the existing slice descriptor. Only the
         // transparent tail may be unsized in a fixed layout.
         ("struct Entry { bytes: [u8] }", true),

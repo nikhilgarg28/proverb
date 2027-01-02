@@ -17,13 +17,13 @@ fn fill_with_changes_nothing<F: Produce<Output = u32, NeedsMut = ()>>(s: &mut [u
 }
 
 fn select_at_the_length(s: &mut [u32], i: usize) needs(@(i <= s.len())) {
-    let (_a, _x, _b) = &mut s.select_nth_unstable(i); //~ error[P0312]
+    let (_a, _x, _b) = s.select_nth_unstable(i); //~ error[P0312]
 }
 
 fn selection_puts_larger_elements_first<T: ?Discard + Model + Ord>(s: &mut [T], i: usize)
     needs(@(i < s.len()))
 {
-    let (a, x, _b) = &mut s.select_nth_unstable(i);
+    let (a, x, _b) = s.select_nth_unstable(i);
     let _wrong: @(forall |k: Nat| k < a.len() ==> <ModelOf<T> as TotalOrder>::le(x, a[k])) = _; //~ error[P0312]
 }
 
@@ -31,7 +31,7 @@ fn selection_and_a_write_change_nothing(s: &mut [u32], i: usize)
     needs(@(i < s.len()))
     gives(@(final!(s) === s))
 { //~ error[P0312]
-    let (_a, x, _b) = &mut s.select_nth_unstable(i);
+    let (_a, x, _b) = s.select_nth_unstable(i);
     *x = 42;
 }
 
@@ -223,7 +223,7 @@ fn swap_with_the_other_bound(s: &mut [u32], i: usize) needs(@(0 < s.len())) {
 }
 
 fn split_first_mut_of_any(s: &mut [u32]) {
-    let (e, _r) = &mut s.split_first_mut(); //~ error[P0312]
+    let (e, _r) = s.split_first_mut(); //~ error[P0312]
     *e = 0;
 }
 
@@ -238,12 +238,12 @@ fn last_mut_of_any(s: &mut [u32]) {
 }
 
 fn split_mut_anywhere(s: &mut [u32], mid: usize) -> usize {
-    let (a, _b) = &mut s.split_at_mut(mid); //~ error[P0312]
+    let (a, _b) = s.split_at_mut(mid); //~ error[P0312]
     a.len()
 }
 
 fn split_anywhere(s: &[u32], mid: usize) -> usize {
-    let (a, _b) = &s.split_at(mid); //~ error[P0312]
+    let (a, _b) = s.split_at(mid); //~ error[P0312]
     a.len()
 }
 
@@ -256,7 +256,7 @@ fn first_of_any(s: &[u32]) -> u32 { //~ error[P0312]
 }
 
 fn split_first_of_any(s: &[u32]) -> u32 {
-    let (x, _r) = &s.split_first(); //~ error[P0312]
+    let (x, _r) = s.split_first(); //~ error[P0312]
     *x
 }
 

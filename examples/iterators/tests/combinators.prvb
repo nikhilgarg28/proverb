@@ -6,7 +6,7 @@ fn captured_filter_map_fold() needs(Abort) {
     let limit = 3u32;
     let x = 1u32..10u32;
     let n =
-        x.iter().filter([limit] |v| v > limit).map(|v| v.wrapping_add(v)).take(3)
+        x.iter().filter([limit] |v| *v > limit).map(|v| v.wrapping_add(v)).take(3)
             .fold(0u32, |s, v| s.wrapping_add(v));
     assert(n == 30u32);
 }
@@ -17,7 +17,7 @@ fn bounds_and_steps() needs(Abort) {
     assert(r.iter().skip(1).step_by(3).sum() == 22u32);
     assert(r.iter().skip(100).sum() == 0u32);
     assert(r.iter().take(0).count() == 0usize);
-    assert(r.iter().skip_while(|v| v < 4u32).take_while(|v| v < 7u32).sum() == 15u32);
+    assert(r.iter().skip_while(|v| *v < 4u32).take_while(|v| *v < 7u32).sum() == 15u32);
     let mut it = r.iter().fuse().into_iter();
     assert(it.nth(9) == Some(9u32));
     assert(it.next() == Some(10u32));
@@ -28,10 +28,10 @@ fn bounds_and_steps() needs(Abort) {
 #[test]
 fn prefix_and_resume() needs(Abort) {
     let mut it = (1u32..10u32).iter();
-    assert(it.any(|x| x == 2u32));
-    assert(!it.all(|x| x < 4u32));
-    assert(it.find(|x| x == 6u32) == Some(6u32));
-    assert(it.position(|x| x == 8u32) == Some(1usize));
+    assert(it.any(|x| *x == 2u32));
+    assert(!it.all(|x| *x < 4u32));
+    assert(it.find(|x| *x == 6u32) == Some(6u32));
+    assert(it.position(|x| *x == 8u32) == Some(1usize));
     assert(it.last() == Some(9u32));
 }
 
@@ -109,7 +109,7 @@ fn reverse_and_peek() needs(Abort) {
     let mut it = r.iter();
     assert(it.next_back() == Some(4u32));
     assert(it.next() == Some(1u32));
-    assert(it.rfind(|v| v < 3u32) == Some(2u32));
+    assert(it.rfind(|v| *v < 3u32) == Some(2u32));
     assert(it.next().is_none());
     assert(r.iter().rev().take(2).sum() == 7u32);
     assert(r.iter().rfold(0u32, |acc, v| acc.wrapping_mul(10u32).wrapping_add(v)) == 4321u32);
@@ -131,10 +131,10 @@ fn reductions() needs(Abort) {
     assert(r.iter().take(0).reduce(|a, b| a.wrapping_add(b)).is_none());
     assert(r.iter().min() == Some(1u32));
     assert(r.iter().max() == Some(4u32));
-    assert(r.iter().min_by(|a, b| a > b) == Some(4u32));
-    assert(r.iter().max_by(|a, b| a > b) == Some(1u32));
-    assert(r.iter().min_by_key(|v| 5u32.wrapping_sub(v)) == Some(4u32));
-    assert(r.iter().max_by_key(|v| 5u32.wrapping_sub(v)) == Some(1u32));
+    assert(r.iter().min_by(|a, b| *a > *b) == Some(4u32));
+    assert(r.iter().max_by(|a, b| *a > *b) == Some(1u32));
+    assert(r.iter().min_by_key(|v| 5u32.wrapping_sub(*v)) == Some(4u32));
+    assert(r.iter().max_by_key(|v| 5u32.wrapping_sub(*v)) == Some(1u32));
 }
 
 #[test]
@@ -143,8 +143,8 @@ fn comparisons() needs(Abort) {
     let b = 1u32..5u32;
     assert(a.iter().is_sorted());
     assert(!a.iter().rev().is_sorted());
-    assert(a.iter().is_sorted_by(|x, y| x <= y));
-    assert(!a.iter().is_sorted_by_key(|v| 5u32.wrapping_sub(v)));
+    assert(a.iter().is_sorted_by(|x, y| *x <= *y));
+    assert(!a.iter().is_sorted_by_key(|v| 5u32.wrapping_sub(*v)));
     assert(a.iter().eq(a.iter()));
     assert(a.iter().ne(b.iter()));
     assert(a.iter().lt(b.iter()));
@@ -197,10 +197,10 @@ fn double_ended_progress() needs(Abort) {
 #[test]
 fn conditional_peek_preserves_rejected_item() needs(Abort) {
     let mut p = (2u32..4u32).iter().peekable();
-    assert(p.next_if(|x| x > 2u32).is_none());
+    assert(p.next_if(|x| *x > 2u32).is_none());
     let two = 2u32;
     assert(p.next_if_eq(&two) == Some(2u32));
     assert(p.next_if_eq(&two).is_none());
-    assert(p.next_if(|x| x > 2u32) == Some(3u32));
+    assert(p.next_if(|x| *x > 2u32) == Some(3u32));
     assert(p.next_if(|_| true).is_none());
 }

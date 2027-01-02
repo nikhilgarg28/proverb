@@ -8,6 +8,6 @@ fn two(p: &mut Outer) -> (l: &mut u32, r: &mut u32)
     gives(@(final!(p).a.c === p.a.c))
 {
     let x = &mut p.a;
-    (x.b, p.a.c) //~ error[P0307]: `p.a` is used only through `x` while `x` lasts
+    (&mut x.b, &mut p.a.c) //~ error[P0307]: `p.a` is used only through `x` while `x` lasts
 }
 //~ if-run: the write through `r` is lost from the final contents, so the false `gives` is proved

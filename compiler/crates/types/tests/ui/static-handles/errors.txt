@@ -4,8 +4,8 @@ error[P0200]: expected `Static<str>`, found `str`
 50 | fn length(s: Static<str>) -> usize { s.len() }
    |              ----------- the parameter `s` is `Static<str>`
 ...
-60 | fn from_text(s: &str) -> usize { length(s) }
-   |                                         ^ this is `str`
+60 | fn from_text(s: &str) -> usize { length(*s) }
+   |                                         ^^ this is `str`
    |
    = a `Static<str>` stands for a value in the compiled program: write a constant expression or the name of a `static` here
 
@@ -71,8 +71,8 @@ error[P0210]: a shared accessor yields a read-only place, so this place cannot b
 error[P0228]: a value that `Static<Limits>` leads to cannot be assigned
   --> app/main.prvb:69:34
    |
-69 | fn stepped(s: Static<Limits>) { s.*.low = 3; }
-   |                                  ^^ it is part of the compiled program, and is never written
+69 | fn stepped(s: Static<Limits>) { (*s).low = 3; }
+   |                                  ^ it is part of the compiled program, and is never written
 help: copy it into a local first, or keep it in a `static mut`
 
 error[P0228]: a value that `Static<Limits>` leads to cannot be borrowed by `&mut`

@@ -385,7 +385,7 @@ fn direct(xs: &[u32]) -> u32 {
 }
 
 fn via_view(bytes: &[Bytes]) -> u32 {
-    let xs = &bytes.view<[u32]>();
+    let xs = bytes.view<[u32]>();
     let mut s = 0u32;
     for i in 0..xs.len() {
         s = s.wrapping_add(xs[i]);

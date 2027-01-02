@@ -5,7 +5,7 @@ use foundation::mem::view_as;
 use std::sync::Atomic;
 
 fn number(a: &Atomic<u32>, y: Snap<u32>) -> &u32 {
-    view_as(&a, y) //~ error[P0312]: cannot prove
+    view_as(a, y) //~ error[P0312]: cannot prove
 }
 
 fn main() {}

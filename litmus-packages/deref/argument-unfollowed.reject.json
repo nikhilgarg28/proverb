@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/src/main.prvb",
-    "contains": "write `&b.*`"
+    "contains": "write `&*b`"
   }
 }

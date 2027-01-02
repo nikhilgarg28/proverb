@@ -19,7 +19,7 @@ struct Row {
 }
 
 fn bump(p: &mut Page) {
-    let rows = &mut p.view_mut<[Row; 256]>();
+    let rows = &mut *p.view_mut<[Row; 256]>();
     rows[0].kind = 7;
 }
 

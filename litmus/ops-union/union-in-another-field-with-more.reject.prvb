@@ -7,8 +7,8 @@ struct Row { slot: Slot, other: Slot }
 fn field(a: &[Row; 4], i: usize) -> u32
     needs(@(i < 4 && matches!(a[i].slot, Slot::Full(_))))
 {
-    match a[i].other {
-        Slot::Full(v) => v, //~ error[P0312]: no fact in scope proves what this needs
+    match &a[i].other {
+        Slot::Full(v) => *v, //~ error[P0312]: no fact in scope proves what this needs
         Slot::Empty => unreachable(_),
     }
 }

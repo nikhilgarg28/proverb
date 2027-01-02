@@ -260,7 +260,7 @@ fn mixed_value_match_migration() {
     let original = frozen_source(id);
     let kept =
         "Parcel::Keep(_) => { prove(42 === 42) by reflexive(42); prove(p === p); return p; },";
-    let restore = "    match p {\n        Parcel::Take(n) => { p = Parcel::Keep(n); prove(n === n) by reflexive(n); prove(p === p); },\n        _ => {}\n    }";
+    let restore = "    match p {\n        Parcel::Take(n) => { *p = Parcel::Keep(*n); prove(n === n) by reflexive(n); prove(p === p); },\n        _ => {}\n    }";
     assert!(original.contains(kept) && original.contains(restore));
     let rebuilt = original.replace(
         kept,
@@ -268,7 +268,7 @@ fn mixed_value_match_migration() {
     );
     let migrated = rebuilt.replace(
         restore,
-        "    let mut taken = false;\n    let mut value = 0u32;\n    match p {\n        Parcel::Take(n) => { value = n; taken = true; },\n        _ => {}\n    }\n    if taken { p = Parcel::Keep(value); prove(value === value) by reflexive(value); prove(p === p); }",
+        "    let mut taken = false;\n    let mut value = 0u32;\n    match p {\n        Parcel::Take(n) => { value = *n; taken = true; },\n        _ => {}\n    }\n    if taken { *p = Parcel::Keep(value); prove(value === value) by reflexive(value); prove(p === p); }",
     );
     for (name, text, expected) in [
         ("original", &original, "error[P0311]"),

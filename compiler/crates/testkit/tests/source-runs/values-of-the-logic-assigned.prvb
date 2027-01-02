@@ -36,7 +36,7 @@ fn bounded(c: bool, step: &Step) {
     low = _;
     match step {
         Step::One => { s += 1; low = _; }
-        Step::Many(k) => { if k < 5 { s = k; low = _; } }
+        Step::Many(k) => { if *k < 5 { s = k; low = _; } }
         Step::Stop => {}
     }
     prove!(s <= 9) by low;

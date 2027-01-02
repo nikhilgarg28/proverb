@@ -17,7 +17,7 @@ fn touch<k: Lifetime>(_r: Ref<k, u32>)
 
 fn early(x: &u32) {
     let r = make(); //~ error[P0201]: must supply an explicit argument for k
-    using<k> x.lend() as _x {
+    using<k> *x.lend() as _x {
         touch<k>(r);
     }
 }

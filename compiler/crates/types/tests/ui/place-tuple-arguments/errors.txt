@@ -58,7 +58,7 @@ error[P0200]: expected `bool`, found `u32`
 error[P0200]: expected `u32`, found `(u32, u32)`
   --> app/main.prvb:15:9
    |
- 4 | fn one(p: &mut u32) { p = 1u32; }
+ 4 | fn one(p: &mut u32) { *p = 1u32; }
    |           -------- the parameter `p` is `u32`
 ...
 15 |     one((&mut a, &mut b));

@@ -23,14 +23,14 @@ fn abs(v: i64) -> i64 { if v < 0 { -v } else { v } }
 
 fn area(s: &Shape) -> u64 {
     match &s {
-        Shape::Circle(_, r) => 3 * (r as u64) * (r as u64),
+        Shape::Circle(_, r) => 3 * (*r as u64) * (*r as u64),
         Shape::Rect(a, b) => (abs(b.x - a.x) * abs(b.y - a.y)) as u64,
         Shape::Empty => 0,
     }
 }
 
 fn first<T>(s: &Stack<T>) -> &T {
-    s.items[0]
+    &s.items[0]
 }
 
 fn count(limit: u32) -> u32 {
@@ -82,5 +82,5 @@ fn use_all(s: &Stack<u8>) -> usize {
     let label = "done";
     let neg = -128i8;
     let _ = (left, right, bits, chars, label, neg);
-    s.size() + first(&s) as usize
+    s.size() + *first(&s) as usize
 }

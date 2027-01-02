@@ -706,7 +706,7 @@ fn a_copied_argument_is_read_before_the_call_takes_its_place() {
     // An element that is only borrowed is not copied: `i !== j` needs a proof.
     let borrowed = |needs: &str| {
         let source = format!(
-            "fn copy(to: &mut u32, from: &u32) {{ to = from; }}
+            "fn copy(to: &mut u32, from: &u32) {{ *to = *from; }}
 fn element(v: &mut [u32], i: usize, j: usize)
     needs(@(i < v.len()), @(j < v.len()), @({needs}))
 {{
@@ -856,11 +856,11 @@ fn a_matches_anywhere_in_a_condition_tells_both_sides_what_it_came_to() {
 fn a_matches_in_a_condition_states_no_more_than_it_came_to() {
     for (body, code) in [
         (
-            "if matches!(o, Option::Some(k) if k < 5) { prove!(matches!(o, Option::Some(k) if k < 4)); }",
+            "if matches!(o, Option::Some(k) if *k < 5) { prove!(matches!(o, Option::Some(k) if k < 4)); }",
             "P0312",
         ),
         (
-            "if !matches!(o, Option::Some(k) if k < 5) { prove!(!matches!(o, Option::Some(_))); }",
+            "if !matches!(o, Option::Some(k) if *k < 5) { prove!(!matches!(o, Option::Some(_))); }",
             "P0312",
         ),
         (
@@ -881,7 +881,7 @@ fn a_matches_in_a_condition_states_no_more_than_it_came_to() {
         ),
         // a binding by reference holds the value while the guard runs
         (
-            "if n > 1 && matches!(o, Option::Some(k) if { o = Option::None; k < 5 }) { }",
+            "if n > 1 && matches!(o, Option::Some(k) if { o = Option::None; *k < 5 }) { }",
             "P0307",
         ),
     ] {
@@ -942,7 +942,7 @@ fn earlier_values_are_read_before_a_later_operand_mutates_the_place() {
     assert_source_returns_42(
         r#"
 struct Pair { second: u32, first: u32 }
-fn reset(x: &mut u32) -> u32 { x = 100; 2 }
+fn reset(x: &mut u32) -> u32 { *x = 100; 2 }
 fn consume(x: u32, y: u32) -> bool { x == 40 && y == 2 }
 fn main() -> u32 needs(Abort) {
     let mut x = 40u32;
@@ -1103,31 +1103,28 @@ fn places_yielded_together_are_lent_named_and_assigned_as_one() {
 fn places_yielded_together_are_held_while_they_are_lent() {
     const PAIR: &str = "struct Pair { a: u32, b: u32 }
 impl Pair {
-    fn both(&self) -> (&u32, &u32) { (self.a, self.b) }
-    fn both_mut(&mut self) -> (&mut u32, &mut u32) { (self.a, self.b) }
+    fn both(&self) -> (&u32, &u32) { (&self.a, &self.b) }
+    fn both_mut(&mut self) -> (&mut u32, &mut u32) { (&mut self.a, &mut self.b) }
 }
 fn set(t: &mut (u32, u32)) { t.0 = 9; }
 fn copy(to: &mut (u32, u32), from: &(u32, u32)) { to.0 = from.0; }";
     for (body, code) in [
         ("let t = &p.both(); p.a = 1; t.0", "P0307"),
         ("let t = &mut p.both_mut(); p.a = 1; t.0", "P0307"),
-        ("let t = &mut p.both_mut(); copy(&mut t, &t); t.0", "P0307"),
-        ("let t = &p.both(); set(&mut t); t.0", "P0210"),
+        ("let t = &mut p.both_mut(); copy(t, &*t); t.0", "P0307"),
+        ("let t = &p.both(); set(t); t.0", "P0202"),
         ("let t = &p.both_mut(); t.0 = 1; t.0", "P0210"),
         // right, but not supported (issues/second-name-for-yielded-places.md)
-        ("let t = &mut p.both_mut(); let u = &mut t; u.0", "P0300"),
+        ("let t = &mut p.both_mut(); let u = &mut *t; u.0", "P0300"),
         (
             "let t = &mut p.both_mut(); if t.1 == 2 { t.0 = 5; } t.0",
             "P0300",
         ),
         (
-            "let t = &mut p.both_mut(); while t.1 == 2 { set(&mut t); } t.0",
+            "let t = &mut p.both_mut(); while t.1 == 2 { set(t); } t.0",
             "P0300",
         ),
-        (
-            "match &mut p.both_mut() { (x, y) => { x = 5; } } p.a",
-            "P0300",
-        ),
+        ("match p.both_mut() { (x, y) => { *x = 5; } } p.a", "P0300"),
     ] {
         let source =
             format!("{PAIR} fn f() -> u32 {{ let mut p = Pair {{ a: 1, b: 2 }}; {body} }}");
@@ -1136,8 +1133,8 @@ fn copy(to: &mut (u32, u32), from: &(u32, u32)) { to.0 = from.0; }";
     // nor is such a pair moved out through its name
     let moved = "struct N { n: u32 }
 struct Pair { a: N, b: N }
-impl Pair { fn both(&self) -> (&N, &N) { (self.a, self.b) } }
-fn f(p: Pair) -> u32 { let t = &p.both(); let v = t; v.0.n }";
+impl Pair { fn both(&self) -> (&N, &N) { (&self.a, &self.b) } }
+fn f(p: Pair) -> u32 { let t = &p.both(); let v = *t; v.0.n }";
     assert_eq!(first_code(moved), "P0308");
 }
 
@@ -1877,21 +1874,21 @@ fn a_named_matches_states_its_guard_of_the_pattern_s_bindings() {
 fn a_named_matches_states_no_more_than_its_guard() {
     for (condition, body, code) in [
         (
-            "matches!(o, Option::Some(k) if k < 5)",
+            "matches!(o, Option::Some(k) if *k < 5)",
             "let g: @(matches!(o, Option::Some(n) if n < 4)) = h;",
             "P0200",
         ),
         (
-            "matches!(o, Option::Some(k) if k < 5)",
+            "matches!(o, Option::Some(k) if *k < 5)",
             "prove!(k < 5);",
             "P0312",
         ),
         (
-            "matches!(o, Option::Some(k) if k < 5)",
+            "matches!(o, Option::Some(k) if *k < 5)",
             "} else { let g: @(!matches!(o, Option::Some(_))) = h;",
             "P0200",
         ),
-        ("matches!(o, Option::Some(k) if small(k))", "", "P0300"),
+        ("matches!(o, Option::Some(k) if small(*k))", "", "P0300"),
     ] {
         let source = format!(
             "use std::option::Option;\nfn small(x: u32) -> bool {{ x < 5 }}\nfn f(o: Option<u32>, k: u32) {{ if h: {condition} {{ {body} }} }}"
@@ -2063,7 +2060,7 @@ fn main() {}
 #[test]
 fn a_loop_or_branch_forgets_the_fields_it_writes() {
     const TYPES: &str = "struct P { x: u32, y: u32 } struct S { at: P, size: u32 } \
-        fn set(x: &mut u32) { x = 7; } ";
+        fn set(x: &mut u32) { *x = 7; } ";
     const P: &str = "let mut p = P { x: 1, y: 1 };";
     const S: &str = "let mut s = S { at: P { x: 1, y: 1 }, size: 1 };";
     for body in [
