@@ -1619,8 +1619,27 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
         | .item i =>
           if c.w.modules[c.w.items[i]!.module]!.pkg != c.w.files[c.fi]!.pkg then report "P0109" tp
         | _ => pure ()
+    let uses := (← get).uses
+    -- what `derive(Partible)` writes is used through its type, so its
+    -- members are as visible as the type (`partial.derive`)
+    let derived := fun (i : Nat) => do
+      let it := c.w.items[i]!
+      guard (it.name == "Partible" && c.w.stdModule "partial" == some it.module)
+      let .item r := c.w.canonical (← heads[1]?).2 | none
+      let own := c.w.items[r]!
+      let bounds ← if own.file == c.fi then f.child own.node "Bounds" else none
+      guard <| (f.nodes bounds).any fun b => ((f.child b "PathType").bind fun t => do
+        let seg ← ((f.nodes t).filter (f.kind · == "PathSeg")).back?
+        let tok ← f.child seg "Ident"
+        let (_, d) ← uses.find? (·.1 == tok)
+        guard (c.w.canonical d == .item i)).isSome
+      some own.vis
     let inherited := if f.kind n == "TraitItem" then some vis
-      else interface.map (fun i => c.w.items[i]!.vis)
+      else interface.map fun i =>
+        let v := c.w.items[i]!.vis
+        match derived i with
+        | some r => if visRank r < visRank v then r else v
+        | none => v
     modify fun s => { s with memberVis := inherited }
     if let some i := interface then
       let it := c.w.items[i]!

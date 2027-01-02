@@ -1,0 +1,16 @@
+{
+  "question": "Can a law justify itself through an associated type bound?",
+  "spec": [
+    "logic.fn.total"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Claim { logic fn law() -> @(0 === 1); }\ntrait Family { type Out: Claim; }\nimpl<F: Family> Claim for F {\n    logic fn law() -> @(0 === 1) { <<F as Family>::Out as Claim>::law() }\n}\nimpl Family for u8 { type Out = u8; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "a bound on something other than a type parameter"
+  }
+}

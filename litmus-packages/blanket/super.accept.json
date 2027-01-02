@@ -1,0 +1,12 @@
+{
+  "question": "Can a blanket implementation supply a supertrait?",
+  "spec": [
+    "core.check.trait"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Count { fn count(&self) -> u32 { 43u32 } }\nimpl<T> Count for T {}\ntrait Two: Count {}\nimpl Two for u32 {}\nfn read<T: Two>(x: &T) -> u32 { x.count() }\nfn test() -> u32 { let n = 5u32; read<u32>(&n) }\n"
+  }
+}

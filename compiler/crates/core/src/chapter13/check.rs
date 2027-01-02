@@ -3149,6 +3149,72 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         (d, moved, shaped)
     }
 
+    /// The names in scope at a jump from `s` that were bound after the
+    /// join statement at `base`, including closed variables.
+    fn path_names(s: &State, base: &State) -> Vec<String> {
+        let before: crate::intern::FxSet<&str> = base
+            .open_names()
+            .chain(base.logic.iter().map(|e| e.0.as_str()))
+            .collect();
+        s.open_params
+            .iter()
+            .map(|x| &**x)
+            .chain(s.opened.iter().map(|e| &*e.0))
+            .chain(s.logic.iter().map(|e| e.0.as_str()))
+            .filter(|x| !before.contains(x))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The names that a parameter's or a local's type mentions at a join
+    /// statement, but that are not in scope there. A parameter's type may
+    /// mention the listed variables and the earlier parameters.
+    ///
+    /// Such a name means nothing at the join point. A jump where the name is
+    /// bound is refused (`jumpScoped`), since the body may bind it to something
+    /// else, for example to a fresh variable of a partly moved local. The
+    /// names are found once, so that a jump doesn't read the types again.
+    fn unscoped(
+        &self,
+        base: &State,
+        listed: &[Listed],
+        params: &[(String, LogicalTy)],
+    ) -> Vec<String> {
+        // Most types name nothing, so the scope is gathered at the first name.
+        let scope = std::cell::OnceCell::new();
+        let in_scope = |x: &str| {
+            scope
+                .get_or_init(|| -> crate::intern::FxSet<&str> {
+                    base.open_names()
+                        .chain(base.logic.iter().map(|e| e.0.as_str()))
+                        .collect()
+                })
+                .contains(x)
+        };
+        let found = std::cell::RefCell::new(vec![]);
+        // never satisfied, so that every name is read
+        for (_, l) in &base.locals {
+            l.ty.any_name(self.st, &|x| {
+                if !in_scope(x) {
+                    found.borrow_mut().push(x.to_owned());
+                }
+                false
+            });
+        }
+        for (i, (_, a)) in params.iter().enumerate() {
+            a.any_var(self.st, &|x| {
+                let bound = listed.iter().any(|l| l.var == x)
+                    || params[..i].iter().any(|(y, _)| y == x)
+                    || in_scope(x);
+                if !bound {
+                    found.borrow_mut().push(x.to_owned());
+                }
+                false
+            });
+        }
+        erase_dups(found.into_inner())
+    }
+
     /// `Arrives`, with the unavailable locals computed.
     fn arrives(&mut self, s: &State, j: &str, sig: &JoinSig, args: &[LArg]) -> Chk<()> {
         let inst = self.listed_whole(s, &sig.listed, Inst::default())?;
@@ -3203,6 +3269,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 Some(edge)
             }
         };
+        need!(
+            sig.unscoped.is_empty()
+                || !Self::path_names(s, &sig.base)
+                    .iter()
+                    .any(|x| sig.unscoped.contains(x)),
+            Rule::CheckJoin,
+            "the type of a parameter or a local of the join point mentions a name bound only on the way to it"
+        );
         self.listed_agree(s, &sig.listed, &sig.base)?;
         let d = Self::differing(&sig.listed, s, &sig.base)?;
         let moved: Vec<String> = s
@@ -3237,17 +3311,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 extra_names: if partly.is_empty() {
                     vec![]
                 } else {
-                    s.open_params
-                        .iter()
-                        .map(|x| &**x)
-                        .chain(s.opened.iter().map(|e| &*e.0))
-                        .chain(s.logic.iter().map(|e| e.0.as_str()))
-                        .filter(|x| {
-                            !sig.base.logic.iter().any(|e| e.0 == *x)
-                                && !sig.base.open_names().any(|y| y == *x)
-                        })
-                        .map(str::to_owned)
-                        .collect()
+                    Self::path_names(s, &sig.base)
                 },
                 partly,
                 edge,
@@ -5533,6 +5597,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     listed: listed.clone(),
                     params: params.clone(),
                     base: s.clone(),
+                    unscoped: self.unscoped(&s, listed, params),
                 };
                 self.check_stmt(sig, Joins::Cons(name, &js, &j), s.clone(), rest)
                     .map_err(|e| e.here().child(1))?;
@@ -5569,11 +5634,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     listed: listed.clone(),
                     params: params.clone(),
                     base: s.clone(),
+                    unscoped: self.unscoped(&s, listed, params),
                 };
                 let exit = JoinSig {
                     listed: exit_listed.clone(),
                     params: exit_params.clone(),
                     base: s.clone(),
+                    unscoped: self.unscoped(&s, exit_listed, exit_params),
                 };
                 let outer_head = self.take_jumps(l);
                 let outer_exit = self.take_jumps(&exit_name);
@@ -11207,9 +11274,12 @@ impl Session {
             }
         }
         if !retyped.is_empty() {
-            let fresh = |&&(table, _): &&Row| table == Table::Impl;
-            let fresh = retyped.fresh.iter().filter(fresh);
-            super::founded::check_impls(st, fresh.map(|&(_, i)| &p.impls[i])).ok()?;
+            if rows
+                .iter()
+                .any(|(table, _)| matches!(table, Table::Impl | Table::Trait))
+            {
+                library?.founded_ok(st, p).ok()?;
+            }
             super::founded::finite_from(p, rows.iter().copied()).ok()?;
         }
         // a circle leads through a changed static

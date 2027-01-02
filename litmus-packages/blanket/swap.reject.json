@@ -1,0 +1,16 @@
+{
+  "question": "Can a bound exchange the receiver and destination?",
+  "spec": [
+    "core.check.impl.founded"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait From<T> {}\ntrait Into<U> {}\nimpl<T, U> Into<U> for T where U: From<T> {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "smaller"
+  }
+}

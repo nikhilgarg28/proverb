@@ -6927,7 +6927,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         callee.name
                     ),
                     format!("missing `{ty}: {bound}`"),
-                    format!("the signature requires `{ty}: {bound}`"),
+                    match crate::founded::missing_premise(
+                        &self.cx.reader,
+                        self.cx.sigs,
+                        &mut self.tys,
+                        &self.f,
+                        b,
+                    ) {
+                        Some(p) => format!("the implementation of `{bound}` requires `{p}`"),
+                        None => format!("the signature requires `{ty}: {bound}`"),
+                    },
                     help.into(),
                     declaration,
                 )
@@ -11411,6 +11420,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         return self.error_ty();
                     }
                     let candidates = self.bound_methods(receiver, &name);
+                    if candidates.is_empty() && self.cx.sigs.blanket_methods(&name).is_some() {
+                        match self.find_primitive_method(receiver, &shown, &name, last, true) {
+                            Method::Fn(fid, selected) => {
+                                self.spec_closed_member(last, fid, selected);
+                                return self.call_selected_on(
+                                    n,
+                                    fid,
+                                    selected,
+                                    last,
+                                    &args,
+                                    None,
+                                    Some(receiver),
+                                );
+                            }
+                            Method::Missing => {
+                                self.unchecked_args(&args);
+                                return self.error_ty();
+                            }
+                            _ => {}
+                        }
+                    }
                     if let [(fid, bound)] = candidates.as_slice() {
                         let f = &self.cx.sigs.fns[fid.0 as usize];
                         if !self.visible(f.vis, f.visibility_file) {
@@ -13904,7 +13934,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 crate::coherence::receiver_may_match(sigs, &self.tys, implementation.self_ty, r)
             })
         };
-        let candidates: Vec<_> = sigs
+        let mut candidates: Vec<_> = sigs
             .adt_methods
             .get(&adt)
             .and_then(|methods| methods.get(name))
@@ -13913,6 +13943,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .filter(|(iid, _)| receiver_matches(&sigs.impls[iid.0 as usize]))
             .map(|&(_, method)| method)
             .collect();
+        let blankets = sigs.blanket_methods(name);
+        candidates.extend(blankets.into_iter().flatten().copied());
         // a trait to import is found again below, past the other sources
         let mut found = self
             .methods_in_scope(&candidates, at, receiver)
@@ -13927,6 +13959,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             found.retain(|(f, _)| self.reaches(*f));
         }
         self.prefer_inherent(&mut found, associated);
+        if blankets.is_some()
+            && found.len() > 1
+            && let Some(r) = receiver
+        {
+            found.retain(|&m| self.method_holds(r, m));
+        }
         match found.as_slice() {
             [] if associated && self.model_member(name).is_some() => Method::Unknown,
             // the size of the type's values and its equations
@@ -13945,8 +13983,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         let Some((Def::Item(trait_id), _)) = &implementation.interface else {
                             return None;
                         };
-                        (receiver_matches(implementation)
-                            && self.trait_hidden(*trait_id, at, receiver)
+                        (receiver.is_none_or(|r| {
+                            crate::coherence::receiver_may_match(
+                                sigs,
+                                &self.tys,
+                                implementation.self_ty,
+                                r,
+                            )
+                        }) && self.trait_hidden(*trait_id, at, receiver)
                             && sigs.traits.get(trait_id).is_some_and(|tr| {
                                 tr.methods
                                     .iter()
@@ -14120,6 +14164,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .and_then(|m| m.get(name))
             .cloned()
             .unwrap_or_default();
+        let blankets = sigs.blanket_methods(name);
+        if !matches!(self.kind(receiver), Kind::Param(_)) {
+            candidates.extend(blankets.into_iter().flatten().copied());
+        }
         // The key of a sequence, a tuple or a library type leaves out the
         // types in it, so a name can have methods of `[u8]` and of `[u16]`
         // here (`mod.method.clash`).
@@ -14169,6 +14217,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return Method::Missing;
         }
         self.prefer_inherent(&mut found, associated);
+        if blankets.is_some() && found.len() > 1 {
+            found.retain(|&m| self.method_holds(receiver, m));
+        }
         let methods = &found;
         if methods.len() > 1
             && let Some(member) = self.one_trait_member(methods, name)
@@ -14821,8 +14872,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if matches!(self.tys.kind(root), Kind::Var(_)) && !self.call_defaults.is_empty() {
             self.take_call_defaults(Some(root));
         }
-        // `model!(x).m` is looked up as `x.m` is (`logic.method.lookup`):
-        // on the type of `x`, not on the model that `model!(x)` reads
+        // An explicit model capture also starts lookup on the declared type.
+        // It filters out snapshot receivers before applying precedence.
         let rty = self.model_operand_of(recv).unwrap_or(rty);
         let rty = self.resolved_type(rty);
         let Some(name_tok) = name_tok else {
@@ -14845,6 +14896,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 return self.error_ty();
             }
         };
+        if self.logic
+            && let Some(result) = self.logic_dot(n, recv, rty, name_tok, &args)
+        {
+            return result;
+        }
         // A floating snapshot is the full IEEE word. Keep its bound so
         // a codec may return Snap<u32> or Snap<u64> without a new proof.
         if let Kind::Std(Std::Snap, args_of_snap) = self.kind(rty)
@@ -14870,75 +14926,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Kind::Nat
             });
         }
-        // A snapshot may call a logical method explicitly declared on
-        // Snap<Self>. Use the underlying nominal type only for lookup.
-        // Check the actual receiver as a snapshot, never as the owner.
-        if self.logic
-            && let Kind::Std(Std::Snap, args_of_snap) = self.kind(rty)
-            && let target = self.tys.at(args_of_snap, 0)
-            && let Some(found) = self.method_of_snapshot(target, &name, name_tok)
-        {
-            match found {
-                Method::Fn(fid, owner)
-                    if {
-                        let sig = &self.cx.sigs.fns[fid.0 as usize];
-                        sig.logic
-                            && sig.receiver.is_some()
-                            && sig.written_receiver.is_some_and(|t| {
-                                matches!(self.tys.kind(t), Kind::Std(Std::Snap, _))
-                            })
-                    } =>
-                {
-                    self.spec_closed_member(name_tok, fid, owner);
-                    return self.call_selected_on(
-                        n,
-                        fid,
-                        owner,
-                        name_tok,
-                        &args,
-                        Some((rty, recv)),
-                        Some(target),
-                    );
-                }
-                Method::Missing => {
-                    self.unchecked_args(&args);
-                    return self.error_ty();
-                }
-                _ => {}
-            }
-        }
-        // `snap!(x).m()` on a type parameter finds the method of a bound
-        // that takes a snapshot (`logic.method.lookup`)
-        if self.logic
-            && let Kind::Std(Std::Snap, args_of_snap) = self.kind(rty)
-            && let target = self.tys.at(args_of_snap, 0)
-            && matches!(self.kind(target), Kind::Param(_) | Kind::Associated(..))
-        {
-            let candidates = self.bound_methods(target, &name);
-            if let [(fid, bound)] = candidates.as_slice() {
-                let f = &self.cx.sigs.fns[fid.0 as usize];
-                let takes_snapshot = f.logic
-                    && f.receiver.is_some()
-                    && f.written_receiver
-                        .is_some_and(|t| matches!(self.tys.kind(t), Kind::Std(Std::Snap, _)));
-                if takes_snapshot && self.visible(f.vis, f.visibility_file) {
-                    let application = std::iter::once(bound.receiver)
-                        .chain(bound.arguments.iter().copied())
-                        .collect::<Vec<_>>();
-                    return self.call_signature(
-                        n,
-                        *fid,
-                        name_tok,
-                        &args,
-                        Some((rty, recv)),
-                        Some(&application),
-                    );
-                }
-            }
-        }
-        // the model's method, where the value's type has no logic method
-        // that takes what is written (`logic.method.lookup`)
-        let rty = self.model_with_method(rty, &name).unwrap_or(rty);
         // a method of a derived trait, which every type has, where the
         // type has none of its own by that name (`gen.impl.no-blanket`)
         if let Some(fid) = self.cx.sigs.derived_method(&name)
@@ -15129,6 +15116,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
             },
             Kind::Param(_) | Kind::Associated(..) | Kind::Opaque(..) => {
                 let candidates = self.bound_methods(rty, &name);
+                if candidates.is_empty() && self.cx.sigs.blanket_methods(&name).is_some() {
+                    let shown = self.show(rty);
+                    match self.find_primitive_method(rty, &shown, &name, name_tok, false) {
+                        Method::Fn(fid, owner) => {
+                            return self.call_selected(
+                                n,
+                                fid,
+                                owner,
+                                name_tok,
+                                &args,
+                                Some((rty, recv)),
+                            );
+                        }
+                        Method::Missing => {
+                            self.unchecked_args(&args);
+                            return self.error_ty();
+                        }
+                        _ => {}
+                    }
+                }
                 if let [(fid, bound)] = candidates.as_slice() {
                     let f = &self.cx.sigs.fns[fid.0 as usize];
                     if f.receiver.is_none() {
@@ -15545,80 +15552,218 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// The model of `ty` where a call in logical code finds `name` there
-    /// and not on `ty` itself (`logic.method.lookup`): a logic method that
-    /// takes a plain name. A run-time method is no candidate.
-    fn model_with_method(&mut self, ty: Ty, name: &str) -> Option<Ty> {
-        // what the compiler gives a sequence or a float stays theirs
-        let builtin = match self.kind(ty) {
-            Kind::Array(..) | Kind::Slice(_) | Kind::Str => {
-                matches!(name, "len" | "update" | "splice")
-            }
-            Kind::Float(_) => name == "to_bits",
-            _ => false,
-        };
-        if !self.logic || builtin || self.has_plain_logic_method(ty, name) {
-            return None;
-        }
-        let model = self
-            .model_projection(ty)
-            .or_else(|| self.scalar_model(ty, false))?;
-        (model != ty && self.has_plain_logic_method(model, name)).then_some(model)
+    fn takes_snapshot(&self, id: FnId) -> bool {
+        let sig = &self.cx.sigs.fns[id.0 as usize];
+        sig.written_receiver
+            .is_some_and(|t| matches!(self.tys.kind(t), Kind::Std(Std::Snap, _) | Kind::Bool))
     }
 
-    /// Whether `ty` declares a logic method `name` whose receiver takes a
-    /// plain name: `self` or `self: ModelOf<Self>`.
-    fn has_plain_logic_method(&mut self, ty: Ty, name: &str) -> bool {
+    /// One column of logic.method.lookup. Even an empty read of the
+    /// method index records the receiver's implementation set for replay.
+    fn logic_methods(
+        &mut self,
+        of: Ty,
+        at: Node<'r>,
+        snapshot: Option<bool>,
+    ) -> Vec<deref::Written> {
+        let name = at.text(self.text);
         let sigs = self.cx.sigs;
-        let plain = |f: &FnId| {
-            let f = &sigs.fns[f.0 as usize];
-            f.name == name
-                && f.logic
+        let of = self.zonk(of);
+        let eligible = |this: &Self, id: FnId| {
+            let f = &sigs.fns[id.0 as usize];
+            f.logic
                 && f.receiver.is_some()
-                && !f
-                    .written_receiver
-                    .is_some_and(|t| matches!(self.tys.kind(t), Kind::Std(Std::Snap, _)))
+                && snapshot.is_none_or(|snap| snap == this.takes_snapshot(id))
+                && this.reaches(id)
         };
-        match self.kind(ty) {
+        let mut candidates: Vec<_> = match self.kind(of) {
+            Kind::Param(_) | Kind::Associated(..) | Kind::Opaque(..) => {
+                let bounds = self.bound_methods(of, name);
+                return bounds
+                    .into_iter()
+                    .filter(|(id, _)| eligible(self, *id))
+                    .map(|(method, b)| deref::Written {
+                        method,
+                        of,
+                        owner: None,
+                        application: Some(std::iter::once(b.receiver).chain(b.arguments).collect()),
+                    })
+                    .collect();
+            }
             Kind::Adt(id, _) => sigs
-                .impls_of
+                .adt_methods
                 .get(&id)
-                .into_iter()
-                .flatten()
-                .any(|i| sigs.impls[i.0 as usize].methods.iter().any(plain)),
-            k => sigs
-                .primitive_methods
-                .get(&k)
                 .and_then(|m| m.get(name))
                 .into_iter()
                 .flatten()
-                .any(|(f, _)| plain(f)),
+                .map(|&(_, method)| method)
+                .collect(),
+            k => sigs
+                .primitive_methods
+                .get(&k.method_key())
+                .and_then(|m| m.get(name))
+                .cloned()
+                .unwrap_or_default(),
+        };
+        candidates.retain(|&(id, owner)| {
+            eligible(self, id)
+                && owner.or(sigs.fns[id.0 as usize].owner).is_none_or(|imp| {
+                    crate::coherence::receiver_may_match(
+                        sigs,
+                        &self.tys,
+                        sigs.impls[imp.0 as usize].self_ty,
+                        of,
+                    )
+                })
+        });
+        if candidates.is_empty() {
+            return vec![];
         }
+        let mut found = self
+            .methods_in_scope(&candidates, at, Some(of))
+            .unwrap_or_default();
+        self.prefer_inherent(&mut found, false);
+        if found.len() > 1
+            && let Some(id) = self.one_trait_member(&found, name)
+        {
+            found = vec![(id, None)];
+        }
+        found
+            .into_iter()
+            .map(|(method, owner)| deref::Written {
+                method,
+                of,
+                owner,
+                application: None,
+            })
+            .collect()
     }
 
-    /// The method `name` of `target`, for a call on its snapshot: of a
-    /// nominal or a primitive type that has a method by that name.
-    fn method_of_snapshot(&mut self, target: Ty, name: &str, at: Node<'r>) -> Option<Method> {
-        match self.kind(target) {
-            Kind::Adt(id, _) if self.find_method_quiet(id, name) => {
-                Some(self.find_method(id, name, at, false, Some(target)))
+    fn logic_dot(
+        &mut self,
+        n: Node<'r>,
+        recv: Node<'r>,
+        ty: Ty,
+        at: Node<'r>,
+        args: &[Node<'r>],
+    ) -> Option<Ty> {
+        let name = at.text(self.text);
+        let source = unparen(recv);
+        let (of, form) = match self.kind(ty) {
+            Kind::Std(Std::Snap, l) => (self.tys.at(l, 0), Some(true)),
+            // For bool and logical types both captures supply the same value.
+            _ if source.kind() == K::ModelExpr && self.snap(ty) != ty => (ty, Some(false)),
+            _ => (ty, None),
+        };
+        let mut choices = self.logic_methods(of, at, form);
+        if choices.is_empty() && form != Some(true) {
+            // Built-in sequence and float operations keep their original receiver.
+            match self.kind(of) {
+                Kind::Array(..) | Kind::Slice(_) | Kind::Str
+                    if matches!(name, "len" | "update" | "splice") =>
+                {
+                    return None;
+                }
+                Kind::Float(_) if name == "to_bits" => return None,
+                _ => {}
             }
-            Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Tuple(_)
-                if self.has_plain_or_snapshot_method(target, name) =>
+            if let Some(model) = self
+                .model_projection(of)
+                .or_else(|| self.scalar_model(of, false))
+                && model != of
             {
-                let shown = self.show(target);
-                Some(self.find_primitive_method(target, &shown, name, at, false))
+                choices = self.logic_methods(model, at, Some(false));
             }
-            _ => None,
         }
-    }
-
-    fn has_plain_or_snapshot_method(&self, ty: Ty, name: &str) -> bool {
-        self.cx
-            .sigs
-            .primitive_methods
-            .get(&self.tys.kind(ty).method_key())
-            .is_some_and(|m| m.contains_key(name))
+        if choices.is_empty() {
+            if self.f.logic
+                && source.text(self.text) == "self"
+                && self.f.written_receiver.is_some()
+                && let Some(owner) = self.f.self_ty
+                && owner != ty
+                && form.is_none()
+                && self.logic_methods(owner, at, Some(false)).len() == 1
+            {
+                let path = match self.kind(owner) {
+                    Kind::Adt(id, _) => &self.cx.sigs.adts[&id].name,
+                    _ => "Self",
+                };
+                let shown = self.show(ty);
+                let rest = if args.is_empty() { "" } else { ", .." };
+                self.report(
+                    Diagnostic::new(
+                        codes::NO_MEMBER,
+                        format!("`{shown}` has no method `{name}`"),
+                        at.span(),
+                        "`self` has the model type here",
+                    )
+                    .help(format!("call the sibling as `{path}::{name}(self{rest})`")),
+                );
+            } else if let Some(snap) = form
+                && matches!(source.kind(), K::ModelExpr | K::SnapExpr)
+                && (self.logic_methods(of, at, Some(!snap)).len() == 1
+                    || (snap
+                        && self.model_projection(of).is_some_and(|model| {
+                            model != of && self.logic_methods(model, at, Some(false)).len() == 1
+                        })))
+                && let Some(place) = first_expr(source)
+            {
+                let capture = if snap { "model" } else { "snap" };
+                let shown = self.show(ty);
+                self.report(
+                    Diagnostic::new(
+                        codes::NO_MEMBER,
+                        format!("`{shown}` has no method `{name}` for this receiver"),
+                        at.span(),
+                        "this method takes the other receiver form",
+                    )
+                    .help(format!(
+                        "write `{capture}!({})` as the receiver",
+                        place.text(self.text)
+                    )),
+                );
+            } else {
+                return None;
+            }
+        } else if choices.len() == 1 {
+            let deref::Written {
+                method,
+                owner,
+                application,
+                of,
+            } = choices.pop()?;
+            let actual = if self.takes_snapshot(method) {
+                self.snap(of)
+            } else {
+                of
+            };
+            let receiver = Some((actual, recv));
+            if let Some(app) = application {
+                return Some(self.call_signature(n, method, at, args, receiver, Some(&app)));
+            }
+            self.spec_closed_member(at, method, owner);
+            return Some(self.call_selected_on(n, method, owner, at, args, receiver, Some(of)));
+        } else {
+            let message = if choices[0].application.is_some() {
+                format!("more than one declared bound supplies the method `{name}`")
+            } else {
+                format!("more than one trait supplies the method `{name}`")
+            };
+            let mixed = choices
+                .iter()
+                .any(|c| self.takes_snapshot(c.method) != self.takes_snapshot(choices[0].method));
+            self.report(
+                Diagnostic::new(codes::METHOD_CLASH, message, at.span(), "ambiguous method").help(
+                    if mixed {
+                        "write `model!(...)` or `snap!(...)` to select the receiver form"
+                    } else {
+                        "write a fully qualified call naming the intended trait application"
+                    },
+                ),
+            );
+        }
+        self.unchecked_args(args);
+        Some(self.error_ty())
     }
 
     fn find_method_quiet(&self, adt: ItemId, name: &str) -> bool {

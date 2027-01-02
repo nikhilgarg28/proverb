@@ -1336,6 +1336,7 @@ fn leaves<'a>(p: &'a Program, t: TypeId, v: &'a Val, out: &mut Vec<(&'a Val, &'a
             }
         }
         (Val::Unit, _) => {}
+        (Val::Array(vs), _) if vs.is_empty() => {}
         (v, t) => out.push((v, t)),
     }
 }

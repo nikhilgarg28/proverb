@@ -6,31 +6,32 @@ open logic fn recursive(n: Nat) -> Nat { if decide!(n === 0) { 0 } else { recurs
 open logic fn measured(n: Nat) -> Nat { if h: decide!(n > 0) { measured(n - 1) } else { 0 } }
 open logic fn bodiless(n: Nat) -> Nat;
 
+use std::logical::ModelOf;
 pub trait Store {
-    open logic fn spec(self) -> Nat;
-    logic fn plain(self) -> Nat;
-    open logic fn counted(self) -> Nat { self.counted() }
+    open logic fn spec(self: ModelOf<Self>) -> Nat;
+    logic fn plain(self: ModelOf<Self>) -> Nat;
+    open logic fn counted(self: ModelOf<Self>) -> Nat { Self::counted(self) }
 }
 pub struct Cell { v: u32 }
 impl Store for Cell {
-    logic fn spec(self) -> Nat { 1 }
-    open logic fn plain(self) -> Nat { 2 }
-    open logic fn counted(self) -> Nat { 3 }
+    logic fn spec(self: ModelOf<Self>) -> Nat { 1 }
+    open logic fn plain(self: ModelOf<Self>) -> Nat { 2 }
+    open logic fn counted(self: ModelOf<Self>) -> Nat { 3 }
 }
 pub struct Two { v: u32 }
 impl Store for Two {
-    open logic fn spec(self) -> Nat { self.spec() }
-    logic fn plain(self) -> Nat { 2 }
-    open logic fn counted(self) -> Nat { 3 }
+    open logic fn spec(self: ModelOf<Self>) -> Nat { Self::spec(self) }
+    logic fn plain(self: ModelOf<Self>) -> Nat { 2 }
+    open logic fn counted(self: ModelOf<Self>) -> Nat { 3 }
 }
 pub struct Three { v: u32 }
 impl Store for Three {
-    open logic fn spec(self) -> Nat { let c = Cell { v: 0 }; c.spec() }
-    logic fn plain(self) -> Nat { 2 }
-    open logic fn counted(self) -> Nat { 3 }
+    open logic fn spec(self: ModelOf<Self>) -> Nat { let c = Cell { v: 0 }; c.spec() }
+    logic fn plain(self: ModelOf<Self>) -> Nat { 2 }
+    open logic fn counted(self: ModelOf<Self>) -> Nat { 3 }
 }
 impl Cell {
-    open logic fn own(self) -> Nat { 4 }
+    open logic fn own(self: ModelOf<Self>) -> Nat { 4 }
 }
 
 // `open` is a name everywhere but directly before `logic`

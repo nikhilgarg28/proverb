@@ -487,27 +487,27 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         let Some((Def::Item(trait_id), name)) = &imp.interface else {
             continue;
         };
-        let node = reader.node(imp.file, imp.node);
-        if matches!(sigs.interner.global_kind(imp.self_ty), Kind::Param(_)) && !imp.derived {
-            let at = node
-                .child(proverb_syntax::Kind::Impl)
-                .unwrap_or(node)
-                .span();
-            out.push((
-                imp.file,
-                Diagnostic::new(
-                    codes::BLANKET_IMPL,
-                    "a general blanket implementation is not permitted",
-                    at,
-                    "the receiver is an unconstrained type parameter",
-                )
-                .note("bounds do not make a general blanket implementation legal")
-                .help("implement the trait for an explicit receiver type, such as `Wrapper<T>`"),
-            ));
-        }
         if let Some(error) = orphan(reader, sigs, imp, *trait_id) {
             out.push((imp.file, error));
             continue;
+        }
+        if matches!(sigs.interner.global_kind(imp.self_ty), Kind::Param(_)) && !imp.derived {
+            let decl = reader.item(*trait_id);
+            if reader.module(imp.file) != reader.module(decl.file) {
+                let message = if reader.package(imp.file) != reader.package(decl.file) {
+                    format!(
+                        "the uncovered receiver parameter precedes any local argument of `{name}`"
+                    )
+                } else {
+                    format!(
+                        "a blanket implementation of `{name}` must be in the module declaring the trait"
+                    )
+                };
+                out.push((imp.file, Diagnostic::new(codes::BLANKET_IMPL,message,
+                    crate::founded::header(reader,imp.file,imp.node),"this implementation covers a type parameter")
+                    .help("move the implementation to the trait's module or use a local receiver type")));
+                continue;
+            }
         }
         let Some(args) = &imp.interface_args else {
             continue;
@@ -549,6 +549,19 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
                 .find(|n| n.kind() == proverb_syntax::Kind::Impl)
                 .unwrap_or(old_node)
                 .span();
+            let blanket = [imp, old]
+                .iter()
+                .any(|i| matches!(sigs.interner.global_kind(i.self_ty), Kind::Param(_)));
+            let span = if blanket {
+                crate::founded::header(reader, imp.file, imp.node)
+            } else {
+                span
+            };
+            let old_span = if blanket {
+                crate::founded::header(reader, old.file, old.node)
+            } else {
+                old_span
+            };
             let message = if of == *trait_id {
                 format!("overlapping implementations of `{name}`")
             } else {

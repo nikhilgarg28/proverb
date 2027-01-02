@@ -772,7 +772,7 @@ def tight : List Budget := [{ steps := 12 }, { bytes := 24 }, { depth := 2 }]
 /-- The scalars of a result, in order. -/
 partial def leaves : Val → List Val
   | .struct vs => vs.toList.flatMap leaves
-  | .unit => []
+  | .unit | .array #[] => []
   | v => [v]
 
 /-- How a run ends, as the compiled program's test harness prints it. -/
