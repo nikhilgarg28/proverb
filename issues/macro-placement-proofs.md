@@ -129,3 +129,14 @@ argument of a logic function. A regression accepts a premise `a` and rejects
 bind that premise while the borrow is live. Requests under binders stay in
 their original scope. The snapshot constructor test exercises this return
 path. Logic methods and local runtime `prove!` still need separate coverage.
+
+### Runtime proof bindings, 2027-01-02
+
+A generated method's local `let law = prove!(P)` now uses the same exact
+request as a local proof hole. The enum duplication fixture explicitly
+transports the payload laws. Its regression reconstructs the old arm
+without the transport and checks for P0312. Reversing two arguments of
+the same type is still rejected, this time because the supplied proof
+does not establish the resulting equality. This change concerns local
+bindings. It does not settle nested requests in logical expressions or
+the reuse of subject-independent proofs.

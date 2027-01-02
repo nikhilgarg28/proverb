@@ -2147,37 +2147,37 @@ fn variant_construction_checks_the_descriptor_instantiated_layout_and_law() {
             "$v($args)",
             "$(v.name)($args)",
             "error[P0209]: `$(v.name)` has type `str`, which is not callable",
-            "23:29",
+            "89:29",
         ),
         (
             "$v($args)",
             "$v($args, false)",
             "error[P0272]: variant `Empty` expects 0 arguments, found 1",
-            "26:5",
+            "96:5",
         ),
         (
             "$v($args)",
             "$v($args, $args)",
             "error[P0272]: variant `One` expects 1 argument, found 2",
-            "26:5",
+            "96:5",
         ),
         (
-            "$p.clone(),",
+            "$copy,",
             "false,",
             "error[P0272]: argument 1 of variant `One` has the wrong type",
-            "26:5",
+            "96:5",
         ),
         (
-            "b.fields {",
-            "b.fields.rev() {",
-            "error[P0312]: no fact in scope proves what this needs",
-            "26:5",
+            "args += `$copy,`;",
+            "let mut next: Elems = `$copy,`; next += args; args = next;",
+            "error[P0312]: the proof carried by this path no longer establishes the required fact",
+            "96:5",
         ),
         (
             "$(p.name): Clone",
             "$(p.name)",
             "error[P0271]: T does not implement Clone",
-            "29:22",
+            "99:22",
         ),
     ] {
         run(
@@ -2188,6 +2188,21 @@ fn variant_construction_checks_the_descriptor_instantiated_layout_and_law() {
         );
         run(src, 43, "", "");
     }
+    // Rebuild without carrying any of the payload equalities into the
+    // arm. Leaving $steps in scope would give prove! the exact fact.
+    let implicit = src
+        .replace("$steps;", "")
+        .replace("args += `$copy,`;", "args += `$p.clone(),`;");
+    run(
+        &implicit.replace(
+            "result # ($law)",
+            "let inferred = prove!(result === $me); result # (inferred)",
+        ),
+        1,
+        "error[P0312]: no fact in scope proves what this needs",
+        "main.prvb:96:5",
+    );
+    run(src, 43, "", "");
 }
 
 #[test]
@@ -3366,5 +3381,26 @@ fn generated_runtime_calls_need_exact_ordinary_proof_arguments() {
         &src.replace("read(a, _)", "read(a || a, _)"),
         1,
         Some(("error[P0312]", "matching fact in scope")),
+    );
+}
+
+#[test]
+fn generated_local_prove_needs_the_fact_even_with_a_strategy() {
+    let src = include_str!("../../testkit/tests/source-runs/macro-proof-parameter.prvb");
+    let src = format!(
+        "use std::proof::search;\n{}",
+        src.replace("let q: @(a) = k;", "let q = prove!(a);")
+    );
+    let run = program_runner();
+    run(&src, 43, None);
+    run(
+        &src.replace("prove!(a)", "prove!(a || a)"),
+        1,
+        Some(("error[P0312]", "matching fact in scope")),
+    );
+    run(
+        &src.replace("prove!(a)", "prove!(a || a) by search"),
+        1,
+        Some(("error[P0272]", "requiring additional evidence")),
     );
 }

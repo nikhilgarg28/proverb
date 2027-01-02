@@ -12876,7 +12876,7 @@ impl<'a> Body<'a> {
         let needs = template.needs();
         let (prop, _) = self.settle(template);
         let value = match value.kind {
-            t::ExprKind::Hole => self.local_proof_hole(value.node)?,
+            t::ExprKind::Hole => self.hole_at(value.node)?,
             _ if reads_goal(value) => self.logic_with_goal(value, Some(prop.clone()))?.0,
             _ => self.logic_term(value)?,
         };
@@ -21417,15 +21417,6 @@ impl<'a> Body<'a> {
         Ok(self.id(&hole))
     }
 
-    /// An inferred proof bound by a local declaration, including a
-    /// declaration introduced by a statement splice.
-    fn local_proof_hole(&mut self, node: t::NodeId) -> R<c::TmTree> {
-        if self.generated_runtime() {
-            return Ok(strategy::exact_request(self.next()));
-        }
-        self.hole_at(node)
-    }
-
     /// The number of a new hole or current value.
     fn next(&mut self) -> u32 {
         self.next_id += 1;
@@ -21436,7 +21427,7 @@ impl<'a> Body<'a> {
     fn hole_at(&mut self, node: t::NodeId) -> R<c::TmTree> {
         let id = self.next();
         // A strategy written in a template cannot initiate search at placement.
-        if self.module_output {
+        if self.generated_runtime() {
             return Ok(strategy::exact_request(id));
         }
         if self.tys.d.strategy(node).is_none() {
@@ -22227,7 +22218,7 @@ impl<'a> Body<'a> {
         {
             let prop = self.logic_term(self.tys.d.term(*p))?;
             self.public_goal(&x, self.tys.d.term(*p).node)?;
-            let hole = self.local_proof_hole(e.node)?;
+            let hole = self.hole_at(e.node)?;
             self.let_fact(x, &prop, &hole);
             return Ok(());
         }
