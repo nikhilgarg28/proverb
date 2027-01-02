@@ -79,6 +79,22 @@ struct Array {
     maps: [Term; 2],
 }
 
+impl Array {
+    /// An element that holds an array itself has no round trip by
+    /// computation. Prove its laws for every element first.
+    fn prepare(&self, body: &mut Body<'_>, reverse: bool) -> R<()> {
+        if !self.elem.needs_lift() {
+            return Ok(());
+        }
+        let ty = &self.types[usize::from(reverse)];
+        let x = Term::Bound { i: 0 };
+        self.elem
+            .replacements(body, self.elem.side(reverse), ty, &x, reverse)?;
+        self.elem.lift(body, &self.types[0], false)?;
+        self.elem.lift(body, &self.types[1], true)
+    }
+}
+
 fn lambda(domain: &End, body: Term) -> Term {
     Term::Lam {
         domain: Arc::new(logic::shape_type(domain.shape.clone())),
@@ -195,22 +211,33 @@ impl Pair {
         Ok(())
     }
 
-    /// Both facts range over the entire replacement, including fields
-    /// not involved in this child projection.
-    fn replacements(&self, body: &mut Body<'_>, root: &End, ty: &c::Ty, x: &Term) -> R<()> {
+    /// Both facts range over every value of `root`, including fields not
+    /// involved in this child projection. `reverse` starts at the target.
+    fn replacements(
+        &self,
+        body: &mut Body<'_>,
+        root: &End,
+        ty: &c::Ty,
+        x: &Term,
+        reverse: bool,
+    ) -> R<()> {
+        let order = |a: &c::Ty, b: &c::Ty| match reverse {
+            true => [b.clone(), a.clone()],
+            false => [a.clone(), b.clone()],
+        };
         if let Some(arr) = &self.array {
-            // The replacement starts at the right endpoint. Prove the
-            // images of its projection for every enclosing record.
-            let mut types = arr.types.clone();
-            types.swap(0, 1);
-            types.insert(0, ty.clone());
+            arr.prepare(body, reverse)?;
+            let [a, b, len] = &arr.types[..] else {
+                unreachable!("an array has two element types and a length")
+            };
+            let [a, b] = order(a, b);
             body.prove_fields(
                 "array_replacements",
-                types,
+                vec![ty.clone(), a, b, len.clone()],
                 &[
                     lambda(root, x.clone()),
-                    arr.elem.map(true),
-                    arr.elem.map(false),
+                    arr.elem.map(reverse),
+                    arr.elem.map(!reverse),
                 ],
                 4,
                 4,
@@ -219,16 +246,13 @@ impl Pair {
         }
         for (i, child) in self.children.iter().enumerate() {
             let Some(pair) = child else { continue };
-            let v = self.right.get(i, x);
-            pair.replacements(body, root, ty, &v)?;
-            let y = pair.build(&v, true);
+            let v = self.side(reverse).get(i, x);
+            pair.replacements(body, root, ty, &v, reverse)?;
+            let y = pair.build(&v, reverse);
+            let [a, b] = order(&self.left.fields[i].1, &self.right.fields[i].1);
             body.prove_fields(
                 "replacement_images",
-                vec![
-                    ty.clone(),
-                    self.right.fields[i].1.clone(),
-                    self.left.fields[i].1.clone(),
-                ],
+                vec![ty.clone(), a, b],
                 &[lambda(root, v), lambda(root, y)],
                 2,
                 2,
@@ -239,6 +263,7 @@ impl Pair {
 
     fn images(&self, body: &mut Body<'_>, x: &Term, a: &c::Ty, b: &c::Ty) -> R<()> {
         if let Some(arr) = &self.array {
+            arr.prepare(body, false)?;
             return body
                 .prove_fields(
                     "array_presentation",
@@ -323,9 +348,6 @@ impl Body<'_> {
                 return None;
             }
             let elem = self.presentations(t, u, fuel, None)?;
-            if elem.needs_lift() {
-                return None;
-            }
             let array_end = |ty| {
                 Some(End {
                     shape: self.tys.core_shape(self.at, "", ty, &[], &[]).ok()?,
@@ -381,6 +403,34 @@ impl Body<'_> {
             left,
             right,
             children,
+        })
+    }
+
+    fn slice_snapshot(&self, elem: &End) -> Term {
+        c::tree::slice_ty(
+            self.tys.env.pointer_width,
+            logic::shape_type(elem.shape.clone()),
+        )
+    }
+
+    /// The number of elements of a slice snapshot, as a function.
+    fn slice_count(&self, elem: &End) -> Term {
+        let ty = logic::shape_type(elem.shape.clone());
+        let xs = c::tree::slice_list(self.tys.env.pointer_width, ty.clone(), Term::Bound { i: 0 });
+        Term::Lam {
+            domain: self.slice_snapshot(elem).into(),
+            body: c::tree::list_len(ty, xs).into(),
+        }
+    }
+
+    /// The builder of a whole slice from the builder of its elements.
+    fn slice_builder(&self, elems: [t::TyId; 2], pair: &Pair, reverse: bool) -> Option<Term> {
+        let mapper = self
+            .tys
+            .slice_mapper(self.at, "foundation::mem::map_items", elems)?;
+        Some(Term::Lam {
+            domain: self.slice_snapshot(pair.side(reverse)).into(),
+            body: c::tree::apps(mapper, [Term::Bound { i: 0 }, pair.map(reverse)]).into(),
         })
     }
 
@@ -475,7 +525,10 @@ impl Body<'_> {
         // A sequence of transparent wrappers promises equations at
         // every index. A whole-array builder alone cannot supply them.
         if let (c::Ty::Array { elem: t, .. }, c::Ty::Array { elem: u, .. }) = (a, b) {
-            for ty in [t, u] {
+            for mut ty in [t, u] {
+                while let c::Ty::Array { elem, .. } = &**ty {
+                    ty = elem;
+                }
                 let c::Ty::Named { name, .. } = &**ty else {
                     return Ok(None);
                 };
@@ -502,7 +555,9 @@ impl Body<'_> {
             && !structural_contract(self.tys.d, src, dst)
             && let (t::Ty::Slice(left), t::Ty::Slice(right)) =
                 (self.tys.d.ty(src), self.tys.d.ty(dst))
-            && let Some(mapper) = self.tys.slice_mapper(self.at, [*left, *right])
+            && let Some(mapper) =
+                self.tys
+                    .slice_mapper(self.at, "foundation::mem::map_slice", [*left, *right])
             && let Some(x) = self.place_snapshot(p)
         {
             let x = self.capture_now(&x, self.at)?;
@@ -518,7 +573,7 @@ impl Body<'_> {
             };
             let build = pair.map(true);
             let y = c::tree::apps(mapper, [x.clone(), build.clone(), bound.clone()]);
-            pair.replacements(self, &pair.right, t, &Term::Bound { i: 0 })?;
+            pair.replacements(self, &pair.right, t, &Term::Bound { i: 0 }, true)?;
             if pair.needs_lift() {
                 pair.lift(self, u, false)?;
                 pair.lift(self, t, true)?;
@@ -536,27 +591,60 @@ impl Body<'_> {
                 6,
                 3,
             )?;
-            let width = self.tys.env.pointer_width;
-            let count = |end: &End| {
-                let elem = logic::shape_type(end.shape.clone());
-                let xs = c::tree::slice_list(width, elem.clone(), Term::Bound { i: 0 });
-                Term::Lam {
-                    domain: c::tree::slice_ty(width, elem.clone()).into(),
-                    body: c::tree::list_len(elem, xs).into(),
-                }
-            };
             f.callee = c::Callee::Fn {
                 g: "foundation::mem::view_preserving".into(),
             };
             f.indices = vec![
                 self.id(&y),
-                self.id(&count(&pair.right)),
-                self.id(&count(&pair.left)),
+                self.id(&self.slice_count(&pair.right)),
+                self.id(&self.slice_count(&pair.left)),
             ]
             .into();
             *largs = (0..4).map(|_| c::LArg::Term { t: self.hole() }).collect();
             binds.push(self.fresh("count"));
             return Ok(Some(projected));
+        }
+        // An exclusive slice loan maps every replacement of the view back
+        // to the owner. Its proofs range over slices of any length.
+        if method == "coerce_mut"
+            && let (c::Ty::Slice { elem: t }, c::Ty::Slice { elem: u }) = (a, b)
+            && let Some(pair) = self.presentations(t, u, &mut 128, None)
+            && !structural_contract(self.tys.d, src, dst)
+            && let (t::Ty::Slice(left), t::Ty::Slice(right)) =
+                (self.tys.d.ty(src), self.tys.d.ty(dst))
+            && let Some(read) = self.slice_builder([*left, *right], &pair, false)
+            && let Some(write) = self.slice_builder([*right, *left], &pair, true)
+        {
+            pair.replacements(self, &pair.right, u, &Term::Bound { i: 0 }, true)?;
+            if pair.needs_lift() {
+                pair.lift(self, t, false)?;
+                pair.lift(self, u, true)?;
+            }
+            let view = Term::Lam {
+                domain: self.slice_snapshot(&pair.right).into(),
+                body: Term::Bound { i: 0 }.into(),
+            };
+            self.prove_fields(
+                "slice_replacements",
+                vec![b.clone(), (**u).clone(), (**t).clone()],
+                &[view, pair.map(true), pair.map(false)],
+                4,
+                5,
+            )?;
+            f.callee = c::Callee::Fn {
+                g: "foundation::mem::view_mut_preserving".into(),
+            };
+            f.indices = vec![
+                self.id(&read),
+                self.id(&write),
+                self.id(&self.slice_count(&pair.left)),
+                self.id(&self.slice_count(&pair.right)),
+            ]
+            .into();
+            // The count at entry. The release states its own facts.
+            binds.push(self.fresh("count"));
+            *largs = (0..6).map(|_| c::LArg::Term { t: self.hole() }).collect();
+            return Ok(None);
         }
         let Some(pair) = self.presentations(a, b, &mut 128, Some((src, dst))) else {
             return Ok(None);
@@ -565,7 +653,7 @@ impl Body<'_> {
             return Ok(None);
         }
         if method == "coerce_mut" {
-            pair.replacements(self, &pair.right, b, &Term::Bound { i: 0 })?;
+            pair.replacements(self, &pair.right, b, &Term::Bound { i: 0 }, true)?;
             if pair.needs_lift() {
                 pair.lift(self, a, false)?;
                 pair.lift(self, b, true)?;

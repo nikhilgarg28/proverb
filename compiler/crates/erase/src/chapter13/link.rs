@@ -358,6 +358,7 @@ impl Drawing {
     fn new(cx: &Cx<'_>, (table, t, evidence): &TableAt, receiver: &ClosedType) -> Result<Self> {
         let key = match table {
             Table::Record => super::DataKey::Record(receiver.clone()),
+            Table::Enum => super::DataKey::Enum(receiver.clone()),
             Table::Members(b) => super::DataKey::members(cx.st, receiver.clone(), b)?,
         };
         Ok(Self {
@@ -1089,7 +1090,8 @@ impl<'a, 'p> Linker<'a, 'p> {
                 if let Operand::SizeOf(t)
                 | Operand::AlignOf(t)
                 | Operand::OffsetOf(t, _)
-                | Operand::IsPointer(t) = word
+                | Operand::SpareOf(t, _)
+                | Operand::EnumOf(t, _) = word
                 {
                     *t = types[t.0];
                 }
@@ -1284,6 +1286,7 @@ impl Linker<'_, '_> {
             fields: vec![],
             align: None,
             shared_writes: false,
+            numbers: vec![],
         });
         let mut fields = vec![];
         for (i, e) in parts.iter().enumerate() {
@@ -1403,6 +1406,7 @@ impl Linker<'_, '_> {
                     fields: vec![],
                     align: None,
                     shared_writes: false,
+                    numbers: vec![],
                 });
                 let word = self.runtime(&self.cx.usize_rty())?;
                 let bp = super::body::byte_ptr();
@@ -1423,11 +1427,13 @@ impl Linker<'_, '_> {
                         name: "drop".into(),
                         ty: drop,
                     },
-                    Field {
-                        name: "pointer".into(),
-                        ty: self.runtime(&RTy::bool())?,
-                    },
                 ];
+                for name in ["at", "bytes", "first", "last", "never", "integer"] {
+                    fields.push(Field {
+                        name: name.into(),
+                        ty: self.runtime(&RTy::int(64, false))?,
+                    });
+                }
                 if *n > 0 {
                     fields.push(Field {
                         name: "args".into(),
@@ -1448,6 +1454,7 @@ impl Linker<'_, '_> {
                     has_erased_fields: false,
                     foreign: false,
                     shared_writes: false,
+                    numbers: vec![],
                     fields: vec![],
                     align: None,
                 });
@@ -1481,6 +1488,7 @@ impl Linker<'_, '_> {
                     variants.push(Variant {
                         name,
                         fields: vec![ty],
+                        never: false,
                     });
                 }
                 self.image().enums[e].variants = variants;
@@ -1499,6 +1507,7 @@ impl Linker<'_, '_> {
                     fields: vec![],
                     align: None,
                     shared_writes: false,
+                    numbers: vec![],
                 });
                 let mut fields = vec![];
                 for (i, (_, sig)) in runtime_members(self.cx, r#trait)?.into_iter().enumerate() {
@@ -1514,12 +1523,18 @@ impl Linker<'_, '_> {
                     vec![(crate::Mode::Value, bp), (crate::Mode::Value, bp)],
                     RTy::unit(),
                 ))?;
+                let spare = self.runtime(&RTy::int(64, false))?;
                 for a in &trait_decl(self.cx, r#trait)?.assocs {
                     let record = [
                         ("size", word),
                         ("align", word),
                         ("drop", drop),
-                        ("pointer", self.runtime(&RTy::bool())?),
+                        ("at", spare),
+                        ("bytes", spare),
+                        ("first", spare),
+                        ("last", spare),
+                        ("never", spare),
+                        ("integer", spare),
                     ];
                     for (w, ty) in record {
                         fields.push(Field {
@@ -1582,6 +1597,7 @@ impl Linker<'_, '_> {
                         fields: vec![],
                         align,
                         shared_writes,
+                        numbers: vec![],
                     });
                     if foreign {
                         let byte = self.id(&RTy::int(8, false))?;
@@ -1630,10 +1646,20 @@ impl Linker<'_, '_> {
                         return Ok(Some(id));
                     }
                     let decl_fields = self.cx.struct_fields(&ty)?;
-                    let mut fields = vec![];
+                    let (mut fields, mut numbers) = (vec![], vec![]);
                     for (f, ft) in &decl_fields {
                         let rt = self.cx.rty(ft)?;
+                        let bounds = self.cx.bounded_number(decl, &ty, f, ft);
                         if let Some(ty) = self.id(&rt)? {
+                            match bounds {
+                                c::conditions::Read::Nothing => {}
+                                c::conditions::Read::Spare(s) => {
+                                    numbers.push((fields.len(), s.map(|s| (s.first, s.last))));
+                                }
+                                c::conditions::Read::Open => {
+                                    return Err(unsupported("an unsubstituted type parameter"));
+                                }
+                            }
                             fields.push(Field {
                                 name: f.to_string(),
                                 ty,
@@ -1643,6 +1669,7 @@ impl Linker<'_, '_> {
                     let d = &mut self.image().structs[s];
                     d.has_erased_fields = fields.len() != decl_fields.len();
                     d.fields = fields;
+                    d.numbers = numbers;
                     return Ok(Some(id));
                 }
                 let e = self.program.enums.len();
@@ -1672,7 +1699,12 @@ impl Linker<'_, '_> {
                         let rt = self.cx.rty(ft)?;
                         fields.extend(self.id(&rt)?);
                     }
-                    variants.push(Variant { name: v, fields });
+                    let never = self.cx.any_never(&payload)?;
+                    variants.push(Variant {
+                        name: v,
+                        fields,
+                        never,
+                    });
                 }
                 self.image().enums[e].variants = variants;
                 return Ok(Some(id));

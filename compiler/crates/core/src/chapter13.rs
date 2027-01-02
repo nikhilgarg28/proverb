@@ -2253,6 +2253,9 @@ pub struct StructDecl {
     /// (`types.logical.snapshot`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub proofs: Vec<String>,
+    /// What its proof fields say of its numbers (`core.check.spare`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub conditions: Vec<conditions::Condition>,
     /// Declared with no cleanup of its own: not `!Discard`, and no `Drop`
     /// but a derived one. The struct is
     /// plain when this holds and every field is plain.
@@ -3193,6 +3196,7 @@ pub mod any;
 pub mod check;
 pub mod coerce;
 mod common;
+pub mod conditions;
 mod consts;
 pub mod context;
 pub mod erase;

@@ -9,9 +9,6 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "const fn lose<T>(_x: T) -> u32 { 1 }\n"
   },
-  "unparsed": {
-    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
-  },
   "error": {
     "path": "app/main.prvb",
     "contains": "drop"

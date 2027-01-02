@@ -262,6 +262,7 @@ pub(crate) fn read_signed<T: ?Send + Model, W: ?Send + Copy + ReadsSigned<T>>(
     );
 
 // A type with a zero, which `NonZero` leaves out.
+#[attr(Lang { item: "zeroable" })]
 pub trait Zeroable: ?Send + Model {
     // The zero, as a model.
     logic fn zero_value() -> ModelOf<Self>;
