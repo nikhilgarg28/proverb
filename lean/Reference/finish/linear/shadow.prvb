@@ -1,0 +1,12 @@
+use std::logical::{False};
+
+logic fn f(
+    x: Nat,
+    y: Nat,
+    a: @(27 <= 11 * x + 13 * y),
+    b: @(11 * x + 13 * y <= 45),
+    c: @(9 * y <= 7 * x + 10),
+    d: @(7 * x <= 9 * y + 4),
+) -> @(False) {
+    _
+}
