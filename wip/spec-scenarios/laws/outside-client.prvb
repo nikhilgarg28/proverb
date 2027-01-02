@@ -1,0 +1,16 @@
+use mm::map::{Store, at_put, at_del, at_put_other, at_del_other};
+
+pub fn insert_remove_get<S: Store>(s: &mut S, k: u32, j: u32, v: u32, w: u32) needs(@(!(j === k))) {
+    s.insert(j, w);
+    s.insert(k, v);
+    s.remove(k);
+    let gone = s.get(k);
+    let kept = s.get(j);
+    prove!(gone === None)
+        by |g: std::proof::Goal| g.search(names!(at_put, at_del, at_put_other, at_del_other));
+    prove!(kept === Some(w))
+        by |g: std::proof::Goal| g.search(names!(at_put, at_del, at_put_other, at_del_other));
+}
+
+#[test]
+fn t() {}

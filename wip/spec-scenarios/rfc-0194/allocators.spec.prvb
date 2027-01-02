@@ -1,0 +1,193 @@
+use std::logical::{List, length, snapshots, Model, read_at};
+
+pub type Map = List<Snap<u8>>;
+
+// One tag per byte. Zero is free. The head records the block width.
+pub prop Free(m: Map, at: Nat, width: Nat) {
+    Clear => {
+        at + width <= length(m)
+            && forall |i: Nat| at <= i ==> i < at + width ==> u8::model(read_at(m, i, _)) === 0
+    }
+}
+
+pub prop Live(m: Map, at: Nat, width: Nat) {
+    Block => {
+        0 < width && at + width <= length(m) && u8::model(read_at(m, at, _)) === width
+            && forall |i: Nat| at < i ==> i < at + width ==> u8::model(read_at(m, i, _)) === 255
+    }
+}
+
+// Candidate offsets are 0, width, 2*width, ... . A failed search
+// rules out every aligned placement, even after fragmentation.
+pub prop Grid(start: Nat, width: Nat, at: Nat) {
+    Here => {
+        start === at
+    }
+    Next => {
+        Grid(start + width, width, at)
+    }
+}
+
+pub prop Fit(m: Map, start: Nat, width: Nat) {
+    Here => {
+        Free(m, start, width)
+    }
+    Next => {
+        start + width <= length(m) && Fit(m, start + width, width)
+    }
+}
+
+pub prop Outside(old: Map, new: Map, at: Nat, width: Nat) {
+    Same => {
+        length(old) === length(new)
+            && forall |i: Nat|
+                i < length(old)
+                    ==> (i < at || at + width <= i)
+                        ==> u8::model(read_at(old, i, _)) === u8::model(read_at(new, i, _))
+    }
+}
+
+// The policy selects a size class. Each search checks every block of that size.
+pub fn pool_size(request: usize) -> (n: u8)
+    gives(@(n === 8 <==> (0 < request && request <= 8)), @(n === 0 || n === 8));
+
+pub fn buddy_size(request: usize) -> (n: u8)
+    gives(
+        @(n === 0 <==> (request === 0 || 64 < request)),
+        @(0 < n ==> request <= n && n < request + request),
+        @(n === 0 || n === 1 || n === 2 || n === 4 || n === 8 || n === 16 || n === 32 || n === 64),
+    );
+
+pub fn reset(tags: &mut [u8])
+    needs(@(0 < tags.len()), @(tags.len() <= 64))
+    gives(
+        @(final!(tags).len() === tags.len()),
+        @(forall |w: Nat| 0 < w ==> w <= tags.len() ==> Fit(snapshots(snap!(final!(tags))), 0, w)),
+        @Free(snapshots(snap!(final!(tags))), 0, tags.len()),
+    );
+
+// First fit. Every other aligned free block starts at or after the result.
+// Both predicates on a candidate refer to the map before we paint it.
+pub fn take(tags: &mut [u8], width: u8) -> (result: Option<usize>)
+    needs(@(0 < width), @(width <= 64), @(tags.len() <= 64))
+    gives(
+        @(final!(tags).len() === tags.len()),
+        @(
+            match result {
+                Some(p) => p + width <= tags.len() && Grid(0, width, p)
+                    && Free(snapshots(snap!(tags)), p, width)
+                    && Live(snapshots(snap!(final!(tags))), p, width)
+                    && Outside(snapshots(snap!(tags)), snapshots(snap!(final!(tags))), p, width)
+                    && forall |q: Nat|
+                        Grid(0, width, q) ==> Free(snapshots(snap!(tags)), q, width) ==> p <= q,
+                None => final!(tags) === tags && !Fit(snapshots(snap!(tags)), 0, width),
+            }
+        ),
+    );
+
+pub fn release(tags: &mut [u8], at: usize, width: u8)
+    needs(@Live(snapshots(snap!(tags)), at, width))
+    gives(
+        @(final!(tags).len() === tags.len()),
+        @Free(snapshots(snap!(final!(tags))), at, width),
+        @Outside(snapshots(snap!(tags)), snapshots(snap!(final!(tags))), at, width),
+    );
+
+// Use only the recorded head offset when a static Live proof isn't available.
+// Zero means rejection. A positive result is the number of bytes returned.
+pub fn try_release(tags: &mut [u8], at: usize) -> (width: u8)
+    gives(
+        @(final!(tags).len() === tags.len()),
+        @(width === 0 ==> final!(tags) === tags),
+        @(forall |w: Nat| w <= 64 ==> Live(snapshots(snap!(tags)), at, w) ==> width === w),
+        @(
+            0 < width
+                ==> Live(snapshots(snap!(tags)), at, width)
+                    && Free(snapshots(snap!(final!(tags))), at, width)
+                    && Outside(snapshots(snap!(tags)), snapshots(snap!(final!(tags))), at, width)
+        ),
+    );
+
+// An aligned block becomes a witness to the next search after release.
+pub logic fn reusable(
+    m: Map,
+    start: Nat,
+    width: Nat,
+    at: Nat,
+    position: @Grid(start, width, at),
+    empty: @Free(m, at, width),
+) -> @Fit(m, start, width);
+
+pub logic fn disjoint(
+    m: Map,
+    a: Nat,
+    x: Nat,
+    b: Nat,
+    y: Nat,
+    live: @Live(m, a, x),
+    free: @Free(m, b, y),
+    nonempty: @(0 < y),
+) -> @(a + x <= b || b + y <= a);
+
+#[probe]
+fn two_sizes(tags: &mut [u8], x: u8, y: u8)
+    needs(
+        @(0 < x),
+        @(x <= 64),
+        @(0 < y),
+        @(y <= 64),
+        @(tags.len() <= 64),
+        @Fit(snapshots(snap!(tags)), 0, x),
+    )
+{
+    let Some(a) =
+        take(&mut tags, x) else {
+            std::ops::unreachable(_)
+        };
+    let middle = snapshots(snap!(tags));
+    if let Some(b) = take(&mut tags, y) {
+        prove!(a + x <= b || b + y <= a) by ...;
+    }
+}
+
+// No allocation may strand bytes once it is released.
+#[probe]
+fn reclaim(width: u8) needs(@(0 < width), @(width <= 64)) {
+    let mut bytes = [0u8; 64];
+    let mut tags = &mut bytes[..];
+    reset(&mut tags);
+    let initial = snapshots(snap!(tags));
+    prove!(Fit(initial, 0, width)) by ...;
+    let Some(p) =
+        take(&mut tags, width) else {
+            std::ops::unreachable(_)
+        };
+    let middle = snapshots(snap!(tags));
+    release(&mut tags, p, width);
+    prove!(Fit(snapshots(snap!(tags)), 0, 64)) by ...;
+    let Some(base) =
+        take(&mut tags, 64) else {
+            std::ops::unreachable(_)
+        };
+    prove!(base === 0);
+}
+
+// A caller can supply any aligned free offset as an upper bound.
+#[probe]
+fn first_fit(tags: &mut [u8], width: u8, limit: usize)
+    needs(
+        @(0 < width),
+        @(width <= 64),
+        @(tags.len() <= 64),
+        @Grid(0, width, limit),
+        @Free(snapshots(snap!(tags)), limit, width),
+    )
+{
+    let m = snapshots(snap!(tags));
+    let _fit = reusable(m, 0, model!(width), model!(limit), _, _);
+    let Some(chosen) =
+        take(&mut tags, width) else {
+            std::ops::unreachable(_)
+        };
+    prove!(chosen <= limit) by ...;
+}

@@ -1,0 +1,126 @@
+pub mod map {
+    use std::logical::List;
+
+    // What a store holds. Every operation is one function on it.
+    pub logic fn put(s: List<(Nat, Nat)>, k: Nat, v: Nat) -> List<(Nat, Nat)> {
+        List::Cons((k, v), del(s, k))
+    }
+
+    pub logic fn del(s: List<(Nat, Nat)>, k: Nat) -> List<(Nat, Nat)> {
+        match s {
+            List::Nil => List::Nil,
+            List::Cons(p, rest) => if decide!(p.0 === k) { del(rest, k) } else { List::Cons(p, del(rest, k)) },
+        }
+    }
+
+    pub logic fn at(s: List<(Nat, Nat)>, k: Nat) -> Option<Nat> {
+        match s {
+            List::Nil => None,
+            List::Cons(p, rest) => if decide!(p.0 === k) { Some(p.1) } else { at(rest, k) },
+        }
+    }
+
+    pub logic fn at_put(s: List<(Nat, Nat)>, k: Nat, v: Nat) -> @(at(put(s, k, v), k) === Some(v)) {
+        prove!(_) by |g: std::proof::Goal| g.search(names!(at, put))
+    }
+
+    pub logic fn at_del(s: List<(Nat, Nat)>, k: Nat) -> @(at(del(s, k), k) === None) {
+        match s {
+            List::Nil => prove!(_) by |g: std::proof::Goal| g.search(names!(at, del)),
+            List::Cons(_p, rest) => {
+                let _ih = at_del(rest, k);
+                prove!(_) by |g: std::proof::Goal| g.search(names!(at, del))
+            },
+        }
+    }
+
+    pub logic fn at_del_other(s: List<(Nat, Nat)>, k: Nat, j: Nat, ne: @(!(j === k))) -> @(at(del(s, k), j) === at(s, j)) {
+        match s {
+            List::Nil => prove!(_) by |g: std::proof::Goal| g.search(names!(at, del)),
+            List::Cons(_p, rest) => {
+                let _ih = at_del_other(rest, k, j, ne);
+                prove!(_) by |g: std::proof::Goal| g.search(names!(at, del))
+            },
+        }
+    }
+
+    pub logic fn at_put_other(s: List<(Nat, Nat)>, k: Nat, v: Nat, j: Nat, ne: @(!(j === k))) -> @(at(put(s, k, v), j) === at(s, j)) {
+        let _d = at_del_other(s, k, j, ne);
+        prove!(_) by |g: std::proof::Goal| g.search(names!(at, put))
+    }
+
+    pub enum Op { Put(Nat, Nat), Del(Nat) }
+
+    pub logic fn run(s: List<(Nat, Nat)>, ops: List<Op>) -> List<(Nat, Nat)> {
+        match ops {
+            List::Nil => s,
+            List::Cons(op, rest) => match op {
+                Op::Put(k, v) => run(put(s, k, v), rest),
+                Op::Del(k) => run(del(s, k), rest),
+            },
+        }
+    }
+
+    pub logic fn leaves(ops: List<Op>, j: Nat) -> Prop {
+        match ops {
+            List::Nil => true,
+            List::Cons(op, rest) => match op {
+                Op::Put(k, _v) => !(j === k) && leaves(rest, j),
+                Op::Del(k) => !(j === k) && leaves(rest, j),
+            },
+        }
+    }
+
+    // Any number of operations on other keys leaves this key alone.
+    pub logic fn untouched(s: List<(Nat, Nat)>, ops: List<Op>, j: Nat, away: @(leaves(ops, j))) -> @(at(run(s, ops), j) === at(s, j)) {
+        match ops {
+            List::Nil => prove!(_) by |g: std::proof::Goal| g.search(names!(run)),
+            List::Cons(op, rest) => match op {
+                Op::Put(k, v) => {
+                    let ne: @(!(j === k)) = prove!(_) by |g: std::proof::Goal| g.search(names!(leaves));
+                    let more: @(leaves(rest, j)) = prove!(_) by |g: std::proof::Goal| g.search(names!(leaves));
+                    let _ih = untouched(put(s, k, v), rest, j, more);
+                    let _one = at_put_other(s, k, v, j, ne);
+                    prove!(_) by |g: std::proof::Goal| g.search(names!(run))
+                },
+                Op::Del(k) => {
+                    let ne: @(!(j === k)) = prove!(_) by |g: std::proof::Goal| g.search(names!(leaves));
+                    let more: @(leaves(rest, j)) = prove!(_) by |g: std::proof::Goal| g.search(names!(leaves));
+                    let _ih = untouched(del(s, k), rest, j, more);
+                    let _one = at_del_other(s, k, j, ne);
+                    prove!(_) by |g: std::proof::Goal| g.search(names!(run))
+                },
+            },
+        }
+    }
+
+    // The map as its callers see it: each operation is one equation.
+    pub trait Store {
+        logic fn view(s: Snap<Self>) -> List<(Nat, Nat)>;
+
+        fn insert(&mut self, k: u32, v: u32)
+            gives(@(Self::view(snap!(final!(self))) === put(Self::view(snap!(self)), k, v)));
+
+        fn remove(&mut self, k: u32)
+            gives(@(Self::view(snap!(final!(self))) === del(Self::view(snap!(self)), k)));
+
+        fn get(&self, k: u32) -> (r: Option<u32>)
+            gives(@(r === at(Self::view(snap!(self)), k)));
+    }
+}
+
+pub mod client {
+    use std::logical::List;
+    use super::map::{put, del, at, at_put, at_del, at_put_other, at_del_other};
+
+    // insert, delete, get
+    logic fn gone(s: List<(Nat, Nat)>, k: Nat, v: Nat) -> @(at(del(put(s, k, v), k), k) === None) {
+        prove!(_) by |g: std::proof::Goal| g.search(names!(at_put, at_del, at_put_other, at_del_other))
+    }
+
+    logic fn longer(s: List<(Nat, Nat)>, k: Nat, j: Nat, ne: @(!(j === k))) -> @(
+        at(put(del(put(put(s, k, 1), j, 2), k), k, 3), j) === Some(2)
+    ) {
+        prove!(_) by |g: std::proof::Goal| g.search(names!(at_put, at_del, at_put_other, at_del_other))
+    }
+}

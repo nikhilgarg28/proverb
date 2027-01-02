@@ -1,0 +1,328 @@
+--- a/examples/lz4/src/spec.prvb	2026-12-29 12:04:37.955730790 +0000
++++ b/examples/lz4/src/spec.prvb	2026-12-29 12:12:23.651656769 +0000
+@@ -50,7 +50,6 @@
+ );
+ 
+ // Scenario template. Proverb checks the completed copy in impl.prvb.
+-#[cfg(false)]
+ fn encode_then_decode(input: &[u8], block: &mut [u8], out: &mut [u8])
+     needs(@(input.len() < 15), @(block.len() === 1 + input.len()), @(input.len() <= out.len()))
+ {
+@@ -58,7 +57,5 @@
+     let n = unpack(&block, &mut out);
+     prove!(n === input.len());
+     prove!(forall |i: Nat| i < input.len() ==> out[i] === input[i])
+-        by {
+-            todo
+-        };
++        by { roundtrip(snapshots(snap!(input)), snapshots(snap!(block)), snapshots(snap!(out)), model!(n), _, _, _, _) };
+ }
+--- a/examples/lz4/src/impl.prvb	2026-12-29 12:04:37.955730790 +0000
++++ b/examples/lz4/src/impl.prvb	2026-12-29 12:11:26.370048910 +0000
+@@ -155,17 +155,3 @@
+     |i, h| std::logical::trans(std::logical::sym(read(i, _)), written(i, h))
+ }
+ 
+-fn encode_then_decode(input: &[u8], block: &mut [u8], out: &mut [u8])
+-    needs(@(input.len() < 15), @(block.len() === 1 + input.len()), @(input.len() <= out.len()))
+-{
+-    encode_short(&input, &mut block);
+-    let n = unpack(&block, &mut out);
+-    prove!(n === input.len());
+-    prove!(forall |i: Nat| i < input.len() ==> out[i] === input[i])
+-        by {
+-            let src = snapshots(snap!(input));
+-            let dst = snapshots(snap!(out));
+-            let bytes = snapshots(snap!(block));
+-            roundtrip(src, bytes, dst, model!(n), _, _, _, _)
+-        };
+-}
+--- a/examples/json/src/spec.prvb	2026-12-29 12:04:37.955060991 +0000
++++ b/examples/json/src/spec.prvb	2026-12-29 12:12:33.299701637 +0000
+@@ -59,7 +59,6 @@
+     );
+ 
+ // Scenario template. Proverb checks the completed copy in impl.prvb.
+-#[cfg(false)]
+ fn locate_then_emit(input: &[u8], key: &[u8], out: &mut [u8]) needs(@(input.len() <= out.len())) {
+     let Some(s) =
+         locate(&input, &key) else {
+@@ -68,8 +67,6 @@
+     if s.start < s.end {
+         let n = emit(&input, &key, s, &mut out);
+         prove!(LastValue(snapshots(snap!(input)), snapshots(snap!(key)), snapshots(snap!(out)), n))
+-            by {
+-                todo
+-            };
++            by { emitted_last(snapshots(snap!(input)), snapshots(snap!(key)), snapshots(snap!(out)), model!(s.start), model!(s.end), model!(n), _, _, _, _) };
+     }
+ }
+--- a/examples/json/src/impl.prvb	2026-12-29 12:04:37.955060991 +0000
++++ b/examples/json/src/impl.prvb	2026-12-29 12:12:33.300083835 +0000
+@@ -61,24 +61,10 @@
+     }
+ }
+ 
+-fn locate_then_emit(input: &[u8], key: &[u8], out: &mut [u8]) needs(@(input.len() <= out.len())) {
+-    let Some(s) =
+-        locate(&input, &key) else {
+-            return;
+-        };
+-    if s.start < s.end {
+-        let n = emit(&input, &key, s, &mut out);
+-        prove!(LastValue(snapshots(snap!(input)), snapshots(snap!(key)), snapshots(snap!(out)), n))
+-            by {
+-                let xs = snapshots(snap!(input));
+-                let query = snapshots(snap!(key));
+-                let result = snapshots(snap!(out));
+-                let _len: @(length(xs) === input.len()) = _;
+-                let success: @Projection(xs, query, result, n) = Projection::Field(
+-                    model!(s.start),
+-                    model!(s.end),
+-                ) @ (_, _, _, _);
+-                selected(xs, query, result, model!(n), success)
+-            };
+-    }
++
++logic fn emitted_last(xs: Bytes, query: Bytes, result: Bytes, lo: Nat, hi: Nat, n: Nat,
++    nonempty: @(lo < hi), inside: @(hi <= length(xs)), found: @Document(xs, query, lo, hi), compacted: @Compact(drop_list(lo, take_list(hi, xs)), result, n),
++) -> @LastValue(xs, query, result, n) {
++    let success: @Projection(xs, query, result, n) = Projection::Field(lo, hi) @ _;
++    selected(xs, query, result, n, success)
+ }
+--- a/examples/bplus/src/spec.prvb	2026-12-29 12:04:37.953509972 +0000
++++ b/examples/bplus/src/spec.prvb	2026-12-29 12:11:26.370320697 +0000
+@@ -55,7 +55,6 @@
+     );
+ 
+ // Scenario template. Proverb checks the completed copy in impl.prvb.
+-#[cfg(false)]
+ fn round_trip(leaf: &mut [u32], right: &mut [u32], cut: usize)
+     needs(@(0 < cut), @(cut < leaf.len()), @(cut + right.len() === leaf.len()))
+ {
+@@ -64,18 +63,13 @@
+     prove!(pivot === right[0]);
+     merge(&mut leaf, cut, &right);
+     prove!(Run(before, 0, snapshots(snap!(leaf)), 0, length(before)))
+-        by {
+-            todo
+-        };
++        by |g: std::proof::Goal| g.search(names!(reassembled));
+ }
+ 
+ // Adjacent scans cannot return a key in common.
+-#[cfg(false)]
+ fn partition(tree: &Tree, pivot: u32, high: u32, left: &mut [u32], right: &mut [u32]) {
+     let n = scan(&tree, 0, pivot, &mut left);
+     let m = scan(&tree, pivot, high, &mut right);
+     prove!(forall |i: Nat| i < n ==> forall |j: Nat| j < m ==> left[i] < right[j])
+-        by {
+-            todo
+-        };
++        by |g: std::proof::Goal| g.search(names!());
+ }
+--- a/examples/bplus/src/impl.prvb	2026-12-29 12:04:37.953403729 +0000
++++ b/examples/bplus/src/impl.prvb	2026-12-29 12:11:26.370350279 +0000
+@@ -316,32 +316,4 @@
+     used
+ }
+ 
+-fn round_trip(leaf: &mut [u32], right: &mut [u32], cut: usize)
+-    needs(@(0 < cut), @(cut < leaf.len()), @(cut + right.len() === leaf.len()))
+-{
+-    let before = snapshots(snap!(leaf));
+-    let pivot = split(&leaf, cut, &mut right);
+-    prove!(pivot === right[0]);
+-    merge(&mut leaf, cut, &right);
+-    prove!(Run(before, 0, snapshots(snap!(leaf)), 0, length(before)))
+-        by {
+-            let after = snapshots(snap!(leaf));
+-            let other = snapshots(snap!(right));
+-            reassembled(before, other, after, model!(cut), _, _, _, _)
+-        };
+-}
+ 
+-fn partition(tree: &Tree, pivot: u32, high: u32, left: &mut [u32], right: &mut [u32]) {
+-    let n = scan(&tree, 0, pivot, &mut left);
+-    let m = scan(&tree, pivot, high, &mut right);
+-    prove!(forall |i: Nat| i < n ==> forall |j: Nat| j < m ==> left[i] < right[j])
+-        by {
+-            let below: @(forall |i: Nat| i < n ==> (0 <= left[i] && left[i] < pivot)) = _;
+-            let above: @(forall |j: Nat| j < m ==> (pivot <= right[j] && right[j] < high)) = _;
+-            |i, p, j, q| {
+-                let _left = below(i, p);
+-                let _right = above(j, q);
+-                _
+-            }
+-        };
+-}
+--- a/examples/allocators/src/spec.prvb	2026-12-29 12:04:37.953040350 +0000
++++ b/examples/allocators/src/spec.prvb	2026-12-29 12:12:33.303661500 +0000
+@@ -126,7 +126,6 @@
+ ) -> @(a + x <= b || b + y <= a);
+ 
+ // Scenario template. Proverb checks the completed copy in impl.prvb.
+-#[cfg(false)]
+ fn two_sizes(tags: &mut [u8], x: u8, y: u8)
+     needs(
+         @(0 < x),
+@@ -144,33 +143,27 @@
+     let middle = snapshots(snap!(tags));
+     if let Some(b) = take(&mut tags, y) {
+         prove!(a + x <= b || b + y <= a)
+-            by {
+-                todo
+-            };
++            by { disjoint(middle, model!(a), model!(x), model!(b), model!(y), _, _, _) };
+     }
+ }
+ 
+ // No allocation may strand bytes once it is released.
+-#[cfg(false)]
+ fn reclaim(width: u8) needs(@(0 < width), @(width <= 64)) {
+     let mut bytes = [0u8; 64];
+     let mut tags = &mut bytes[..];
+     reset(&mut tags);
+     let initial = snapshots(snap!(tags));
+     prove!(Fit(initial, 0, width))
+-        by {
+-            todo
+-        };
++        by |g: std::proof::Goal| g.search(names!());
+     let Some(p) =
+         take(&mut tags, width) else {
+             std::ops::unreachable(_)
+         };
+     let middle = snapshots(snap!(tags));
+     release(&mut tags, p, width);
+-    prove!(Fit(snapshots(snap!(tags)), 0, 64))
+-        by {
+-            todo
+-        };
++    prove!(Fit(snapshots(snap!(tags)), 0, 64)) by {
++        restored(initial, middle, snapshots(snap!(tags)), model!(p), model!(width), 64, _, _, _, _)
++    };
+     let Some(base) =
+         take(&mut tags, 64) else {
+             std::ops::unreachable(_)
+--- a/examples/allocators/src/impl.prvb	2026-12-29 12:04:37.952860574 +0000
++++ b/examples/allocators/src/impl.prvb	2026-12-29 12:11:26.370531984 +0000
+@@ -510,28 +510,6 @@
+     }
+ }
+ 
+-fn two_sizes(tags: &mut [u8], x: u8, y: u8)
+-    needs(
+-        @(0 < x),
+-        @(x <= 64),
+-        @(0 < y),
+-        @(y <= 64),
+-        @(tags.len() <= 64),
+-        @Fit(snapshots(snap!(tags)), 0, x),
+-    )
+-{
+-    let Some(a) =
+-        take(&mut tags, x) else {
+-            std::ops::unreachable(_)
+-        };
+-    let middle = snapshots(snap!(tags));
+-    if let Some(b) = take(&mut tags, y) {
+-        prove!(a + x <= b || b + y <= a)
+-            by {
+-                disjoint(middle, model!(a), model!(x), model!(b), model!(y), _, _, _)
+-            };
+-    }
+-}
+ 
+ // Compose the two frame guarantees outside the freed span. Inside,
+ // release itself establishes the zeroes.
+@@ -565,40 +543,3 @@
+     Fit::Here @ all
+ }
+ 
+-fn reclaim(width: u8) needs(@(0 < width), @(width <= 64)) {
+-    let mut bytes = [0u8; 64];
+-    let mut tags = &mut bytes[..];
+-    reset(&mut tags);
+-    let initial = snapshots(snap!(tags));
+-    prove!(Fit(initial, 0, width))
+-        by {
+-            let fits: @(forall |w: Nat| 0 < w ==> w <= 64 ==> Fit(initial, 0, w)) = _;
+-            fits(model!(width), _, _)
+-        };
+-    let Some(p) =
+-        take(&mut tags, width) else {
+-            std::ops::unreachable(_)
+-        };
+-    let middle = snapshots(snap!(tags));
+-    release(&mut tags, p, width);
+-    prove!(Fit(snapshots(snap!(tags)), 0, 64))
+-        by {
+-            restored(
+-                initial,
+-                middle,
+-                snapshots(snap!(tags)),
+-                model!(p),
+-                model!(width),
+-                64,
+-                _,
+-                _,
+-                _,
+-                _,
+-            )
+-        };
+-    let Some(base) =
+-        take(&mut tags, 64) else {
+-            std::ops::unreachable(_)
+-        };
+-    prove!(base === 0);
+-}
+--- a/examples/hashmap/src/spec.prvb	2026-12-29 12:04:37.954062791 +0000
++++ b/examples/hashmap/src/spec.prvb	2026-12-29 12:10:50.541453083 +0000
+@@ -37,20 +37,13 @@
+     wrote: @(placed(xs, key, v)),
+ ) -> @(!full_for(xs, key));
+ 
+-// Scenario template. Proverb checks the completed copy in impl.prvb.
+-#[cfg(false)]
++// Owned by the human.
+ fn overwrite<K: Copy + Key, V: Copy>(m: &mut [Slot<K, V>], k: K, first: V, second: V)
+     needs(@(!full_for(snapshots(snap!(m)), k)))
+ {
+     put(&mut m, k, first);
+-    prove!(!full_for(snapshots(snap!(m)), k))
+-        by {
+-            todo
+-        };
++    prove!(!full_for(snapshots(snap!(m)), k)) by |g: std::proof::Goal| g.search(names!(can_update));
+     put(&mut m, k, second);
+     let r = get(&m, k);
+-    prove!(r === Some(second))
+-        by {
+-            todo
+-        };
++    prove!(r === Some(second)) by |g: std::proof::Goal| g.search(names!(read_after_write));
+ }
+--- a/examples/hashmap/src/impl.prvb	2026-12-29 12:04:37.953981435 +0000
++++ b/examples/hashmap/src/impl.prvb	2026-12-29 12:10:50.541595187 +0000
+@@ -91,20 +91,3 @@
+     }
+ }
+ 
+-fn overwrite<K: Copy + Key, V: Copy>(m: &mut [Slot<K, V>], k: K, first: V, second: V)
+-    needs(@(!full_for(snapshots(snap!(m)), k)))
+-{
+-    put(&mut m, k, first);
+-    prove!(!full_for(snapshots(snap!(m)), k))
+-        by {
+-            let xs = snapshots(snap!(m));
+-            can_update<K, V>(xs, model!(k), model!(first), _)
+-        };
+-    put(&mut m, k, second);
+-    let r = get(&m, k);
+-    prove!(r === Some(second))
+-        by {
+-            let xs = snapshots(snap!(m));
+-            read_after_write<K, V>(xs, model!(k), model!(second), model!(r), _, _)
+-        };
+-}

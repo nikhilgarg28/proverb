@@ -1,0 +1,31 @@
+use std::collections::HashMap;
+use std::logical::Map;
+use std::perm::{Heap, Abort};
+use std::ops::abort;
+
+// The clause that HashMap::remove lacks, here bought with a run-time check.
+fn remove(m: &mut HashMap<u32, u32, Malloc>, key: &u32) -> (r: Option<u32>)
+    needs(&Abort)
+    gives(@(forall |v: Snap<u32>| !Map::binds(HashMap::view(snap!(final!(m))), key, v)))
+{
+    let r = m.remove(&key);
+    if m.contains_key_checked(&key) {
+        abort()
+    }
+    r
+}
+
+fn put_delete_get(m: &mut HashMap<u32, u32, Malloc>, k: u32, v: u32) needs(&Heap, &Abort) {
+    let _ = m.insert(k, v);
+    let _ = remove(&mut m, &k);
+
+    match m.get_checked(&k) {
+        None => (),
+        Some(v) => {
+            let none: @(forall |w: Snap<u32>| !Map::binds(HashMap::view(snap!(m)), k, w)) = _;
+            let _no = none(snap!(v));
+            std::ops::unreachable(_)
+        },
+    }
+}
+

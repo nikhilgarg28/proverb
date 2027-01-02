@@ -1,0 +1,149 @@
+use super::{Tree, Child};
+pub use super::index::{new, leaves, insert, remove, contains};
+use std::logical::{List, Model, ModelOf, length, snapshots, read_at};
+
+pub type Page = List<Snap<u32>>;
+
+// A contiguous run of keys occurs in both pages, at possibly different offsets.
+pub prop Run(src: Page, a: Nat, dst: Page, b: Nat, n: Nat) {
+    Keys => {
+        a + n <= length(src) && b + n <= length(dst)
+            && forall |i: Nat|
+                i < n ==> u32::model(read_at(src, a + i, _)) === u32::model(read_at(dst, b + i, _))
+    }
+}
+
+// Keep [0, cut) in the original leaf. The parent stores the first right key.
+pub fn split(page: &[u32], cut: usize, right: &mut [u32]) -> (pivot: u32)
+    needs(@(0 < cut), @(cut < page.len()), @(cut + right.len() === page.len()))
+    gives(
+        @(final!(right).len() === right.len()),
+        @(cut + final!(right).len() === length(snapshots(snap!(page)))),
+        @(pivot === page[cut]),
+        @(pivot === final!(right)[0]),
+        @Run(snapshots(snap!(page)), cut, snapshots(snap!(final!(right))), 0, final!(right).len()),
+    );
+
+// The right page fits in the unused tail of the left page.
+pub fn merge(left: &mut [u32], used: usize, right: &[u32])
+    needs(@(used + right.len() <= left.len()))
+    gives(
+        @(final!(left).len() === left.len()),
+        @Run(snapshots(snap!(left)), 0, snapshots(snap!(final!(left))), 0, used),
+        @Run(snapshots(snap!(right)), 0, snapshots(snap!(final!(left))), used, right.len()),
+    );
+
+pub logic fn reassembled(
+    before: Page,
+    right: Page,
+    after: Page,
+    cut: Nat,
+    size: @(cut + length(right) === length(before)),
+    moved: @Run(before, cut, right, 0, length(right)),
+    kept: @Run(before, 0, after, 0, cut),
+    joined: @Run(right, 0, after, cut, length(right)),
+) -> @Run(before, 0, after, 0, length(before));
+
+// This constructor supplies both facts for an arbitrary key.
+pub fn singleton(key: u32) -> (tree: Tree)
+    gives(
+        @Ordered(model!(tree)),
+        @Member(model!(tree), key),
+        @(forall |x: Nat| Member(model!(tree), x) ==> x === key),
+    );
+
+// A used slot in an active leaf holds this key.
+pub prop Slot(t: ModelOf<Tree>, i: Nat, j: Nat, x: Nat) {
+    At(page: ModelOf<Child>) => {
+        i < t.count && i < length(t.root) && page === read_at<ModelOf<Child>>(t.root, i, _)
+            && j < page.used
+            && j < length(page.keys)
+            && x === read_at<Nat>(page.keys, j, _)
+    }
+}
+
+pub prop Member(t: ModelOf<Tree>, x: Nat) {
+    At(i: Nat, j: Nat) => {
+        Slot(t, i, j, x)
+    }
+}
+
+// Leaf order agrees with strict key order. A lower fence separates
+// its leaf from all earlier leaves. Slot (i, j) is at offset 8 * i + j.
+pub prop Ordered(t: ModelOf<Tree>) {
+    Pages => {
+        t.count <= 16 && (forall |a: Nat, b: Nat, x: Nat| Slot(t, a, b, x) ==> b < 8)
+            && (
+                forall |a: Nat, b: Nat, x: Nat, i: Nat, j: Nat, y: Nat|
+                    Slot(t, a, b, x) ==> Slot(t, i, j, y) ==> (x < y <==> (8 * a + b < 8 * i + j))
+            )
+            && (
+                forall |a: Nat, b: Nat, x: Nat, i: Nat, page: ModelOf<Child>|
+                    Slot(t, a, b, x)
+                        ==> a < i
+                            ==> i < t.count
+                                ==> i < length(t.root)
+                                    ==> page === read_at<ModelOf<Child>>(t.root, i, _)
+                                        ==> x < page.fence
+            )
+    }
+}
+
+pub prop Increasing(xs: Page, n: Nat) {
+    Strict => {
+        n <= length(xs)
+            && forall |p: Nat, q: Nat|
+                p < q ==> q < n ==> u32::model(read_at(xs, p, _)) < u32::model(read_at(xs, q, _))
+    }
+}
+
+// Every qualifying key occurs, or the buffer is full of smaller keys.
+pub prop Covered(xs: Page, n: Nat, x: Nat) {
+    Hit(r: Nat) => {
+        r < n && n <= length(xs) && x === u32::model(read_at(xs, r, _))
+    }
+    Full => {
+        n === length(xs) && forall |p: Nat| p < n ==> u32::model(read_at(xs, p, _)) < x
+    }
+}
+
+pub prop Prefix(t: ModelOf<Tree>, lo: Nat, hi: Nat, xs: Page, n: Nat) {
+    First => {
+        Increasing(xs, n)
+            && forall |x: Nat| Member(t, x) ==> lo <= x ==> x < hi ==> Covered(xs, n, x)
+    }
+}
+
+// Scan [low, high) in key order, stopping when the buffer fills.
+// Membership and bounds hold on any tree. Ordered trees also give
+// strict order and every eligible key up to the buffer limit.
+pub fn scan(tree: &Tree, low: u32, high: u32, out: &mut [u32]) -> (written: usize)
+    gives(
+        @(final!(out).len() === out.len()),
+        @(written <= out.len()),
+        @(forall |j: Nat| j < written ==> (low <= final!(out)[j] && final!(out)[j] < high)),
+        @(forall |j: Nat| j < written ==> Member(model!(tree), final!(out)[j])),
+        @(
+            Ordered(model!(tree))
+                ==> Prefix(model!(tree), low, high, snapshots(snap!(final!(out))), written)
+        ),
+    );
+
+#[probe]
+fn round_trip(leaf: &mut [u32], right: &mut [u32], cut: usize)
+    needs(@(0 < cut), @(cut < leaf.len()), @(cut + right.len() === leaf.len()))
+{
+    let before = snapshots(snap!(leaf));
+    let pivot = split(&leaf, cut, &mut right);
+    prove!(pivot === right[0]);
+    merge(&mut leaf, cut, &right);
+    prove!(Run(before, 0, snapshots(snap!(leaf)), 0, length(before))) by ...;
+}
+
+// Adjacent scans cannot return a key in common.
+#[probe]
+fn partition(tree: &Tree, pivot: u32, high: u32, left: &mut [u32], right: &mut [u32]) {
+    let n = scan(&tree, 0, pivot, &mut left);
+    let m = scan(&tree, pivot, high, &mut right);
+    prove!(forall |i: Nat| i < n ==> forall |j: Nat| j < m ==> left[i] < right[j]) by ...;
+}

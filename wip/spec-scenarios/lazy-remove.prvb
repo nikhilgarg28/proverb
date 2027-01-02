@@ -1,0 +1,29 @@
+use std::collections::HashMap;
+use std::logical::{Map, ModelOf, len};
+use std::perm::{Heap, Abort};
+
+// Word for word the contract of HashMap::remove, for u32.
+fn lazy_remove(m: &mut HashMap<u32, u32, Malloc>, key: &u32) -> (r: Option<u32>)
+    gives(
+        @(match snap!(r) {
+            Some(old) => HashMap<u32, u32, Malloc>::maps(HashMap::entries(snap!(m)), key, old)
+                && Map::binds(HashMap::view(snap!(m)), key, old)
+                && Map::removed(HashMap::view(snap!(m)), HashMap::view(snap!(final!(m))), key, old)
+                && len(HashMap::entries(snap!(final!(m)))) + 1 === len(HashMap::entries(snap!(m))),
+            None => HashMap::entries(snap!(final!(m))) === HashMap::entries(snap!(m))
+                && HashMap::view(snap!(final!(m))) === HashMap::view(snap!(m)),
+        }),
+    )
+{
+    None
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut m: HashMap<u32, u32, Malloc> = HashMap::new();
+    let k = 7u32;
+    let _ = m.insert(k, 41);
+    let _ = lazy_remove(&mut m, &k);
+    let left = m.get_checked(&k).unwrap_or(0);
+    m.deinit();
+    left
+}
