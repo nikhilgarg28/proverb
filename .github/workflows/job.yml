@@ -1,7 +1,7 @@
 # Runs one command from the mini's job queue on an x86-64 runner: a commit that
 # the queue's client pushed to a temporary branch, a command and nothing else.
-# It gets no secrets, can only read the repository and saves no cache. What it
-# printed, how it ended and what it changed come back as an artifact.
+# It gets no secrets, reads the repository and shared caches, and returns
+# its output, exit status and worktree changes as an artifact.
 #
 # The repository is public, so the commit, the output and the changes are too.
 name: job
@@ -30,7 +30,14 @@ on:
       runner:
         description: The label of the machine to run on
         default: ubuntu-24.04
+      restore-cache:
+        description: Restore main's build caches when applicable
+        type: boolean
+        default: true
 
+# The dispatch normally runs on main while checking out an agent snapshot.
+# Keep its cache token read-only even on that ref.
+cache-mode: read
 permissions:
   contents: read
 
@@ -48,12 +55,35 @@ jobs:
         run: rustup toolchain install --no-self-update
       - name: Select LLVM 23
         run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
+      - name: Restore compiler dependencies from CI
+        if: >-
+          inputs.restore-cache && hashFiles('compiler/Cargo.lock') != '' &&
+          (startsWith(inputs.directory, 'compiler') || contains(inputs.command, 'cargo'))
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: compiler
+          shared-key: repository
+          cache-workspace-crates: 'false'
+          save-if: 'false'
+      - name: Restore the Lean toolchain and build
+        if: >-
+          inputs.restore-cache && runner.arch == 'X64' && hashFiles('lean/lean-toolchain') != '' &&
+          (contains(inputs.command, 'lake') || startsWith(inputs.directory, 'lean'))
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.elan
+            lean/.lake
+          key: lean-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.*', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/**/*.lean') }}
+          restore-keys: lean-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.*', 'lean/lake-manifest.json') }}-
       - name: Install Lean
         # Also for a shell command or a script that calls Lake.
         if: contains(inputs.command, 'lake') || startsWith(inputs.directory, 'lean')
         run: |
-          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh |
-            sh -s -- -y --default-toolchain none
+          if [ ! -x "$HOME/.elan/bin/elan" ]; then
+            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh |
+              sh -s -- -y --default-toolchain none
+          fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Run the command
         # The inputs reach the program as variables, never as part of a script.
