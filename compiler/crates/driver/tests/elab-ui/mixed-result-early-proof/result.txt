@@ -1,0 +1,8 @@
+exit: 1
+error[P0307]: `h` is not proved until the access to `x` ends
+  --> app/main.prvb:15:26
+   |
+15 |     prove!(p.x === 1) by h;
+   |                          ^ here
+help: Put the `let` in a block, and use what `h` proves after the block.
+

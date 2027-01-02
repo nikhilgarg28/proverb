@@ -20,6 +20,7 @@ mod decided;
 pub(crate) mod deref;
 mod handles;
 pub(crate) use decided::decider_site;
+mod mixed;
 mod patterns;
 mod pointers;
 pub(crate) mod props;
@@ -1073,6 +1074,14 @@ struct Fcx<'c, 'r> {
     /// The value whose outputs the `let` being checked names: the calls and
     /// types in it are kept for [`Self::bind_given_outputs`].
     named_value: Option<Span>,
+    /// Each checked call whose result has places beside other parts, with
+    /// the parts' modes (`fn.accessor.mixed`).
+    mixed_calls: FastMap<u32, &'r [Mode]>,
+    /// The calls about to be checked whose results are taken apart where
+    /// they stand.
+    taken_apart: Vec<u32>,
+    /// The pattern that takes a mixed result apart, with the parts' modes.
+    mixed_pattern: Option<(u32, &'r [Mode])>,
     /// the iterator the `for` loop being checked steps (`ops.for.iter`)
     for_iterator: Option<Ty>,
     /// The place under assignment or an explicit exclusive loan.
@@ -1383,7 +1392,6 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     }
     fcx.signature_arguments();
     fcx.signature_sized();
-    fcx.result_modes(decl);
     if !fcx.diags.is_empty() || (written.is_none() && !has_propositions(decl, &names)) {
         return FnResult {
             diags: fcx.diags,
@@ -1516,6 +1524,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             call_values: FastMap::default(),
             contract_call: None,
             named_value: None,
+            mixed_calls: FastMap::default(),
+            taken_apart: Vec::new(),
+            mixed_pattern: None,
             for_iterator: None,
             model_operand: None,
             mutable_place: None,
@@ -3856,39 +3867,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// A result is a value or a place, or a tuple all of one of them
-    /// (`fn.accessor.one`).
-    fn result_modes(&mut self, decl: Node<'r>) {
-        let Some(result) = decl.child(K::Ret) else {
-            return;
-        };
-        let parts: Vec<Node<'r>> = match (result.child(K::NamedRet), result.child(K::TupleType)) {
-            (Some(named), _) => named
-                .children()
-                .filter(|c| c.kind() == K::Param)
-                .filter_map(|p| p.children().find(|c| is_type_node(c.kind())))
-                .collect(),
-            (None, Some(tuple)) => tuple.children().filter(|c| !c.is_token()).collect(),
-            (None, None) => return,
-        };
-        let places = parts.iter().filter(|p| p.kind() == K::RefType).count();
-        if places == 0 || places == parts.len() {
-            return;
-        }
-        let Some(place) = parts.iter().find(|p| p.kind() == K::RefType) else {
-            return;
-        };
-        self.report(
-            Diagnostic::new(
-                codes::BORROW_AS_VALUE,
-                "a function returns values or places, not both",
-                place.span(),
-                "a place, beside a value",
-            )
-            .help("return the value from a second function, or the part by value"),
-        );
-    }
-
     /// The logical code of the signature: each proposition, with the
     /// parameters, the `needs` entries and the named results in scope.
     fn signature(&mut self, decl: Node<'r>) {
@@ -3932,27 +3910,34 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 );
             }
         }
-        // The resolver limits each named output to later guarantees
-        // (fn.contract.scope). Give those references their proof type,
-        // just as for named input proofs.
+        // Output names are in scope in later guarantees.
         for entry in crate::items::contract_entries(decl, K::Gives) {
-            if entry.proof_annotation().is_some()
-                && let Some(name) = entry.child(K::Ident)
+            let Some(name) = entry.child(K::Ident) else {
+                continue;
+            };
+            let (ty, mode) = if entry.proof_annotation().is_some() {
+                (self.mk(Kind::Proof), Mode::Val)
+            } else if let Some((_, out)) = self
+                .f
+                .permission_outputs()
+                .find(|(_, out)| out.node == entry.index())
             {
-                let ty = self.mk(Kind::Proof);
-                self.locals.insert(
-                    name.index(),
-                    Local {
-                        name: name.text(self.text).to_owned(),
-                        ty,
-                        mutable: false,
-                        mode: Mode::Val,
-                        span: name.span(),
-                        deferred: false,
-                        origin: Origin::Result,
-                    },
-                );
-            }
+                (out.ty, out.mode)
+            } else {
+                continue;
+            };
+            self.locals.insert(
+                name.index(),
+                Local {
+                    name: name.text(self.text).to_owned(),
+                    ty,
+                    mutable: false,
+                    mode,
+                    span: name.span(),
+                    deferred: false,
+                    origin: Origin::Result,
+                },
+            );
         }
         // the named components of tuple types in the signature
         // (`types.tuple.dependent`)
@@ -7235,9 +7220,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.expect(e, found, Some(&exp));
                     return found;
                 }
+                // each part ends with the statement
+                if s.child(K::Semi).is_some() {
+                    self.takes_apart(e);
+                }
                 let found = self.check(e, None);
                 let is_value = last && s.child(K::Semi).is_none();
-                if !is_value && !self.logic && !self.f.logic {
+                if !is_value
+                    && !self.logic
+                    && !self.f.logic
+                    && !self
+                        .selected(outermost_call(e))
+                        .is_some_and(|f| f.ret_mode == Mode::Val && f.has_borrowed_gives())
+                {
                     self.ignored.push((e.span(), found));
                 }
                 found
@@ -7785,16 +7780,38 @@ impl<'c, 'r> Fcx<'c, 'r> {
         ) {
             self.stated.insert(name.index(), proof.index());
         }
+        if let (Some(p), Some(e)) = (pat, init)
+            && matches!(p.kind(), K::TuplePat | K::WildPat)
+        {
+            self.takes_apart(e);
+        }
         // `let x = &p;` names a place
         let (ty, mode, diverges) = if let Some(init) = init
             && init.kind() == K::RefExpr
         {
             let mutable = init.child(K::Mut).is_some();
             let place = first_expr(init);
+            let mut mode = if mutable { Mode::Mut } else { Mode::Shr };
             let ty = match place {
                 Some(p) => {
                     let t = self.check_place(p, None, mutable);
-                    if !self.is_place(p) {
+                    let f = self.selected(outermost_call(p));
+                    if let Some(f) = f.filter(|f| f.has_borrowed_gives()) {
+                        if mutable
+                            && (f.ret_mode == Mode::Shr
+                                || f.permission_outputs().any(|(_, g)| g.mode == Mode::Shr))
+                        {
+                            self.report(Diagnostic::new(
+                                codes::NOT_MUTABLE,
+                                format!("`{}` gives a shared place that cannot be borrowed by `&mut`", f.name),
+                                init.span(),
+                                "a shared place is kept by this call",
+                            ).fix("borrow the places by `&`", Span::new(init.span().start, p.span().start), "&"));
+                        }
+                        if f.ret_mode == Mode::Val {
+                            mode = Mode::Val;
+                        }
+                    } else if !self.is_place(p) {
                         self.report(
                             Diagnostic::new(
                                 codes::NOT_A_PLACE,
@@ -7821,7 +7838,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.expect(p, ty, Some(&exp));
                 }
             }
-            (ty, if mutable { Mode::Mut } else { Mode::Shr }, false)
+            (ty, mode, false)
         } else {
             let exp = annotated.map(|(ty, span)| Exp {
                 ty,
@@ -7902,6 +7919,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         if let Some(p) = pat {
             let of = std::mem::replace(&mut self.matched, init);
+            let mixed = init.and_then(|e| self.mixed_parts(e));
+            self.mixed_pattern = mixed.map(|modes| (p.index(), modes));
             self.pattern(p, ty, mode);
             self.matched = of;
             if mode != Mode::Val
@@ -7910,7 +7929,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             {
                 local.origin = Origin::Alias;
             }
-            self.require_consumed_kept(init, mode, p, ty);
+            match mixed {
+                // the owned parts are the caller's, whatever holds the places
+                Some(modes) => {
+                    let owned = self.owned_parts(ty, modes);
+                    self.require_kept(p, owned, true);
+                }
+                None => self.require_consumed_kept(init, mode, p, ty),
+            }
             if otherwise.is_some() {
                 self.require_refutable(p, ty, "the `else` of this `let`");
             } else {
@@ -7968,7 +7994,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn bind_given_outputs(&mut self, list: Node<'r>, init: Node<'r>) {
-        let call = outermost_call(init);
+        let (call, borrow) = if init.kind() == K::RefExpr {
+            let mode = if init.child(K::Mut).is_some() {
+                Mode::Mut
+            } else {
+                Mode::Shr
+            };
+            (outermost_call(first_expr(init).unwrap_or(init)), mode)
+        } else {
+            (outermost_call(init), Mode::Val)
+        };
         if matches!(
             call.kind(),
             K::Block | K::IfExpr | K::MatchExpr | K::UsingExpr
@@ -8045,13 +8080,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .enumerate()
             .filter_map(|(position, entry)| {
                 let name = bindings.get(position).copied().flatten()?;
-                let ty = if entry.child(K::ProofType).is_some() && function.ret_mode == Mode::Val {
+                let ty = if entry.proof_annotation().is_some() && !function.accessor() {
                     None
                 } else {
                     let (_, output) = function
                         .permission_outputs()
                         .find(|(_, e)| e.position == position)?;
-                    Some(self.tys.subst(output.ty, &types))
+                    Some((self.tys.subst(output.ty, &types), output.mode))
                 };
                 Some((position, name, ty))
             })
@@ -8060,17 +8095,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // (`fn.result.logical`)
         let names = self.bound_results(list, crate::items::result_names(declaration).len());
         for (position, name, ty) in locals {
-            let ty = ty.map(|ty| self.tys.open_tuple(&[ty], &names)[0]);
+            let ty = ty.map(|(ty, mode)| (self.tys.open_tuple(&[ty], &names)[0], mode));
             self.call_output_names
                 .entry(call.index())
                 .or_default()
                 .push((position, name.index()));
-            let Some(ty) = ty else {
+            let Some((ty, given_mode)) = ty else {
                 let proof = self.mk(Kind::Proof);
                 self.bind(name, proof, false, Mode::Val);
                 continue;
             };
-            self.bind(name, ty, false, Mode::Val);
+            let access = if given_mode == Mode::Val {
+                Mode::Val
+            } else {
+                borrow
+            };
+            if given_mode != Mode::Val && access == Mode::Val {
+                self.report(
+                    Diagnostic::new(
+                        codes::WRONG_MODE,
+                        format!("`{}` gives a borrowed permission", function.name),
+                        name.span(),
+                        "this name needs an explicit borrow of the call",
+                    )
+                    .fix(
+                        "borrow the call by `&`",
+                        Span::at(init.span().start),
+                        "&",
+                    ),
+                );
+            }
+            self.bind(name, ty, access == Mode::Mut, access);
             if let Some(local) = self.locals.get_mut(&name.index()) {
                 local.origin = Origin::ContractPermission;
             }
@@ -8168,6 +8223,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// why one did not leave.
     fn passed_on(&mut self, e: Node<'r>, stays: &mut Option<Stays<'r>>) -> Vec<Passed<'r>> {
         let e = outermost_call(e);
+        // Reading an accessor's place with `*f(...)` ends the access
+        // inside the branch. The call explains why its entries stay there.
+        if self.same_place(e)
+            && let Some(base) = first_expr(e)
+        {
+            return self.given_by_call(outermost_call(base), stays);
+        }
         let branches: Vec<Node<'r>> = match e.kind() {
             K::Block => {
                 let last = e.children().filter(|c| !c.is_token()).last();
@@ -8625,6 +8687,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }),
             K::PathExpr => true,
             // a part of a value is a value (`values.place.fresh`)
+            K::FieldExpr if let Some(place) = self.selects_place(e) => place,
             K::FieldExpr | K::IndexExpr | K::DerefExpr => {
                 first_expr(e).is_some_and(|i| self.is_place(i))
             }
@@ -9061,6 +9124,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             self.mutable_place = Some(n.index());
         }
+        let parts = result && !giving && !self.f.ret_places.is_empty();
+        if parts {
+            self.takes_apart(n);
+        }
         let t = match exp.and_then(|exp| self.handle(n, exp)) {
             Some(handle) => handle,
             None => self.check_inner(n, exp),
@@ -9099,6 +9166,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     | K::DerefExpr
             )
             && !matches!(self.kind(t), Kind::Error | Kind::Never)
+            && !(parts && self.yielded_parts(n))
         {
             self.check_yielded_place(n, self.f.ret_mode == Mode::Mut);
         }
@@ -9285,7 +9353,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     && self.f.ret_places.len() == parts.len();
                 let mut tys = Vec::with_capacity(parts.len());
                 for (i, (part, e)) in parts.into_iter().zip(&expected).enumerate() {
-                    tys.push(if places {
+                    tys.push(if places && self.f.ret_places[i] != Mode::Val {
                         self.yielded_component(part, e.as_ref(), self.f.ret_places[i])
                     } else {
                         let found = self.check(part, e.as_ref());
@@ -10318,7 +10386,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .get(i)
                 .is_some_and(|e| e.proof_annotation().is_some());
             if !proof {
-                let t = self.check(arg, None);
+                let t = match f.permission_outputs().find(|(_, g)| g.position == i) {
+                    Some((_, g)) if g.mode != Mode::Val => {
+                        let exp = Exp {
+                            ty: g.ty,
+                            why: self.why(
+                                entries[i].span(),
+                                Reason::Said("the function gives this place"),
+                            ),
+                        };
+                        self.yielded_component(arg, Some(&exp), g.mode)
+                    }
+                    _ => self.check(arg, None),
+                };
                 self.absorb(t);
                 continue;
             }
@@ -12884,6 +12964,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             // and the names of `let y # (..) = f(..)`
             self.calls.push((n.index(), fid, targs.clone()));
         }
+        self.mixed_call(n, f);
         let ret = self.tys.subst(f.ret, &targs);
         // a named result written as a later one's logical type argument
         // stays `Component`: that part of this same value
@@ -15400,6 +15481,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .children()
             .skip_while(|c| c.kind() != K::Dot)
             .find(|c| matches!(c.kind(), K::Ident | K::Int));
+        if name_tok.is_some_and(|t| t.kind() == K::Int) {
+            self.takes_apart(base);
+        }
         let bty = self.check_place(base, None, self.mutable_place == Some(n.index()));
         let Some(name_tok) = name_tok else {
             return self.unknown();
@@ -18299,20 +18383,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         }
                         let before = subs.iter().take_while(|s| s.kind() != K::RestPat).count();
                         let after = subs.len().saturating_sub(before + usize::from(rest));
+                        // an owned part of a mixed result is bound as a value
+                        // (`fn.accessor.mixed`)
+                        let mixed = (self.mixed_pattern.take_if(|(at, _)| *at == p.index()))
+                            .map_or(&[][..], |(_, modes)| modes);
                         for (i, s) in subs.iter().enumerate() {
                             if s.kind() == K::RestPat {
                                 continue;
                             }
-                            let part = if i < before {
-                                parts.get(i)
+                            let k = if i < before {
+                                Some(i)
                             } else {
-                                parts
-                                    .len()
-                                    .checked_sub(after - (i - before - 1))
-                                    .and_then(|k| parts.get(k))
+                                parts.len().checked_sub(after - (i - before - 1))
                             };
-                            let part = part.copied().unwrap_or_else(|| self.unknown());
-                            self.pattern(*s, part, mode);
+                            let part = k.and_then(|k| parts.get(k)).copied();
+                            let part = part.unwrap_or_else(|| self.unknown());
+                            let held = match k.and_then(|k| mixed.get(k)) {
+                                Some(Mode::Val) => Mode::Val,
+                                _ => mode,
+                            };
+                            self.pattern(*s, part, held);
                         }
                     }
                     Kind::Var(_) if !rest => {
@@ -18841,8 +18931,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some("is a member, and only a function declared on its own gives an address here")
         } else if ext && decl.child(K::Gives).is_some() {
             Some("has a `gives`, and an `extern fn` pointer has none")
-        } else if f.ret_mode != Mode::Val {
-            Some("returns a place, not a value")
+        } else if f.accessor() {
+            Some("returns a borrowed place")
         } else if f.generics.iter().any(|g| g.kind != GenericKind::Type) {
             Some("has a logical or const parameter, which a pointer cannot leave open")
         } else if Self::mentions(&self.tys, f.ret, Named::Component)

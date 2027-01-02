@@ -754,7 +754,7 @@ with the statements nested in it. -/
 def statementCount {Tm LT : Type} : Stmt Tm LT → Nat
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s
   | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
-  | .clear _ s | .hold _ _ _ _ s | .holdCall _ _ _ _ _ _ s | .release _ _ s
+  | .clear _ s | .hold _ _ _ _ s | .holdCall _ _ _ _ _ _ s _ | .release _ _ s
   | .enter _ _ _ _ _ s | .openAny _ _ _ _ s => 1 + statementCount s
   | .case _ _ arms => 1 + armsCount arms
   | .casePlace _ _ _ arms => 1 + placeArmsCount arms
@@ -772,7 +772,7 @@ end
 mutual
 /-- The call targets of a body, in order. -/
 def bodyTargets {Tm LT : Type} : Stmt Tm LT → List (Target Tm LT)
-  | .assign _ (.call f ..) s | .holdCall _ f _ _ _ _ s | .enter _ f _ _ _ s => f :: bodyTargets s
+  | .assign _ (.call f ..) s | .holdCall _ f _ _ _ _ s _ | .enter _ f _ _ _ s => f :: bodyTargets s
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s
   | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .release _ _ s
@@ -906,6 +906,8 @@ structure Fx where
   nextLabel : Nat := 0
   /-- Set when lowering a shared body. -/
   shared : Option Shared := none
+  /-- The type of the value the function returns beside places, if any. -/
+  beside : Option Kernel.Ty := none
   /-- The names a statement of the body ends with `end`: a `var` of one of
   these names gets a `startE` at its declaration. Set from the whole body
   before it is lowered, since an `end` may lie in a loop or a branch
@@ -1181,7 +1183,7 @@ def closeSigEv (sig : FnSig KTm KTy) (params : List Kernel.TyParam) (types : Lis
   (sig.params.map fun (x, m, t) => (x, m, c t),
    match sig.ret with
    | .owned t => .owned (c t)
-   | .places cs => .places (cs.map fun (m, t) => (m, c t)))
+   | .places cs v => .places (cs.map fun (m, t) => (m, c t)) (v.map c))
 
 /-- A type without parts lends and gives nothing (`perm.tuple.parts`). -/
 partial def partless : Kernel.Ty → Bool
@@ -1616,9 +1618,11 @@ def viewElement : Kernel.Ty → Option Kernel.Ty
   | _ => none
 
 -- A place with a descriptor is returned as the descriptor, including when it
--- is the only result. The shared byte-pointer ABI cannot represent it.
+-- is the only result. The shared byte-pointer ABI cannot represent it, nor a
+-- value returned beside places.
 def returnsDescriptor : Result KTm KTy → Bool
-  | .places cs => cs.any fun e => match descriptor P e.2 with
+  | .places _ (some _) => true
+  | .places cs none => cs.any fun e => match descriptor P e.2 with
     | .ok d => d
     | .error _ => true
   | _ => false
@@ -1627,13 +1631,13 @@ def returnsDescriptor : Result KTm KTy → Bool
 def hasAccessorTable (sig : FnSig KTm KTy) : Bool :=
   sig.typeParams.any fun p => (boundTables P p).any fun family =>
     match runtimeMembers P family with
-    | .ok members => members.any fun m => (m.2.ret matches .places _)
+    | .ok members => members.any fun m => (m.2.ret matches .places ..)
     | .error _ => false
 
 /-- The statements of a body, each with all that follow it. -/
 partial def statements (s : Stmt KTm KTy) : List (Stmt KTm KTy) :=
   s :: match s with
-  | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s | .holdCall _ _ _ _ _ _ s
+  | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s | .holdCall _ _ _ _ _ _ s _
   | .enter _ _ _ _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s
   | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s
   | .openAny _ _ _ _ s => statements s
@@ -2992,7 +2996,7 @@ def closeSig (sig : FnSig KTm KTy) (types : List (String × Kernel.Ty))
   (sig.params.map fun (x, m, t) => (x, m, c t),
    match sig.ret with
    | .owned t => .owned (c t)
-   | .places cs => .places (cs.map fun (m, t) => (m, c t)))
+   | .places cs v => .places (cs.map fun (m, t) => (m, c t)) (v.map c))
 
 /-- The ABI of a shared function is chosen in its own declaration
 scope. A projection fixed by the bounds has the same representation
@@ -3027,7 +3031,7 @@ knows of each. -/
 def sharedEnums (sig : FnSig KTm KTy) : List Kernel.Ty :=
   let ret := match sig.ret with
     | .owned t => [t]
-    | .places cs => cs.map (·.2)
+    | .places cs v => cs.map (·.2) ++ v.toList
   (sig.params.map (·.2.2) ++ ret).foldl (fun out t => passedEnums P t out) []
 
 /-- The type of the words of an enum. -/
@@ -3041,19 +3045,22 @@ def bindTypes (params : List Kernel.TyParam) (args : List Kernel.Ty) :
   else pure ((params.map TyParam.name).zip args)
 
 /-- The runtime result of a function: its value, or a pointer per yielded
-place, or the place's descriptor if it has one (a tuple of them for more than
-one). -/
+place, or the place's descriptor if it has one, and then the value returned
+beside them (a tuple of them for more than one). -/
 def resultRty : Result KTm KTy → Except String RTy
   | .owned t => do
     match ← rty P t with
     | .erased => pure (.tuple [])
     | r => pure r
-  | .places cs => do
+  | .places cs v => do
     let mut ptrs := []
     for (_, t) in cs do
       let r ← rty P t
       if r.isRuntime then
         ptrs := ptrs ++ [if ← descriptor P t then r else RTy.ptr r]
+    if let some t := v then
+      let r ← rty P t
+      if r.isRuntime then ptrs := ptrs ++ [r]
     match ptrs with
     | [one] => pure one
     | _ => pure (.tuple ptrs)
@@ -5062,9 +5069,10 @@ def holdCoerce (x : String) (types : List Kernel.Ty) (as : List (Arg KTm KTy)) :
 each yielded place bound by the pointer it comes back as. -/
 def holdSharedFn (x g : String) (sig : FnSig KTm KTy) (types : List Kernel.Ty) (evs : List Kernel.Ev)
     (as : List (Arg KTm KTy)) : LM Unit := do
-  let .places decl := sig.ret | throwE (unsupported "a hold of a call that yields no place")
+  -- a value beside places keeps a function from being shared
+  let .places decl none := sig.ret | throwE (unsupported "a hold of a call that yields no place")
   let (ret, callArgs) ← sharedFnArgs P sig types as evs
-  let .places comps := ret | throwE (unsupported "a hold of a call that yields no place")
+  let .places comps none := ret | throwE (unsupported "a hold of a call that yields no place")
   let r ← liftM (temp (← liftE (sharedPlacesRty P decl)))
   let id ← liftM (sharedCallee g)
   emit (.assign ⟨r, []⟩ (.call id callArgs.args))
@@ -5150,7 +5158,7 @@ def holdErased (x : String) (f : Target KTm KTy) : LM Bool := do
   if !sig.erased then return false
   let s ← liftE (bindTypes sig.typeParams types)
   let (_, ret) := closeSigEv P sig sig.typeParams s (evidenceFor sig.typeParams evs) (← getThe Fx).scope
-  let .places comps := ret | throwE (unsupported "a hold of a call that yields no place")
+  let .places comps none := ret | throwE (unsupported "a hold of a call that yields no place")
   for (_, t) in comps do
     if (← liftE (rty P t)).isRuntime then throwE (unsupported "an erased accessor of a runtime place")
   setName x (match comps with
@@ -5158,7 +5166,7 @@ def holdErased (x : String) (f : Target KTm KTy) : LM Bool := do
     | _ => .split (comps.map fun _ => none) (.tuple (comps.map (·.2))))
   return true
 
-def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Unit := do
+def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) (own : Option String) : LM Unit := do
   if ← holdErased P x f then return
   if ← holdShared P x f as then return
   let some (g, types, evs, params, ret, i) ← targetEv P f
@@ -5177,7 +5185,7 @@ def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Un
     return ← holdCoerce P x types as
   if i matches some (.mem .view) | some (.mem .viewMut) then
     return ← holdView P x types as
-  let .places comps := ret | throwE (unsupported "a hold of a call that yields no place")
+  let .places comps value := ret | throwE (unsupported "a hold of a call that yields no place")
   let (as, back) ← callArgs P g params as
   unless back.isEmpty do throwE (unsupported "a borrow from a copy of a tuple")
   let rt ← liftE (resultRty P ret)
@@ -5197,22 +5205,28 @@ def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Un
     else
       pure (.call (← liftM (callee P g types evs)) as)
   emit (.assign ⟨tmp, []⟩ v)
-  match comps with
-  | [(_, t)] =>
-    setName x (.place ⟨tmp, if ← liftE (descriptor P t) then [] else [.deref]⟩ t)
-  | _ => do
-    let mut parts := []
-    let mut i := 0
-    for (_, t) in comps do
-      if (← liftE (rty P t)).isRuntime then
-        let path : List Proj :=
-          if ← liftE (descriptor P t) then [.field i] else [.field i, .deref]
-        parts := parts ++ [some (Path.mk tmp path)]
-        i := i + 1
-      else parts := parts ++ [none]
-    setName x (.split parts (.tuple (comps.map (·.2))))
+  -- one runtime part is returned bare
+  let present ← (comps.map (·.2) ++ value.toList).filterM fun t => do
+    pure (← liftE (rty P t)).isRuntime
+  let at_ := fun (i : Nat) => if present.length == 1 then [] else [Proj.field i]
+  let mut parts := []
+  let mut i := 0
+  for (_, t) in comps do
+    if (← liftE (rty P t)).isRuntime then
+      let path := at_ i ++ if ← liftE (descriptor P t) then [] else [Proj.deref]
+      parts := parts ++ [some (Path.mk tmp path)]
+      i := i + 1
+    else parts := parts ++ [none]
+  match comps, parts with
+  | [(_, t)], [some path] => setName x (.place path t)
+  | [(_, t)], _ => setName x (.erased t)
+  | _, _ => setName x (.split parts (.tuple (comps.map (·.2))))
+  -- the value beside the places, moved into its own local
+  if let (some v, some t) := (own, value) then
+    if let some l ← liftM (bindLocal P v t) then
+      emit (.assign ⟨l, []⟩ (.use (.read ⟨tmp, at_ i⟩)))
 
-def returnPlaces (ps : List (Place KTm KTy)) : LM Unit := do
+def returnPlaces (ps : List (Place KTm KTy)) (value : Option (Operand KTm KTy)) : LM Unit := do
   let mut addrs : List (Nat × RTy) := []
   for p in ps do
     match ← place P p with
@@ -5231,6 +5245,13 @@ def returnPlaces (ps : List (Place KTm KTy)) : LM Unit := do
     -- A dynamic place in a shared body: its address, as bytes.
     | .dyn l _ => addrs := addrs ++ [(l, bytePtr)]
     | _ => throwE (unsupported "yielding a split place or a payload")
+  if let (some v, some t) := (value, (← getThe Fx).beside) then
+    let rt ← liftE (rty P t)
+    if rt.isRuntime then
+      let some o ← operand P v | throwE "erasure: a runtime value has an operand"
+      let tmp ← liftM (temp rt)
+      emit (.assign ⟨tmp, []⟩ (.use o))
+      addrs := addrs ++ [(tmp, rt)]
   let o ← match addrs with
     | [(one, _)] => pure (IOperand.read ⟨one, []⟩)
     | [] => throwE (unsupported "a struct value of a type that is not a struct")
@@ -5308,9 +5329,9 @@ partial def endedNames : Stmt KTm KTy → List String
   | .var _ _ rest | .assign _ _ rest | .letE _ _ _ rest | .bind _ _ rest
       | .unpack _ rest | .destruct _ rest | .pack _ _ rest | .select _ _ _ _ rest
       | .selectVal _ _ _ _ _ rest | .clear _ rest | .hold _ _ _ _ rest
-      | .holdCall _ _ _ _ _ _ rest | .release _ _ rest | .enter _ _ _ _ _ rest =>
+      | .holdCall _ _ _ _ _ _ rest _ | .release _ _ rest | .enter _ _ _ _ _ rest =>
       endedNames rest
-  | .jump _ _ | .continue _ _ | .break _ _ | .ret _ _ | .retPlaces _ _
+  | .jump _ _ | .continue _ _ | .break _ _ | .ret _ _ | .retPlaces _ _ _
       | .absurd _ => []
 
 mutual
@@ -5364,7 +5385,7 @@ partial def step : Stmt KTm KTy → LM Unit
       if let (.local l, []) := (path.root, path.proj) then emit (.endE l)
     next rest
   | .hold x _ p _ rest => do hold P x p; next rest
-  | .holdCall x f as _ _ _ rest => do holdCall P x f as; next rest
+  | .holdCall x f as _ _ _ rest v => do holdCall P x f as v; next rest
   | .enter v f x args _ rest => do
     let some (params, .owned t) ← enterSig P f | throwE (unsupported "enter requires a runtime result")
     let _ ← liftM (bindLocal P v t)
@@ -5486,7 +5507,7 @@ partial def step : Stmt KTm KTy → LM Unit
     let o := (← operand P o).getD .unit
     releaseOpenedSlots 0
     emit (.ret o)
-  | .retPlaces ps _ => returnPlaces P ps
+  | .retPlaces ps _ v => returnPlaces P ps v
   -- Unreachable (its proof of `False`).
   | .absurd _ => emit .unreachable
   -- A logical trait value has no witness data at runtime. Its
@@ -5702,8 +5723,11 @@ def lowerSpecialized (shares : String → List Kernel.Ty → List Kernel.Ev → 
           pure (some (← block P b))
       | none => pure none
     pure (out, limits, result, body)
+  let beside := match ret with
+    | .places _ v => v
+    | .owned _ => none
   let ((ps, limits, result, body), fx) ← go.run
-    { types := s, word, shares, params := sig.typeParams, evidence := evs }
+    { types := s, word, shares, beside, params := sig.typeParams, evidence := evs }
   let name := if inst.types.isEmpty then inst.name else inst.key
   -- foreign code calls the function that converts the result
   let cAbi := sig.cAbi && !(body.isSome && (← convertsResult P sig))
@@ -5814,7 +5838,7 @@ def lowerShared (shares : String → List Kernel.Ty → List Kernel.Ev → Bool)
           pure (some (l, ret), RTy.tuple [])
         else do pure (none, ← liftM (resultRty P sig.ret))
       -- An accessor: a pointer per place, a byte pointer where generic.
-      | .places cs => do pure (none, ← liftM (sharedPlacesRty P cs))
+      | .places cs _ => do pure (none, ← liftM (sharedPlacesRty P cs))
     let mark ← newLocal "mark" (← wordR)
     modify fun fx => { fx with shared := some { params := [], records, tables, enums, out, mark, result } }
     entry (.assign ⟨mark, []⟩ .slotMark)
@@ -5886,14 +5910,14 @@ def lowerAdapter (shares : String → List Kernel.Ty → List Kernel.Ev → Bool
     for (x, m, t) in closed do
       params := params ++ (← liftM (bindParam P x m t))
     let resultRt ← liftE (resultRty P closedRet)
-    if let .places comps := closedRet then
+    if let .places comps _ := closedRet then
       -- An accessor: the shared body's pointers, typed at this instance's
       -- types.
       let held := "$held"
       holdSharedFn P held inst.name sig inst.types inst.evidence (ownArgs sig.params)
       returnPlaces P (match comps with
         | [_] => [.loc held]
-        | _ => (List.range comps.length).map fun i => .field (.loc held) (toString i))
+        | _ => (List.range comps.length).map fun i => .field (.loc held) (toString i)) none
     else
       let value ← callSharedFn P inst.name sig inst.types inst.evidence (ownArgs sig.params) none
       let r ← liftM (temp resultRt)

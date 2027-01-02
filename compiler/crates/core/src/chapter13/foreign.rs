@@ -109,7 +109,10 @@ impl<'p> Foreign<'p> {
             _ => here.parts_sized(t),
         }) && match &sig.ret {
             FnResult::Owned { ty } => here.sized(ty),
-            FnResult::Places { components } => components.iter().all(|c| here.parts_sized(&c.1)),
+            FnResult::Places { components, value } => {
+                components.iter().all(|c| here.parts_sized(&c.1))
+                    && value.iter().all(|t| here.sized(t))
+            }
         }
     }
 }

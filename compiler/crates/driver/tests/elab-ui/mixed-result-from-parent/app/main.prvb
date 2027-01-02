@@ -1,0 +1,24 @@
+// An owned part is moved out of the body, so not out of a parent the caller
+// lends (`fn.accessor.mixed`).
+use std::perm::Fungible;
+
+#[derive(!Discard, Phantom)]
+struct Ticket {}
+
+impl Fungible for Ticket {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+#[derive(!Discard)]
+struct Slot {
+    x: u32,
+    t: Ticket,
+}
+
+fn from_parent(s: &mut Slot) -> (x: &mut u32, t: Ticket) {
+    (s.x, s.t)
+}
+
+fn main() {}

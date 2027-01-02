@@ -62,7 +62,7 @@ statements! {
     Clear { p } rest;
     Bind { x, p } rest;
     Hold { x, exclusive, p, apart } rest;
-    HoldCall { x, f, args, largs, binds, apart } rest;
+    HoldCall { x, f, args, largs, binds, apart, value } rest;
     Release { x, binds } rest;
     Enter { v, f, x, args, binds } rest;
     OpenAny { p, ty, types, logicals } body;
@@ -73,7 +73,7 @@ statements! {
     Continue { l, args };
     Break { l, args };
     Ret { o, gives };
-    RetPlaces { ps, gives };
+    RetPlaces { ps, gives, value };
     Absurd { t };
 }
 

@@ -130,6 +130,13 @@ def gfirstSig : Sg :=
   { typeParams := [{ name := "T" }], params := [("p", .shr, gpair T)], ret := .places [(false, T)] }
 def gfirstBody : S := .retPlaces [.field (loc "p") "a"] []
 
+/-- `fn gopen<T, U>(p: &mut GPair<T>, x: U) -> (&mut T; U) { return places (p.a; move x) }`:
+a generic accessor that returns a value beside its place. -/
+def gopenSig : Sg :=
+  { typeParams := [{ name := "T" }, { name := "U" }], params := [("p", .mut, gpair T), ("x", .val, .param "U")]
+    ret := .places [(true, T)] (some (.param "U")) }
+def gopenBody : S := .retPlaces [.field (loc "p") "a"] [] (some (.move (loc "x")))
+
 /-- `fn gget_or<T>(o: &GOpt<T>, d: &T) -> &T`: the payload of `Some`, read
 through `o@Some.0`, else `d`. -/
 def ggetOrSig : Sg :=
@@ -602,6 +609,29 @@ def lengthsProgram (base : Program) : Program :=
     .ret (.copy (loc "r")) []
   { P with fns := ("relay", relaySig) :: P.fns, bodies := ("relay", .ret (.move (loc "o")) []) :: P.bodies }
 
+/-- Runs of `gopen`, which returns a value beside its place. -/
+def besideCases : List (String × Ty × S) := [
+    ("a value beside a place, read after the place is written and released", u32,
+      .var "p" (gpair u32) <|
+      .assign (loc "p") (call "mk" [u32] [.val (int 1 32 false), .val (int 2 32 false)]) <|
+      .holdCall "h" { callee := .fn "gopen", types := [u32, .tuple [u64, u32]] }
+        [.mut (loc "p"), .val (.copy (loc "t"))] [] [] []
+        (.clear (loc "h") <| .assign (loc "h") (.use (.copy (.field (loc "w") "1"))) <| .release "h" [] <|
+          .var "r" u32 <| .assign (loc "r")
+            (call "add" [] [.val (.copy (.field (loc "p") "a")), .val (.copy (.field (loc "w") "1"))]) <|
+          .ret (.copy (loc "r")) []) (some "w") |> fun s =>
+        .var "t" (.tuple [u64, u32]) (.assign (loc "t") (.tuple [int 5 64 false, int 20 32 false]) s)),
+    ("a value with no runtime form beside a place", u32,
+      .var "p" (gpair u32) <|
+      .assign (loc "p") (call "mk" [u32] [.val (int 1 32 false), .val (int 2 32 false)]) <|
+      .holdCall "h" { callee := .fn "gopen", types := [u32, .tuple []] } [.mut (loc "p"), .val (.const .unit)] [] [] []
+        (.var "r" u32 <| .assign (loc "r") (.use (.copy (loc "h"))) <| .release "h" [] <|
+          .ret (.copy (loc "r")) []) (some "w"))]
+
+def besideProgram (base : Program) (R : Ty) (body : S) : Program :=
+  let P := program base R body
+  { P with fns := ("gopen", gopenSig) :: P.fns, bodies := ("gopen", gopenBody) :: P.bodies }
+
 /-! Two places entered for one key through a bound
 (`core.check.enter.key`): `enter` borrows the key's permission, an erased
 argument, and `exit` needs what the key's end proves.
@@ -1023,6 +1053,7 @@ def dropContractProgram (P : Program) : Program :=
 
 def programs (base : Program) : List (String × Program) :=
   (cases.map fun (name, R, body) => (s!"generic runs, {name}", program base R body))
+    ++ (besideCases.map fun (name, R, body) => (s!"generic runs, {name}", besideProgram base R body))
     ++ [("generic runs, a function called at two lengths of an array inside an enum", lengthsProgram base),
       ("generic runs, calls through the addresses of functions of the C ABI", pointerCallProgram base true),
       ("generic runs, calls through the addresses of functions", pointerCallProgram base false),

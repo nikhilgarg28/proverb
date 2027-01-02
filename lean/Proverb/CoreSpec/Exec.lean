@@ -510,10 +510,10 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
   | .sliceBound, [T], [(.shr, t)] => isParam T t && unit sig.ret
   | .coerceRef, [T, U], [(.shr, p)]
   | .view, [T, U], [(.shr, p)] =>
-    isParam T p && (match sig.ret with | .places [(false, r)] => isParam U r | _ => false)
+    isParam T p && (match sig.ret with | .places [(false, r)] none => isParam U r | _ => false)
   | .coerceMut, [T, U], [(.mut, p)]
   | .viewMut, [T, U], [(.mut, p)] =>
-    isParam T p && (match sig.ret with | .places [(true, r)] => isParam U r | _ => false)
+    isParam T p && (match sig.ret with | .places [(true, r)] none => isParam U r | _ => false)
   | .common, [T, U], [(.shr, p), (.val, i)] =>
     isParam T p && usize i && (match sig.ret with | .owned r => isParam U r | _ => false)
   | .transmute, [U], [(.shr, .slice (.int 8 false false))] =>
@@ -543,9 +543,9 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
   | .offset, T :: _, [(.val, p), (.shr, claim), (.val, i)] =>
     ptr T p && phantom claim && usize i && (match sig.ret with | .owned q => ptr T q | _ => false)
   | .via, T :: _, [(.val, p), (.shr, claim)] =>
-    ptr T p && phantom claim && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
+    ptr T p && phantom claim && (match sig.ret with | .places [(false, r)] none => isParam T r | _ => false)
   | .viaMut, T :: _, [(.val, p), (.mut, claim)] =>
-    ptr T p && phantom claim && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
+    ptr T p && phantom claim && (match sig.ret with | .places [(true, r)] none => isParam T r | _ => false)
   | .cellNew, [T], [(.val, v)] =>
     isParam T v && (match sig.ret with | .owned r => (cell r).any (isParam T) | _ => false)
   | .cellInto, [T], [(.val, c)] =>
@@ -553,16 +553,16 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
   | .cellAt, [T], [(.shr, c)] =>
     (cell c).any (isParam T) && (match sig.ret with | .owned q => ptr T q | _ => false)
   | .cellGet, T :: _, [(.shr, c), (.shr, right)] =>
-    (cell c).any (isParam T) && phantom right && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
+    (cell c).any (isParam T) && phantom right && (match sig.ret with | .places [(false, r)] none => isParam T r | _ => false)
   | .cellGetMut, T :: _, [(.shr, c), (.mut, right)] =>
-    (cell c).any (isParam T) && phantom right && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
+    (cell c).any (isParam T) && phantom right && (match sig.ret with | .places [(true, r)] none => isParam T r | _ => false)
   | .staticGet, [T], [(.val, .static h)] =>
-    isParam T h && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
+    isParam T h && (match sig.ret with | .places [(false, r)] none => isParam T r | _ => false)
   -- which static it is, and its type, is for the program to say
   -- (`sharedPlaceOk`)
   | .sharedStatic _, [], needs =>
     needs.all (fun (m, t) => m == .shr && phantom t) && sig.generic.isEmpty && sig.needs.isEmpty && sig.gives.isEmpty &&
-      (match sig.ret with | .places [(false, _)] => true | _ => false)
+      (match sig.ret with | .places [(false, _)] none => true | _ => false)
   | .sameType, [_, _], [] => (sig.ret matches .owned .bool)
   | .sizeOf, [_], [] | .alignOf, [_], [] | .viewStride, [_], [] =>
     match sig.ret with | .owned r => usize r | _ => false
@@ -726,7 +726,7 @@ def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
   need (f.types.length == typeParams.length) (err "core.check.call" "the number of type arguments differs")
   need (kindsMatch typeParams f.types)
     (err "core.check.const" "a const argument stands for a type, or a type for a const argument")
-  need (O.levelsOk L typeParams f.types) (err "core.level.check" "the type argument has the wrong level")
+  need (O.levelsOk L typeParams f.types) (err "core.level.check" "a type argument has the wrong level")
   need (O.memberBounds L f)
     (err "core.check.evidence" "the evidence for a member call's receiver does not prove its trait")
   let own := f.ownEvidence typeParams
@@ -2238,9 +2238,28 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     need (closedGives K S1 sig.closed gs sig.gives)
       (err "core.any.witness" "the term returned for a Closed result is not closed")
     leaves K D O sig S1 { terms := [(sig.result, t)] } gs
-  | .retPlaces ps gs => do
-    let .places cs := sig.ret | throw (err "core.check.return" "return places is only for an accessor")
+  | .retPlaces ps gs o => do
+    need (O.writtenClassesOk (.retPlaces ps gs o)) (err "core.check.instance" "an argument of a type lacks a class its parameter asks for")
+    let .places cs value := sig.ret | throw (err "core.check.return" "return places is only for an accessor")
+    -- the owned part is moved out before the places are checked to be whole
+    let (own, S) ← match o with
+      | some o => do
+        let (T, t, S) ← operand K D O S o
+        pure (some (T, t), S)
+      | none => pure (none, S)
+    need (sig.results ≤ gs.length && sig.results ≤ sig.gives.length)
+      (err "core.check.return" "a logical result is not returned")
+    let (ρ, gs) ← logicalResults K O S (sig.gives.take sig.results) gs {}
+    let cs := if sig.results == 0 then cs else cs.map fun c => (c.1, K.substTy ρ c.2)
     let (ts, rps, hs) ← yields K D O sig S ps cs
+    let result := resultTerm K (.tuple (cs.map (·.2))) ts
+    let values ← match own, value with
+      | none, none => pure []
+      | some (T, t), some R => do
+        need (O.convTy S.logic [] T (K.substTy (ρ.bind sig.result result) R))
+          (err "core.check.return" "the value beside the places has another type")
+        pure [(valueName sig.result, t)]
+      | _, _ => throw (err "core.check.return" "the value beside the places is not the signature's")
     need (S.holds.all fun h => hs.contains h.name)
       (err "core.check.hold.exit" "a hold is in force that the yielded places are not rooted in")
     need (S.locals.all fun e => e.2.access != .owned || !e.2.content.hasAnyOpen)
@@ -2257,9 +2276,9 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
     need (closedGives K S2 sig.closed gs sig.gives)
       (err "core.any.witness" "the term returned for a Closed result is not closed")
     leaves K D O sig S2
-      { terms := [(finalName sig.result,
+      { terms := values ++ [(finalName sig.result,
           resultTerm K (.tuple (cs.map (·.2))) ((rps.zip (ts.zip fvs)).map fun e => if e.1.2 then K.var e.2.2 else e.2.1)),
-          (sig.result, resultTerm K (.tuple (cs.map (·.2))) ts)] } gs
+          (sig.result, result)] } gs
   | .absurd t => do
     let t ← termHere K O S t K.falseProp
     need (O.hasType S.logic t K.falseProp) (err "core.check.absurd" "the term does not prove False")
@@ -2288,22 +2307,37 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       { S with
         locals := S.locals ++ [(x, { ty := T, access := .lent ex, content := .whole t })]
         holds := S.holds ++ [{ name := x, held := [(rp, modeOf ex)] }] } s
-  | .holdCall x f as ls ys us s => do
-    need (O.writtenLevelsOk S.logic (.holdCall x f as ls ys us s)) (err "core.level.check" "an argument of a type has the wrong level")
-    need (O.writtenClassesOk (.holdCall x f as ls ys us s)) (err "core.check.instance" "an argument of a type lacks a class its parameter asks for")
+  | .holdCall x f as ls ys us s v => do
+    need (O.writtenLevelsOk S.logic (.holdCall x f as ls ys us s v)) (err "core.level.check" "an argument of a type has the wrong level")
+    need (O.writtenClassesOk (.holdCall x f as ls ys us s v)) (err "core.check.instance" "an argument of a type lacks a class its parameter asks for")
     let (fs, σ, S2, ws, used) ← passes K D O S f as ls us
     need (!D.scopeEnter f.callee && !D.scopeExit f.callee) (err "core.check.enter" "a scope function is not called as an accessor")
-    let .places cs := fs.ret | throw (err "core.check.accessor" "the function does not yield places")
+    let .places cs value := fs.ret | throw (err "core.check.accessor" "the function does not yield places")
+    need (v.isSome == value.isSome) (err "core.check.accessor" "the hold does not bind the value beside the places")
     need (!cs.isEmpty) (err "core.check.accessor" "the accessor yields no place")
     need (decide (x ∉ S2.names)) (err "core.check.accessor" s!"the name {x} is not fresh")
-    let es ← freshNames K (S2.addLogic [(x, K.snap .never)]) cs.length
-    let (S3, σ') ← gives K (S2.addLogic ((es.zip cs).map fun e => (e.1, K.snap (K.substTy σ e.2.2))))
-      (σ.bind fs.result (resultTerm K (yieldedLocal K σ cs es).ty (es.map K.var))) ys
-      (fs.gives.filter fun g => !K.mentionsFinal g.2)
-    need (!ys.contains x) (err "core.check.accessor" s!"the name {x} is bound twice")
+    let v := v.toList
+    need (v.all fun v => decide (v ∉ S2.names) && v != x)
+      (err "core.check.accessor" "the name of the value beside the places is not fresh")
+    -- the logical results first, which the types of the places may name
+    let (S2, σ) ← gives K S2 σ (ys.take fs.results) (fs.gives.take fs.results)
+    let es ← freshNames K (S2.addLogic ((x :: v).map fun x => (x, K.snap .never))) (cs.length + v.length)
+    let (es, vs) := (es.take cs.length, es.drop cs.length)
+    let σ := σ.bind fs.result (resultTerm K (yieldedLocal K σ cs es).ty (es.map K.var))
+    -- the value's type may name the contents of the places
+    let owned := (vs.zip value.toList).map fun e => (e.1, K.substTy σ e.2)
+    need (owned.all fun e => !e.2.unsized) (err "core.ctx.unsized" "a local of an unsized type")
+    let (S3, σ') ← gives K
+      (S2.addLogic (((es.zip cs).map fun e => (e.1, K.snap (K.substTy σ e.2.2))) ++
+        owned.map fun e => (e.1, K.snap e.2)))
+      { σ with terms := (owned.map fun e => (valueName fs.result, K.var e.1)) ++ σ.terms }
+      (ys.drop fs.results) ((fs.gives.drop fs.results).filter fun g => !K.mentionsFinal g.2)
+    need (!(x :: v).any ys.contains) (err "core.check.accessor" s!"the name {x} is bound twice")
+    let S3 := S3.close (closedBinds fs.closed ys (fs.gives.take fs.results))
     inRest <| checkStmt sig J
       { S3 with
-        locals := S3.locals ++ [(x, yieldedLocal K σ cs es)]
+        locals := S3.locals ++ (x, yieldedLocal K σ cs es) ::
+          (v.zip owned).map fun e => (e.1, { ty := e.2.2, content := .whole (K.var e.2.1) })
         holds := S3.holds ++
           [{ name := x
              held := used.filter (·.2 ≠ .val)

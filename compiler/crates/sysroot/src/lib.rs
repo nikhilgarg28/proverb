@@ -956,6 +956,7 @@ mod tests {
             &c::Stmt::RetPlaces {
                 ps: vec![],
                 gives: vec![],
+                value: None,
             },
         );
         assert_ne!(fork.bodies.row(0), clone.bodies.row(0));

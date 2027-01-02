@@ -1,0 +1,18 @@
+// A proof about what a place holds when the access to it ends is not
+// proved before that (`fn.accessor.mixed`).
+struct Pair {
+    x: u32,
+    y: u32,
+}
+
+fn last(p: &mut Pair) -> (x: &mut u32, h: @(final!(p).x === final!(x))) {
+    (p.x, |_x| _)
+}
+
+fn early(p: &mut Pair) {
+    let (x, h) = &mut last(&mut p);
+    x = 1;
+    prove!(p.x === 1) by h;
+}
+
+fn main() {}

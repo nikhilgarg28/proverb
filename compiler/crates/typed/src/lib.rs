@@ -269,6 +269,8 @@ pub struct Need {
 /// permission), which may mention the parameters, `result` and `final x`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Give {
+    #[serde(default = "Mode::val", skip_serializing_if = "Mode::is_val")]
+    pub mode: Mode,
     /// Accessor evidence mentioning a final place is bound when the
     /// caller releases the result, not when the accessor yields it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -397,9 +399,10 @@ pub struct FnDecl {
     /// its body yields a place. `val` for every other function.
     #[serde(default = "Mode::val", skip_serializing_if = "Mode::is_val")]
     pub ret_mode: Mode,
-    /// The mode of each component of a result that is a tuple of places,
-    /// `-> (&mut A, &mut B)` (`fn.accessor.one`); `ret` is the tuple of
-    /// their types. Empty for any other result.
+    /// The mode of each component of a result with several, one of them a
+    /// place, as in `-> (&mut A, B)` (`fn.accessor.mixed`): `Val` for an
+    /// owned one. `ret` is the tuple of their types. The logical results are
+    /// not among them. Empty for any other result.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ret_places: Vec<Mode>,
     /// The name of the result in `gives`, `-> (r: T)`.
@@ -436,6 +439,16 @@ pub struct FnDecl {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unwritten: Vec<LocalId>,
     pub body: Option<Block>,
+}
+
+impl FnDecl {
+    pub fn has_borrowed_gives(&self) -> bool {
+        self.gives.iter().any(|entry| !entry.mode.is_val())
+    }
+
+    pub fn accessor(&self) -> bool {
+        !self.ret_mode.is_val() || self.has_borrowed_gives()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

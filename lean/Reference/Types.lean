@@ -489,6 +489,7 @@ structure FnSig where
   /-- the mode of each component of a result that is a tuple of places
   (`fn.accessor.one`); empty for any other result -/
   retPlaces : List Mode := []
+  giveModes : Array Mode := #[]
   logic : Bool
   /-- `open logic fn` (`logic.fn.open`): proof search sees its body -/
   isOpen : Bool := false
@@ -514,6 +515,12 @@ structure FnSig where
   `opaques`, numbered through them -/
   somes : Array Ty := #[]
   deriving Inhabited
+
+def FnSig.hasBorrowedGives (s : FnSig) : Bool :=
+  s.giveModes.any (· != .val)
+
+def FnSig.accessor (s : FnSig) : Bool :=
+  s.retMode != .val || s.hasBorrowedGives
 
 /-- A constant declared in an implementation of a type (`const.assoc`). -/
 structure InherentConst where
@@ -3419,13 +3426,13 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
         let some t := (f.nodes p).find? (fun c => isType (f.kind c)) | continue
         let (m, ty) := modeTy w psc t
         params := params.push { name := f.text tok, decl := tok, mode := m, ty, mutable := f.has p "Mut" }
-  -- a tuple whose every component is a place is a tuple of places
-  -- (`fn.accessor.one`): each component keeps its own mode, and the
-  -- result is borrowed `&mut` only when every component is
+  -- a tuple with a place in it is an accessor's result
+  -- (`fn.accessor.mixed`): each component keeps its own mode, and the
+  -- result is borrowed `&mut` only when every place is
   let places (values : List (Mode × Ty)) : Mode × Ty × List Mode :=
     let modes := values.map Prod.fst
-    if values.length > 1 && modes.all (· != .val) then
-      (if modes.all (· == .mut) then .mut else .shr, .tuple (values.map Prod.snd), modes)
+    if values.length > 1 && modes.any (· != .val) then
+      (if modes.all (· != .shr) then .mut else .shr, .tuple (values.map Prod.snd), modes)
     else (.val, .tuple (values.map Prod.snd), [])
   let (retMode, ret, retPlaces) := match f.child n "Ret" with
     | none => (Mode.val, unit, [])
@@ -3442,7 +3449,7 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
       | none => match (f.nodes r)[0]? with
         | some t =>
           let parts := (f.nodes t).toList
-          if f.kind t == "TupleType" && parts.length > 1 && parts.all (f.kind · == "RefType") then
+          if f.kind t == "TupleType" && parts.length > 1 && parts.any (f.kind · == "RefType") then
             places (parts.map (modeTy w rsc ·))
           else let (m, ty) := modeTy w rsc t; (m, ty, [])
         | none => (.val, unit, [])
@@ -3463,8 +3470,12 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
     { name := ((tokens[k]?).map f.text).getD "S", decl := tokens[k]?, bounds := bounds.toArray,
       equalities := equalities.toArray, copy := flags &&& hiddenCopy != 0,
       maybeLinear := flags &&& hiddenLinear != 0, maybeLocal := flags &&& hiddenLocal != 0, logical := flags &&& hiddenLogical != 0 : OpaqueSig }
+  let giveModes := ((f.child n "Gives").map f.nodes).getD #[] |>.filterMap fun entry =>
+    if f.kind entry != "ContractItem" then none
+    else some (if let some ty := (f.nodes entry).find? (fun c => isType (f.kind c)) then
+      (modeTy w sc ty).1 else .val)
   let name := (f.child n "Ident").map f.text |>.getD ""
-  return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode, retPlaces,
+  return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode, retPlaces, giveModes,
            logic := f.has n "Logic", isOpen := f.has n "OpenMark", owner, traitContext,
            -- Closure lowering can put a where bound on an associated
            -- output. A binder's boundNodes alone cannot represent it.

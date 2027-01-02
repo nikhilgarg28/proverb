@@ -1159,6 +1159,13 @@ fn places_yielded_together_are_lent_named_and_assigned_as_one() {
     assert_source_returns_42(include_str!("source-runs/yielded-places-lent.prvb"));
 }
 
+/// One place, several, and places beside values, one with a `Drop` and one
+/// linear: each place is written by itself, and each value ends once.
+#[test]
+fn values_beside_yielded_places_end_exactly_once() {
+    assert_source_returns_42(include_str!("source-runs/places-beside-values.prvb"));
+}
+
 /// Lending them together holds each as lending it by itself does.
 #[test]
 fn places_yielded_together_are_held_while_they_are_lent() {
@@ -1193,6 +1200,14 @@ fn copy(to: &mut (u32, u32), from: &(u32, u32)) { to.0 = from.0; }";
         let source =
             format!("{PAIR} fn f() -> u32 {{ let mut p = Pair {{ a: 1, b: 2 }}; {body} }}");
         assert_eq!(first_code(&source), code, "{body}");
+    }
+    // nor are they one of the places that another accessor yields
+    for (ret, body) in [
+        ("&mut (u32, u32)", "p.both_mut()"),
+        ("(t: &mut (u32, u32), n: u32)", "(p.both_mut(), 1)"),
+    ] {
+        let source = format!("{PAIR} fn f(p: &mut Pair) -> {ret} {{ {body} }}");
+        assert_eq!(first_code(&source), "P0300", "{ret}");
     }
     // nor is such a pair moved out through its name
     let moved = "struct N { n: u32 }

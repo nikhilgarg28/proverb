@@ -307,9 +307,18 @@ fn constrained(sigs: &Sigs, f: &FnSig) -> bool {
             }))
 }
 
+/// Whether `&mut` stands before the call `n`.
+fn borrowed_mut(n: Node<'_>) -> bool {
+    let mut around = n.parent();
+    while let Some(p) = around.filter(|p| matches!(p.kind(), K::ParenExpr | K::WithPerms)) {
+        around = p.parent();
+    }
+    around.is_some_and(|p| p.kind() == K::RefExpr && p.child(K::Mut).is_some())
+}
+
 // The shared member-table ABI currently only returns owned values.
 fn static_accessor(sigs: &Sigs, f: &FnSig) -> bool {
-    (f.ret_mode != Mode::Val || !f.ret_places.is_empty()) && constrained(sigs, f)
+    f.accessor() && constrained(sigs, f)
 }
 
 fn emit_function(
@@ -855,12 +864,16 @@ struct Emit<'a> {
     /// In an accessor's body, the expressions whose place it yields: each
     /// is emitted as the place, not read (`fn.accessor`).
     yields: HashSet<u32>,
+    /// The mode of each part of what the accessor being emitted yields, if
+    /// it has several (`fn.accessor.one`).
+    ret_places: &'a [Mode],
     exit_entries: Vec<t::Entry>,
     /// A run-time function's declaration, whose results `v # (p)` pass
     /// its `gives` (`fn.contract.return`).
     returning: Option<Node<'a>>,
     /// the type of each entry of its `gives`
     given_tys: Vec<t::TyId>,
+    given_modes: Vec<t::Mode>,
     /// Each `v # (p)` of the body that returns from the function.
     return_tails: Vec<u32>,
     /// Each last expression of a branch that returns by itself.
@@ -1051,8 +1064,10 @@ impl<'a> Emit<'a> {
             continued: Vec::new(),
             exit_tail: None,
             yields: HashSet::default(),
+            ret_places: &[],
             exit_entries: Vec::new(),
             given_tys: Vec::new(),
+            given_modes: Vec::new(),
             returning: None,
             return_tails: Vec::new(),
             returns: Vec::new(),
@@ -2878,9 +2893,9 @@ impl<'a> Emit<'a> {
         if ret_mode != t::Mode::Val
             && let Some(block) = decl.child(K::Block)
         {
-            let places = !f.ret_places.is_empty();
-            yielded(block, places, &mut self.yields);
-            returned(block, places, &mut self.yields);
+            self.ret_places = &f.ret_places;
+            yielded(block, &f.ret_places, &mut self.yields);
+            returned(block, &f.ret_places, &mut self.yields);
         }
         // a written result type: a proof type takes its proposition from it
         let written_ret = decl
@@ -2898,6 +2913,7 @@ impl<'a> Emit<'a> {
         // Written contract slots retain their original numbering.
         let gives = self.gives(decl, f)?;
         self.given_tys = gives.iter().map(|g| g.ty).collect();
+        self.given_modes = gives.iter().map(|g| g.mode).collect();
         // `#[decreases(e)]`: the measure, logical code over the parameters
         // (`logic.fn.total`)
         // A pure term can be copied or forgotten. A bare logical type
@@ -3011,7 +3027,13 @@ impl<'a> Emit<'a> {
             needs,
             ret,
             ret_mode,
-            ret_places: f.ret_places.iter().map(|m| mode(*m)).collect(),
+            // the logical results are not among the parts of `ret`
+            ret_places: if result_parts.is_empty() && !logical_results.is_empty() {
+                Vec::new()
+            } else {
+                let parts = f.ret_places.iter().skip(logical_results.len());
+                parts.map(|m| mode(*m)).collect()
+            },
             result,
             result_parts,
             logical_results,
@@ -3085,13 +3107,11 @@ impl<'a> Emit<'a> {
             let given = self.contract_entry(entry, f);
             self.components.pop();
             let (local, mode, ty) = given?;
-            if mode != t::Mode::Val {
-                return unsupported(entry, "a borrowed entry in `gives`");
-            }
             out.push(t::Give {
                 local,
                 ty,
-                at_release: f.ret_mode != Mode::Val && self.mentions_final,
+                mode,
+                at_release: f.accessor() && self.mentions_final,
             });
         }
         Ok(out)
@@ -3131,7 +3151,9 @@ impl<'a> Emit<'a> {
             .iter()
             .filter(|(_, _, ty)| ty.is_some_and(|t| t.kind() == K::ProofType))
             .count();
-        let given = !f.logic && proofs == 1 && params.len() > 1;
+        // The parts of a result with a place in it are bound one by one,
+        // whatever their number (`fn.accessor.mixed`).
+        let given = !f.logic && (proofs == 1 && params.len() > 1 || f.mixed_result());
         if let Some(list) = list
             && list.kind() == K::NamedRet
             && !named
@@ -3979,16 +4001,20 @@ impl<'a> Emit<'a> {
                 call.output_names.iter().find(|(i, _)| *i == g.position)
             {
                 let name = self.node(*token);
-                let mutable = self.written_mut(name);
+                let mutable = self.written_mut(name)
+                    || self.body.locals.get(token).is_some_and(|l| l.mutable);
                 self.declare(name, name.text(self.text), ty, mutable)
             } else {
-                self.declare(n, "_", ty, false)
+                // unnamed, it can be lent by `&mut` where the call is
+                // borrowed so
+                self.declare(n, "_", ty, g.mode == Mode::Mut && borrowed_mut(n))
             };
             outputs.push((
                 g.position,
                 t::Give {
                     local,
                     ty,
+                    mode: mode(g.mode),
                     at_release: false,
                 },
             ));
@@ -4017,6 +4043,7 @@ impl<'a> Emit<'a> {
                 t::Give {
                     local,
                     ty,
+                    mode: t::Mode::Val,
                     at_release: false,
                 },
             ));
@@ -4527,7 +4554,28 @@ impl<'a> Emit<'a> {
         let init = match init {
             // `let p = &e`: `e`'s place, which `p` binds in `&` mode
             // (`values.alias`, `ops.pat.modes`)
-            Some(e) if e.kind() == K::RefExpr => Some(self.borrowed_place(e)?),
+            Some(e) if e.kind() == K::RefExpr => {
+                let place = self.borrowed_place(e)?;
+                let borrowed_gives = matches!(&place.kind, t::ExprKind::Call { callee, .. }
+                    if callee.outputs.iter().any(|(_, g)| !g.mode.is_val()));
+                Some(if borrowed_gives {
+                    let mode = if e.child(K::Mut).is_some() {
+                        t::Mode::Mut
+                    } else {
+                        t::Mode::Shr
+                    };
+                    self.node_expr(
+                        e,
+                        place.ty,
+                        t::ExprKind::Borrow {
+                            mode,
+                            place: Box::new(place),
+                        },
+                    )
+                } else {
+                    place
+                })
+            }
             // A snapshot literal or a selection from a snapshot is a
             // logical term. There is no temporary runtime record to move.
             Some(e)
@@ -7567,6 +7615,10 @@ impl<'a> Emit<'a> {
                 Some(a) if entry.proof_annotation().is_some() => {
                     t::Entry::Given(Box::new(self.expr(a)?))
                 }
+                Some(a) if !self.given_modes[i].is_val() => {
+                    self.yields.insert(a.index());
+                    t::Entry::Passed(Box::new(self.value(a)?))
+                }
                 Some(a) => match self.permission_local(a) {
                     explicit @ Some(_) => t::Entry::Perm {
                         ty: self.given_tys[i],
@@ -7582,7 +7634,7 @@ impl<'a> Emit<'a> {
         };
         // Evidence wraps the yielded place without reading it by value.
         if self.yields.contains(&n.index()) {
-            yielded(v, true, &mut self.yields);
+            yielded(v, self.ret_places, &mut self.yields);
         }
         let value = self.value(v)?;
         let ty = value.ty;
@@ -9303,7 +9355,13 @@ impl<'a> Emit<'a> {
             .ok_or_else(|| Unsupported::new(scrut.index(), "a borrow of nothing"))?;
         // the places an accessor call yields, which a pattern names
         // (`values.alias.tuple`)
-        if !self.place_expr(inner) && !self.accessor_call(inner) {
+        let call = crate::check::outermost_call(inner);
+        let borrowed_gives = self
+            .body
+            .calls
+            .get(&call.index())
+            .is_some_and(|c| self.sigs.fns[c.function.0 as usize].has_borrowed_gives());
+        if !borrowed_gives && !self.place_expr(inner) && !self.accessor_call(inner) {
             return unsupported(scrut, "a borrow of a value that is not a place");
         }
         self.expr(inner)
@@ -10252,10 +10310,10 @@ fn fully_named(p: &t::Pat) -> bool {
 
 /// The expressions whose value is the value of `n`: through blocks'
 /// tails, parentheses and the branches of `if` and `match`.
-/// The places an accessor's body yields; `places` where its result is a
-/// tuple of places, whose components a tuple expression yields one by one
-/// (`fn.accessor.one`).
-fn yielded<'a>(n: Node<'a>, places: bool, out: &mut HashSet<u32>) {
+/// The places an accessor's body yields. `parts` has the mode of each part
+/// of a result with several: a tuple expression yields its places one by
+/// one, and its owned parts are values (`fn.accessor.mixed`).
+fn yielded<'a>(n: Node<'a>, parts: &[Mode], out: &mut HashSet<u32>) {
     fn inner<'a>(n: Node<'a>) -> Option<Node<'a>> {
         n.children().find(|c| !c.is_token())
     }
@@ -10267,36 +10325,39 @@ fn yielded<'a>(n: Node<'a>, places: bool, out: &mut HashSet<u32>) {
             match last.kind() {
                 K::ExprStmt if last.child(K::Semi).is_none() => {
                     if let Some(e) = inner(last) {
-                        yielded(e, places, out);
+                        yielded(e, parts, out);
                     }
                 }
-                k if is_expr(k) => yielded(last, places, out),
+                k if is_expr(k) => yielded(last, parts, out),
                 _ => {}
             }
         }
         K::ParenExpr => {
             if let Some(e) = inner(n) {
-                yielded(e, places, out);
+                yielded(e, parts, out);
             }
         }
         K::IfExpr => {
             for c in n.children() {
                 if matches!(c.kind(), K::Block | K::IfExpr) {
-                    yielded(c, places, out);
+                    yielded(c, parts, out);
                 }
             }
         }
         K::MatchExpr => {
             for arm in n.children().filter(|c| c.kind() == K::MatchArm) {
                 if let Some(body) = arm.children().filter(|c| is_expr(c.kind())).last() {
-                    yielded(body, places, out);
+                    yielded(body, parts, out);
                 }
             }
         }
-        K::TupleExpr if places => {
+        K::TupleExpr if !parts.is_empty() => {
             out.insert(n.index());
-            for c in n.children().filter(|c| is_expr(c.kind())) {
-                out.insert(c.index());
+            let written = n.children().filter(|c| is_expr(c.kind()));
+            for (c, mode) in written.zip(parts) {
+                if *mode != Mode::Val {
+                    out.insert(c.index());
+                }
             }
         }
         _ => {
@@ -10306,16 +10367,16 @@ fn yielded<'a>(n: Node<'a>, places: bool, out: &mut HashSet<u32>) {
 }
 
 /// The value of each `return` in `n`, outside closures: what it yields.
-fn returned(n: Node<'_>, places: bool, out: &mut HashSet<u32>) {
+fn returned(n: Node<'_>, parts: &[Mode], out: &mut HashSet<u32>) {
     for c in n.children() {
         match c.kind() {
             K::ClosureExpr => {}
             K::ReturnExpr => {
                 if let Some(v) = c.children().find(|c| !c.is_token()) {
-                    yielded(v, places, out);
+                    yielded(v, parts, out);
                 }
             }
-            _ => returned(c, places, out),
+            _ => returned(c, parts, out),
         }
     }
 }

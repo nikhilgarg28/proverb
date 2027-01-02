@@ -287,6 +287,8 @@ struct Fx<'a, 'p> {
     /// bounds at its type (`core.check.evidence`).
     params: Vec<c::TyParam>,
     evs: EvSubst,
+    /// The type of the value the function returns beside places, if any.
+    beside: Option<Ty>,
     data: Vec<Data>,
     tables: Vec<TableAt>,
     members: Vec<(Name, usize)>,
@@ -888,7 +890,11 @@ impl<'p> Fx<'_, 'p> {
         };
         let sig = std::borrow::Cow::Borrowed(sig);
         let sig = self.signature_at(&Called { g, types, evs, sig })?;
-        let FnResult::Places { components } = &sig.ret else {
+        let FnResult::Places {
+            components,
+            value: None,
+        } = &sig.ret
+        else {
             return Err(unsupported("a hold of a call that yields no place"));
         };
         for (_, t) in components {
@@ -2742,9 +2748,14 @@ impl<'p> Fx<'_, 'p> {
                     rest
                 }
                 c::Stmt::HoldCall {
-                    x, f, args, rest, ..
+                    x,
+                    f,
+                    args,
+                    rest,
+                    value,
+                    ..
                 } => {
-                    self.hold_call(x, f, args, out)?;
+                    self.hold_call(x, f, args, value.as_deref(), out)?;
                     rest
                 }
                 c::Stmt::Enter { v, f, x, args, rest, .. } => {
@@ -2847,8 +2858,8 @@ impl<'p> Fx<'_, 'p> {
                     out.push(id);
                     return Ok(None);
                 }
-                c::Stmt::RetPlaces { ps, .. } => {
-                    self.return_places(ps, out)?;
+                c::Stmt::RetPlaces { ps, value, .. } => {
+                    self.return_places(ps, value.as_ref(), out)?;
                     return Ok(None);
                 }
                 // An absurd statement is unreachable (its proof of `False`).
@@ -2920,12 +2931,14 @@ impl<'p> Fx<'_, 'p> {
         Ok(())
     }
 
-    /// `hold x = f(..)`: the accessor returns a descriptor for a slice and a pointer for other places.
+    /// `hold x, own = f(..)`: the accessor returns a descriptor for a slice
+    /// and a pointer for other places, and then the value beside them.
     fn hold_call(
         &mut self,
         x: &str,
         f: &c::Target,
         args: &[CArg],
+        own: Option<&str>,
         out: &mut Vec<StmtId>,
     ) -> Result<()> {
         if self.hold_erased(x, f)? || self.hold_shared(x, f, args, out)? {
@@ -2940,7 +2953,10 @@ impl<'p> Fx<'_, 'p> {
         if let Some(c::Intrinsic::Mem {
             op: c::MemOp::SharedStatic { x: name },
         }) = f.sig.intrinsic
-            && let FnResult::Places { components } = &f.sig.ret
+            && let FnResult::Places {
+                components,
+                value: None,
+            } = &f.sig.ret
             && let [(_, of)] = components.as_slice()
         {
             // the place of a shared static, known here (`static.shared`)
@@ -2982,7 +2998,7 @@ impl<'p> Fx<'_, 'p> {
             evs,
             sig: declared,
         } = f;
-        let FnResult::Places { components } = &sig.ret else {
+        let FnResult::Places { components, value } = &sig.ret else {
             return Err(unsupported("a hold of a call that yields no place"));
         };
         let (args, back) = self.call_args(&declared, &sig, args)?;
@@ -3020,34 +3036,50 @@ impl<'p> Fx<'_, 'p> {
             Value::Call(self.callee(&g, types, evs)?, args)
         };
         self.emit(Stmt::Assign(Place::local(tmp), v));
-        self.flush(start, out);
-        let bind = match components.as_slice() {
-            [(_, t)] if !self.rty(t)?.is_runtime() => Bind::Erased(t.clone()),
-            [(_, t)] if self.cx.descriptor(t)? => Bind::Place(Place::local(tmp), t.clone()),
-            [(_, t)] => Bind::Place(Place::local(tmp).then(Proj::Deref), t.clone()),
-            _ => {
-                let mut parts = vec![];
-                let mut i = 0;
-                for (_, t) in components {
-                    if self.rty(t)?.is_runtime() {
-                        let field = Place::local(tmp).field(i);
-                        parts.push(Some(if self.cx.descriptor(t)? {
-                            field
-                        } else {
-                            field.deref()
-                        }));
-                        i += 1;
-                    } else {
-                        parts.push(None);
-                    }
-                }
-                Bind::Split(
-                    parts,
-                    Ty::tuple(components.iter().map(|c| c.1.clone()).collect()),
-                )
+        // one runtime part is returned bare
+        let mut present = 0;
+        for t in components.iter().map(|c| &c.1).chain(value) {
+            present += usize::from(self.rty(t)?.is_runtime());
+        }
+        let part = |i: usize| match present {
+            1 => Place::local(tmp),
+            _ => Place::local(tmp).field(i),
+        };
+        let mut parts = vec![];
+        let mut i = 0;
+        for (_, t) in components {
+            if self.rty(t)?.is_runtime() {
+                parts.push(Some(if self.cx.descriptor(t)? {
+                    part(i)
+                } else {
+                    part(i).deref()
+                }));
+                i += 1;
+            } else {
+                parts.push(None);
             }
+        }
+        let bind = match components.as_slice() {
+            [(_, t)] => match parts.pop().flatten() {
+                Some(p) => Bind::Place(p, t.clone()),
+                None => Bind::Erased(t.clone()),
+            },
+            _ => Bind::Split(
+                parts,
+                Ty::tuple(components.iter().map(|c| c.1.clone()).collect()),
+            ),
         };
         self.names.insert(x.to_string(), bind);
+        // the value beside the places, moved into its own local
+        if let (Some(v), Some(t)) = (own, value)
+            && let Some(l) = self.bind_local(v, t.clone())?
+        {
+            self.emit(Stmt::Assign(
+                Place::local(l),
+                Value::Use(Operand::Read(part(i))),
+            ));
+        }
+        self.flush(start, out);
         Ok(())
     }
 
@@ -3074,7 +3106,12 @@ impl<'p> Fx<'_, 'p> {
         }
     }
 
-    fn return_places(&mut self, ps: &[c::Place], out: &mut Vec<StmtId>) -> Result<()> {
+    fn return_places(
+        &mut self,
+        ps: &[c::Place],
+        value: Option<&c::Operand>,
+        out: &mut Vec<StmtId>,
+    ) -> Result<()> {
         let start = self.stmts.len();
         let mut addrs = vec![];
         for p in ps {
@@ -3097,6 +3134,17 @@ impl<'p> Fx<'_, 'p> {
                 // A dynamic place in a shared body: its address, as bytes.
                 PlaceL::Dyn(l, _) => addrs.push(l),
                 _ => return Err(unsupported("yielding a split place or a payload")),
+            }
+        }
+        if let (Some(v), Some(t)) = (value, self.beside.clone()) {
+            let rt = self.rty(&t)?;
+            if rt.is_runtime() {
+                let o = self
+                    .operand(v)?
+                    .ok_or_else(|| unsupported("a runtime value without an operand"))?;
+                let tmp = self.temp(rt);
+                self.emit(Stmt::Assign(Place::local(tmp), Value::Use(o)));
+                addrs.push(tmp);
             }
         }
         let o = self.yield_pointers(&addrs);
@@ -3417,8 +3465,9 @@ impl RuntimeSig {
     ) -> RuntimeSig {
         let ret = match ret {
             FnResult::Owned { ty } => FnResult::Owned { ty: close(ty) },
-            FnResult::Places { components } => FnResult::Places {
+            FnResult::Places { components, value } => FnResult::Places {
                 components: components.iter().map(|(m, t)| (*m, close(t))).collect(),
+                value: value.as_ref().map(&close),
             },
         };
         let params = params.iter();
@@ -3490,20 +3539,24 @@ pub(crate) fn close_sig_ev_over(
 }
 
 /// The runtime result of a function: its value, or a pointer per yielded
-/// place, or the place's descriptor if it has one (`Cx::descriptor`).
+/// place, or the place's descriptor if it has one (`Cx::descriptor`), and
+/// then the value returned beside them.
 pub(crate) fn result_rty(cx: &Cx<'_>, r: &FnResult) -> Result<RTy> {
     Ok(match r {
         FnResult::Owned { ty } => {
             let rt = cx.rty(ty)?;
             if rt.is_runtime() { rt } else { RTy::unit() }
         }
-        FnResult::Places { components } => {
+        FnResult::Places { components, value } => {
             let mut ptrs = vec![];
             for (_, t) in components {
                 let rt = cx.rty(t)?;
                 if rt.is_runtime() {
                     ptrs.push(if cx.descriptor(t)? { rt } else { RTy::ptr(rt) });
                 }
+            }
+            if let Some(t) = value {
+                ptrs.extend(Some(cx.rty(t)?).filter(RTy::is_runtime));
             }
             match ptrs.len() {
                 1 => ptrs.pop().unwrap(),
@@ -3552,6 +3605,7 @@ impl<'a, 'p> Fx<'a, 'p> {
             scope: vec![],
             params: vec![],
             evs: EvSubst::new(),
+            beside: None,
             tables: vec![],
             members: vec![],
             defaults: vec![],
@@ -3837,6 +3891,9 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let mut fx = Fx::new(cx, s);
     fx.params = sig.type_params.clone();
     fx.evs = evs;
+    if let FnResult::Places { value, .. } = &closed.ret {
+        fx.beside.clone_from(value);
+    }
     let mut params = vec![];
     let limits = limits(cx.st, &sig.needs);
     for (i, (written, (x, (mode, t)))) in sig.params.iter().zip(&closed.params).enumerate() {
@@ -3958,7 +4015,11 @@ impl Fx<'_, '_> {
             "foundation::corp::range_slice_mut" => true,
             _ => return Ok(None),
         };
-        let FnResult::Places { components } = &sig.ret else {
+        let FnResult::Places {
+            components,
+            value: None,
+        } = &sig.ret
+        else {
             return Err(unsupported("a range of cells that yields no place"));
         };
         // the claim and the values are not there at run time
@@ -4232,7 +4293,10 @@ impl Fx<'_, '_> {
         let invalid = || unsupported("invalid lifetime binding");
         let output = match &sig.ret {
             FnResult::Owned { ty } if !deref => ty,
-            FnResult::Places { components } if deref => {
+            FnResult::Places {
+                components,
+                value: None,
+            } if deref => {
                 let [(mutable, ty)] = components.as_slice() else {
                     return Err(invalid());
                 };
@@ -4364,8 +4428,14 @@ impl Fx<'_, '_> {
             _ => return Ok(None),
         };
         let invalid = || unsupported("invalid accessor of an owned foreign object");
-        let ([param], [(_, (held, own))], FnResult::Places { components }) =
-            (params, sig.params.as_slice(), &sig.ret)
+        let (
+            [param],
+            [(_, (held, own))],
+            FnResult::Places {
+                components,
+                value: None,
+            },
+        ) = (params, sig.params.as_slice(), &sig.ret)
         else {
             return Err(invalid());
         };
@@ -4413,7 +4483,11 @@ impl Fx<'_, '_> {
             _ => return Ok(None),
         };
         let invalid = || unsupported("invalid view of a C string");
-        let FnResult::Places { components } = &sig.ret else {
+        let FnResult::Places {
+            components,
+            value: None,
+        } = &sig.ret
+        else {
             return Err(invalid());
         };
         let [(false, target)] = components.as_slice() else {
@@ -4483,7 +4557,11 @@ impl Fx<'_, '_> {
         else {
             return Ok(false);
         };
-        let FnResult::Places { components } = &sig.ret else {
+        let FnResult::Places {
+            components,
+            value: None,
+        } = &sig.ret
+        else {
             return Ok(false);
         };
         let [

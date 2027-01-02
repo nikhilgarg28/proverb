@@ -65,8 +65,8 @@ pub(super) fn shared_sig(
     }
     match &closed.ret {
         FnResult::Owned { ty } => passed_enums(cx, ty, &mut enums),
-        FnResult::Places { components } => {
-            for (_, t) in components {
+        FnResult::Places { components, value } => {
+            for t in components.iter().map(|(_, t)| t).chain(value) {
                 passed_enums(cx, t, &mut enums);
             }
         }
@@ -3297,11 +3297,16 @@ impl Fx<'_, '_> {
         out: &mut Vec<StmtId>,
     ) -> Result<()> {
         let start = self.stmts.len();
-        let FnResult::Places { components: decl } = &sig.ret else {
+        // a value beside places keeps a function from being shared
+        let FnResult::Places {
+            components: decl,
+            value: None,
+        } = &sig.ret
+        else {
             return Err(unsupported("a hold of a call that yields no place"));
         };
         let (closed, call_args) = self.shared_fn_args(sig, types, evs, args)?;
-        let FnResult::Places { components } = &closed.ret else {
+        let FnResult::Places { components, .. } = &closed.ret else {
             unreachable!("closing keeps a result's form")
         };
         let rt = shared_places_rty(self.cx, decl)?;
@@ -3764,7 +3769,7 @@ pub(crate) fn lower_shared(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         }
         FnResult::Owned { .. } => (None, result_rty(cx, &sig.ret)?),
         // An accessor: a pointer per place, a byte pointer where generic.
-        FnResult::Places { components } => (None, shared_places_rty(cx, components)?),
+        FnResult::Places { components, .. } => (None, shared_places_rty(cx, components)?),
     };
     let mark = fx.new_local("mark", u64t);
     fx.shared = Some(Shared {
@@ -4339,7 +4344,7 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance, sig: &c::FnSig) -> Res
     let args = own_args(&sig.params);
     let sig = &shared_sig(cx, Some(std::borrow::Cow::Borrowed(sig)))?;
     let mut all = vec![];
-    if let FnResult::Places { components } = &closed.ret {
+    if let FnResult::Places { components, .. } = &closed.ret {
         // An accessor: the shared body's pointers, typed at this instance's
         // types.
         let held = "$held";
@@ -4355,7 +4360,7 @@ pub(crate) fn lower_adapter(cx: &Cx<'_>, inst: &Instance, sig: &c::FnSig) -> Res
                 })
                 .collect(),
         };
-        fx.return_places(&places, &mut all)?;
+        fx.return_places(&places, None, &mut all)?;
     } else {
         let value = fx.call_shared_fn(&inst.name, sig, &inst.types, &inst.evidence, &args, None)?;
         let r = fx.temp(result_rty(cx, &closed.ret)?);
@@ -5427,11 +5432,13 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     }) {
         return Some(Requirement::concrete());
     }
-    // A shared adapter expects pointers, not descriptors by value.
-    if let FnResult::Places { components } = &sig.ret
-        && components
-            .iter()
-            .any(|(_, t)| cx.descriptor(t).unwrap_or(true))
+    // A shared adapter expects pointers, not descriptors by value, nor a
+    // value beside the pointers.
+    if let FnResult::Places { components, value } = &sig.ret
+        && (value.is_some()
+            || components
+                .iter()
+                .any(|(_, t)| cx.descriptor(t).unwrap_or(true)))
     {
         return Some(Requirement::concrete());
     }

@@ -187,6 +187,7 @@ fn corpus(root: &Path) -> Vec<Case> {
     for topic in [
         "bytes-class",
         "coerce",
+        "contracts-as-parameters",
         "deref",
         "ignored-let-fields",
         "ignored-match-fields",
@@ -198,6 +199,13 @@ fn corpus(root: &Path) -> Vec<Case> {
     ] {
         let topic = root.join("litmus-packages").join(topic);
         for path in repo::files(&topic, "json") {
+            if topic.ends_with("contracts-as-parameters")
+                && !path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with("borrowed-entry-"))
+            {
+                continue;
+            }
             let case: serde_json::Value =
                 serde_json::from_str(&fs::read_to_string(&path).unwrap_or_default())
                     .unwrap_or_default();

@@ -113,7 +113,7 @@ fn-accessor/accessor-no-yield-fact.reject.prvb:6 P0312: wrong: reports P0203
 fn-accessor/accessor-owned-input-release-variant-2.reject.prvb:7 P0311: reported
 fn-accessor/accessor-owned-input-release.reject.prvb:7 P0311: reported
 fn-accessor/accessor-result-and-its-argument.reject.prvb:8 P0307: reported
-fn-accessor/accessor-returns-local.reject.prvb:6 P0315: not yet: an accessor yielding a place it owns
+fn-accessor/accessor-returns-local.reject.prvb:6 P0315: reported
 fn-accessor/alias-lasts-at-an-overlapping-result.reject.prvb:10 P0307: reported
 fn-accessor/alias-of-local-returned.reject.prvb:7 P0315: reported
 fn-accessor/alias-part-and-held-part.reject.prvb:11 P0307: reported
@@ -239,7 +239,6 @@ fn-pointer/fn-pointer-compare.reject.prvb:6 P0206: reported
 fn-pointer/fn-pointer-contract.reject.prvb:7 P0226: reported
 fn-pointer/fn-pointer-result-fact.reject.prvb:8 P0312: wrong: reports P0224
 fn-result/index-own-names.reject.prvb:16 P0200: reported
-fn-result/key-beside-place.reject.prvb:7 P0211: reported
 fn-result/key-function-pointer.reject.prvb:10 P0226: reported
 fn-result/key-gives-not-held.reject.prvb:8 P0224: reported
 fn-result/key-leaves-block.reject.prvb:8 P0224: reported

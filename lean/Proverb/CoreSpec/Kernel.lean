@@ -3107,7 +3107,7 @@ partial def isDiscardByDrop (P : Program) (n : Nat) (params : List TyParam) (arg
     bounded && (sig.params.drop 1).all (fun q => isPartless P n (at' q.2.2)) &&
       match sig.ret with
       | .owned R => isPartless P n (at' R)
-      | .places _ => false
+      | .places .. => false
 
 /-- A value of the type may be discarded (`types.class.discard`,
 `values.drop.discard`): nothing in it is declared `!Discard`, is a type
@@ -5877,7 +5877,7 @@ partial def endsByDrop (P : Program) (T : Ty) : Bool :=
       dropApplies P params args f && (P.fns.lookup f).any fun sig =>
         match sig.ret with
         | .owned R => isPartless P 64 (P.partTyAt sig.typeParams args (dropEvidence params args es sig) R)
-        | .places _ => false
+        | .places .. => false
     isDiscardF P 64 T || match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
       | some d, _ => d.drop.any (own d.typeParams)
       | none, some d => d.drop.any (own d.typeParams)
@@ -7081,7 +7081,7 @@ def substSig (P : Program) (types : List (String × Ty)) (params : List TyParam)
     params := sig.params.map fun q => (rename q.1, q.2.1, ty q.2.2)
     ret := match sig.ret with
       | .owned T => .owned (ty T)
-      | .places cs => .places (cs.map fun c => (c.1, ty c.2))
+      | .places cs v => .places (cs.map fun c => (c.1, ty c.2)) (v.map ty)
     result := rename sig.result
     gives := sig.gives.map fun e => (rename e.1, lt e.2)
     closed := sig.closed.map rename }
@@ -7560,7 +7560,7 @@ def staticValue (P : Program) (d : StaticDecl) : KTm :=
 its type (`static.shared`). -/
 def sharedPlaceOk (P : Program) (sig : FnSig KTm KTy) : Bool :=
   match sig.intrinsic, sig.ret with
-  | some (.mem (.sharedStatic x)), .places [(_, T)] =>
+  | some (.mem (.sharedStatic x)), .places [(_, T)] none =>
     P.statics.any fun d => d.name == x && d.shared && normTy P d.ty == normTy P T
   | some (.mem (.sharedStatic _)), _ => false
   | _, _ => true
@@ -7698,6 +7698,7 @@ def writtenTys (stmt : Stmt KTm KTy) : List Ty :=
   | .holdCall _ f args .. => targetTys all f ++ argsTys all args
   | .enter _ f .. => targetTys all f
   | .ret o _ => operandTys all o
+  | .retPlaces _ _ o => o.toList.flatMap (operandTys all)
   | _ => []
 
 def oracle (P : Program) : Oracle KTm KTy where
@@ -8099,10 +8100,25 @@ def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
     unless convTyIn P under T (ty U named) do return false
     L := L ++ [(sig.result, K.snap T)]
     rename := (other.result, .var sig.result) :: rename
-  | .places cs, .places ds =>
+  | .places cs v, .places ds w =>
     unless cs.length == ds.length &&
         (cs.zip ds).all (fun e => e.1.1 == e.2.1 && convTyIn P under e.1.2 (ty e.2.2 named)) do
       return false
+    let held := K.snap (match cs with
+      | [(_, t)] => t
+      | _ => .tuple (cs.map (·.2)) [])
+    match v, w with
+    | some U, some V =>
+      -- the value's type also names what the places hold
+      unless convTyIn P (under ++ [(sig.result, held)]) U
+          (ty V ((other.result, .var sig.result) :: named)) do return false
+      L := L ++ [(valueName sig.result, K.snap U)]
+      rename := (valueName other.result, .var (valueName sig.result)) :: rename
+    | none, none => pure ()
+    | _, _ => return false
+    L := L ++ [(sig.result, held), (finalName sig.result, held)]
+    rename := (finalName other.result, .var (finalName sig.result)) ::
+      (other.result, .var sig.result) :: rename
   | _, _ => return false
   for (q, r) in sig.params.zip other.params do
     if q.2.1 == .mut then
@@ -8359,7 +8375,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
             && fs.params.map (fun q => (q.2.1, normTy P q.2.2)) == msig.params.map (fun q => (q.2.1, normTy P q.2.2))
             && (match fs.ret, msig.ret with
                 | .owned a, .owned b => normTy P a == normTy P b
-                | .places a, .places b =>
+                | .places a v, .places b w =>
+                  v.map (normTy P) == w.map (normTy P) &&
                   a.map (fun (m,t) => (m, normTy P t)) == b.map (fun (m,t) => (m, normTy P t))
                 | _, _ => false)
             && fs.erased == msig.erased do
@@ -8633,9 +8650,10 @@ partial def stmtTysWith (argsOf : String → List Ty → List Ty) : Stmt KTm KTy
   | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
   | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
   | .release _ _ s => stmtTysWith argsOf s
-  | .holdCall _ f args _ _ _ s => targetTys argsOf f ++ argsTys argsOf args ++ stmtTysWith argsOf s
+  | .holdCall _ f args _ _ _ s _ => targetTys argsOf f ++ argsTys argsOf args ++ stmtTysWith argsOf s
   | .enter _ f _ args _ s => targetTys argsOf f ++ argsTys argsOf args ++ stmtTysWith argsOf s
   | .ret o _ => operandTys argsOf o
+  | .retPlaces _ _ o => o.toList.flatMap (operandTys argsOf)
   | .case _ _ arms => arms.flatMap fun a => stmtTysWith argsOf a.2.2
   | .casePlace _ _ _ arms => arms.flatMap fun a => stmtTysWith argsOf a.2
   | .join _ _ _ b s | .loop _ _ _ _ _ _ b s => stmtTysWith argsOf b ++ stmtTysWith argsOf s
@@ -8653,7 +8671,7 @@ partial def stmtNames : Stmt KTm KTy → List String
   | .select _ _ _ h s => h :: stmtNames s
   | .selectVal _ _ _ h xs s => h :: xs ++ stmtNames s
   | .release _ xs s => xs ++ stmtNames s
-  | .holdCall x _ _ _ xs _ s => x :: xs ++ stmtNames s
+  | .holdCall x _ _ _ xs _ s v => x :: v.toList ++ xs ++ stmtNames s
   | .enter v _ _ _ xs s => v :: xs ++ stmtNames s
   | .case _ h arms => h :: arms.flatMap fun a => a.2.1.getD [] ++ stmtNames a.2.2
   | .casePlace _ _ h arms => h :: arms.flatMap fun a => stmtNames a.2
@@ -8681,7 +8699,7 @@ def Program.names (P : Program) : List (String × List String) :=
 def sigTys (sig : FnSig KTm KTy) : List Ty :=
   sig.params.map (·.2.2) ++ match sig.ret with
     | .owned R => [R]
-    | .places cs => cs.map (·.2)
+    | .places cs v => cs.map (·.2) ++ v.toList
 
 mutual
 /-- Every part of a type that is a value there has a known size: a foreign
@@ -8731,7 +8749,7 @@ def sigSized (P : Program) (sig : FnSig KTm KTy) : Bool :=
   (sig.params.all fun (_, m, T) => if m == .val then sized P T else partsSized P T)
     && match sig.ret with
       | .owned R => sized P R
-      | .places cs => cs.all fun c => partsSized P c.2
+      | .places cs v => (cs.all fun c => partsSized P c.2) && v.all (sized P)
 
 /-- The type arguments a body gives to the functions it names: one for a
 parameter that may stand for a foreign object as a pointer to it, which asks
@@ -8999,12 +9017,12 @@ private def checkForeign (P : Program) (name : String) (sig : FnSig KTm KTy) : C
       unless t == .tuple [] || ok t || (oracle P).owner t || (oracle P).tagged t do
         failAt "an extern result is not a plain value"
       pure [(sig.result, K.snap t)]
-    | .places [(exclusive, t)] => do
+    | .places [(exclusive, t)] none => do
       unless loan exclusive t do
         failAt "an extern result borrows what has no form that crosses to C"
       -- its value at the call, and when the loan ends
       pure [(sig.result, K.snap t), (finalName sig.result, K.snap t)]
-    | .places _ => failAt "an extern function returns one place"; pure []
+    | .places .. => failAt "an extern function returns one place"; pure []
   -- what is lent with `&mut` has a value at the return, which `gives` may name
   let finals := sig.params.filterMap fun (x, m, t) =>
     if m == .mut then some (finalName x, K.snap t) else none
@@ -9030,7 +9048,13 @@ def checkTupleSignature (P : Program) (name : String) (sig : FnSig KTm KTy) : Ch
     if dependentTuple t then
       if let .snap s := K.snap t then
         let ctx := if i < sig.params.length then L.take (sig.generic.length + i)
-                   else L ++ sig.gives.take sig.results
+                   else L ++ sig.gives.take sig.results ++ match sig.ret with
+                     -- the value beside the places may name what they hold
+                     | .places cs _ => if i < sig.params.length + cs.length then [] else
+                       [(sig.result, K.snap (match cs with
+                         | [(_, T)] => T
+                         | _ => .tuple (cs.map (·.2)) []))]
+                     | .owned _ => []
         let L := scopeContext P ++ ctx
         let (names, _) := telescope P.types L
         let valid : Except String Unit := do
@@ -9291,6 +9315,11 @@ def Program.check (P : Program) : Chk Unit := do
     if sig.cAbi && (P.bodies.lookup name).isSome then checkForeign P name sig
     if sig.results > sig.gives.length then
       throw { decl := name, rule := "core.check.call", detail := "more logical results than gives" }
+    -- the caller owns the value before it has written the places
+    if let .places _ (some T) := sig.ret then
+      if T.mentions "" (·.anyVar isFinal) (·.anyVar isFinal) then
+        throw { decl := name, rule := "core.check.accessor-def"
+                detail := "the type of the value beside the places mentions a final content" }
   for d in P.statics do
     unless leadsOut P P.statics.length d.name do
       throw { decl := d.name, rule := "core.check.static", detail := "an address in it leads to no static, or back to one on the way" }

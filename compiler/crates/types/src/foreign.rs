@@ -654,7 +654,7 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
                 .map_err(|why| (a.span, format!("parameter `{}`: {why}", a.name)))?;
         }
         let unit = values.unit(f.ret);
-        if !f.ret_places.is_empty() {
+        if f.has_borrowed_gives() || !f.ret_places.is_empty() {
             return Err((
                 f.ret_span.unwrap_or(f.name_span),
                 "an extern function returns at most one borrow".into(),
@@ -974,7 +974,10 @@ pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Di
 pub(crate) fn exclusive_results(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut errors = vec![];
     for f in sigs.pending_functions() {
-        if f.ret_mode != Mode::Mut && !f.ret_places.contains(&Mode::Mut) {
+        if f.ret_mode != Mode::Mut
+            && !f.ret_places.contains(&Mode::Mut)
+            && !f.permission_outputs().any(|(_, g)| g.mode == Mode::Mut)
+        {
             continue;
         }
         let decl = reader.node(f.file, f.node);

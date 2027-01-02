@@ -213,6 +213,16 @@ def alignedCase (name query : String) (type t : Ty) (a : Nat) : TraitCase :=
           let_ "r" u8 (call "to_byte" [] [.val (.copy (loc "n"))]) <| .ret (.copy (loc "r")) []),
       ("size_of", memSig .sizeOf, none), ("align_of", memSig .alignOf, none)])
 
+/-- `fn give(p: &mut u8) -> (&mut u8, fn(u8) -> u8) { return places p, same::<t> }`:
+a body writes types in the value it returns beside places too. -/
+def besideCase (name : String) (t : Ty) (expect : String := "ok") : TraitCase :=
+  let pointer : Ty := .fnPtr [.val] [u8] u8
+  case_ name (ret 0) expect (more := [
+    ("same", { typeParams := [{ name := "T", maybeLinear := true }], params := [("x", .val, u8)], ret := .owned u8 },
+      some <| .ret (.copy (loc "x")) []),
+    ("give", { params := [("p", .mut, u8)], ret := .places [(true, u8)] (some pointer) },
+      some <| .retPlaces [loc "p"] [] (some (.fnAddr "same" [t] [])))])
+
 /-- Each case, and what its run returns if the core accepts it. -/
 def cases : List (TraitCase × Option Int) := [
   (case_ "a parameter's value at a call"
@@ -296,6 +306,11 @@ def cases : List (TraitCase × Option Int) := [
     (let_ "u" u8 (call "through" [u8] [.val (int 1 8 false)]) <| ret 0) "core.check.const", none),
   (case_ "a number for a type parameter"
     (let_ "u" unit (call "drop" [lit 4] [.val (int 1 8 false)]) <| ret 0) "core.check.const", none),
+  (besideCase "a number in a value returned beside a place" (buf (lit 4)), some 0),
+  (besideCase "a type for a const parameter in a value returned beside a place" (buf u8) "core.check.const", none),
+  (besideCase "no parameter of the function in a value returned beside a place" (buf (.const (.param "M")))
+    "core.check.const", none),
+  (besideCase "no length in a value returned beside a place" (bytes (.param "M")) "core.check.const", none),
   (case_ "a const parameter named as a type" (ret 0) (structs :=
     [{ name := "Bad", typeParams := onN, fields := [("x", .param "N")] }]) "core.check.const", none),
   (case_ "a length that is no parameter" (ret 0) (structs :=

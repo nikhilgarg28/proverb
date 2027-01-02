@@ -635,6 +635,14 @@ fn mixed_results_return_only_the_data_at_runtime() {
             include_str!("../../elab/tests/pointer-contracts.prvb"),
         ),
         (
+            "mixed-results",
+            include_str!("../../elab/tests/mixed-results.prvb"),
+        ),
+        (
+            "restated-mixed-result",
+            include_str!("../../elab/tests/restated-mixed-result.prvb"),
+        ),
+        (
             "pointer-proofs",
             include_str!("../../elab/tests/pointer-proofs.prvb"),
         ),
