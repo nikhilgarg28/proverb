@@ -2,7 +2,7 @@
 enum Ticket { Seat(u32), Row(u32) }
 
 fn redeem(t: Ticket) -> (r: u32) gives(@(match t { Ticket::Seat(n) => r === n, Ticket::Row(n) => r === n })) {
-    match t { Ticket::Seat(n) => *n, Ticket::Row(n) => n }
+    match t { Ticket::Seat(n) => n, Ticket::Row(n) => n }
 }
 
 fn choose(t: Ticket, take: bool, visited: &mut bool) -> (r: u32) gives(@(match t { Ticket::Seat(n) => r === n, Ticket::Row(n) => r === n })) {
