@@ -1,1 +1,3 @@
-fn f(n: u8) { prove!(n <= 255) by linear; }
+fn f(n: u8) {
+    prove!(n <= 255) by linear;
+}

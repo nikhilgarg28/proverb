@@ -1,1 +1,3 @@
-fn f(n: u32) -> (result: u32) needs(@(n > 3)) gives(@(result > 0)) { n }
+fn f(n: u32) -> (result: u32) needs(@(n > 3)) gives(@(result > 0)) {
+    n
+}

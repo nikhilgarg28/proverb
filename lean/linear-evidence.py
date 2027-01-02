@@ -59,7 +59,8 @@ def certificates(tree):
 
 HERE = Path(__file__).resolve().parent
 ACCEPT = {'add', 'call', 'parity', 'ret', 'trans', 'u8ok', 'weighted'}
-REJECT = {'bound', 'disconnected', 'disjunction', 'overflow', 'product', 'stale', 'u8bad'}
+REJECT = {'bound', 'disconnected', 'disjunction', 'overflow', 'product', 'ret_local',
+          'ret_shadow', 'stale', 'u8bad'}
 GAPS = {'shadow': 'reject', 'minus': 'accept', 'negative_zero': 'reject'}
 
 
@@ -153,6 +154,9 @@ def run(xtask, proverb, work):
         raise ValueError('expected a checked obligation without either kind of evidence')
     if rows['disconnected.prvb']['facts'] or rows['bound.prvb']['witness'] != [4]:
         raise ValueError('unexpected reachable facts or counterexample')
+    for name in ('ret_local.prvb', 'ret_shadow.prvb'):
+        if rows[name]['atoms'] != ['n'] or rows[name]['witness'] != [0]:
+            raise ValueError((name, 'returning 5 must violate the postcondition at n = 0'))
 
 
 if __name__ == '__main__':

@@ -200,6 +200,9 @@ def obligation (f : File) : Except String Problem := do
     let proof ← comparison f env written
     unless some proof == goal do throw "different goal"
     return ⟨goal,facts,true⟩
+  -- A postcondition sees the parameters at entry. Only the returned
+  -- expression is evaluated with the body's bindings.
+  let entry := env
   -- The reassignment probe asks about the final assertion only. A local
   -- denotes its current value, never the slot it copied before the write.
   for st in stmts.dropLast do
@@ -238,7 +241,7 @@ def obligation (f : File) : Except String Problem := do
     let result ← ident f (← node f ret 0)
     let n ← unparen f (← node f give 0)
     if op f n == "===" then throw "equality goal"
-    return ⟨some (← comparison f ((result,← ar e)::env) n),facts,false⟩
+    return ⟨some (← comparison f ((result,← ar e)::entry) n),facts,false⟩
   | _ => throw "unsupported obligation"
 
 end Reference.Shared.LinearEvidence
