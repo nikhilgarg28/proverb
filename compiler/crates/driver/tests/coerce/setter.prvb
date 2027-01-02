@@ -20,15 +20,15 @@ fn edit(owner: &mut Counter) -> (v: &mut u32)
             h,
             read,
         );
-    view_mut_from<Counter, u32>(&mut owner, original.n, write) # (_, _, one, _, _)
+    view_mut_from<Counter, u32>(owner, original.n, write) # (_, _, one, _, _)
 }
 
 fn main() -> u32 {
     let mut owner = Counter { n: 1, epoch: 7 };
     {
-        let n = &mut edit(&mut owner);
-        n = 27;
-        n = 42;
+        let n = &mut *edit(&mut owner);
+        *n = 27;
+        *n = 42;
     }
     let _same: @(snap!(owner).epoch === 7) = _;
     owner.n

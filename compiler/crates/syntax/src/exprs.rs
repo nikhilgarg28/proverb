@@ -450,7 +450,7 @@ impl P<'_> {
                 self.expr_bp(PREFIX);
                 PrefixExpr
             }
-            // the value that it leads to, as `x.*` (`ops.deref.star`)
+            // the value that it leads to (`ops.deref.star`)
             Star => {
                 self.bump();
                 self.expr_bp(PREFIX);
@@ -587,7 +587,8 @@ impl P<'_> {
                         (m, FieldExpr)
                     }
                 }
-                // the place that the value leads to (`ops.deref`)
+                // `x.*` is refused where its type is known, which says what to
+                // write (`ops.deref.written`)
                 DotStar => {
                     let m = self.open_before(lhs);
                     self.bump();

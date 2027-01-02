@@ -6,9 +6,9 @@ fn field(p: &mut Packet) -> (out: &mut u32)
 fn change(before: Packet) -> u32 {
     let mut p = before;
     {
-        let v = &mut field(&mut p);
+        let v = &mut *field(&mut p);
         prove(before === Packet::Full(v));
-        v = 42u32;
+        *v = 42u32;
     }
     match { p } { Packet::Full(x) => x }
 }

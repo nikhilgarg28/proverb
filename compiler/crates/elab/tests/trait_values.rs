@@ -235,14 +235,14 @@ const ACCEPT: &[(&str, &str, &[&str])] = &[
         "lend_word",
         "fn lend_word(x: &Tagged) -> &u32 {
             let Any::<S>(p) = &x;
-            p.1
+            &p.1
         }",
         &["open x:", " = &x@any;", "return places"],
     ),
     (
         "edit_word",
         "fn edit_word(x: &mut Tagged) -> &mut u32 {
-            match &mut x { Any::<S>(p) => p.1 }
+            match &mut x { Any::<S>(p) => &mut p.1 }
         }",
         &["open x:", "return places"],
     ),

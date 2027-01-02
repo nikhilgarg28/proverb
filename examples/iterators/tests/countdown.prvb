@@ -88,7 +88,7 @@ fn custom_source_overrides_max() needs(Abort) {
 fn custom_source_uses_std_defaults() needs(Abort) {
     let x = Countdown { remaining: 6 };
     assert(x.iter().map(|n| n.wrapping_add(n)).sum() == 42u32);
-    assert(x.iter().filter(|n| n > 3).take(2).sum() == 11u32);
+    assert(x.iter().filter(|n| *n > 3).take(2).sum() == 11u32);
     assert(x.iter().max() == Some(6u32));
     assert(!x.is_sorted());
 }
@@ -150,8 +150,8 @@ fn distinct_accumulator_state_and_output() needs(Abort) {
             .scan(
                 0usize,
                 |n, v| {
-                    n = n.wrapping_add(1usize);
-                    Some(n == 2usize && v == 3u32)
+                    *n = n.wrapping_add(1usize);
+                    Some(*n == 2usize && v == 3u32)
                 },
             );
     assert(flags.next() == Some(false));
@@ -176,7 +176,7 @@ fn distinct_key_type() needs(Abort) {
     assert(
         x.iter()
             .min_by_key(
-                |v| if v == 2 {
+                |v| if *v == 2 {
                     0usize
                 } else {
                     1usize
@@ -187,7 +187,7 @@ fn distinct_key_type() needs(Abort) {
     assert(
         x.iter()
             .max_by_key(
-                |v| if v == 3 {
+                |v| if *v == 3 {
                     1usize
                 } else {
                     0usize
@@ -198,7 +198,7 @@ fn distinct_key_type() needs(Abort) {
     assert(
         x
             .is_sorted_by_key(
-                |v| if v > 2 {
+                |v| if *v > 2 {
                     0usize
                 } else {
                     1usize
@@ -292,13 +292,13 @@ fn borrowed_consumer_on_custom_cursor() needs(Abort) {
             .any(
                 [&limit, &mut visited] |x| {
                     visited = visited.wrapping_add(1usize);
-                    x == limit
+                    *x == limit
                 },
             ),
     );
     assert(visited == 3usize);
     assert(cursor.next() == Some(3u32));
-    assert(cursor.all([&limit] |x| x < limit));
+    assert(cursor.all([&limit] |x| *x < limit));
 }
 
 #[test]
@@ -330,7 +330,7 @@ fn shifted_sum<k: Lifetime>(xs: Countdown, r: Ref<k, u32>) -> u32 needs(&Alive<k
 #[test]
 fn custom_source_mapper_uses_caller_lifetime() needs(Abort) {
     let offset = 12u32;
-    using offset.lend() as r {
+    using *offset.lend() as r {
         assert(shifted_sum(Countdown { remaining: 3 }, r) == 42u32);
     }
 }
@@ -339,14 +339,14 @@ fn custom_source_mapper_uses_caller_lifetime() needs(Abort) {
 fn custom_source_composes_two_scoped_adapters() needs(Abort) {
     let limit = 3u32;
     let offset = 10u32;
-    using <k> limit.lend() as r {
-        using <j> offset.lend() as s {
+    using <k> *limit.lend() as r {
+        using <j> *offset.lend() as s {
             let items = Countdown { remaining: 5u32 };
             let selected =
                 items
                     .filter(
                         [r] |x| needs(&Alive<k>) {
-                            x <= r.get()
+                            *x <= r.get()
                         },
                     )
                     .filter_map(

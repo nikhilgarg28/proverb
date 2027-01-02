@@ -1013,7 +1013,7 @@ pub fn view_as<A: ?Discard + ?Send, B: ?Discard + ?Send>(x: &A, y: Snap<B>) -> (
     gives(@(snap!(b) === y))
 {
     let a = snap!(x);
-    project_image<A, B>(&x, |b: Snap<B>| b === y)
+    project_image<A, B>(x, |b: Snap<B>| b === y)
         # (aligned_target, exact_certificate<A, B>(a, y, h))
 }
 
@@ -1082,7 +1082,7 @@ pub fn coerce_ref_with<A: ?Discard + ?Send, B: ?Discard + ?Send>(
 {
     let a = snap!(x);
     let law = key_certificate<A, B>(a, build, key, value, complete, front);
-    let y = &project_image<A, B>(&x, |b: Snap<B>| a === key(b)) # (aligned, law);
+    let y = &*project_image<A, B>(x, |b: Snap<B>| a === key(b)) # (aligned, law);
     let one = select_key(key, build, value, complete, a);
     let unique: @(forall |b: Snap<B>| a === key(b) ==> b === build(a)) = _;
     let done = unique(snap!(y))(_);
@@ -1406,7 +1406,7 @@ pub fn view_preserving<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     )
     gives(@(snap!(b) === y), @(after(snap!(b)) === before(snap!(x))))
 {
-    let b = &view_as<A, B>(&x, y) # (front, aligned);
+    let b = &*view_as<A, B>(x, y) # (front, aligned);
     let hit: @(snap!(b) === y) = _;
     let count = trans(congr(hit, after), size);
     b
@@ -1620,7 +1620,7 @@ pub fn view_mut_from<A: ?Discard + ?Send, B: ?Discard + ?Send>(
         parts_edit<A, B>(|x: Snap<A>| |y: Snap<B>| x === write(y))
             || whole_edit<A, B>(a, |x: Snap<A>| |y: Snap<B>| x === write(y))
     ) = Or::Right @ law;
-    edit_image<A, B>(&mut owner, |x: Snap<A>| |y: Snap<B>| x === write(y))
+    edit_image<A, B>(owner, |x: Snap<A>| |y: Snap<B>| x === write(y))
         # (
             can,
             whole_entry<A, B>(
@@ -1659,7 +1659,7 @@ pub fn view_mut_with<A: ?Discard + ?Send, B: ?Discard + ?Send>(
             sym(again(y)),
             trans(congr(h, read), again(z)),
         );
-    view_mut_from<A, B>(&mut owner, read(snap!(owner)), write) # (aligned, first, one, back, front)
+    view_mut_from<A, B>(owner, read(snap!(owner)), write) # (aligned, first, one, back, front)
 }
 
 // Automatic record builders prove both round trips universally.
@@ -1682,7 +1682,7 @@ pub fn view_mut_iso<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     )
 {
     let start = first(snap!(owner));
-    view_mut_with<A, B>(&mut owner, read, write) # (aligned, start, again, back, front)
+    view_mut_with<A, B>(owner, read, write) # (aligned, start, again, back, front)
 }
 
 // An exclusive slice loan also keeps its count, at entry and release.
@@ -1749,7 +1749,7 @@ pub fn view_mut_preserving<A: ?Discard + ?Send, B: ?Discard + ?Send>(
                 |x: Snap<A>| |y: Snap<B>| x === write(y) && before(x) === after(y),
             )
     ) = Or::Right @ law;
-    edit_image<A, B>(&mut owner, |x: Snap<A>| |y: Snap<B>| x === write(y) && before(x) === after(y))
+    edit_image<A, B>(owner, |x: Snap<A>| |y: Snap<B>| x === write(y) && before(x) === after(y))
         # (
             can,
             whole_entry<A, B>(
@@ -1818,7 +1818,7 @@ derive impl<T: ?Discard + ?Send> Coerce for T {
     {
         let a = snap!(self);
         let _layout = coerces_layout<T, B>(layout);
-        project_image<T, B>(&self, |b: Snap<B>| same_parts<T, B>(a, b))
+        project_image<T, B>(self, |b: Snap<B>| same_parts<T, B>(a, b))
             # (_, parts_certificate<T, B>(a, layout, valid))
     }
 
@@ -1839,7 +1839,7 @@ derive impl<T: ?Discard + ?Send> Coerce for T {
             parts_edit<T, B>(|x: Snap<T>| |y: Snap<B>| same_parts<T, B>(x, y))
                 || whole_edit<T, B>(a, |x: Snap<T>| |y: Snap<B>| same_parts<T, B>(x, y))
         ) = Or::Left @ h;
-        edit_image<T, B>(&mut self, |x: Snap<T>| |y: Snap<B>| same_parts<T, B>(x, y))
+        edit_image<T, B>(self, |x: Snap<T>| |y: Snap<B>| same_parts<T, B>(x, y))
             # (can, parts_certificate<T, B>(a, layout, valid))
     }
 }
@@ -2048,7 +2048,7 @@ pub trait IntoBytes: ?Send + ByteRepresentation {
         )
     {
         let entry = reading<B>(Self::bytes(snap!(self)), valid);
-        borrow_view<Self, B>(&self) # (size, align, entry)
+        borrow_view<Self, B>(self) # (size, align, entry)
     }
 
     #[attr(Lang { item: "bytes.view_mut" })]
@@ -2080,7 +2080,7 @@ pub trait IntoBytes: ?Send + ByteRepresentation {
                     subst(logical::sym(n), |k: Nat| fits<Self>(k), source);
                 reading<Self>(B::bytes(y), Self::any(B::bytes(y), fitted))
             };
-        borrow_view_mut<Self, B>(&mut self) # (size, source, align, entry, back)
+        borrow_view_mut<Self, B>(self) # (size, source, align, entry, back)
     }
 
 }
@@ -4617,7 +4617,7 @@ impl TryFromBytes for bool {
         let _bytes = byte_slice(snap!(b));
         let n = b.len();
         if n == 1 {
-            let v = read_byte(&b, 0);
+            let v = read_byte(b, 0);
             let yes = v <= 1;
             let opened: @(yes <==> unfold!(<bool as TryFromBytes>::valid(snapshots(snap!(b))))) = _;
             let _proved: @(yes <==> <bool as TryFromBytes>::valid(snapshots(snap!(b)))) = prove!(_)
@@ -4781,9 +4781,9 @@ impl TryFromBytes for char {
         let _bytes = byte_slice(snap!(b));
         let n = b.len();
         if n == 4 {
-            let d = read_byte(&b, CHAR_TOP);
-            let c = read_byte(&b, CHAR_HIGH);
-            let a = read_byte(&b, CHAR_MID);
+            let d = read_byte(b, CHAR_TOP);
+            let c = read_byte(b, CHAR_HIGH);
+            let a = read_byte(b, CHAR_MID);
             let yes = is_scalar(d, c, a);
             let _verified: @(yes <==> scalar_code(d, c, a)) = prove!(_)
                 by |g: Goal| g.open(names!(scalar_code)).check();
@@ -5223,14 +5223,14 @@ fn check_items<T: ?Send + TryFromBytes>(b: &[u8], count: usize) -> (ok: bool)
             };
             return false;
         }
-        let p = &byte_part(&b, start, stride);
+        let p = &*byte_part(b, start, stride);
         let _start = prove!(start === i * layout_size<T>());
         let _at = prove!(snapshots(snap!(p)) === part(xs, start, stride));
         let _here: @(
             snapshots(snap!(p)) === part(xs, i * layout_size<T>(), layout_size<T>())
         ) = prove!(_) by |g: Goal| g.substitute().check();
         let _bytes = byte_slice(snap!(p));
-        let yes = T::check(&p);
+        let yes = T::check(p);
         let test: @(
             layout_fits<T>() ==> (yes <==> T::valid(<[u8] as IntoBytes>::bytes(snap!(p))))
         ) = _;
@@ -5397,7 +5397,7 @@ impl<T: ?Send + TryFromBytes, const N: usize> TryFromBytes for [T; N] {
             ) = prove!(_) by |g: Goal| g.substitute().check();
             return false;
         }
-        let yes = check_items<T>(&b, N);
+        let yes = check_items<T>(b, N);
         let tested: @(
             (layout_fits<T>() && N * layout_size<T>() === b.len())
                 ==> (
@@ -5678,7 +5678,7 @@ impl<T: ?Send + TryFromBytes> TryFromBytes for [T] {
         let _eq = prove!(len(xs) / layout_size<T>() === count);
         let _span: @(count * layout_size<T>() === len(xs)) =
             subst(_eq, |q: Nat| q * layout_size<T>() === len(xs), _width);
-        let yes = check_items<T>(&b, count);
+        let yes = check_items<T>(b, count);
         let tested: @(
             (layout_fits<T>() && count * layout_size<T>() === b.len())
                 ==> (
@@ -6236,7 +6236,7 @@ impl TryFromBytes for str {
         )
     {
         let _bytes = byte_slice(snap!(b));
-        let yes = check_utf8(&b);
+        let yes = check_utf8(b);
         let n = b.len();
         let _limit = prove!(n <= USIZE_MAX);
         let _width = prove!(len(snapshots(snap!(b))) === n);
@@ -6339,7 +6339,7 @@ pub fn check_field<T: ?Send + TryFromBytes>(b: &[u8], i: usize) -> (yes: bool)
     if width > b.len() - i {
         return false;
     }
-    let p = &byte_part(&b, i, width);
+    let p = &*byte_part(b, i, width);
     let _size = prove!(width === layout_size<T>());
     let _at = prove!(snapshots(snap!(p)) === part(xs, i, width));
     let _part: @(snapshots(snap!(p)) === part(xs, i, layout_size<T>())) = prove!(_)
@@ -6357,7 +6357,7 @@ pub fn check_field<T: ?Send + TryFromBytes>(b: &[u8], i: usize) -> (yes: bool)
                 === part(q, i, layout_size<T>()),
             _same,
         );
-    let value = T::check(&p);
+    let value = T::check(p);
     let test: @(
         layout_fits<T>() ==> (value <==> T::valid(<[u8] as IntoBytes>::bytes(snap!(p))))
     ) = _;
@@ -6384,7 +6384,7 @@ pub fn read_field<T: ?Send + TryFromBytes>(b: &[u8], i: usize) -> (x: T)
     let _bytes = byte_slice(snap!(b));
     let xs: List<Snap<u8>> = snapshots(snap!(b));
     let width = size_of<T>();
-    let p = &byte_part(&b, i, width);
+    let p = &*byte_part(b, i, width);
     let _size = prove!(width === layout_size<T>());
     let _at = prove!(snapshots(snap!(p)) === part(xs, i, width));
     let _part: @(snapshots(snap!(p)) === part(xs, i, layout_size<T>())) = prove!(_)
@@ -6413,7 +6413,7 @@ pub fn read_field<T: ?Send + TryFromBytes>(b: &[u8], i: usize) -> (x: T)
     let _length: @(len(<[u8] as IntoBytes>::bytes(snap!(p))) === layout_size<T>()) =
         subst(_back, |q: List<Snap<u8>>| len(q) === layout_size<T>(), _width);
     let read = reading<T>(<[u8] as IntoBytes>::bytes(snap!(p)), _valid);
-    let x = read_representation<T>(&p) # (_length, read);
+    let x = read_representation<T>(p) # (_length, read);
     let _read: @(T::reads(<[u8] as IntoBytes>::bytes(snap!(p)), snap!(x))) = _;
     let _part_read = subst(_exact, |q: List<Snap<u8>>| T::reads(q, snap!(x)), _read);
     x
@@ -6463,7 +6463,7 @@ pub fn read_code8(b: &[u8]) -> (tag: u64)
     needs(_n: @(1 <= b.len()))
     gives(@(tag === code8(snapshots(snap!(b)))))
 {
-    let d0 = read_byte(&b, 0);
+    let d0 = read_byte(b, 0);
     let tag: u64 = (d0 as u64);
     let xs: List<Snap<u8>> = snapshots(snap!(b));
     let _val = prove!(tag === d0);
@@ -6484,8 +6484,8 @@ pub fn read_code16(b: &[u8]) -> (tag: u64)
     needs(_n: @(2 <= b.len()))
     gives(@(tag === code16(snapshots(snap!(b)))))
 {
-    let d0 = read_byte(&b, 0);
-    let d1 = read_byte(&b, 1);
+    let d0 = read_byte(b, 0);
+    let d1 = read_byte(b, 1);
     let tag: u64 = (d0 as u64) + 256 * (d1 as u64);
     let xs: List<Snap<u8>> = snapshots(snap!(b));
     let _val = prove!(tag === d0 + 256 * d1);
@@ -6530,10 +6530,10 @@ pub fn read_code32(b: &[u8]) -> (tag: u64)
     needs(_n: @(4 <= b.len()))
     gives(@(tag === code32(snapshots(snap!(b)))))
 {
-    let d0 = read_byte(&b, 0);
-    let d1 = read_byte(&b, 1);
-    let d2 = read_byte(&b, 2);
-    let d3 = read_byte(&b, 3);
+    let d0 = read_byte(b, 0);
+    let d1 = read_byte(b, 1);
+    let d2 = read_byte(b, 2);
+    let d3 = read_byte(b, 3);
     let tag: u64 = (d0 as u64) + 256 * (d1 as u64) + 65536 * (d2 as u64) + 16777216 * (d3 as u64);
     let xs: List<Snap<u8>> = snapshots(snap!(b));
     let _val = prove!(tag === d0 + 256 * d1 + 65536 * d2 + 16777216 * d3);
@@ -6630,14 +6630,14 @@ pub fn read_code64(b: &[u8]) -> (tag: u64)
     needs(_n: @(8 <= b.len()))
     gives(@(tag === code64(snapshots(snap!(b)))))
 {
-    let d0 = read_byte(&b, 0);
-    let d1 = read_byte(&b, 1);
-    let d2 = read_byte(&b, 2);
-    let d3 = read_byte(&b, 3);
-    let d4 = read_byte(&b, 4);
-    let d5 = read_byte(&b, 5);
-    let d6 = read_byte(&b, 6);
-    let d7 = read_byte(&b, 7);
+    let d0 = read_byte(b, 0);
+    let d1 = read_byte(b, 1);
+    let d2 = read_byte(b, 2);
+    let d3 = read_byte(b, 3);
+    let d4 = read_byte(b, 4);
+    let d5 = read_byte(b, 5);
+    let d6 = read_byte(b, 6);
+    let d7 = read_byte(b, 7);
     let tag: u64 =
         (d0 as u64) + 256 * (d1 as u64) + 65536 * (d2 as u64) + 16777216 * (d3 as u64)
             + 4294967296 * (d4 as u64)
@@ -6804,13 +6804,13 @@ pub fn read_code_word(b: &[u8]) -> (tag: u64)
 {
     let xs: List<Snap<u8>> = snapshots(snap!(b));
     if size_of<usize>() == 4 {
-        let tag = read_code32(&b);
+        let tag = read_code32(b);
         let _read = prove!(tag === code32(xs));
         let _opened: @(code_word(xs) === code32(xs)) = prove!(_)
             by |g: Goal| g.open(names!(code_word)).check();
         tag
     } else {
-        let tag = read_code64(&b);
+        let tag = read_code64(b);
         let _read = prove!(tag === code64(xs));
         let _opened: @(code_word(xs) === code64(xs)) = prove!(_)
             by |g: Goal| g.open(names!(code_word)).check();
@@ -10122,11 +10122,11 @@ fn check_input<A: ?Discard + ?Send + IntoBytes, B: ?Send + TryFromBytes>(a: &A) 
     needs(fits: @(layout_fits<B>()))
     gives(@(ok <==> B::valid(A::bytes(snap!(a)))))
 {
-    let bytes = &a.view<[u8]>();
+    let bytes = &*a.view<[u8]>();
     let x = snap!(bytes);
     let b = A::bytes(snap!(a));
     let same = read_octets(b, x, _);
-    let result = B::check(&bytes);
+    let result = B::check(bytes);
     let tested: @(layout_fits<B>() ==> (result <==> B::valid(<[u8] as IntoBytes>::bytes(x)))) = _;
     let checked: @(result <==> B::valid(b)) =
         subst(same, |zs: List<Snap<u8>>| result <==> B::valid(zs), tested(fits));

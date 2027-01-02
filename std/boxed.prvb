@@ -84,7 +84,7 @@ impl<T: ?Discard + ?Send + Drop<Gives = ()>, A: ?Discard + ?Send + Allocator> Dr
     fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives);
 }
 
-// `b.*` is the value in the box.
+// `*b` is the value in the box.
 impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Deref for Box<T, A> {
     type Target = T;
 

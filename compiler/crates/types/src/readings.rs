@@ -6,10 +6,13 @@
 //! one, stand for the value there. This goes when they no longer do.
 
 use crate::check::Body;
+use crate::codes;
+use crate::items::{FnSig, Sigs};
 use crate::ty::{Kind, View};
 use crate::{Checked, Mode};
-use proverb_resolve::{Def, FileId, Resolved};
-use proverb_syntax::{Kind as K, Node, Span};
+use proverb_resolve::{Def, File, FileId, Resolved};
+use proverb_syntax::diag::{Edit, Help};
+use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
 /// A form whose meaning will change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -22,12 +25,8 @@ pub enum Form {
     Again,
     /// the place that a function returns by a borrow
     Result,
-    /// the place that a `match` takes apart without moving it
-    Subject,
     /// `x` in a closure's list, which copies the value that `x` borrows
     Captured,
-    /// `x.*`
-    Postfix,
 }
 
 impl Form {
@@ -38,9 +37,19 @@ impl Form {
             Form::Call => "this call will be the borrow, and `*` its value",
             Form::Again => "this will borrow the borrow",
             Form::Result => "a place that a function returns by a borrow will be written with `&`",
-            Form::Subject => "this will take the value out of what is borrowed",
             Form::Captured => "this will copy the borrow, and no longer the value",
-            Form::Postfix => "`.*` will be written before the value",
+        }
+    }
+}
+
+impl Form {
+    /// What the edits of its error do.
+    fn fix(self) -> &'static str {
+        match self {
+            Form::Name | Form::Call => "take the value",
+            Form::Again => "use the borrow itself, or borrow the value anew",
+            Form::Result => "borrow the place",
+            Form::Captured => "list the value",
         }
     }
 }
@@ -55,9 +64,15 @@ pub struct Reading {
     /// of one file never overlap: each is put in at a point or takes text
     /// away.
     pub edits: Vec<(Span, String)>,
-    /// Whether the edits are right only once a name is the borrow. No text
-    /// means the same before and after.
-    pub later: bool,
+}
+
+/// Whether the local declared at the token `decl` is bound by a borrow that
+/// only the compiler wrote, as the parameter for what a closure captures is.
+pub(crate) fn names_place(file: &File, decl: u32) -> bool {
+    file.text.map().is_some_and(|map| {
+        let name = file.parsed.tree.node(decl);
+        map.names_place(name.span(), name.text(&file.text))
+    })
 }
 
 /// Every such place in the bodies that were checked, in the order of the
@@ -65,19 +80,23 @@ pub struct Reading {
 pub fn readings(resolved: &Resolved, checked: &Checked) -> Vec<Reading> {
     let mut out = Vec::new();
     for (i, f) in checked.sigs.fns.iter().enumerate() {
-        let Some(Some(body)) = checked.bodies.get(i) else {
-            continue;
-        };
-        let tree = &resolved.world.file(f.file).parsed.tree;
-        let Some(block) = tree.node(f.node).child(K::Block) else {
-            continue;
-        };
-        if f.logic {
-            continue;
+        if let Some(Some(body)) = checked.bodies.get(i) {
+            out.extend(of_body(resolved, &checked.sigs, f, body));
         }
+    }
+    out.sort_by_key(|r| (r.file.0, r.span.start, r.span.end));
+    out.dedup_by_key(|r| (r.file.0, r.span.start, r.span.end, r.form));
+    out
+}
+
+/// Those in the checked body of one function.
+pub(crate) fn of_body(resolved: &Resolved, sigs: &Sigs, f: &FnSig, body: &Body) -> Vec<Reading> {
+    let mut out = Vec::new();
+    let tree = &resolved.world.file(f.file).parsed.tree;
+    if let Some(block) = tree.node(f.node).child(K::Block).filter(|_| !f.logic) {
         let mut finder = Finder {
             resolved,
-            checked,
+            sigs,
             body,
             file: f.file,
             returns: f.ret_mode,
@@ -86,9 +105,66 @@ pub fn readings(resolved: &Resolved, checked: &Checked) -> Vec<Reading> {
         };
         finder.walk(block, Use::Result);
     }
-    out.sort_by_key(|r| (r.file.0, r.span.start, r.span.end));
-    out.dedup_by_key(|r| (r.file.0, r.span.start, r.span.end, r.form));
+    // in the test of a proof field, the name of a field is its place and
+    // not a borrow of it (`layout.bytes`)
+    let start = tree.node(f.node).span().start;
+    if !out.is_empty() && resolved.world.file(f.file).field_test(start).is_some() {
+        out.clear();
+    }
+    out.sort_by_key(|r| (r.span.start, r.span.end));
+    out.dedup_by_key(|r| (r.span.start, r.span.end, r.form));
     out
+}
+
+/// An error for each of them, unless there is one at the place already.
+pub(crate) fn refuse(f: &FnSig, found: Vec<Reading>, diags: &mut Vec<(FileId, Diagnostic)>) {
+    for r in found {
+        let there = |(file, d): &(FileId, Diagnostic)| {
+            *file == r.file
+                && !d.is_warning()
+                && d.primary.span.start <= r.span.start
+                && r.span.end <= d.primary.span.end
+        };
+        if diags.iter().any(there) {
+            continue;
+        }
+        let (code, message, label) = match r.form {
+            Form::Name | Form::Call => (
+                codes::MISMATCH,
+                "a borrow is used where the value is needed".to_string(),
+                "this is the borrow, and `*` gives the value",
+            ),
+            Form::Again => (
+                codes::BORROW_AS_VALUE,
+                "a borrow of a borrow is not a value".to_string(),
+                "this is a borrow already",
+            ),
+            Form::Result => (
+                codes::MISMATCH,
+                format!("`{}` returns a borrow, and this is the value", f.name),
+                "the value, not a borrow of it",
+            ),
+            Form::Captured => (
+                codes::BORROW_AS_VALUE,
+                "a closure cannot keep a borrow by its name alone yet".to_string(),
+                "this is a borrow",
+            ),
+        };
+        let mut d = Diagnostic::new(code, message, r.span, label);
+        if r.edits.is_empty() {
+            d = d.help("list `&*x` to borrow the value, or copy the value to a name and list that");
+        } else {
+            let edits = (r.edits.into_iter())
+                .map(|(span, replacement)| Edit { span, replacement })
+                .collect();
+            d.help.push(Help {
+                text: r.form.fix().to_string(),
+                edits,
+            });
+        }
+        diags.push((r.file, d));
+    }
+    diags.sort_by_key(|(_, d)| d.primary.span.start);
 }
 
 /// What an expression is used for.
@@ -111,7 +187,7 @@ enum Use {
 
 struct Finder<'a> {
     resolved: &'a Resolved,
-    checked: &'a Checked,
+    sigs: &'a Sigs,
     body: &'a Body,
     file: FileId,
     returns: Mode,
@@ -170,15 +246,7 @@ impl<'a> Finder<'a> {
             span: n.span(),
             form,
             edits,
-            later: false,
         });
-    }
-
-    /// The last one found has no text that means the same before and after.
-    fn only_later(&mut self) {
-        if let Some(last) = self.out.last_mut() {
-            last.later = true;
-        }
     }
 
     /// The mode of the borrow that the name `n` is, if it is one. A
@@ -207,7 +275,8 @@ impl<'a> Finder<'a> {
             at = n.parent();
         }
         let mode = self.body.locals.get(&local.decl)?.mode;
-        (mode != Mode::Val).then_some(mode)
+        let file = self.resolved.world.file(self.file);
+        (mode != Mode::Val && !names_place(file, local.decl)).then_some(mode)
     }
 
     /// The mode of the borrow that `n` is: a name that holds one, or a call
@@ -218,7 +287,7 @@ impl<'a> Finder<'a> {
             K::PathExpr => Some((Form::Name, self.name(n)?)),
             K::CallExpr | K::MethodCall => {
                 let call = self.body.calls.get(&n.index())?;
-                let mode = self.checked.sigs.fns[call.function.0 as usize].ret_mode;
+                let mode = self.sigs.fns[call.function.0 as usize].ret_mode;
                 (mode != Mode::Val).then_some((Form::Call, mode))
             }
             _ => None,
@@ -228,22 +297,7 @@ impl<'a> Finder<'a> {
     /// Whether `n` is a call that returns a tuple of borrows.
     fn borrows(&self, n: Node<'_>) -> bool {
         let call = self.body.calls.get(&bare(n).index());
-        call.is_some_and(|c| {
-            !self.checked.sigs.fns[c.function.0 as usize]
-                .ret_places
-                .is_empty()
-        })
-    }
-
-    /// Whether `n` is a place inside of what a borrow leads to.
-    fn behind_borrow(&self, n: Node<'_>) -> bool {
-        let n = bare(n);
-        match n.kind() {
-            K::FieldExpr | K::IndexExpr | K::DerefExpr => {
-                inner(n).is_some_and(|base| self.borrow(base).is_some() || self.behind_borrow(base))
-            }
-            _ => false,
-        }
+        call.is_some_and(|c| !self.sigs.fns[c.function.0 as usize].ret_places.is_empty())
     }
 
     /// Put `&` or `&mut` before a place.
@@ -256,26 +310,66 @@ impl<'a> Finder<'a> {
     /// A lambda that is given to logical code, or that is a proof.
     fn logical_closure(&self, n: Node<'_>) -> bool {
         let view = View {
-            global: &self.checked.sigs.interner,
+            global: &self.sigs.interner,
             local: &self.body.local,
         };
         (self.body.exprs.get(&n.index()))
             .is_some_and(|&ty| matches!(view.kind(ty), Kind::Arrow(..) | Kind::Proof))
     }
 
-    /// A place that is no borrow itself, where one is made or looked at.
+    /// Built-in arithmetic reads a shared integer or boolean reference
+    /// directly. A trait call still takes its operands as written.
+    fn primitive_operator(&self, n: Node<'_>) -> bool {
+        let mut tokens = n.children().filter(|c| c.is_token());
+        let Some(first) = tokens.next() else {
+            return false;
+        };
+        let last = tokens.last().unwrap_or(first);
+        let op = self.text(Span::new(first.span().start, last.span().end));
+        let builtin = if n.kind() == K::PrefixExpr {
+            matches!(op, "-" | "!")
+        } else {
+            let op = if n.kind() == K::AssignExpr {
+                op.strip_suffix('=').unwrap_or(op)
+            } else {
+                op
+            };
+            matches!(
+                op,
+                "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>"
+            )
+        };
+        if !builtin {
+            return false;
+        }
+        let view = View {
+            global: &self.sigs.interner,
+            local: &self.body.local,
+        };
+        n.children().filter(|c| !c.is_token()).all(|c| {
+            self.body
+                .exprs
+                .get(&c.index())
+                .is_some_and(|&ty| matches!(view.kind(ty), Kind::Int(_) | Kind::Bool))
+        })
+    }
+
+    /// A place that is no borrow itself, where the function returns one.
     fn place(&mut self, n: Node<'_>, used: Use) {
-        match used {
-            Use::Result if self.returns != Mode::Val => self.lend(n, Form::Result, self.returns),
-            Use::Subject(Some(mode)) if self.behind_borrow(n) => {
-                self.lend(n, Form::Subject, mode);
-            }
-            _ => {}
+        if used == Use::Result && self.returns != Mode::Val {
+            self.lend(n, Form::Result, self.returns);
         }
     }
 
     fn walk(&mut self, n: Node<'_>, used: Use) {
-        if n.is_token() || logical(n) {
+        // a value that stands for its model, or is checked as logical code
+        let logic = [&self.body.in_logic, &self.body.models, &self.body.to_int];
+        if n.is_token()
+            || logical(n)
+            || logic
+                .iter()
+                .any(|found| found.binary_search(&n.index()).is_ok())
+        {
             return;
         }
         if matches!(n.kind(), K::PathExpr | K::CallExpr | K::MethodCall)
@@ -328,17 +422,24 @@ impl<'a> Finder<'a> {
                 let parts = n.children().filter(|c| !c.is_token());
                 for (c, &mode) in parts.zip(self.places) {
                     let outer = std::mem::replace(&mut self.returns, mode);
-                    let before = self.out.len();
                     self.walk(c, Use::Result);
-                    for r in &mut self.out[before..] {
-                        r.later |= r.form == Form::Result && r.span == c.span();
-                    }
                     self.returns = outer;
                 }
             }
-            K::DerefExpr => self.step(n, used),
+            // the value of a borrow, or one step further
+            K::DerefExpr => {
+                self.place(n, used);
+                if let Some(base) = inner(n) {
+                    self.walk(base, Use::Either);
+                }
+            }
             K::RefExpr => self.reference(n, used),
             K::CallExpr | K::MethodCall => {
+                // a call of a logic function is logical code
+                let called = self.body.calls.get(&n.index());
+                if called.is_some_and(|c| self.sigs.fns[c.function.0 as usize].logic) {
+                    return;
+                }
                 for (i, c) in n.children().filter(|c| !c.is_token()).enumerate() {
                     match c.kind() {
                         K::Args => self.arguments(n, c),
@@ -383,6 +484,7 @@ impl<'a> Finder<'a> {
             K::LetExpr | K::LetStmt => {
                 let mut parts = n.children().filter(|c| !c.is_token());
                 let Some(pattern) = parts.next() else { return };
+                let pattern = crate::check::ungroup_pattern(pattern);
                 let mode = self.binds(pattern);
                 let names = matches!(pattern.kind(), K::IdentPat | K::WildPat);
                 for c in parts {
@@ -393,14 +495,22 @@ impl<'a> Finder<'a> {
                         }
                         // a name for the place, which a `let` makes of `&p`
                         _ if names && mode.is_some() => self.walk(c, Use::Subject(mode)),
+                        // A wildcard can discard the borrow. A name with
+                        // value mode must actually be initialized by a value.
+                        _ if pattern.kind() == K::WildPat && self.borrow(c).is_some() => {
+                            self.walk(c, Use::Either)
+                        }
                         _ if names => self.walk(c, Use::Value),
                         _ => self.subject(c, mode),
                     }
                 }
             }
-            K::AssignExpr => {
-                for c in n.children().filter(|c| !c.is_token()) {
-                    self.walk(c, Use::Value);
+            K::BinExpr | K::PrefixExpr | K::AssignExpr if self.primitive_operator(n) => {
+                for (i, c) in n.children().filter(|c| !c.is_token()).enumerate() {
+                    // The place written by `op=` still requires an explicit star.
+                    let operand = n.kind() != K::AssignExpr || i != 0;
+                    let shared = operand && matches!(self.borrow(c), Some((_, Mode::Shr)));
+                    self.walk(c, if shared { Use::Either } else { Use::Value });
                 }
             }
             K::TryExpr => {
@@ -463,64 +573,27 @@ impl<'a> Finder<'a> {
         }
     }
 
-    /// `x.*`, and `*x`, which stays.
-    fn step(&mut self, n: Node<'_>, used: Use) {
-        let Some(base) = inner(n) else { return };
-        let Some(star) = n.child(K::DotStar) else {
-            // the value of a borrow, or one step further
-            self.place(n, used);
-            return self.walk(base, Use::Either);
-        };
-        // what a borrow leads to takes one star more
-        let stars = if self.borrow(base).is_some() {
-            "**"
-        } else {
-            "*"
-        };
-        let behind = n.parent().is_some_and(|p| {
-            matches!(
-                p.kind(),
-                K::FieldExpr
-                    | K::MethodCall
-                    | K::IndexExpr
-                    | K::CallExpr
-                    | K::TryExpr
-                    | K::DerefExpr
-            ) && inner(p).is_some_and(|e| e.index() == n.index())
-        });
-        let (open, close) = if behind { ("(", ")") } else { ("", "") };
-        let lent = match used {
-            Use::Result if self.returns == Mode::Mut => "&mut ",
-            Use::Result if self.returns == Mode::Shr => "&",
-            Use::Subject(Some(Mode::Mut)) => "&mut ",
-            Use::Subject(Some(_)) => "&",
-            _ => "",
-        };
-        let start = n.span().start;
-        self.found(
-            n,
-            Form::Postfix,
-            vec![
-                (Span::new(start, start), format!("{lent}{open}{stars}")),
-                (star.span(), close.to_string()),
-            ],
-        );
-        self.walk(base, Use::Either);
-    }
-
     /// `&x` and `&mut x`.
     fn reference(&mut self, n: Node<'_>, used: Use) {
         let Some(e) = inner(n) else { return };
         let (from, to) = (n.span().start, e.span().start);
         if self.borrows(e) {
+            // as one place, also of a name, the tuple is still lent
+            if used != Use::Subject(None) {
+                return self.walk(e, Use::Either);
+            }
             self.found(n, Form::Again, vec![(Span::new(from, to), String::new())]);
-            self.only_later();
             return self.walk(e, Use::Either);
         }
         if self.borrow(e).is_none() {
             return self.walk(e, Use::Either);
         }
-        // elsewhere `x` is a copy of the value until it is the borrow
+        // a borrow of a borrow passes where one is wanted, and a pattern
+        // looks through it, as in Rust
+        let shared = n.child(K::Mut).is_none();
+        if used == Use::Subject(None) || shared && matches!(used, Use::Lent | Use::Result) {
+            return self.walk(e, Use::Either);
+        }
         let edit = if matches!(used, Use::Lent | Use::Result) {
             (Span::new(from, to), String::new())
         } else {
@@ -532,7 +605,7 @@ impl<'a> Finder<'a> {
 
     fn arguments(&mut self, call: Node<'_>, args: Node<'_>) {
         let called = self.body.calls.get(&call.index());
-        let called = called.map(|c| &self.checked.sigs.fns[c.function.0 as usize]);
+        let called = called.map(|c| &self.sigs.fns[c.function.0 as usize]);
         for (i, a) in args.children().filter(|c| !c.is_token()).enumerate() {
             let mode = called.and_then(|f| match f.receiver {
                 // `T::method(x, ..)` has the receiver among its arguments

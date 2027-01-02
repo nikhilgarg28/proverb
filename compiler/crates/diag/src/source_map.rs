@@ -265,6 +265,13 @@ impl SourceMap {
         let before = |at: u32| self.names.partition_point(|n| n.at.start < at);
         &self.names[before(part.start)..before(part.end)]
     }
+
+    /// Whether the binding at `at`, called `name`, is a borrow that only the
+    /// compiler wrote: the code that uses the name means the place.
+    pub fn names_place(&self, at: Span, name: &str) -> bool {
+        // what a closure captured as `self` is the borrow that `self` is
+        self.names_in(at).iter().any(|n| n.at == at) && !name.ends_with("Outer")
+    }
 }
 
 /// How runs of a map grew since it was made, each by edits of the copied

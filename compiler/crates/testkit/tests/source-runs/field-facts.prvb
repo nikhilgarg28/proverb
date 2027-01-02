@@ -40,18 +40,18 @@ fn twice(r: &mut Plain, i: u64, m: u64)
     needs(@(r.bits + i === m), @(m < 50))
     gives(@(final!(r).bits + i === m + 2))
 {
-    raise(&mut r);
+    raise(r);
     let once: @(r.bits + i === m + 1) = _;
-    raise(&mut r);
+    raise(r);
 }
 
 fn twice_tagged(r: &mut Tagged<A>, i: u64, m: u64)
     needs(@(r.bits + i === m), @(m < 50))
     gives(@(final!(r).bits + i === m + 2))
 {
-    raise_tagged(&mut r);
+    raise_tagged(r);
     let once: @(r.bits + i === m + 1) = _;
-    raise_tagged(&mut r);
+    raise_tagged(r);
 }
 
 fn main() -> u32 {

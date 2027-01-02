@@ -53,11 +53,11 @@ fn length(s: Static<str>) -> usize { s.len() }
 fn read(n: Named) -> u32 {
     let _s: usize = n.name.get().len();
     let _t: usize = Static<str>::get(n.name).len();
-    n.limits.low + n.limits.*.high + n.limits.get().high
+    n.limits.low + (*n.limits).high + n.limits.get().high
 }
 fn moved(n: Named) -> (Static<str>, Static<str>) { (n.name, n.name) }
 
-fn from_text(s: &str) -> usize { length(s) }
+fn from_text(s: &str) -> usize { length(*s) }
 fn from_local() -> Static<u32> { let x = 7u32; x }
 fn from_call() -> Static<u32> { three() }
 fn three() -> u32 { 3 }
@@ -66,8 +66,8 @@ fn from_other() -> Static<u32> { "seven" }
 fn unknown_target<T: Literal>() -> Static<T> { 7 }
 fn not_literal(x: Static<Loose>) -> u32 { x.x }
 fn written(s: Static<Limits>) { s.get().low = 3; }
-fn stepped(s: Static<Limits>) { s.*.low = 3; }
+fn stepped(s: Static<Limits>) { (*s).low = 3; }
 fn lent(s: Static<Limits>) { change(&mut s.low); }
-fn change(x: &mut u32) { x = 3; }
+fn change(x: &mut u32) { *x = 3; }
 fn no_field(n: Named) -> u32 { n.limits.middle }
 fn wrong_target(s: Static<u32>) -> Static<u8> { s }

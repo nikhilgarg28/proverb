@@ -8806,6 +8806,15 @@ impl Types<'_> {
         }
         let ty = self.ty(st, to.node, to.ty)?;
         let init = self.datum(st, to, placed)?;
+        Ok(Self::place_datum(st, ty, init, placed))
+    }
+
+    fn place_datum(
+        st: &Store,
+        ty: c::Ty,
+        init: c::Datum,
+        placed: &mut Vec<c::StaticDecl>,
+    ) -> String {
         let mut value = blake3::Hasher::new();
         value.update(c::print::ty(st, &ty).as_bytes());
         value.update(b"\n");
@@ -8820,7 +8829,7 @@ impl Types<'_> {
                 init,
             });
         }
-        Ok(name)
+        name
     }
 
     fn literal(&self, st: &mut Store, e: &t::Expr, lit: &t::Lit) -> R<c::Const> {
@@ -13615,8 +13624,8 @@ impl<'a> Body<'a> {
         }
         let written_entries = passed(needs);
         let mut args = self.args(&[args, written_entries].concat())?;
-        // Omitted unit permissions (including leaves of shared groups)
-        // materialize as temporaries. A named result keeps the call held
+        // Omitted unit permissions can materialize as temporaries.
+        // A named result keeps the call held
         // past the let statement, so its backing places must survive too.
         let start = self.seg.flow.scope.len();
         let entries = self.value_args(e.node, &mut args, needs)?;
@@ -23672,7 +23681,8 @@ impl<'a> Body<'a> {
     ) -> R<()> {
         let held = self.holds.len();
         let delayed = arms.iter().any(|a| a.guard.is_some()) || binds_above_a_test(arms);
-        let (place, by_value) = self.matched_for_test(scrutinee, delayed)?;
+        let writes = arms.iter().any(|a| binds_exclusively(&a.pat));
+        let (place, by_value) = self.matched_for_test(scrutinee, delayed, writes)?;
         // A place an accessor yields is held for the whole match, the
         // smallest statement that uses it (`elab.accessor-extent`), and
         // released before each exit from the arms as an alias's is.
@@ -23980,10 +23990,16 @@ impl<'a> Body<'a> {
     /// The place a `match` or a `let` takes apart, and whether it is the
     /// matched value's own (a temporary, or a local moved in).
     fn matched(&mut self, scrutinee: &t::Expr) -> R<(c::Place, bool)> {
-        self.matched_for_test(scrutinee, false)
+        self.matched_for_test(scrutinee, false, false)
     }
 
-    fn matched_for_test(&mut self, scrutinee: &t::Expr, delayed: bool) -> R<(c::Place, bool)> {
+    /// `writes` says whether a pattern binds a part of it by `&mut`.
+    fn matched_for_test(
+        &mut self,
+        scrutinee: &t::Expr,
+        delayed: bool,
+        writes: bool,
+    ) -> R<(c::Place, bool)> {
         use t::ExprKind as K;
         Ok(match &scrutinee.kind {
             K::Borrow { mode, place } => {
@@ -23991,11 +24007,15 @@ impl<'a> Body<'a> {
                 // acquire their own holds. With no bindings the whole place
                 // is immediately available for assignment (values.match.assign).
                 let (p, _) = self.matched(place)?;
+                // After an exclusive hold of an element, the array is the
+                // old one with that element written, and what is known of
+                // the element is lost. A binding by `&mut` has its own hold.
+                let exclusive = *mode == t::Mode::Mut && !(writes && in_element(&p));
                 for part in self.yielded_parts(&p).unwrap_or_else(|| vec![p.clone()]) {
                     let x = self.fresh(&HELD[1..]);
                     self.push(Frame::Hold {
                         x: x.clone(),
-                        exclusive: *mode == t::Mode::Mut,
+                        exclusive,
                         p: self.covering(&part).map_or(part, |c| c.array),
                     });
                     self.release_hold(x);
@@ -24483,7 +24503,8 @@ impl<'a> Body<'a> {
                 self.chain(rest, ce, arrivals)
             }
             t::Link::Let { pat, value } => {
-                let (place, by_value) = self.matched_for_test(value, true)?;
+                let (place, by_value) =
+                    self.matched_for_test(value, true, binds_exclusively(pat))?;
                 if self.ended() {
                     return Ok(());
                 }
@@ -24840,7 +24861,8 @@ impl<'a> Body<'a> {
         els: Option<&t::Block>,
         name: Option<t::LocalId>,
     ) -> R<()> {
-        let (place, by_value) = self.matched_for_test(init, els.is_some())?;
+        let writes = binds_exclusively(pat);
+        let (place, by_value) = self.matched_for_test(init, els.is_some(), writes)?;
         self.bind_pattern(pat, place, by_value, init.ty, els, name)
     }
 
@@ -27154,6 +27176,22 @@ fn payload_place(p: &c::Place, v: &str, i: usize) -> c::Place {
         }),
         f: i.to_string(),
     }
+}
+
+/// Whether the place `p` is an element, or a part of one.
+fn in_element(p: &c::Place) -> bool {
+    match p {
+        c::Place::Elem { .. } => true,
+        c::Place::Field { p, .. } => in_element(p),
+        _ => false,
+    }
+}
+
+/// Whether the pattern binds a part of its value by `&mut`.
+fn binds_exclusively(p: &t::Pat) -> bool {
+    pat_bindings(p)
+        .iter()
+        .any(|(_, mode)| *mode == t::BindMode::ByRefMut)
 }
 
 /// All the bindings, including those inside another binding. Alternatives

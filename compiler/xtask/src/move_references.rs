@@ -1,11 +1,10 @@
-//! `cargo xtask move-references [--write] [--say] PATH...`: the move to names
-//! that are the borrow (`refs.value`). It finds in each program what will
-//! change its meaning, and the text that means the same before and after.
-//! `--write` puts that text in, if the program stays the same: the same core,
-//! or the same errors. Without a path it goes over the examples and the test
-//! programs (`PROGRAMS`), so a branch can run it again after it has joined
-//! main. `--std` does this for `std/` and `foundation/` in
-//! place of the paths. It goes with the old meaning.
+//! `cargo xtask move-references [--write] [--say] PATH...`: brings programs
+//! written before a borrowed name was the borrow (`refs.value`) to today's
+//! meaning. It makes the edits that the compiler's errors show, and lists the
+//! programs that have errors after that. Without a path it goes over the
+//! examples and the test programs (`PROGRAMS`), so a branch can run it after
+//! it has joined main. `--std` does this for `std/` and `foundation/` in place
+//! of the paths.
 
 use proverb_resolve::{PackageSource, Resolved, parse_all, resolve_beside};
 use proverb_syntax::Span;
@@ -30,22 +29,16 @@ const PROGRAMS: [&str; 8] = [
 /// These examples are about the spelling `x.*` itself.
 const KEPT: &str = "litmus-packages/deref/";
 
-/// What a program is: its core, or the errors that refuse it.
-#[derive(PartialEq, Eq)]
-enum Meaning {
-    Core(String),
-    /// each error's code, and the line it is at
-    Errors(Vec<(String, u32)>),
-}
-
 /// What became of a program.
 enum Outcome {
     /// nothing in it changes
     Kept,
     /// its names are not resolved, for this reason, so nothing was looked for
     Unread(String),
-    SameCore,
-    SameErrors,
+    /// it has no errors now
+    Passes,
+    /// it has these errors now, each with its line
+    Refused(Vec<(String, u32)>),
 }
 
 /// A place in the text of the whole example.
@@ -54,7 +47,6 @@ struct Found {
     source: String,
     form: Form,
     edits: Vec<(usize, usize, String)>,
-    later: bool,
 }
 
 pub fn run(root: &Path, args: &[String]) -> bool {
@@ -92,8 +84,8 @@ pub fn run(root: &Path, args: &[String]) -> bool {
     }
     let results = proverb_resolve::in_parallel(files.len(), 0, |i| one(&files[i], write));
     let mut forms = BTreeMap::<Form, usize>::new();
-    let (mut refused, mut left, mut later) = (0, 0, 0);
-    let (mut core, mut errors, mut unread) = (0, 0, 0);
+    let (mut refused, mut left) = (0, 0);
+    let (mut passes, mut errors, mut unread) = (0, 0, 0);
     for (path, result) in files.iter().zip(results) {
         let name = crate::repo::rel(root, path);
         let (found, outcome) = match result {
@@ -107,7 +99,6 @@ pub fn run(root: &Path, args: &[String]) -> bool {
         for f in &found {
             *forms.entry(f.form).or_default() += 1;
             left += usize::from(f.edits.is_empty());
-            later += usize::from(f.later);
             if say || f.edits.is_empty() {
                 println!("{name}:{}: {}\n    {}", f.line, f.form.says(), f.source);
             }
@@ -120,12 +111,10 @@ pub fn run(root: &Path, args: &[String]) -> bool {
                     println!("{name}: not read: {why}");
                 }
             }
-            Outcome::SameCore => core += 1,
-            Outcome::SameErrors => {
+            Outcome::Passes => passes += 1,
+            Outcome::Refused(why) => {
                 errors += 1;
-                if say {
-                    println!("{name}: compared by its errors");
-                }
+                println!("{name}: has errors: {why:?}");
             }
         }
     }
@@ -138,11 +127,11 @@ pub fn run(root: &Path, args: &[String]) -> bool {
         "would be rewritten"
     };
     println!(
-        "{} programs: {core} {done} with the same core, {errors} with the same errors, \
+        "{} programs: {passes} {done}, {errors} with errors after it, \
          {refused} not; {unread} not read",
         files.len()
     );
-    println!("{left} places need a person, {later} can only change with the meaning");
+    println!("{left} places need a person");
     refused == 0
 }
 
@@ -226,32 +215,18 @@ fn program(text: &str) -> Result<(Vec<Found>, Outcome, String), String> {
         Ok(found) => found,
         Err(why) => return Ok((Vec::new(), Outcome::Unread(why), text.to_string())),
     };
-    let mut edits: Vec<_> = (found.iter().filter(|f| !f.later))
+    let mut edits: Vec<_> = (found.iter())
         .flat_map(|f| f.edits.iter().cloned())
         .collect();
     if edits.is_empty() {
         return Ok((found, Outcome::Kept, text.to_string()));
     }
     let new = apply(text, &mut edits);
-    let (was, is) = (meaning(text), meaning(&new));
-    if was != is {
-        return Err(match (was, is) {
-            (Meaning::Core(_), Meaning::Core(_)) => "another core".to_string(),
-            (Meaning::Errors(a), Meaning::Errors(b)) => format!("other errors: {a:?}, now {b:?}"),
-            (Meaning::Core(_), Meaning::Errors(b)) => format!("refused now: {b:?}"),
-            (Meaning::Errors(a), Meaning::Core(_)) => format!("accepted now, and was not: {a:?}"),
-        });
-    }
-    if find(&new)
-        .unwrap_or_default()
-        .iter()
-        .any(|f| !f.later && !f.edits.is_empty())
-    {
-        return Err("the new text would change again".to_string());
-    }
-    let outcome = match is {
-        Meaning::Core(_) => Outcome::SameCore,
-        Meaning::Errors(_) => Outcome::SameErrors,
+    let left = errors(&new);
+    let outcome = if left.is_empty() {
+        Outcome::Passes
+    } else {
+        Outcome::Refused(left)
     };
     Ok((found, outcome, new))
 }
@@ -315,16 +290,16 @@ fn find(text: &str) -> Result<Vec<Found>, String> {
                 .to_string(),
             form: r.form,
             edits: (r.edits.into_iter().map(|(s, t)| (at(s).0, at(s).1, t))).collect(),
-            later: r.later,
         });
     }
     Ok(out)
 }
 
-fn meaning(text: &str) -> Meaning {
+/// The errors of the program, each with its line.
+fn errors(text: &str) -> Vec<(String, u32)> {
     let target = proverb_target::Target::host();
     let resolved = resolved(text);
-    let errors = |all: Vec<&Vec<proverb_syntax::Diagnostic>>| {
+    let all = |all: Vec<&Vec<proverb_syntax::Diagnostic>>| {
         let mut out = Vec::new();
         for (diags, file) in all.into_iter().zip(&resolved.world.files) {
             let source = file.source();
@@ -333,20 +308,20 @@ fn meaning(text: &str) -> Meaning {
                 out.push((d.code.to_string(), line as u32));
             }
         }
-        Meaning::Errors(out)
+        out
     };
     if resolved.errors() > 0 {
-        return errors(resolved.files.iter().map(|f| &f.diags).collect());
+        return all(resolved.files.iter().map(|f| &f.diags).collect());
     }
     let prefix = proverb_sysroot::prefix(target);
     let checked = proverb_types::check_beside_prefix(&prefix.types, &resolved, 1, true, target);
     if checked.errors() > 0 {
-        return errors(checked.files.iter().map(|f| &f.diags).collect());
+        return all(checked.files.iter().map(|f| &f.diags).collect());
     }
-    match proverb_testkit::checked::core_text(text, target) {
-        Ok(core) => Meaning::Core(core),
-        Err(why) => Meaning::Errors(vec![(why, 0)]),
-    }
+    (proverb_testkit::checked::core_text(text, target).err())
+        .map(|why| (why, 0))
+        .into_iter()
+        .collect()
 }
 
 /// The same for `std/` and `foundation/` of this checkout. What a derive
@@ -367,17 +342,13 @@ fn library(root: &Path, write: bool, say: bool) -> bool {
         }
     };
     let checked = proverb_types::check_for_target(&resolved, 0, true, target);
-    if checked.errors() > 0 {
-        eprintln!("{}", checked.render(&resolved));
-        return false;
-    }
     let mut all = BTreeMap::<u32, Vec<proverb_types::readings::Reading>>::new();
     for r in readings(&resolved, &checked) {
         all.entry(r.file.0).or_default().push(r);
     }
     // where each place is written, and its form
     let mut counts = BTreeMap::<(&str, Form), usize>::new();
-    let (mut later, mut left, mut files) = (0, 0, 0);
+    let (mut left, mut files) = (0, 0);
     for (file, found) in all {
         let file = resolved.world.file(proverb_resolve::FileId(file));
         let text: &str = &file.text;
@@ -424,14 +395,11 @@ fn library(root: &Path, write: bool, say: bool) -> bool {
                 println!("{origin} {}:{line}: {:?}\n    {source}", file.path, r.form);
             }
             if origin == "written" {
-                later += usize::from(r.later);
                 left += usize::from(r.edits.is_empty());
-                if !r.later {
-                    edits.extend(
-                        (moved.into_iter().flatten())
-                            .map(|(s, t)| (s.start as usize, s.end as usize, t)),
-                    );
-                }
+                edits.extend(
+                    (moved.into_iter().flatten())
+                        .map(|(s, t)| (s.start as usize, s.end as usize, t)),
+                );
             }
         }
         if !edits.is_empty() {
@@ -445,9 +413,7 @@ fn library(root: &Path, write: bool, say: bool) -> bool {
     for ((origin, form), n) in counts {
         println!("{n:6}  {origin} {form:?}");
     }
-    println!(
-        "{files} files; {left} places need a person, {later} can only change with the meaning"
-    );
+    println!("{files} files; {left} places need a person");
     true
 }
 

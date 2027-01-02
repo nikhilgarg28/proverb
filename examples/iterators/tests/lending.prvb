@@ -3,8 +3,8 @@ use std::lifetime::{Alive, Lifetime, Ref};
 use std::logical::{Model, Snap};
 
 fn bump(x: &mut u32) -> u32 {
-    x = x.wrapping_add(1u32);
-    x
+    *x = x.wrapping_add(1u32);
+    *x
 }
 
 fn pair(a: u32, b: u32) -> (u32, u32) {
@@ -16,7 +16,7 @@ fn shared_scope_ends_before_the_next_argument() needs(Abort) {
     let mut x = 20u32;
     let first =
         pair(
-            using x.lend() as r {
+            using *x.lend() as r {
                 r.get()
             },
             bump(&mut x),
@@ -26,7 +26,7 @@ fn shared_scope_ends_before_the_next_argument() needs(Abort) {
     let second =
         pair(
             bump(&mut x),
-            using x.lend() as r {
+            using *x.lend() as r {
                 r.get()
             },
         );
@@ -37,7 +37,7 @@ fn shared_scope_ends_before_the_next_argument() needs(Abort) {
 #[test]
 fn shared_scope_covers_the_reduction() needs(Abort) {
     let x = 21u32;
-    let total = using x.lend() as r {
+    let total = using *x.lend() as r {
         once(r).copied().map(|n| n.wrapping_add(n)).sum()
     };
     assert(total == 42u32);
@@ -49,7 +49,7 @@ fn callback_opens_its_own_scope() needs(Abort) {
     assert(
         numbers.iter()
             .map(
-                |n| using n.lend() as r {
+                |n| using *n.lend() as r {
                     r.get()
                 },
             )
@@ -61,8 +61,8 @@ fn callback_opens_its_own_scope() needs(Abort) {
 #[test]
 fn exclusive_scope_restores_the_owner() needs(Abort) {
     let mut x = 1u32;
-    using x.lend_mut() as mut r {
-        r.deref_mut() = 42u32;
+    using *x.lend_mut() as mut r {
+        *r.deref_mut() = 42u32;
         assert(r.freeze().get() == 42u32);
     }
     assert(x == 42u32);
@@ -71,9 +71,9 @@ fn exclusive_scope_restores_the_owner() needs(Abort) {
 #[test]
 fn disjoint_fields_can_be_lent_together() needs(Abort) {
     let mut pair = (1u32, 42u32);
-    using pair.0.lend_mut() as mut left {
-        using pair.1.lend() as right {
-            left.deref_mut() = right.get();
+    using *pair.0.lend_mut() as mut left {
+        using *pair.1.lend() as right {
+            *left.deref_mut() = right.get();
         }
     }
     assert(pair.0 == 42u32);
@@ -83,7 +83,7 @@ fn disjoint_fields_can_be_lent_together() needs(Abort) {
 fn explicit_scope_surrounds_the_loop() needs(Abort) {
     let mut x = 41u32;
     let mut total = 0u32;
-    using x.lend() as r {
+    using *x.lend() as r {
         for n in once(1u32) {
             total = total.wrapping_add(r.get()).wrapping_add(n);
         }
@@ -113,7 +113,7 @@ fn sum_stream<I: Iterator<Item = u32>>(stream: I) -> u32 needs(&I::Needs, &mut I
 #[test]
 fn generic_loop_consumes_a_borrowing_iterator() needs(Abort) {
     let x = 42u32;
-    using x.lend() as r {
+    using *x.lend() as r {
         assert(sum_stream(once(r).copied()) == 42u32);
     }
 }
@@ -122,8 +122,8 @@ fn generic_loop_consumes_a_borrowing_iterator() needs(Abort) {
 fn breaking_from_an_exclusive_scope_restores_the_owner() needs(Abort) {
     let mut x = 1u32;
     loop {
-        using x.lend_mut() as mut r {
-            r.deref_mut() = 42u32;
+        using *x.lend_mut() as mut r {
+            *r.deref_mut() = 42u32;
             break;
         }
     }
@@ -143,9 +143,9 @@ fn explicit_into_iter_in_loop_head() needs(Abort) {
 #[test]
 fn exclusive_write_through_a_view() needs(Abort) {
     let mut x = 5u32;
-    using x.lend_mut() as mut r {
-        let view = &mut r.deref_mut();
-        view = view.wrapping_add(1u32);
+    using *x.lend_mut() as mut r {
+        let view = &mut *r.deref_mut();
+        *view = view.wrapping_add(1u32);
     }
     assert(x == 6u32);
 }
@@ -153,10 +153,10 @@ fn exclusive_write_through_a_view() needs(Abort) {
 #[test]
 fn discarded_handles_still_leave_the_scope() needs(Abort) {
     let mut x = 40u32;
-    using x.lend() {
+    using *x.lend() {
         assert(x == 40u32);
     }
-    using x.lend_mut() as _ {}
+    using *x.lend_mut() as _ {}
     assert(bump(&mut x) == 41u32);
 }
 
@@ -164,7 +164,7 @@ fn discarded_handles_still_leave_the_scope() needs(Abort) {
 fn loop_models_a_borrowed_item_and_its_adapter() needs(Abort) {
     let mut x = 21u32;
     let mut total = 0u32;
-    using x.lend() as r {
+    using *x.lend() as r {
         for n in once(r) {
             total = total.wrapping_add(n.get());
         }
@@ -199,8 +199,8 @@ fn loop_with_a_user_defined_item_model() needs(Abort) {
 }
 
 fn replace_and_read<T: Copy>(x: &mut T, value: T) -> T {
-    using x.lend_mut() as mut r {
-        r.deref_mut() = value;
+    using *x.lend_mut() as mut r {
+        *r.deref_mut() = value;
         return r.freeze().get();
     }
 }
@@ -228,7 +228,7 @@ fn projected_cursor_keeps_progress_and_leaves_sibling_free() needs(Abort) {
 fn mapper_captures_a_scoped_reference() needs(Abort) {
     let mut offset = 19u32;
     let xs = 1u32..3u32;
-    let total = using <k> offset.lend() as r {
+    let total = using <k> *offset.lend() as r {
         xs.iter()
             .map(
                 [r] |x| needs(&Alive<k>) {
@@ -245,8 +245,8 @@ fn mapper_captures_a_scoped_reference() needs(Abort) {
 fn lazy_source_and_mapper_borrow_different_owners() needs(Abort) {
     let base = 20u32;
     let offset = 22u32;
-    using base.lend() as a {
-        using <k> offset.lend() as b {
+    using *base.lend() as a {
+        using <k> *offset.lend() as b {
             let mut mapped =
                 once(a).copied()
                     .map(
@@ -263,7 +263,7 @@ fn lazy_source_and_mapper_borrow_different_owners() needs(Abort) {
 #[test]
 fn source_and_mapper_share_one_permission() needs(Abort) {
     let n = 21u32;
-    using <k> n.lend() as r {
+    using <k> *n.lend() as r {
         assert(
             once(r).copied()
                 .map(
@@ -282,8 +282,8 @@ fn chained_maps_keep_each_live_permission() needs(Abort) {
     let xs = 1u32..3u32;
     let a = 10u32;
     let b = 9u32;
-    using <k> a.lend() as r {
-        using <j> b.lend() as s {
+    using <k> *a.lend() as r {
+        using <j> *b.lend() as s {
             let total =
                 xs.iter()
                     .map(
@@ -307,8 +307,8 @@ fn chained_maps_keep_each_live_permission() needs(Abort) {
 fn one_mapper_reads_two_references() needs(Abort) {
     let a = 19u32;
     let b = 20u32;
-    using <k> a.lend() as r {
-        using <j> b.lend() as s {
+    using <k> *a.lend() as r {
+        using <j> *b.lend() as s {
             let mut mapped =
                 once(3u32)
                     .map(
@@ -332,8 +332,8 @@ fn read_pair<k: Lifetime, j: Lifetime>(a: Ref<k, u32>, b: Ref<j, u32>) -> u32
 fn shared_permission_groups_reorder_and_repeat_leaves() needs(Abort) {
     let a = 19u32;
     let b = 23u32;
-    using a.lend() as r {
-        using b.lend() as s {
+    using *a.lend() as r {
+        using *b.lend() as s {
             assert(read_pair(r, s) == 42u32);
         }
     }

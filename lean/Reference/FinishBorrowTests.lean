@@ -186,6 +186,9 @@ def borrowCases := [
   copybefore,sib_ok,sib_move,sib_move2,whole_after,moveafter,nested_call,
   mutfields,mutsame,mixsame,sharedtwice,immut,uninit,copyafter,
   param_assign,param_early,param_move,param_refill,shared_assign]
+#guard param_assign.inputs.any fun p => p.header.writtenStars == ["g"]
+#guard borrowed_tail.inputs.any fun p => p.header.writtenStars == ["p"]
+#guard nested_call.inputs.any fun p => p.header.writtenStars == ["x"]
 #guard borrowCases.all fun c => verdict c.inputs == c.status
 
 -- An old fact is usable at a place only while that place still names its

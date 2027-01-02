@@ -36,7 +36,7 @@ impl<T: ?Discard> Split<Pair<T>> for Both {
     fn split(self, whole: &mut Pair<T>) -> (a: &mut T, b: &mut T)
         needs(@(<Self as Split<Pair<T>>>::ok(self, whole)))
     {
-        (whole.a, whole.a) //~ error[P0307]: an exclusive result overlaps another returned place
+        (&mut whole.a, &mut whole.a) //~ error[P0307]: an exclusive result overlaps another returned place
     }
 }
 //~ if-run: two exclusive references would name the same field

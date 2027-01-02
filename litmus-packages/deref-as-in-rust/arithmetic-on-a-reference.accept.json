@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "fn add(r: &u32, s: &u32) -> (n: u32) needs(@(r < 100), @(s < 100)) gives(@(n === r + s)) { *r + *s }\n"
+    "app/main.prvb": "fn add(r: &u32, s: &u32) -> (n: u32) needs(@(r < 100), @(s < 100)) gives(@(n === r + s)) { r + s }\n"
   }
 }

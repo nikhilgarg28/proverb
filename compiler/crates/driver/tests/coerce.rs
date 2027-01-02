@@ -138,7 +138,7 @@ fn main() -> u32 {
     }
     let mut g = [[1u32, 2, 3], [4u32, 5, 6]];
     {
-        let s = &mut flatten(&mut g[..]);
+        let s = &mut *flatten(&mut g[..]);
         if s.len() != 6 {
             return 1;
         }
@@ -146,9 +146,9 @@ fn main() -> u32 {
     }
     let mut w: Word = 12u32.coerce();
     {
-        let x = &mut w.coerce_mut<u32>();
+        let x = &mut *w.coerce_mut<u32>();
         let flattened = flat(g);
-        x = flattened[4];
+        *x = flattened[4];
     }
     let a: u32 = w.coerce();
     if a == 0 {
@@ -237,11 +237,11 @@ fn cut(s: &[()]) -> &[[(); 2]] needs(@(s.len() % 2 === 0)) {
 fn main() -> u32 {
     let grid = [[(); 3]; 2];
     let units = [(); 6];
-    let joined = &join(&grid[..]);
+    let joined = &*join(&grid[..]);
     if joined.len() != 6 {
         return 11;
     }
-    let rows = &cut(&units[..]);
+    let rows = &*cut(&units[..]);
     if rows.len() != 3 {
         return 12;
     }
@@ -271,11 +271,11 @@ fn text(p: &Path) -> &str {
 }
 
 fn main() -> u32 {
-    let n = &path("hello");
+    let n = &*path("hello");
     if n.text.len() != 5 {
         return 5;
     }
-    let s = &text(&n);
+    let s = &*text(&n);
     if s.len() != 5 {
         return 6;
     }
@@ -346,9 +346,9 @@ fn cut(xs: &[u32]) -> (ws: &[[u32; 3]])
 
 fn main() -> u32 {
     let xs = [3u32, 42, 6];
-    let ws = &words(&xs[..]);
-    let gs = &cut(&xs[..]);
-    let fs = &fields(&xs[..]);
+    let ws = &*words(&xs[..]);
+    let gs = &*cut(&xs[..]);
+    let fs = &*fields(&xs[..]);
     if ws.len() != 3 {
         return 1;
     }
@@ -937,7 +937,7 @@ fn headers(xs: &[Local]) -> (ys: &[Wire])
 fn main() -> u32 {
     let v = change(Local { kind: 3, id: 42 });
     let records = [Local { kind: 5, id: 1 }, Local { kind: 3, id: 42 }];
-    let view = &headers(&records[..]);
+    let view = &*headers(&records[..]);
     if view.len() != 2 { return 1; }
     if view[1].tag != v.tag { return 2; }
     if view[0].value != 1 { return 3; }
@@ -967,9 +967,9 @@ fn project(x: &Local) -> (b: &Wire)
 
 fn main() -> u32 {
     let x = Local { kind: 3, id: 42 };
-    let b = &project(&x);
+    let b = &*project(&x);
     let back: Snap<Local> = Local { kind: snap!(b).tag, id: snap!(b).n };
-    let c = &view_as(&b, back);
+    let c = &*view_as(&b, back);
     if c.kind != x.kind { return 1; }
     if b.n != x.id { return 2; }
     c.id
@@ -988,19 +988,19 @@ use foundation::mem::{view_mut_as, field_lens};
 struct Limited { n: u8, small: @(n <= 255) }
 
 fn edit(x: &mut Limited) -> &mut u8 {
-    view_mut_as(&mut x, field_lens<Limited, u8>())
+    view_mut_as(x, field_lens<Limited, u8>())
 }
 
 fn main() -> u32 {
     let mut owner = Limited { n: 1, small: _ };
     {
-        let x = &mut edit(&mut owner);
-        x = 255;
+        let x = &mut *edit(&mut owner);
+        *x = 255;
     }
     if owner.n != 255 { return 1; }
     {
-        let y = &mut edit(&mut owner);
-        y = 42;
+        let y = &mut *edit(&mut owner);
+        *y = 42;
     }
     if owner.n != 42 { return 2; }
     42
@@ -1145,7 +1145,7 @@ use foundation::mem::{reinterpret, view_as};
 fn trim(x: Full) -> Header {
     let y: Snap<Header> = Header { tag: snap!(x).tag, number: snap!(x).number };
     {
-        let h = &view_as<Full, Header>(&x, y);
+        let h = &*view_as<Full, Header>(&x, y);
         if h.tag != 7 { return Header { tag: 0, number: 1 }; }
         if h.number != 42 { return Header { tag: 0, number: 2 }; }
     }
@@ -1223,7 +1223,7 @@ fn edit(owner: &mut Counter) -> (v: &mut u32)
 {
     let original = snap!(owner);
     view_mut_with<Counter, u32>(
-        &mut owner,
+        owner,
         |a: Snap<Counter>| a.n,
         |n: Snap<u32>| Counter { n: n, epoch: original.epoch },
     )
@@ -1232,10 +1232,10 @@ fn edit(owner: &mut Counter) -> (v: &mut u32)
 fn main() -> u32 {
     let mut owner = Counter { n: 1, epoch: 7 };
     {
-        let n = &mut edit(&mut owner);
-        if n != 1 { return 2; }
-        n = 27;
-        n = 42;
+        let n = &mut *edit(&mut owner);
+        if *n != 1 { return 2; }
+        *n = 27;
+        *n = 42;
     }
     let _same: @(snap!(owner).epoch === 7) = _;
     owner.n
@@ -1252,8 +1252,8 @@ use foundation::mem::view_mut_with;
 
 fn main() {
     let mut x = 1u32;
-    let bad = &mut view_mut_with<u32, u32>(&mut x, |n: Snap<u32>| n, |_n: Snap<u32>| 1);
-    bad = 2;
+    let bad = &mut *view_mut_with<u32, u32>(&mut x, |n: Snap<u32>| n, |_n: Snap<u32>| 1);
+    *bad = 2;
 }
 "#,
         "P0312",
@@ -1550,7 +1550,7 @@ fn main() -> u32 {
     if a.h.n != 3 { return 1; }
     let b = state(L { h: State::On, n: a.n });
     let xs = [L { h: Inner { n: 1 }, n: b.n }];
-    let ys = &borrow(&xs[..]);
+    let ys = &*borrow(&xs[..]);
     if ys.len() != 1 { return 2; }
     ys[0].n
 }
@@ -1580,7 +1580,7 @@ fn headers(xs: &[Local]) -> (ys: &[Wire])
 fn main() -> u32 {
     let x: Local = wrap(Local { tag: 1, n: 42 }).coerce();
     let a = [x];
-    let b = &headers(&a[..]);
+    let b = &*headers(&a[..]);
     if b.len() != 1 { return 1; }
     if b[0].tag != 1 { return 2; }
     b[0].id.value
@@ -1620,8 +1620,8 @@ fn at(xs: &[Log], i: usize) -> &u32 needs(@(i < xs.len())) {
 }
 fn main() -> u32 {
     let xs = [Log { n: 42, history: 1 }, Log { n: 42, history: 2 }];
-    let n = &at(&xs[..], 1);
-    n
+    let n = &*at(&xs[..], 1);
+    *n
 }
 "#;
     runs::runs(src);
@@ -1649,7 +1649,7 @@ fn values(xs: &[Log]) -> (ys: &[u32]) gives(@(xs.len() === ys.len())) {
     let f: Snap<Log> -> Snap<u32> = |v: Snap<Log>| v.n;
     let y = map_slice<Log, u32>(x, f, bound);
     slice_image<Log, u32>(x, f, y, bound);
-    let r = &view_as<[Log], [u32]>(&xs, y);
+    let r = &*view_as<[Log], [u32]>(&xs, y);
     let hit: @(snap!(r) === y) = _;
     let size: @(length(snapshots(y)) === length(snapshots(x))) = _;
     let same = trans(congr(hit, |z: Snap<[u32]>| length(snapshots(z))), size);
@@ -1657,9 +1657,9 @@ fn values(xs: &[Log]) -> (ys: &[u32]) gives(@(xs.len() === ys.len())) {
 }
 fn main() -> u32 {
     let logs = [Log { n: 7, history: 3 }, Log { n: 42, history: 99 }];
-    let empty = &values(&logs[0..0]);
+    let empty = &*values(&logs[0..0]);
     if empty.len() != 0 { return 2; }
-    let v = &values(&logs[..]);
+    let v = &*values(&logs[..]);
     if v.len() != 2 { return 1; }
     let _keep: @(snap!(logs)[1].history === 99) = _;
     v[1]
@@ -1711,7 +1711,7 @@ fn borrow(x: &u32) -> (b: &Id)
 }
 fn main() -> u32 {
     let x = 42u32;
-    let b = &borrow(&x);
+    let b = &*borrow(&x);
     if b.n != 42 { return 1; }
     let y = wrap(x);
     y.n
@@ -2060,7 +2060,7 @@ use foundation::mem::view_mut_with;
 #[repr(transparent)] struct NonZero { n: u32, h: @(n !== 0) }
 fn open(x: &mut NonZero) -> &mut u32 {
     let original = snap!(x);
-    view_mut_with<NonZero, u32>(&mut x,
+    view_mut_with<NonZero, u32>(x,
         |v: Snap<NonZero>| v.n,
         |_n: Snap<u32>| original)
 }
@@ -2156,7 +2156,7 @@ fn an_injective_setter_needs_a_start_in_its_range() {
 use foundation::mem::view_mut_from;
 fn edit(x: &mut u32) -> &mut u32 {
     let old = snap!(x);
-    view_mut_from<u32, u32>(&mut x, old, |_v: Snap<u32>| old)
+    view_mut_from<u32, u32>(x, old, |_v: Snap<u32>| old)
 }
 fn main() {}
 "#,

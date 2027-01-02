@@ -135,11 +135,11 @@ fn operators_retain_only_their_selected_dictionaries() {
 #[test]
 fn comparison_evidence_preserves_the_callers_payload_bound() {
     let source = "
-        fn same<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool { a == b }
-        fn different<T: Eq>(a: &Option<T>, b: &Option<T>) -> bool { a != b }
+        fn same<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool { *a == *b }
+        fn different<T: Eq>(a: &Option<T>, b: &Option<T>) -> bool { *a != *b }
         fn direct<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool { a.eq(&b) }
-        fn pair<T: PartialEq>(a: &(T,T), b: &(T,T)) -> bool { a == b }
-        fn result<T: PartialEq>(a: &Result<T,T>, b: &Result<T,T>) -> bool { a == b }";
+        fn pair<T: PartialEq>(a: &(T,T), b: &(T,T)) -> bool { *a == *b }
+        fn result<T: PartialEq>(a: &Result<T,T>, b: &Result<T,T>) -> bool { *a == *b }";
     let resolved = resolve(PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let typed = proverb_types::check_with_locals(&resolved, 1);
@@ -421,7 +421,7 @@ fn comparison_uses_the_actual_library_impl_bounds() {
              use foundation::option::Option;
              struct Token {{}}
              impl Allowed for Token {{}}
-             fn same(a: &Option<{payload}>, b: &Option<{payload}>) -> bool {{ a == b }}"
+             fn same(a: &Option<{payload}>, b: &Option<{payload}>) -> bool {{ *a == *b }}"
         )));
         let r = resolve(sources);
         assert_eq!(r.errors(), 0, "{}", r.render());

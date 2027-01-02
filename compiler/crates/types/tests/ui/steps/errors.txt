@@ -12,49 +12,21 @@ error[P0200]: `self` must be a `Point`, or of a type that leads to one
    |             ^^^^ `u32` does not implement `Deref`
 help: write `self`, `&self` or `&mut self`, or take the value as an ordinary parameter
 
-error[P0225]: `Point` does not implement `Deref`
-  --> app/main.prvb:29:15
+error[P0225]: `u32` does not implement `Deref`
+  --> app/main.prvb:30:14
    |
-29 |     let _p = p.*;
-   |               ^^ `.*` on `Point`
+30 |     let _n = *n;
+   |              ^ `*` on `u32`
    |
-   = `x.*` is the value that `x` leads to, as a `Box` or a `Ref` does
-help: `p` is the place it was lent, so write `p`
+   = `*x` is the value that `x` leads to, as a `Box` or a `Ref` does
 
 error[P0225]: `u32` does not implement `Deref`
-  --> app/main.prvb:30:15
+  --> app/main.prvb:37:14
    |
-30 |     let _n = n.*;
-   |               ^^ `.*` on `u32`
+37 |     let _y = *b.y;
+   |              ^ `*` on `u32`
    |
-   = `x.*` is the value that `x` leads to, as a `Box` or a `Ref` does
-
-error[P0225]: `T` does not implement `Deref`
-  --> app/main.prvb:32:35
-   |
-32 | fn generic<T>(t: &T) { let _t = &t.*; }
-   |                                   ^^ `.*` on `T`
-   |
-   = `x.*` is the value that `x` leads to, as a `Box` or a `Ref` does
-help: `t` is the place it was lent, so write `t`
-
-error[P0200]: expected `Point`, found `Box<Point, Malloc>`
-  --> app/main.prvb:33:55
-   |
-26 | fn takes(p: &Point) -> u32 { p.x }
-   |             ------ the parameter `p` is `Point`
-...
-33 | fn unfollowed(b: &Box<Point, Malloc>) -> u32 { takes(&b) }
-   |                                                       ^ this is `Box<Point, Malloc>`
-help: write `&b.*`
-
-error[P0225]: `u32` does not implement `Deref`
-  --> app/main.prvb:37:17
-   |
-37 |     let _y = b.y.*;
-   |                 ^^ `.*` on `u32`
-   |
-   = `x.*` is the value that `x` leads to, as a `Box` or a `Ref` does
+   = `*x` is the value that `x` leads to, as a `Box` or a `Ref` does
 help: `b.y` is the place it was lent, so write `b.y`
 
 error[P0203]: `Point` has no field `z`
@@ -74,20 +46,19 @@ error[P0203]: `Point` has no method `go`
    = the functions of `Point` are `len`, `kept`, `other`, `none`
 
 error[P0203]: `Point` has no field `z`
-  --> app/main.prvb:43:18
+  --> app/main.prvb:43:19
    |
-43 |     let _c = b.*.z;
-   |                  ^ not a field
+43 |     let _c = (*b).z;
+   |                   ^ not a field
    |
    = its fields are `x`, `y`
 
-error[P0225]: `Shared` does not implement `DerefMut`
-  --> app/main.prvb:46:6
+error[P0200]: expected `Shared`, found `Point`
+  --> app/main.prvb:46:10
    |
-46 |     s.* = Point { x: 1, y: 2 };
-   |      ^^ the value it leads to is assigned
-   |
-   = a place is changed through `x.*` where the type of `x` implements `DerefMut`, as `Box` and `RefMut` do
+46 |     *s = Point { x: 1, y: 2 };
+   |     -- the place assigned
+   |          ^^^^^^^^^^^^^^^^^^^^ this is `Point`
 
 error[P0225]: `Shared` does not implement `DerefMut`
   --> app/main.prvb:47:6
@@ -95,15 +66,15 @@ error[P0225]: `Shared` does not implement `DerefMut`
 47 |     s.x = 3;
    |      ^ the value it leads to is assigned
    |
-   = a place is changed through `x.*` where the type of `x` implements `DerefMut`, as `Box` and `RefMut` do
+   = a place is changed through `*x` where the type of `x` implements `DerefMut`, as `Box` and `RefMut` do
 
 error[P0225]: `Shared` does not implement `DerefMut`
-  --> app/main.prvb:48:6
+  --> app/main.prvb:48:9
    |
-48 |     s.*.x = 3;
-   |      ^^ the value it leads to is assigned
+48 |     (*s).x = 3;
+   |         ^ the value it leads to is assigned
    |
-   = a place is changed through `x.*` where the type of `x` implements `DerefMut`, as `Box` and `RefMut` do
+   = a place is changed through `*x` where the type of `x` implements `DerefMut`, as `Box` and `RefMut` do
 
 error[P0210]: `b` is held by `&`, so `b.x` cannot be assigned
   --> app/main.prvb:49:5
@@ -115,14 +86,14 @@ error[P0210]: `b` is held by `&`, so `b.x` cannot be assigned
    |     ^^^ assigned here
 help: take `b` by `&mut` to change it
 
-error[P0210]: `b` is held by `&`, so `b.*.x` cannot be assigned
+error[P0210]: `b` is held by `&`, so `(*b).x` cannot be assigned
   --> app/main.prvb:50:5
    |
 45 | fn shared(s: &mut Shared, b: &Box<Point, Malloc>) {
    |                           - taken by `&`
 ...
-50 |     b.*.x = 3;
-   |     ^^^^^ assigned here
+50 |     (*b).x = 3;
+   |     ^^^^^^ assigned here
 help: take `b` by `&mut` to change it
 
 error[P0225]: `Point` does not satisfy `Index<usize>` required by `index`
@@ -137,41 +108,47 @@ error[P0225]: `Point` does not satisfy `Index<usize>` required by `index`
 help: provide an applicable implementation, or declare the required bound on the caller's type parameter
 
 error[P0225]: `Point` does not satisfy `Copy` required by `get`
-  --> app/main.prvb:59:58
+  --> app/main.prvb:59:59
    |
-59 | fn not_copied(p: Point) -> Point { using p.lend() as r { r.get() } }
-   |                                                          ^^^^^^^ `Point` is not known to satisfy `Copy`
+59 | fn not_copied(p: Point) -> Point { using *p.lend() as r { r.get() } }
+   |                                                           ^^^^^^^ `Point` is not known to satisfy `Copy`
   ::: std/lifetime/body.prvb:10:19
    |
 10 | impl<k: Lifetime, T: ?Send + Copy> Ref<k, T> {
    |                   - `T` requires `Copy`
 help: use a type with `Copy` evidence, or change the function's declared requirements and check its body again
 
-error[P0200]: expected `u32`, found `bool`
-  --> app/main.prvb:61:11
+error[P0200]: expected `Box<u32, Malloc>`, found `bool`
+  --> app/main.prvb:61:10
    |
-61 |     b.* = true;
-   |     --- the place assigned
-   |           ^^^^ this is `bool`
+61 |     *b = true;
+   |     -- the place assigned
+   |          ^^^^ this is `bool`
 
-error[P0200]: expected `u32`, found `u8`
-  --> app/main.prvb:62:12
+error[P0206]: `+=` is not defined for `Box<u32, Malloc>`
+  --> app/main.prvb:62:8
    |
-62 |     b.* += 1u8;
-   |     --- the place assigned
-   |            ^^^ this is `u8`
-help: write it as a `u32`
+62 |     *b += 1u8;
+   |        ^^ `+=` on `Box<u32, Malloc>`
    |
-62 |     b.* += 1u32;
+   = the arithmetic operators are defined on integers and floats of one type
+help: write `**b`, which has type `u32`
 
-error[P0200]: expected `bool`, found `u32`
+error[P0200]: expected `Box<u32, Malloc>`, found `u8`
+  --> app/main.prvb:62:11
+   |
+62 |     *b += 1u8;
+   |     -- the place assigned
+   |           ^^^ this is `u8`
+
+error[P0200]: expected `bool`, found `Box<u32, Malloc>`
   --> app/main.prvb:63:5
    |
 60 | fn mistyped(b: &mut Box<u32, Malloc>) -> bool {
    |                                          ---- the function returns `bool`
 ...
-63 |     b.*
-   |     ^^^ this is `u32`
+63 |     *b
+   |     ^^ this is `Box<u32, Malloc>`
 
 error[P0200]: expected `Box<Point, Malloc>`, found `Point`
   --> app/main.prvb:67:14
@@ -182,26 +159,26 @@ error[P0200]: expected `Box<Point, Malloc>`, found `Point`
 67 |     let _p = p.kept();
    |              ^ this is `Point`
 
-error[P0230]: logical code cannot follow a value with `.*`
+error[P0230]: logical code cannot follow a value with `*`
   --> app/main.prvb:69:55
    |
-69 | logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { b.* === b.* }
-   |                                                       ^^^ this step runs `Deref::deref`
+69 | logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { *b === *b }
+   |                                                       ^^ this step runs `Deref::deref`
 help: write `Box::value(b)`
 
-error[P0230]: logical code cannot follow a value with `.*`
-  --> app/main.prvb:69:63
+error[P0230]: logical code cannot follow a value with `*`
+  --> app/main.prvb:69:62
    |
-69 | logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { b.* === b.* }
-   |                                                               ^^^ this step runs `Deref::deref`
+69 | logic fn stepped(b: Snap<Box<u32, Malloc>>) -> Prop { *b === *b }
+   |                                                              ^^ this step runs `Deref::deref`
 help: write `Box::value(b)`
 
-error[P0230]: logical code cannot follow a value with `.*`
+error[P0230]: logical code names a borrowed value without `*`
   --> app/main.prvb:70:46
    |
-70 | fn in_contract(b: &Box<u32, Malloc>) needs(@(b.* === 0)) {}
-   |                                              ^^^ this step runs `Deref::deref`
-help: write `Box::value(snap!(b))`
+70 | fn in_contract(b: &Box<u32, Malloc>) needs(@(*b === 0)) {}
+   |                                              ^^ here the name stands for the value
+help: write `b`
 
 error[P0203]: `Point` has no method `nope`
   --> app/main.prvb:73:13
@@ -250,4 +227,330 @@ error[P0225]: nothing was found in 128 steps from `Grow<u32>`
     |                ^^^^^^^ each type on the way leads to another
     |
     = a dot and an index look at the type of the value, then at the one that its `Deref` leads to, and so on
+
+error[P0225]: `Loop` leads to itself
+   --> app/main.prvb:104:20
+    |
+104 |     let _f = takes(l);
+    |                    ^ looked for from `Loop` on
+    |
+    = a borrow follows `Deref` until it reaches the expected type
+
+error[P0225]: nothing was found in 128 steps from `Grow<u32>`
+   --> app/main.prvb:105:20
+    |
+105 |     let _g = takes(g);
+    |                    ^ each type on the way leads to another
+    |
+    = a borrow follows `Deref` until it reaches the expected type
+
+error[P0202]: `put` takes `x` by `&mut`, and the argument is passed by `&`
+   --> app/main.prvb:130:48
+    |
+129 | fn put(x: &mut u32) { *x = 42; }
+    |           -------- taken by `&mut`
+130 | fn wrong_borrow(mut b: Box<u32, Malloc>) { put(&b); let _n = b.into_inner(); }
+    |                                                ^^ passed by `&`
+    |
+    = an argument is written with the mode of its parameter
+help: borrow it exclusively
+    |
+130 | fn wrong_borrow(mut b: Box<u32, Malloc>) { put(&mut b); let _n = b.into_inner(); }
+
+error[P0202]: this binding requires a shared borrow
+   --> app/main.prvb:131:50
+    |
+131 | fn missing_borrow(x: u32) -> u32 { let y: &u32 = x; *y }
+    |                                           ---- this type requires a shared borrow
+    |                                                  ^ initialized by value
+help: borrow it
+    |
+131 | fn missing_borrow(x: u32) -> u32 { let y: &u32 = &x; *y }
+
+error[P0202]: `put` takes `x` by `&mut`, and the argument is passed by `&`
+   --> app/main.prvb:132:34
+    |
+129 | fn put(x: &mut u32) { *x = 42; }
+    |           -------- taken by `&mut`
+...
+132 | fn wrong_type(mut b: bool) { put(&b); }
+    |                                  ^^ passed by `&`
+    |
+    = an argument is written with the mode of its parameter
+
+error[P0200]: expected `u32`, found `bool`
+   --> app/main.prvb:132:35
+    |
+129 | fn put(x: &mut u32) { *x = 42; }
+    |           -------- the parameter `x` is `u32`
+...
+132 | fn wrong_type(mut b: bool) { put(&b); }
+    |                                   ^ this is `bool`
+
+error[P0202]: this binding requires an exclusive borrow
+   --> app/main.prvb:133:56
+    |
+133 | fn wrong_type_binding(mut b: bool) { let y: &mut u32 = &b; *y = 42; }
+    |                                             -------- this type requires an exclusive borrow
+    |                                                        ^^ initialized by `&`
+
+error[P0200]: expected `u32`, found `bool`
+   --> app/main.prvb:133:57
+    |
+133 | fn wrong_type_binding(mut b: bool) { let y: &mut u32 = &b; *y = 42; }
+    |                                                  --- annotated as `u32`
+    |                                                         ^ this is `bool`
+
+error[P0206]: `+` is not defined for `Box<u32, Malloc>`
+   --> app/main.prvb:137:43
+    |
+137 | fn add_box(b: &Box<u32, Malloc>) -> u32 { b + 1 }
+    |                                           ^ this borrows a `Box<u32, Malloc>`
+    |                                             - `+` needs the value
+    |
+    = the arithmetic operators are defined on integers and floats of one type
+help: write `**b`, which has type `u32`
+    |
+137 | fn add_box(b: &Box<u32, Malloc>) -> u32 { **b + 1 }
+
+error[P0206]: `==` is not defined for `Box<u32, Malloc>`
+   --> app/main.prvb:138:48
+    |
+138 | fn compare_box(b: &Box<u32, Malloc>) -> bool { b == 3 }
+    |                                                ^ this borrows a `Box<u32, Malloc>`
+    |                                                  -- `==` needs the value
+    |
+    = equality is defined on primitive types, and on types that implement `PartialEq`
+help: write `**b`, which has type `u32`
+    |
+138 | fn compare_box(b: &Box<u32, Malloc>) -> bool { **b == 3 }
+
+error[P0206]: `-` is not defined for `Box<u32, Malloc>`
+   --> app/main.prvb:141:49
+    |
+141 | fn neg_unsigned(b: &Box<u32, Malloc>) -> u32 { -b }
+    |                                                - `Box<u32, Malloc>` leads to `u32`
+    |                                                 ^ this borrows a `Box<u32, Malloc>`
+    |
+    = negation is defined on signed integers and floats
+
+error[P0206]: `+` is not defined for `Box<u32, Malloc>`
+   --> app/main.prvb:142:44
+    |
+142 | fn add_bool(b: &Box<u32, Malloc>) -> u32 { b + true }
+    |                                            ^ this borrows a `Box<u32, Malloc>`
+    |                                              - `Box<u32, Malloc>` leads to `u32`
+    |
+    = the arithmetic operators are defined on integers and floats of one type
+
+error[P0200]: expected `Box<u32, Malloc>`, found `bool`
+   --> app/main.prvb:142:48
+    |
+142 | fn add_bool(b: &Box<u32, Malloc>) -> u32 { b + true }
+    |                                            - this side determines the expected type
+    |                                                ^^^^ this is `bool`
+
+error[P0206]: `==` is not defined for `Box<u32, Malloc>`
+   --> app/main.prvb:143:49
+    |
+143 | fn compare_bool(b: &Box<u32, Malloc>) -> bool { b == false }
+    |                                                 ^ this borrows a `Box<u32, Malloc>`
+    |                                                   -- `Box<u32, Malloc>` leads to `u32`
+    |
+    = equality is defined on primitive types, and on types that implement `PartialEq`
+
+error[P0200]: expected `Box<u32, Malloc>`, found `bool`
+   --> app/main.prvb:143:54
+    |
+143 | fn compare_bool(b: &Box<u32, Malloc>) -> bool { b == false }
+    |                                                 - this side determines the expected type
+    |                                                      ^^^^^ this is `bool`
+
+error[P0206]: `+` is not defined for `Box<u32, Malloc>`
+   --> app/main.prvb:144:47
+    |
+144 | fn other_width(b: &Box<u32, Malloc>) -> u32 { b + 1u8 }
+    |                                               ^ this borrows a `Box<u32, Malloc>`
+    |                                                 - `Box<u32, Malloc>` leads to `u32`
+    |
+    = the arithmetic operators are defined on integers and floats of one type
+
+error[P0200]: expected `Box<u32, Malloc>`, found `u8`
+   --> app/main.prvb:144:51
+    |
+144 | fn other_width(b: &Box<u32, Malloc>) -> u32 { b + 1u8 }
+    |                                               - this side determines the expected type
+    |                                                   ^^^ this is `u8`
+
+error[P0206]: `^` is not defined for `Box<u32, Malloc>`
+   --> app/main.prvb:145:55
+    |
+145 | fn shared_rhs(b: &Box<u32, Malloc>, x: &u32) -> u32 { b ^ x }
+    |                                                       ^^^^^ only the left operand needs dereferencing
+    |                                                         - `^` needs the value
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+help: write `**b`, which has type `u32`
+    |
+145 | fn shared_rhs(b: &Box<u32, Malloc>, x: &u32) -> u32 { **b ^ x }
+
+error[P0206]: `^` is not defined for `Box<u8, Malloc>`
+   --> app/main.prvb:146:45
+    |
+146 | fn grouped_rhs(b: &Box<u8, Malloc>) -> u8 { b ^ (1) }
+    |                                             ^ this borrows a `Box<u8, Malloc>`
+    |                                               - `^` needs the value
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+help: write `**b`, which has type `u8`
+    |
+146 | fn grouped_rhs(b: &Box<u8, Malloc>) -> u8 { **b ^ (1) }
+
+error[P0206]: `^` is not defined for `Box<i8, Malloc>`
+   --> app/main.prvb:147:44
+    |
+147 | fn signed_rhs(b: &Box<i8, Malloc>) -> i8 { b ^ -1 }
+    |                                            ^ this borrows a `Box<i8, Malloc>`
+    |                                              - `^` needs the value
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+help: write `**b`, which has type `i8`
+    |
+147 | fn signed_rhs(b: &Box<i8, Malloc>) -> i8 { **b ^ -1 }
+
+error[P0206]: `<` is not defined for `Box<bool, Malloc>`
+   --> app/main.prvb:148:49
+    |
+148 | fn ordered_rhs(b: &Box<bool, Malloc>) -> bool { b < true }
+    |                                                 ^ this borrows a `Box<bool, Malloc>`
+    |                                                   - `<` needs the value
+    |
+    = ordering is defined on numbers, characters, booleans and types that implement `PartialOrd`
+help: write `**b`, which has type `bool`
+    |
+148 | fn ordered_rhs(b: &Box<bool, Malloc>) -> bool { **b < true }
+
+error[P0206]: `^` is not defined for `Box<i8, Malloc>`
+   --> app/main.prvb:149:46
+    |
+149 | fn too_negative(b: &Box<i8, Malloc>) -> i8 { b ^ (-129) }
+    |                                              ^ this borrows a `Box<i8, Malloc>`
+    |                                                - `Box<i8, Malloc>` leads to `i8`
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+
+error[P0200]: expected `Box<i8, Malloc>`, found `{integer}`
+   --> app/main.prvb:149:51
+    |
+149 | fn too_negative(b: &Box<i8, Malloc>) -> i8 { b ^ (-129) }
+    |                                              - this side determines the expected type
+    |                                                   ^^^^ this is `{integer}`
+
+error[P0206]: `^` is not defined for `Box<i8, Malloc>`
+   --> app/main.prvb:152:45
+    |
+152 | fn grouped_min(b: &Box<i8, Malloc>) -> i8 { b ^ ((-128)) }
+    |                                             ^ this borrows a `Box<i8, Malloc>`
+    |                                               - `^` needs the value
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+help: write `**b`, which has type `i8`
+    |
+152 | fn grouped_min(b: &Box<i8, Malloc>) -> i8 { **b ^ ((-128)) }
+
+error[P0206]: `^` is not defined for `Box<i8, Malloc>`
+   --> app/main.prvb:153:46
+    |
+153 | fn negate_group(b: &Box<i8, Malloc>) -> i8 { b ^ -(128) }
+    |                                              ^ this borrows a `Box<i8, Malloc>`
+    |                                                - `Box<i8, Malloc>` leads to `i8`
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+
+error[P0200]: expected `Box<i8, Malloc>`, found `{integer}`
+   --> app/main.prvb:153:50
+    |
+153 | fn negate_group(b: &Box<i8, Malloc>) -> i8 { b ^ -(128) }
+    |                                              - this side determines the expected type
+    |                                                  ^^^^^^ this is `{integer}`
+
+error[P0206]: `^` is not defined for `Box<i8, Malloc>`
+   --> app/main.prvb:154:46
+    |
+154 | fn negate_small(b: &Box<i8, Malloc>) -> i8 { b ^ -(127) }
+    |                                              ^ this borrows a `Box<i8, Malloc>`
+    |                                                - `^` needs the value
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+help: write `**b`, which has type `i8`
+    |
+154 | fn negate_small(b: &Box<i8, Malloc>) -> i8 { **b ^ -(127) }
+
+error[P0206]: `^` is not defined for `Box<u8, Malloc>`
+   --> app/main.prvb:155:44
+    |
+155 | fn invert_rhs(b: &Box<u8, Malloc>) -> u8 { b ^ !0 }
+    |                                            ^ this borrows a `Box<u8, Malloc>`
+    |                                              - `^` needs the value
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+help: write `**b`, which has type `u8`
+    |
+155 | fn invert_rhs(b: &Box<u8, Malloc>) -> u8 { **b ^ !0 }
+
+error[P0206]: `^` is not defined for `Box<u8, Malloc>`
+   --> app/main.prvb:156:45
+    |
+156 | fn combine_rhs(b: &Box<u8, Malloc>) -> u8 { b ^ (1 | 2) }
+    |                                             ^ this borrows a `Box<u8, Malloc>`
+    |                                               - `^` needs the value
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+help: write `**b`, which has type `u8`
+    |
+156 | fn combine_rhs(b: &Box<u8, Malloc>) -> u8 { **b ^ (1 | 2) }
+
+error[P0206]: `==` is not defined for `Box<u8, Malloc>`
+   --> app/main.prvb:157:52
+    |
+157 | fn compare_combined(b: &Box<u8, Malloc>) -> bool { b == (1 | 2) }
+    |                                                    ^ this borrows a `Box<u8, Malloc>`
+    |                                                      -- `==` needs the value
+    |
+    = equality is defined on primitive types, and on types that implement `PartialEq`
+help: write `**b`, which has type `u8`
+    |
+157 | fn compare_combined(b: &Box<u8, Malloc>) -> bool { **b == (1 | 2) }
+
+error[P0206]: `^` is not defined for `Box<u8, Malloc>`
+   --> app/main.prvb:158:43
+    |
+158 | fn large_rhs(b: &Box<u8, Malloc>) -> u8 { b ^ (1 | 256) }
+    |                                           ^ this borrows a `Box<u8, Malloc>`
+    |                                             - `Box<u8, Malloc>` leads to `u8`
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+
+error[P0200]: expected `Box<u8, Malloc>`, found `{integer}`
+   --> app/main.prvb:158:48
+    |
+158 | fn large_rhs(b: &Box<u8, Malloc>) -> u8 { b ^ (1 | 256) }
+    |                                           - this side determines the expected type
+    |                                                ^^^^^^^ this is `{integer}`
+
+error[P0206]: `^` is not defined for `Box<u8, Malloc>`
+   --> app/main.prvb:159:43
+    |
+159 | fn typed_rhs(b: &Box<u8, Malloc>) -> u8 { b ^ (1 | 2u16) }
+    |                                           ^ this borrows a `Box<u8, Malloc>`
+    |                                             - `Box<u8, Malloc>` leads to `u8`
+    |
+    = `&`, `|` and `^` are defined on integers of one type, and on `bool`
+
+error[P0200]: expected `Box<u8, Malloc>`, found `u16`
+   --> app/main.prvb:159:48
+    |
+159 | fn typed_rhs(b: &Box<u8, Malloc>) -> u8 { b ^ (1 | 2u16) }
+    |                                           - this side determines the expected type
+    |                                                ^^^^^^^^ this is `u16`
 

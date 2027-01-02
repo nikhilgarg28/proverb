@@ -14,7 +14,7 @@ struct Rgb {
 
 fn count(raw: &[u8]) -> Option<usize> {
     if raw.len() % 3 == 0 {
-        let px = &raw.view<[Rgb]>();
+        let px = &*raw.view<[Rgb]>();
         Some(px.len())
     } else {
         None

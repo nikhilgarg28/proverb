@@ -74,9 +74,14 @@ fn grammar_examples_cover_clean_syntax() {
         assert!(parsed.tree.all().any(|n| n.kind() == kind));
         assert!(missing.contains(&kind));
     }
+    // `x.*` is read so that the type checker can say what to write
+    // (`ops.deref.written`).
+    let postfix = SourceKind::Module.parse("fn f(x: &u32) -> u32 { x.* }");
+    assert!(postfix.diags.is_empty(), "{:?}", postfix.diags);
+    assert!(missing.contains(&DotStar));
     let missing: Vec<_> = missing
         .into_iter()
-        .filter(|k| !matches!(k, PermItem | PermWord))
+        .filter(|k| !matches!(k, PermItem | PermWord | DotStar))
         .collect();
     assert_eq!(
         missing,

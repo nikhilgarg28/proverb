@@ -28,12 +28,12 @@ struct Decimal {}
 
 impl Reader for Decimal {
     fn read<E: Ones + Tens>(&self, d: &E) -> u32 {
-        <E as Tens>::digit(&d).wrapping_mul(10).wrapping_add(<E as Ones>::digit(&d))
+        <E as Tens>::digit(d).wrapping_mul(10).wrapping_add(<E as Ones>::digit(d))
     }
 }
 
 fn read_with<R: Reader>(r: &R, p: &Pair) -> u32 {
-    r.read(&p)
+    r.read(p)
 }
 
 fn main() -> u32 {

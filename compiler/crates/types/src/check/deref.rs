@@ -1,4 +1,4 @@
-//! The place that a value leads to (`ops.deref`, RFC 0148): `x.*`, and the
+//! The place that a value leads to (`ops.deref`, RFC 0229): `*x`, and the
 //! steps that a dot or an index leaves out (`ops.deref.auto`, RFC 0229).
 //!
 //! A step is a call of `Deref::deref`, recorded where [`step_site`] says.
@@ -13,13 +13,14 @@ use crate::defaults::mentions;
 use crate::items::{FnId, Generic, GenericKind, ImplId, Mode, TraitApplication};
 use crate::ty::{FastMap, Kind, Std, Store, Ty};
 use proverb_resolve::{Def, FileId, ItemKind};
+use proverb_syntax::diag::{Edit, Help};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
 /// The traits of `std::ops`, each with its method.
 const DEREF: (&str, &str) = ("Deref", "deref");
 const DEREF_MUT: (&str, &str) = ("DerefMut", "deref_mut");
 
-/// What `x.*` is for an `x` of some type.
+/// What `*x` is for an `x` of some type.
 enum Lead {
     To(Leading),
     /// the type does not implement the trait
@@ -107,7 +108,7 @@ pub(super) struct Written {
     pub(super) of: Ty,
 }
 
-/// Where the call that the step of `n` makes is recorded: at `x.*` itself,
+/// Where the call that the step of `n` makes is recorded: at `*x` itself,
 /// and at the dot or the bracket that leaves it out.
 pub(crate) fn step_site(n: Node<'_>) -> Node<'_> {
     match n.kind() {
@@ -118,7 +119,122 @@ pub(crate) fn step_site(n: Node<'_>) -> Node<'_> {
     .unwrap_or(n)
 }
 
+/// An implicit dereference needs a call site distinct from the expression
+/// that produced the reference (which can itself be a call or a step).
+pub(crate) fn coercion_site(n: Node<'_>) -> Option<Node<'_>> {
+    n.child(match n.kind() {
+        K::RefExpr => K::Amp,
+        K::PathExpr => K::PathSeg,
+        K::CallExpr | K::MethodCall => K::Args,
+        K::ParenExpr => K::LParen,
+        K::WithPerms => K::Hash,
+        _ => return None,
+    })
+}
+
 impl<'c, 'r> Fcx<'c, 'r> {
+    /// A failed probe must leave the next candidate the original variables.
+    /// Save only the open parts of the two types.
+    pub(super) fn try_unify(&mut self, a: Ty, b: Ty) -> bool {
+        if a == b {
+            return true;
+        }
+        let mut saved = Vec::new();
+        if !self.tys.settled(a) || !self.tys.settled(b) {
+            let mut todo = vec![a, b];
+            while let Some(t) = todo.pop() {
+                let t = self.shallow(t);
+                if self.tys.settled(t) {
+                    continue;
+                }
+                if let Kind::Var(v) = self.kind(t) {
+                    saved.push((v, self.vars[v as usize]));
+                } else {
+                    todo.extend(self.kind(t).parts(|l| self.tys.list(l)));
+                }
+            }
+        }
+        if self.unify(a, b) {
+            return true;
+        }
+        for (v, var) in saved {
+            self.vars[v as usize] = var;
+        }
+        false
+    }
+
+    /// An exclusive borrow may be followed to a shared target. The
+    /// written borrow still needs a mutable place.
+    pub(super) fn borrow_mode_fits(&self, n: Node<'r>, written: Mode, mode: Mode) -> bool {
+        written == mode
+            || written == Mode::Mut
+                && mode == Mode::Shr
+                && coercion_site(n).is_some_and(|s| self.steps.contains_key(&s.index()))
+    }
+
+    /// Check a reference where the context asks for a borrow. Keep the
+    /// original place's type and record only steps that led to a match.
+    pub(super) fn check_borrow(
+        &mut self,
+        n: Node<'r>,
+        inner: Node<'r>,
+        mode: Mode,
+        exp: Option<&super::Exp<'r>>,
+    ) -> Ty {
+        let mutable = mode == Mode::Mut || n.kind() == K::RefExpr && n.child(K::Mut).is_some();
+        let Some(expected) = exp.filter(|_| !self.logic && mode != Mode::Val) else {
+            return self.check_place(inner, exp, mutable);
+        };
+        let want = self.resolved_type(expected.ty);
+        let Some(site) = coercion_site(n).filter(|_| {
+            !matches!(
+                self.kind(self.shallow(want)),
+                Kind::Var(_) | Kind::Error | Kind::Unknown
+            )
+        }) else {
+            return self.check_place(inner, exp, mutable);
+        };
+        // The call's result constrains its generic arguments before we
+        // check the first argument. Its actual result can still need steps,
+        // so defer the ordinary type comparison until after the search.
+        let call = Self::borrow_source(inner);
+        let saved = self.call_expected;
+        if matches!(call.kind(), K::CallExpr | K::MethodCall) {
+            self.call_expected = Some((call.index(), want));
+        }
+        let found = self.check_place(inner, None, mutable);
+        self.call_expected = saved;
+        let start = self.shallow(found);
+        if start == want {
+            return found;
+        }
+        if matches!(
+            self.kind(start),
+            Kind::Adt(..) | Kind::Std(Std::Static, _) | Kind::Param(_) | Kind::Associated(..)
+        ) && (n.index() != inner.index() || self.borrowed(inner).is_some())
+        {
+            let (way, fits) = self.way(start, |s, ty| s.try_unify(ty, want));
+            if fits {
+                if way.steps.is_empty() {
+                    return found;
+                }
+                let to = self.go(site, inner, found, &way, way.steps.len());
+                if self.keeps(site) {
+                    self.exprs.push((site.index(), to));
+                }
+                if mode == Mode::Mut {
+                    self.change_steps(&[site], inner, "borrowed by `&mut`");
+                }
+                return to;
+            }
+            if matches!(way.end, Some(End::Itself | End::Limit)) && self.no_end(n, inner, &way) {
+                return self.error_ty();
+            }
+        }
+        self.expect(inner, found, exp);
+        found
+    }
+
     /// What a type leads to: a type parameter by its bounds, any other by an
     /// implementation.
     fn lead(&mut self, ty: Ty, (interface, member): (&str, &str)) -> Lead {
@@ -298,21 +414,36 @@ impl<'c, 'r> Fcx<'c, 'r> {
             _ => return false,
         };
         let at = n.child(K::Ident).unwrap_or(n);
+        let note = if matches!(n.kind(), K::FieldExpr | K::MethodCall | K::IndexExpr) {
+            "a dot and an index look at the type of the value, then at the one that its `Deref` leads to, and so on"
+        } else {
+            "a borrow follows `Deref` until it reaches the expected type"
+        };
         self.report(
-            Diagnostic::new(codes::GENERIC_REQUIREMENT, message, at.span(), label)
-                .note("a dot and an index look at the type of the value, then at the one that its `Deref` leads to, and so on"),
+            Diagnostic::new(codes::GENERIC_REQUIREMENT, message, at.span(), label).note(note),
         );
         true
     }
 
-    /// `*x` and `x.*`. The prefix on a name that a borrow made, or on a
+    /// `*x`. The prefix on a name that a borrow made, or on a
     /// call that returns a borrow, is the value there (`refs.value`). Until
     /// such a name is a reference, it stands for that value itself, so the
     /// prefix changes nothing.
     pub(super) fn deref(&mut self, n: Node<'r>) -> Ty {
-        let Some(base) = first_expr(n) else {
+        let Some(mut base) = first_expr(n) else {
             return self.unknown();
         };
+        // in `**b` for a borrow `b`, the inner star is none of its own in
+        // logical code: `b` is the value there
+        if self.logic
+            && self.same_place(base)
+            && let Some(borrow) = first_expr(base)
+        {
+            base = borrow;
+        }
+        if n.child(K::DotStar).is_some() {
+            return self.star_behind(n);
+        }
         let from = self.check_place(base, None, self.mutable_place == Some(n.index()));
         if self.logic {
             self.step_in_logic(n, base, from);
@@ -333,22 +464,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             Lead::None => {
                 let shown = self.show(from);
-                let star = n.child(K::Star);
-                let mark = star.or(n.child(K::DotStar)).unwrap_or(n);
-                let (sign, form) = if star.is_some() {
-                    ("*", "*x")
-                } else {
-                    (".*", "x.*")
-                };
+                let mark = n.child(K::Star).unwrap_or(n);
                 let mut d = Diagnostic::new(
                     codes::GENERIC_REQUIREMENT,
                     format!("`{shown}` does not implement `Deref`"),
                     mark.span(),
-                    format!("`{sign}` on `{shown}`"),
+                    format!("`*` on `{shown}`"),
                 )
-                .note(format!(
-                    "`{form}` is the value that `x` leads to, as a `Box` or a `Ref` does"
-                ));
+                .note("`*x` is the value that `x` leads to, as a `Box` or a `Ref` does");
                 if self.root(base).is_some_and(|(_, l)| l.mode != Mode::Val) {
                     let name = self.source(base);
                     d = d.help(format!(
@@ -361,6 +484,51 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// `x.*`, which is no form of the language (`ops.deref.written`).
+    fn star_behind(&mut self, n: Node<'r>) -> Ty {
+        let mut edits = Vec::new();
+        let mut base = n;
+        while base.kind() == K::DerefExpr
+            && let (Some(star), Some(e)) = (base.child(K::DotStar), first_expr(base))
+        {
+            edits.push(Edit {
+                span: star.span(),
+                replacement: String::new(),
+            });
+            base = e;
+        }
+        self.check(base, None);
+        let stars = "*".repeat(edits.len());
+        // what follows binds tighter than the prefix
+        let followed = n.parent().is_some_and(|p| {
+            matches!(
+                p.kind(),
+                K::FieldExpr | K::MethodCall | K::IndexExpr | K::CallExpr | K::TryExpr
+            ) && first_expr(p).is_some_and(|e| e.index() == n.index())
+        });
+        let (open, close) = if followed { ("(", ")") } else { ("", "") };
+        edits[0].replacement = close.to_string();
+        let start = n.span().start;
+        edits.push(Edit {
+            span: Span::new(start, start),
+            replacement: format!("{open}{stars}"),
+        });
+        edits.reverse();
+        let text = self.source(base);
+        let mut d = Diagnostic::new(
+            codes::MISMATCH,
+            "`*` is written before the value, not behind it",
+            n.span(),
+            "the value that this leads to",
+        );
+        d.help.push(Help {
+            text: format!("write `{open}{stars}{text}{close}`"),
+            edits,
+        });
+        self.report(d);
+        self.error_ty()
+    }
+
     /// Whether `n` is `*x` for an `x` that is a borrow (`borrowed`). It is
     /// the place of `x`.
     pub(super) fn same_place(&self, n: Node<'r>) -> bool {
@@ -369,15 +537,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
             && first_expr(n).is_some_and(|base| self.borrowed(base).is_some())
     }
 
-    /// The mode of the borrow that `e` is, if it is one: a name bound by `&`
-    /// or `&mut`, or a call that returns by one. A permission is none. What
-    /// a call returns by is known once the call is checked.
-    pub(super) fn borrowed(&self, mut e: Node<'r>) -> Option<Mode> {
+    fn borrow_source(mut e: Node<'r>) -> Node<'r> {
         while matches!(e.kind(), K::ParenExpr | K::WithPerms)
             && let Some(inner) = first_expr(e)
         {
             e = inner;
         }
+        e
+    }
+
+    /// The mode of the borrow that `e` is, if it is one: a name bound by `&`
+    /// or `&mut`, or a call that returns by one. A permission is none. What
+    /// a call returns by is known once the call is checked.
+    pub(super) fn borrowed(&self, e: Node<'r>) -> Option<Mode> {
+        let e = Self::borrow_source(e);
         let mode = match e.kind() {
             K::PathExpr => {
                 let (_, local) = self.root(e)?;
@@ -441,14 +614,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             );
             return;
         }
-        let sign = if n.child(K::Star).is_some() {
-            "*"
-        } else {
-            ".*"
-        };
         let mut d = Diagnostic::new(
             codes::RUNTIME_CALL_IN_LOGIC,
-            format!("logical code cannot follow a value with `{sign}`"),
+            "logical code cannot follow a value with `*`",
             n.span(),
             "this step runs `Deref::deref`",
         );
@@ -905,6 +1073,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         ) || self.is_element(n)
     }
 
+    /// Check the explicit place steps for a proposed edit without
+    /// replacing the shared accessor calls recorded for the program.
+    pub(super) fn mutable_steps_available(&mut self, place: Node<'r>) -> bool {
+        self.steps_to(place).into_iter().all(|step| {
+            let from = self.steps[&step.index()].from.clone();
+            from.into_iter()
+                .all(|ty| matches!(self.lead(ty, DEREF_MUT), Lead::To(_)))
+        })
+    }
+
     /// The place reached by these steps from `base` is changed: each of them
     /// is one by `DerefMut`. False if that is reported as an error.
     pub(super) fn change_steps(&mut self, steps: &[Node<'r>], base: Node<'r>, doing: &str) -> bool {
@@ -931,7 +1109,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 Lead::None => {
                     let shown = self.show(from);
-                    let at = n.child(K::DotStar).or(n.child(K::Star)).unwrap_or(site);
+                    let at = n.child(K::Star).unwrap_or(site);
                     if let Kind::Std(Std::Static, _) = self.kind(from) {
                         self.report(
                             Diagnostic::new(
@@ -951,7 +1129,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             at.span(),
                             format!("the value it leads to is {doing}"),
                         )
-                        .note("a place is changed through `x.*` where the type of `x` implements `DerefMut`, as `Box` and `RefMut` do"),
+                        .note("a place is changed through `*x` where the type of `x` implements `DerefMut`, as `Box` and `RefMut` do"),
                     );
                     return false;
                 }
@@ -997,10 +1175,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         n.text(self.text).trim().to_string()
     }
 
-    /// `n` as what stands before a `.*`.
-    fn stepped(&self, n: Node<'r>) -> String {
+    /// The value that `n` leads to by `steps` steps, as it is written. A
+    /// borrow takes one star more, for the value it borrows.
+    fn stepped(&self, n: Node<'r>, steps: usize) -> String {
         let text = self.source(n);
-        let postfix = matches!(
+        let tight = matches!(
             n.kind(),
             K::PathExpr
                 | K::FieldExpr
@@ -1011,18 +1190,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 | K::ParenExpr
                 | K::TryExpr
         );
-        if postfix { text } else { format!("({text})") }
+        let stars = "*".repeat(steps + usize::from(self.borrowed(n).is_some()));
+        if tight {
+            format!("{stars}{text}")
+        } else {
+            format!("{stars}({text})")
+        }
     }
 
     /// The help for `n` of the type `found` where `want` is expected, if
-    /// `n.*` or `n.*.*` has that type (`ops.deref.explicit`).
+    /// `*n` or `**n` has that type in a value context.
     pub(super) fn suggest_steps(&mut self, n: Node<'r>, found: Ty, want: Ty) -> Option<String> {
         if self.logic || !is_expr(n.kind()) {
             return None;
         }
         let want = self.zonk(want);
         let mut at = found;
-        for stars in [".*", ".*.*"] {
+        for steps in [1, 2] {
             at = self.led(at)?;
             let reached = self.zonk(at);
             if reached == want || self.number_of(reached, want) {
@@ -1031,7 +1215,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Some(_) => "&",
                     None => "",
                 };
-                return Some(format!("write `{lent}{}{stars}`", self.stepped(n)));
+                return Some(format!("write `{lent}{}`", self.stepped(n, steps)));
             }
         }
         None
@@ -1039,15 +1223,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The help for an operator that the type `ty` of its operand `n` does not
     /// have, where that type leads to another.
-    pub(super) fn operand_step(&mut self, n: Node<'r>, ty: Ty) -> Option<String> {
+    pub(super) fn operand_step(&mut self, n: Node<'r>, ty: Ty) -> Option<(Ty, String, String)> {
         if self.logic {
             return None;
         }
         let to = self.led(ty)?;
         let shown = self.show(to);
-        Some(format!(
-            "write `{}.*`, which is a `{shown}`",
-            self.stepped(n)
+        let value = self.stepped(n, 1);
+        Some((
+            to,
+            format!("write `{value}`, which has type `{shown}`"),
+            value,
         ))
     }
 

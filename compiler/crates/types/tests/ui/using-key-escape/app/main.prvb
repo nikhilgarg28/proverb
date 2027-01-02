@@ -3,7 +3,7 @@ use std::lifetime::Scope as S;
 fn escape(n: u32) {
     let outside;
     {
-        using n.lend() as r {
+        using *n.lend() as r {
             outside = r;
         }
     }

@@ -18,8 +18,8 @@ fn trim_word(word: &mut Word) needs(&Abort) {
     word.value %= 31;
 }
 fn trim(n: &mut u32) needs(&Abort) {
-    assert(n == 508);
-    n <<= 1; n >>= 2; n %= 31;
+    assert(*n == 508);
+    *n <<= 1; *n >>= 2; *n %= 31;
 }
 fn bits<T>(owner: &T, x: u32, count: u32) -> u32 needs(&Abort) {
     assert(count < 32);
@@ -30,7 +30,7 @@ fn ackermann(n: u32) -> u32 needs(&Abort) {
     assert(n < 13);
     8u32.wrapping_shl(n).wrapping_sub(3)
 }
-fn reset(n: &mut u32) -> u32 { n = 0; 1 }
+fn reset(n: &mut u32) -> u32 { *n = 0; 1 }
 fn parity(n: u32) -> bool { (n & 1) == (n % 2) }
 fn remainder(n: u32, divisor: u32) -> u32 {
     if divisor != 0 { n % divisor } else { 0 }
@@ -63,8 +63,8 @@ fn main() -> u32 needs(Abort) {
     n &= 255; n |= 256; n ^= 3; trim(&mut n);
     assert(n == word.value);
     let mut alias = &mut word.value;
-    assert(alias == 6); alias <<= 1;
-    assert(alias == 12);
+    assert(*alias == 6); *alias <<= 1;
+    assert(*alias == 12);
     let yes = true; let no = false;
     assert(bits(&yes, 2147483648, 31) == 2147483646);
     assert(bits(&no, 4294967295, 0) == 4294967295);
@@ -79,7 +79,7 @@ fn main() -> u32 needs(Abort) {
 fn boolean_bits_are_eager_and_keep_boolean_results() {
     compare(
         r#"
-fn tick(count: &mut u32, value: bool) -> bool { count = count.wrapping_add(1); value }
+fn tick(count: &mut u32, value: bool) -> bool { *count = count.wrapping_add(1); value }
 fn main() -> u32 needs(Abort) {
     let mut count = 0u32;
     assert(!(false & tick(&mut count, true)));
@@ -220,7 +220,7 @@ fn an_operator_runs_left_to_right_and_an_assignment_its_right_side_first() {
         compare(
             &format!(
                 r#"
-fn reset(x: &mut {ty}) -> (r: {ty}) gives(@(r === 2), @(final!(x) === 100)) {{ x = 100; 2 }}
+fn reset(x: &mut {ty}) -> (r: {ty}) gives(@(r === 2), @(final!(x) === 100)) {{ *x = 100; 2 }}
 fn main() -> u32 needs(Abort) {{
   let mut x: {ty} = 40;
   assert(x + reset(&mut x) == 42);

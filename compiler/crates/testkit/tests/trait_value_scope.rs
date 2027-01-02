@@ -82,15 +82,15 @@ fn a_payload_is_owned_or_borrowed_and_each_opening_is_fresh() {
             "fn borrow(m: &Message, other: &u32, stop: bool) -> &u32 {
             let Any::<F>(p) = &m;
             if stop { return other; }
-            p.1
+            &p.1
         }",
             None,
         ),
         (
             "fn early(m: &Message, stop: bool) -> &u32 {
             let Any::<F>(p) = &m;
-            if stop { return p.1; }
-            p.1
+            if stop { return &p.1; }
+            &p.1
         }",
             None,
         ),
@@ -107,11 +107,11 @@ fn a_payload_is_owned_or_borrowed_and_each_opening_is_fresh() {
             Some("core.check.move"),
         ),
         (
-            "fn detach(m: &Kept) -> u32 { let Any::<F>(p) = &m; eat(p) }",
+            "fn detach(m: &Kept) -> u32 { let Any::<F>(p) = &m; eat(*p) }",
             Some("core.check.hold"),
         ),
         (
-            "fn write(m: &Message) -> &mut u32 { let Any::<F>(p) = &m; p.1 }",
+            "fn write(m: &Message) -> &mut u32 { let Any::<F>(p) = &m; &mut p.1 }",
             Some("P0210"),
         ),
         (

@@ -30,16 +30,16 @@ fn zero(xs: &[Empty]) -> (ys: &[Zero]) gives(@(xs.len() === ys.len())) {
 
 fn main() -> u32 {
     let records = [Local { data: [1, 2, 3] }, Local { data: [40, 41, 42] }];
-    let empty = &headers(&records[..0]);
+    let empty = &*headers(&records[..0]);
     if empty.len() != 0 {
         return 1;
     }
     let zs = [Empty { data: [(), (), ()] }, Empty { data: [(), (), ()] }];
-    let z = &zero(&zs[..]);
+    let z = &*zero(&zs[..]);
     if z.len() != 2 {
         return 2;
     }
-    let view = &headers(&records[..]);
+    let view = &*headers(&records[..]);
     if view.len() != 2 || view[1].bytes[2] != 42 {
         return 3;
     }

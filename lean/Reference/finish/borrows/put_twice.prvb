@@ -4,7 +4,7 @@ struct N {
 }
 
 fn put(x: &mut u32, v: u32) gives(@(final!(x) === v)) {
-    x = v;
+    *x = v;
 }
 
 fn f(n: N) {

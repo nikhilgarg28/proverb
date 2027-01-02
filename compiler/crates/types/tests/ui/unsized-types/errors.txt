@@ -69,15 +69,15 @@ help: borrow it with `&mut` or `&`, in a parameter or a `needs` entry
 error[P0263]: `Merged<Journal, Cache>` is an unsized type, so it can't be given for the type parameter `N`
   --> app/main.prvb:28:51
    |
-28 | pub fn inferred(m: &mut Merged<Journal, Cache>) { generic(&mut m); }
-   |                                                   ^^^^^^^^^^^^^^^ a `Merged` only says what is borrowed, and has no values
+28 | pub fn inferred(m: &mut Merged<Journal, Cache>) { generic(m); }
+   |                                                   ^^^^^^^^^^ a `Merged` only says what is borrowed, and has no values
 help: borrow it with `&mut` or `&`, in a parameter or a `needs` entry
 
 error[P0263]: `<S as Source>::NeedsMut` may be an unsized type, so it can't be given for the type parameter `N`
   --> app/main.prvb:29:50
    |
-29 | pub fn written<S: Source>(n: &mut S::NeedsMut) { generic<S::NeedsMut>(&mut n); }
-   |                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ an implementation may choose an unsized type for `<S as Source>::NeedsMut`
+29 | pub fn written<S: Source>(n: &mut S::NeedsMut) { generic<S::NeedsMut>(n); }
+   |                                                  ^^^^^^^^^^^^^^^^^^^^^^^ an implementation may choose an unsized type for `<S as Source>::NeedsMut`
 help: borrow it with `&mut` or `&`, in a parameter or a `needs` entry
 
 warning[W0002]: the parameter `s` is never used

@@ -14,7 +14,7 @@ error[P0206]: `<` is not defined for `Point`
 6 | fn points(a: Point, b: Point, c: Point) -> bool { a < b <= c }
   |                                                     ^ `<` on `Point`
   |
-  = ordering is defined on numbers and characters, and on types that implement `PartialOrd`
+  = ordering is defined on numbers, characters, booleans and types that implement `PartialOrd`
 help: implement `PartialOrd` for `Point`
 
 error[P0213]: `===` is an operator of the logic, not of runtime code

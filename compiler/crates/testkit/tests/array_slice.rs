@@ -12,7 +12,7 @@ fn change(a: &mut [u32], i: usize) {
     if i < a.len() { a[i] = 42; }
 }
 fn size(a: &[u32]) -> usize { a.len() }
-fn tick(n: &mut u32) -> u32 needs(@(n === 0)) gives(@(final!(n) === 1)) { n = n + 1; n }
+fn tick(n: &mut u32) -> u32 needs(@(n === 0)) gives(@(final!(n) === 1)) { *n = *n + 1; *n }
 
 fn main() -> u32 needs(Abort) {
     let mut n = 0u32;
@@ -24,7 +24,7 @@ fn main() -> u32 needs(Abort) {
     let mut i = 4096usize;
     let last = &mut a[i..];
     i = 0;
-    change(&mut last, i);
+    change(last, i);
     assert(0usize < last.len());
     last[0]
 }
@@ -166,13 +166,13 @@ fn split_at_mut<T: ?Discard>(s: &mut [T], mid: usize) -> (a: &mut [T], b: &mut [
     gives(@(a === s[..mid]), @(b === s[mid..]),
           @(final!(s) === s.splice(0, mid, final!(a)).splice(mid, s.len(), final!(b))))
 {
-    (s[..mid], s[mid..])
+    (&mut s[..mid], &mut s[mid..])
 }
 
 fn paint(s: &mut [u32], mid: usize) -> bool {
     let n = s.len();
     if mid > n { return false; }
-    let (left, right) = &mut split_at_mut(&mut s, mid);
+    let (left, right) = split_at_mut(s, mid);
     if left.len() > 0 { left[0] = 20; }
     if right.len() > 0 { right[0] = 22; }
     left.len() == mid && right.len() == n - mid
@@ -202,10 +202,10 @@ fn exclusive_range_results_require_a_common_cut_on_the_same_parent() {
     use proverb_testkit::litmus;
 
     for (places, expected) in [
-        ("(s[mid..], s[..mid])", None),
-        ("(s[..mid], s[..])", Some("P0307")),
-        ("(s[..mid], s[..mid])", Some("P0307")),
-        ("(s[..], s[mid..])", Some("P0307")),
+        ("(&mut s[mid..], &mut s[..mid])", None),
+        ("(&mut s[..mid], &mut s[..])", Some("P0307")),
+        ("(&mut s[..mid], &mut s[..mid])", Some("P0307")),
+        ("(&mut s[..], &mut s[mid..])", Some("P0307")),
     ] {
         let text = format!(
             "fn parts(s: &mut [u32], mid: usize) -> (&mut [u32], &mut [u32])
@@ -225,12 +225,12 @@ fn splitting_keeps_the_parent_held_and_still_requires_bounds() {
 fn parts(s: &mut [u32], mid: usize) -> (&mut [u32], &mut [u32])
     needs(@(mid <= s.len()))
 {
-    (s[..mid], s[mid..])
+    (&mut s[..mid], &mut s[mid..])
 }
 "#;
     let early = r#"
 fn early(s: &mut [u32]) -> usize {
-    let (a, b) = &mut parts(&mut s, 0);
+    let (a, b) = parts(s, 0);
     let n = s.len();
     if a.len() == 0 { b.len() } else { n }
 }
@@ -273,7 +273,7 @@ fn wrong<T: ?Discard>(s: &[T], mid: usize) -> (a: &[T], b: &[T])
     needs(@(mid <= s.len()))
     gives(@(a === s[mid..]), @(b === s[..mid]))
 {
-    (s[..mid], s[mid..])
+    (&s[..mid], &s[mid..])
 }
 "#,
     );
@@ -288,7 +288,7 @@ fn split_at_mut<T: ?Discard>(s: &mut [T], mid: usize) -> (a: &mut [T], b: &mut [
     gives(@(a === s[..mid]), @(b === s[mid..]),
           @(final!(s) === s.splice(0, mid, final!(a)).splice(mid, s.len(), final!(b))))
 {
-    (s[..mid], s[mid..])
+    (&mut s[..mid], &mut s[mid..])
 }
 "#;
     for bad in [
@@ -309,7 +309,7 @@ fn at_mut<T: ?Discard>(s: &mut [T], i: usize) -> (e: &mut T)
     needs(@(i < s.len()))
     gives(@(e === s[i]), @(final!(s) === s.update(i, final!(e))))
 {
-    s[i]
+    &mut s[i]
 }
 "#;
     let report = proverb_testkit::litmus::report(accessor);
@@ -334,7 +334,7 @@ fn endpoint_loans_must_exclude_the_element_from_the_remainder() {
     ] {
         let text = format!(
             "fn parts(s: &mut [u32], i: usize) -> (&mut u32, &mut [u32])
-             needs(@(0 < s.len()), @(i < s.len())) {{ (s[{element}], s[{range}]) }}"
+             needs(@(0 < s.len()), @(i < s.len())) {{ (&mut s[{element}], &mut s[{range}]) }}"
         );
         let report = proverb_testkit::litmus::report(&text);
         let codes: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
@@ -353,14 +353,14 @@ pub fn at_mut<T: ?Discard>(s: &mut [T], i: usize) -> (e: &mut T)
     needs(@(i < s.len()))
     gives(@(e === s[i]), @(final!(s) === s.update(i, final!(e))))
 {
-    s[i]
+    &mut s[i]
 }
 fn via_loan<T>(s: &mut [T], i: usize, x: T)
     needs(@(i < s.len()))
     gives(@(final!(s) === s.update(i, x)))
 {
-    let y = &mut at_mut(&mut s, i);
-    y = x;
+    let y = &mut *at_mut(s, i);
+    *y = x;
 }
 "#;
     let report = proverb_testkit::litmus::report(text);
@@ -377,25 +377,25 @@ pub fn range<T: ?Discard>(s: &[T], lo: usize, hi: usize) -> (v: &[T])
     needs(@(lo <= hi && hi <= s.len()))
     gives(@(v === s[lo..hi]))
 {
-    s[lo..hi]
+    &s[lo..hi]
 }
 
 pub fn range_mut<T: ?Discard>(s: &mut [T], lo: usize, hi: usize) -> (v: &mut [T])
     needs(@(lo <= hi && hi <= s.len()))
     gives(@(v === s[lo..hi]), @(final!(s) === s.splice(lo, hi, final!(v))))
 {
-    s[lo..hi]
+    &mut s[lo..hi]
 }
 
 fn main() -> u32 {
     let mut a = [9u32, 20u32, 3u32, 8u32];
     {
-        let z = &range(&a[..], 4, 4);
+        let z = &*range(&a[..], 4, 4);
         if z.len() != 0 {
             return 6;
         }
-        let x = &range(&a[..], 1, 2);
-        let y = &range(&a[..], 2, 4);
+        let x = &*range(&a[..], 1, 2);
+        let y = &*range(&a[..], 2, 4);
         if x.len() != 1 {
             return 1;
         }
@@ -413,14 +413,14 @@ fn main() -> u32 {
         }
     }
     {
-        let v = &mut range_mut(&mut a[..], 1, 3);
+        let v = &mut *range_mut(&mut a[..], 1, 3);
         if v.len() != 2 {
             return 3;
         }
         if v.len() < 2 {
             return 3;
         }
-        let w = &mut range_mut(&mut v, 1, 2);
+        let w = &mut *range_mut(v, 1, 2);
         if w.len() != 1 {
             return 4;
         }
@@ -665,7 +665,7 @@ impl Gate for Permit {
 }
 fn forward<G: Gate>(g: &G, x: &mut u32) -> (r: &mut u32)
     needs(@(G::permits(x)))
-    gives(@(r === x), @(final!(r) === final!(x))) { g.borrow(&mut x) }
+    gives(@(r === x), @(final!(r) === final!(x))) { g.borrow(x) }
 "#;
     assert_eq!(litmus::report(source).all().count(), 0);
     let stale = source.replace("final!(cell) === final!(x)", "final!(cell) === x");
@@ -718,11 +718,11 @@ impl<T, const N: usize> View<T> for [T; N] {
 fn main() -> u32 needs(Abort) {
     let mut a = [0u32, 2u32];
     {
-        let v = &mut <[u32; 2] as View<u32>>::view_mut(&mut a);
+        let v = &mut *<[u32; 2] as View<u32>>::view_mut(&mut a);
         assert(v.len() == 2);
         v[1] = 42;
     }
-    let w = &<[u32; 2] as View<u32>>::view(&a);
+    let w = &*<[u32; 2] as View<u32>>::view(&a);
     assert(w.len() == 2);
     w[1]
 }
@@ -846,8 +846,8 @@ fn shared<T: Cell>(x: &T) -> &u32 { x.cell() }
 fn exclusive<T: Cell>(x: &mut T) -> &mut u32 { x.cell_mut() }
 fn main() -> u32 {
     let mut a = Cells { data: [0u32] };
-    exclusive(&mut a) = 42;
-    shared(&a)
+    *exclusive(&mut a) = 42;
+    *shared(&a)
 }
 "#;
     source::compare(text, "returns 42", false);
@@ -863,7 +863,7 @@ fn main() -> u32 {
     {
         let x = &mut a[i];
         i = 1;
-        x = 42;
+        *x = 42;
     }
     a[0]
 }
@@ -896,16 +896,16 @@ fn two<T: ?Discard>(s: &mut [T], i: usize, j: usize) -> (a: &mut T, b: &mut T)
     gives(@(a === s[i]), @(b === s[j]),
         @(final!(s) === s.update(i, final!(a)).update(j, final!(b))))
 {
-    (s[i], s[j])
+    (&mut s[i], &mut s[j])
 }
 fn main() -> u32 {
     let mut a = [0u32, 1u32];
     {
         let s = &mut a[..];
         if 1usize < s.len() {
-            let (x, y) = &mut two(&mut s, 0, 1);
-            x = 41;
-            y = 42;
+            let (x, y) = two(s, 0, 1);
+            *x = 41;
+            *y = 42;
         }
     }
     if a[0] != 41 { return 0; }
@@ -917,7 +917,10 @@ fn main() -> u32 {
     for (bad, expected) in [
         (accessor.replace(", @(!(i === j))", ""), "P0307"),
         (accessor.replace("!(i === j)", "!(i === 0)"), "P0307"),
-        (accessor.replace("(s[i], s[j])", "(s[i], s[i])"), "P0307"),
+        (
+            accessor.replace("(&mut s[i], &mut s[j])", "(&mut s[i], &mut s[i])"),
+            "P0307",
+        ),
         (accessor.replace("final!(b)", "final!(a)"), "P0312"),
     ] {
         let report = proverb_testkit::litmus::report(&bad);
@@ -1040,14 +1043,14 @@ impl<k: Lifetime> Generate for Cursor<k, RefMut<k, [u32]>> {
 fn paint<k: Lifetime>(r: RefMut<k, [u32]>) needs(&Alive<k>) {
     let f: Cursor<k, RefMut<k, [u32]>> = Cursor { source: Some(r) };
     for mut x in from_fn(f) {
-        x.deref_mut() = 17;
+        *x.deref_mut() = 17;
     }
 }
 fn main() -> u32 {
     let mut a = [5u32, 8u32, 13u32];
     {
         let s = &mut a[1..];
-        using s.lend_mut() as r {
+        using *s.lend_mut() as r {
             paint(r);
         }
     }
@@ -1181,7 +1184,7 @@ use std::lifetime::{split_first_ref_mut, Lifetime, RefMut, Alive};
 fn first<k: Lifetime>(r: RefMut<k, [u32]>) -> u32 needs(&Alive<k>) {
     match split_first_ref_mut(r) {
         Some((mut head, _tail)) => {
-            head.deref_mut() = 42;
+            *head.deref_mut() = 42;
             1
         },
         None => 0,
@@ -1191,12 +1194,12 @@ fn main() -> u32 {
     let mut a = [3u32];
     {
         let s = &mut a[1..];
-        let n = using s.lend_mut() as r { first(r) };
+        let n = using *s.lend_mut() as r { first(r) };
         if n != 0 { return 0; }
     }
     {
         let s = &mut a[..];
-        let n = using s.lend_mut() as r { first(r) };
+        let n = using *s.lend_mut() as r { first(r) };
         if n != 1 { return 0; }
     }
     a[0]
@@ -1214,14 +1217,14 @@ fn a_range_is_borrowed_beside_a_held_or_moved_part_of_its_parent() {
     for text in [
         "fn f(p: &mut P) -> usize { let y = &mut p.y; let k = n(&p.x[1..3]); y.k = 3; k }",
         "fn f(p: &mut P) -> usize {
-             match &mut p.z { Some(z) => { z = 3; n(&p.x[1..3]) }, None => 0 }
+             match &mut p.z { Some(z) => { *z = 3; n(&p.x[1..3]) }, None => 0 }
          }",
         "fn f(p: P) -> usize { let _y = p.y; n(&p.x[1..3]) }",
-        "fn at(q: &mut Q) -> (k: &mut u32) { q.k }
+        "fn at(q: &mut Q) -> (k: &mut u32) { &mut q.k }
          fn f(p: &mut P) -> usize {
-             let k = &mut at(&mut p.y);
+             let k = &mut *at(&mut p.y);
              let r = n(&p.x[1..3]);
-             k = 3;
+             *k = 3;
              r
          }",
     ] {
@@ -1258,7 +1261,7 @@ fn main() -> u32 {
     let mut a = [1u32, 2u32, 3u32];
     {
         let v = &mut a[..];
-        put(&mut v, 0, 10);
+        put(v, 0, 10);
         v[1] = 20;
         let w = &mut v[1..];
         w[1] = 30;
@@ -1271,7 +1274,7 @@ fn main() -> u32 {
     let mut g = Grid { rows: [[0u32; 3]; 2], tag: 7 };
     {
         let row = &mut g.rows[1][..];
-        put(&mut row, 2, 9);
+        put(row, 2, 9);
     }
     if g.rows[1][2] != 9 || g.rows[0][2] != 0 || g.tag != 7 { return 3; }
     if fill(&mut a, 14) != 3 || sum(&a[0..3]) != 42 { return 4; }
@@ -1332,7 +1335,7 @@ fn views_of_a_whole_array_share_their_facts() {
              }}"
         ),
         // the view keeps the array's length, whatever a callee says
-        "fn f(b: [u32; 3], key: u32) { let mut a = b; let v = &mut a[..]; touch(&mut v); three(&v); }"
+        "fn f(b: [u32; 3], key: u32) { let mut a = b; let v = &mut a[..]; touch(v); three(&v); }"
             .to_owned(),
         // an element written through the view is the array's
         "fn f() { let mut a = [7u32, 1u32, 2u32]; { let v = &mut a[..]; v[0] = 9; } nine(a[0]); }"
@@ -1358,7 +1361,7 @@ fn views_of_a_whole_array_share_their_facts() {
         format!(
             "fn f(b: [u32; 3], key: u32) {{ let mut a = b; a[..].sort(); touch(&mut a[..]); {search} a[..].binary_search(&key); }}"
         ),
-        "fn f() { let mut a = [7u32, 9u32, 2u32]; let v = &mut a[..]; touch(&mut v); nine(v[1]); }"
+        "fn f() { let mut a = [7u32, 9u32, 2u32]; let v = &mut a[..]; touch(v); nine(v[1]); }"
             .to_owned(),
     ] {
         let report = proverb_testkit::litmus::report(&program(&body));

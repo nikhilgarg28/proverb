@@ -20,7 +20,7 @@ struct Entry {
 
 // With `n` at 4, the second test would read past the end of `a`, so it must not run.
 fn ok(b: [u8; 5]) -> bool {
-    Entry::check(&b.view<[u8]>())
+    Entry::check(b.view<[u8]>())
 }
 
 fn main() {}

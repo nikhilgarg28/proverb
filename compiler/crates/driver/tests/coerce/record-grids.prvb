@@ -61,7 +61,7 @@ fn set_last(ys: &mut [Wire], y: u8) needs(@(0 < ys.len())) {
 fn main() -> u32 {
     let mut list = [Local { a: 1, b: 2 }, Local { a: 3, b: 4 }];
     {
-        let ys = &mut items(&mut list[..]);
+        let ys = items(&mut list[..]);
         if ys.len() != 2 || ys[1].x != 3 {
             return 1;
         }
@@ -72,7 +72,7 @@ fn main() -> u32 {
         return 2;
     }
     {
-        let none = &mut items(&mut list[..0]);
+        let none = items(&mut list[..0]);
         if none.len() != 0 {
             return 3;
         }
@@ -83,7 +83,7 @@ fn main() -> u32 {
         Page { rows: [Local { a: 3, b: 3 }, Local { a: 4, b: 4 }], n: 8 },
     ];
     {
-        let ys = &mut pages(&mut book[..]);
+        let ys = pages(&mut book[..]);
         if ys.len() != 2 || ys[1].rows[1].x != 4 || ys[1].n != 8 {
             return 4;
         }
@@ -99,13 +99,13 @@ fn main() -> u32 {
         [Local { a: 5, b: 5 }, Local { a: 6, b: 6 }],
     ];
     {
-        let view = &rows(&g[..]);
+        let view = rows(&g[..]);
         if view.len() != 3 || view[2][1].x != 6 {
             return 6;
         }
     }
     {
-        let ys = &mut edit(&mut g);
+        let ys = edit(&mut g);
         ys[1][0].x = 33;
         ys[2][1].y = 66;
     }

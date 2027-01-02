@@ -86,7 +86,7 @@ error[P0206]: `<` is not defined for `T`
 31 | fn equality_only<T: CanCompare>(a: T, b: T) -> bool { a < b }
    |                                                         ^ `<` on `T`
    |
-   = ordering is defined on numbers and characters, and on types that implement `PartialOrd`
+   = ordering is defined on numbers, characters, booleans and types that implement `PartialOrd`
 
 error[P0206]: `==` is not defined for `T`
   --> app/main.prvb:32:51
@@ -156,7 +156,7 @@ error[P0206]: `>=` is not defined for `Wrapper<bool>`
 55 | fn unranked(a: Wrapper<bool>, b: Wrapper<bool>) -> bool { a >= b }
    |                                                             ^^ `>=` on `Wrapper<bool>`
    |
-   = ordering is defined on numbers and characters, and on types that implement `PartialOrd`
+   = ordering is defined on numbers, characters, booleans and types that implement `PartialOrd`
 help: check the bounds on the `PartialOrd` implementation for `Wrapper`
 
 error[P0206]: `==` is not defined for `Conditional<Missing>`
@@ -248,31 +248,4 @@ error[P0206]: `==` is not defined for `Conditional<Missing>`
     |
     = equality is defined on primitive types, and on types that implement `PartialEq`
 help: check the bounds on the `PartialEq` implementation for `Conditional`
-
-error[P0225]: `u32` does not implement `Deref`
-   --> app/main.prvb:118:49
-    |
-118 | fn read_through(n: &mut u32, r: &u32) -> u32 { n.* = r.* + 1u32; n.* }
-    |                                                 ^^ `.*` on `u32`
-    |
-    = `x.*` is the value that `x` leads to, as a `Box` or a `Ref` does
-help: `n` is the place it was lent, so write `n`
-
-error[P0225]: `u32` does not implement `Deref`
-   --> app/main.prvb:118:55
-    |
-118 | fn read_through(n: &mut u32, r: &u32) -> u32 { n.* = r.* + 1u32; n.* }
-    |                                                       ^^ `.*` on `u32`
-    |
-    = `x.*` is the value that `x` leads to, as a `Box` or a `Ref` does
-help: `r` is the place it was lent, so write `r`
-
-error[P0225]: `u32` does not implement `Deref`
-   --> app/main.prvb:118:67
-    |
-118 | fn read_through(n: &mut u32, r: &u32) -> u32 { n.* = r.* + 1u32; n.* }
-    |                                                                   ^^ `.*` on `u32`
-    |
-    = `x.*` is the value that `x` leads to, as a `Box` or a `Ref` does
-help: `n` is the place it was lent, so write `n`
 

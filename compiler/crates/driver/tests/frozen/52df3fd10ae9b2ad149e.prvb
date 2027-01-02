@@ -7,8 +7,8 @@ fn put<T: ?Discard>(next: T, p: &mut Slot<T>) -> (out: &mut T)
     needs(@(match p { Slot::Full(_) => false, Slot::Empty => true }))
     gives(@(final(p) === Slot<T>::Full(final(out)))) {
 
-    let old = p;
-    p = Slot::Full(next);
+    let old = *p;
+    *p = Slot::Full(next);
     consume_empty(old);
     match &mut p { Slot::Full(v) => v, Slot::Empty => unreachable(_) }
 }
@@ -21,9 +21,9 @@ fn redeem(t: Ticket) -> u32 {
 fn main() -> u32 {
     let mut p: Slot<Ticket> = Slot::Empty;
     {
-        let v = &mut put(Ticket { code: 7u32 }, &mut p);
-        let old = v;
-        v = Ticket { code: 42u32 };
+        let v = &mut *put(Ticket { code: 7u32 }, &mut p);
+        let old = *v;
+        *v = Ticket { code: 42u32 };
         let prior = redeem(old);
     }
     match { p } { Slot::Full(x) => redeem(x), Slot::Empty => 0 }

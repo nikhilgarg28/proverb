@@ -47,16 +47,16 @@ error[P0210]: a shared accessor yields a read-only place, so this place cannot b
    |                                                 ^^^^^^^^^^^^^^ the accessor returns by `&`
 
 error[P0220]: only a place can be borrowed
-  --> app/main.prvb:19:45
+  --> app/main.prvb:19:46
    |
-19 | fn implicit_temporary(p: &Packet) -> &u32 { p.owned().value }
-   |                                             ^^^^^^^^^^^^^^^ a value, not a place
+19 | fn implicit_temporary(p: &Packet) -> &u32 { &p.owned().value }
+   |                                              ^^^^^^^^^^^^^^^ a value, not a place
    |
    = an accessor yields a place: a parameter it borrows, a part of one, or what another accessor yields
 
 error[P0210]: a shared accessor yields a read-only place, so this place cannot be borrowed by `&mut`
-  --> app/main.prvb:22:40
+  --> app/main.prvb:22:50
    |
-22 |     if first { p.edit().value } else { p.view().value }
-   |                                        ^^^^^^^^^^^^^^ the accessor returns by `&`
+22 |     if first { &mut p.edit().value } else { &mut p.view().value }
+   |                                                  ^^^^^^^^^^^^^^ the accessor returns by `&`
 
