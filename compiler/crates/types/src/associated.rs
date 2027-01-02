@@ -116,6 +116,16 @@ impl Head {
             // A tuple/array head cannot match a nominal or primitive receiver.
             return None;
         }
+        // An unknown receiver can only affect Type::Item lookup if
+        // its trait declares an associated type. In particular adding a
+        // method-only blanket need not discard every stored signature.
+        if root.is_none()
+            && !trait_decl
+                .child(K::ItemList)
+                .is_some_and(|n| n.children().any(|m| m.kind() == K::TypeItem))
+        {
+            return None;
+        }
         let head = Head {
             file,
             node: declaration.index(),
