@@ -9,7 +9,12 @@ pub(super) struct Folds {
 }
 
 impl Folds {
-    pub fn new(p: &Program, f: &Function, borrowed: &[bool]) -> Self {
+    pub fn new(
+        p: &Program,
+        f: &Function,
+        borrowed: &[bool],
+        slots: &proverb_codegen::slots::Plan,
+    ) -> Self {
         let mut uses = vec![0; f.locals.len()];
         for param in &f.params {
             uses[param.local.0] += 1;
@@ -24,6 +29,10 @@ impl Folds {
                 continue;
             };
             for pair in children.windows(2) {
+                // `slots` may drop either one, and a call must not go with it
+                if !pair.iter().all(|&s| slots.keeps(s)) {
+                    continue;
+                }
                 let Stmt::Assign(dest, value) = &f.statements[pair[0].0] else {
                     continue;
                 };

@@ -1206,7 +1206,7 @@ impl Fx<'_, '_> {
     }
 
     /// A union type (`types.union`): an enum that stores no tag.
-    fn is_union(&self, t: &Ty) -> bool {
+    pub(super) fn is_union(&self, t: &Ty) -> bool {
         matches!(t, Ty::Named { name, .. }
             if declared(&self.cx.p.enums, name).is_some_and(|d| d.union))
     }
@@ -5224,7 +5224,10 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     // No program is built with a value of a type that asks for no alignment.
     // A shared body need not lay out what it points to.
     let mut ended = vec![];
-    let mut see = |t: &Ty| {
+    let mut see_type = |t: &Ty, owned: bool| {
+        // An array loan passes its address. Constructing an array by
+        // value needs the layout of its elements.
+        concrete |= owned && matches!(t, Ty::Array { elem, .. } if mentions_param(elem));
         // A constructor record includes the tables its drop glue reads
         // on entry. Specialize if one must be built from a blanket.
         concrete |= cx.is_misaligned(t)
@@ -5239,7 +5242,18 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
             });
         drop_targets(cx, t, &mut ended);
     };
-    sig.signature_types().for_each(&mut see);
+    for (_, (mode, t)) in &sig.params {
+        see_type(t, *mode == CMode::Val);
+    }
+    match &sig.ret {
+        FnResult::Owned { ty } => see_type(ty, true),
+        FnResult::Places { components } => {
+            for (_, t) in components {
+                see_type(t, false);
+            }
+        }
+    }
+    let mut see = |t: &Ty| see_type(t, true);
     match (&uses, cx.body_slot(name)) {
         (c::Uses::Of(body), _) => body.written_types(&mut see),
         (c::Uses::Saved(_), Some(slot)) => cx.p.bodies.written_types(slot, &mut see),

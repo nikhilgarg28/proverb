@@ -10,7 +10,7 @@ use crate::from_typed::arrays::array_length;
 use crate::from_typed::search::{CtorValue, compares, decided, prop, split_fact};
 use crate::from_typed::term::{
     Along, At, Tm, args_of, bool_const, bool_eq, bool_value, eq_at, equation, field, has_loose,
-    head_const, is_const, is_nat, konst, negation, tm,
+    head_const, is_const, is_nat, konst, negation, spine, tm,
 };
 use crate::from_typed::{decisions, powers};
 use proverb_core::chapter13::terms::{Terms, View, mk};
@@ -18,6 +18,23 @@ use proverb_store::terms::Store;
 
 /// The largest `n` whose `pow2(n)` is written out.
 const BITS: u32 = 1024;
+
+/// `t = v`, where `t` is an element of the list of `[v; n]`: at any index
+/// and for any `n`, which the kernel's evaluation needs as numerals.
+fn repeated_element(st: &mut Store, t: Tm) -> Option<Along> {
+    let (_, levels, args) = spine(st, t)?;
+    let (&[u], &[ty, mut list, i, bound]) = (&levels[..], &args[..]) else {
+        return None;
+    };
+    while let Some([_, _, pair]) = args_of(st, list, "PSigma.fst")
+        && let Some([_, _, of, _]) = args_of(st, pair, "PSigma.mk")
+    {
+        list = of;
+    }
+    let [_, n, v] = args_of(st, list, "List.replicate")?;
+    let h = tm!(st, ["List.get_replicate" @[u] ty n v i bound]);
+    Some(At { ty, level: u }.along(t, v, h))
+}
 
 impl Table {
     /// Join and compute until nothing new follows.
@@ -287,6 +304,9 @@ impl Table {
     /// facts of the call name.
     fn element(&mut self, cx: Cx, st: &mut Store, n: NodeId) {
         let term = self.term(n);
+        if let Some(value) = repeated_element(st, term) {
+            return self.computes(cx, st, n, value);
+        }
         let Some(value) = cx.k.whnf(st, cx.l, &term) else {
             return;
         };

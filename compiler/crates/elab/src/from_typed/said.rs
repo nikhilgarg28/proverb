@@ -79,6 +79,7 @@ said! {
         logic_cycles: Vec<String>,
         dependent_results: DependentResult,
         result_tuples: results::ResultTuple,
+        field_tests: Vec<(usize, String, String)>,
         source_logic: bool,
         law_calls: (String, String, restate::Calls<c::TmTree>),
         runtime_calls: restate::Calls<restate::Input>,

@@ -326,7 +326,11 @@ impl<'a> Edit<'a> {
         self.import(&files, &mut found, &mut names)?;
         let mut expanded = Vec::new();
         for (id, _) in &self.written {
-            comparison_derives::expand_file(self.world, *id);
+            // The edit has already assigned IDs to the written declarations.
+            // A new companion also needs an ID in the module's name table.
+            if comparison_derives::expand_file(self.world, *id).is_some() {
+                return None;
+            }
             let file = self.world.file(*id);
             let given = &self.given[id.0 as usize - self.first].parsed;
             if file.parsed.diags.len() != given.diags.len() {

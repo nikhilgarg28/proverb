@@ -1,0 +1,5 @@
+//~ exit 42
+use std::partial::Partible;
+#[derive(Partible)] struct Own { x: u32 }
+impl Own { fn uninit() -> u32 { 42 } }
+fn main()->u32 { Own::uninit() }

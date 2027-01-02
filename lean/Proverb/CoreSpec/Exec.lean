@@ -1635,6 +1635,12 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let (T, t, S1) ← operand K D O S o
     need (O.copy T || n == .lit 1) (err "core.syntax.statements" "[o; n] copies a value that is not Copy")
     pure (.array T n, K.repeated T t n, S1)
+  | .repeatedVariant ty v n => do
+    need (ty != .bool) (err "core.check.array.variant" "a bool is a constant")
+    let some Us := payloadOf D ty v | throw (err "core.check.array.variant" s!"no variant {v}")
+    -- a field that is erased could be a permission, of which there is one
+    need Us.isEmpty (err "core.check.array.variant" s!"the variant {v} has fields")
+    pure (.array ty n, K.repeated ty (K.variant ty v []) n, S)
   | .len p => do
     let (rp, T, c) ← place K D O S p
     let .whole t := c | throw (err "core.check.len" "the place is not whole")
@@ -2341,7 +2347,7 @@ def noStatic (b : Bool) : Chk Unit :=
 
 /-- `ErasedRVal`. -/
 def erasedRVal : RVal Tm LT → Chk Unit
-  | .term _ => pure ()
+  | .term _ | .repeatedVariant .. => pure ()
   | .use o => noStatic o.noStatic
   | .call f as ls _ _ => do
     let some fs := D.sig f.callee f.evidence | throw (noSig f.callee)

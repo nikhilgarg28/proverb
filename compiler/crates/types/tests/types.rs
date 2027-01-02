@@ -3584,6 +3584,30 @@ fn closed<T: Format + Closed>(x: Marker<T>) -> Message { Any(tag(x)) }
 }
 
 #[test]
+fn slot_repeat_distinguishes_a_constructor_from_a_value() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        r#"
+use std::heap::Slot;
+fn empty<T: ?Discard>() -> [Slot<T>; 2] { [Slot::Uninit; 2] }
+fn local<T: ?Discard>(s: Slot<T>) -> [Slot<T>; 2] { [s; 2] }
+fn filled<T: ?Discard>(x: T) -> [Slot<T>; 2] { [Slot::Init(x); 2] }
+"#,
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let rendered = checked.render(&resolved);
+    assert_eq!(checked.errors(), 2, "{rendered}");
+    assert_eq!(
+        rendered.matches("a repeated value must be Copy").count(),
+        2,
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("[s; 2]") && rendered.contains("[Slot::Init(x); 2]"),
+        "{rendered}"
+    );
+}
+
+#[test]
 fn a_pointer_model_receiver_is_already_a_logical_value() {
     use proverb_typed::{DeclKind, ExprKind};
     let (std, types) = prefix();

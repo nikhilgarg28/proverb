@@ -44,3 +44,25 @@ RFC 0140 already took option (a) as `core.asm.select`, which Nikhil accepted
 on 2026-12-25. They confirmed the choice for slots (RFC 0216) on 2026-12-31. Both
 core checkers and the elaborator now follow it, so the function above is
 accepted.
+
+### 2026-12-31, RFC 0216 Step 5
+
+This also blocks the result contracts of `std::partial::Slot::get` and
+`get_mut`. In job 827 the shared accessor below reached the return and
+failed P0312 on the equality. The exclusive loan also needs the equality
+for the restored slot. RFC 0216 accepts the API. The choice of how to
+express the payload fact in Core is still U1 above.
+
+```proverb-loose
+use std::heap::Slot;
+
+fn get<T: ?Discard + ?Send>(s: &Slot<T>) -> (x: &T)
+    needs(@(matches!(s, Slot::Init(_))))
+    gives(@(s === Slot::Init(x)))
+{
+    match &s {
+        Slot::Init(v) => v,
+        Slot::Uninit => unreachable(_),
+    }
+}
+```

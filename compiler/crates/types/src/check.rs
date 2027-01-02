@@ -11514,7 +11514,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                     let selected = match self.kind(receiver) {
                         Kind::Adt(id, _) => self.find_method(id, &name, last, true, Some(receiver)),
-                        Kind::Slice(_) | Kind::Array(..) => self
+                        // Self::value inside the trait implementation keeps
+                        // that implementation's receiver even when another
+                        // trait supplies a namesake (gen.member.qualified).
+                        Kind::Slice(_)
+                        | Kind::Array(..)
+                        | Kind::Int(_)
+                        | Kind::Nat
+                        | Kind::LogicInt
+                        | Kind::Bool
+                        | Kind::Char
+                        | Kind::Float(_)
+                        | Kind::Tuple(_) => self
                             .f
                             .owner
                             .and_then(|owner| {
@@ -11526,12 +11537,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             })
                             .unwrap_or_else(|| {
                                 let kind = self.kind(receiver);
-                                if self
-                                    .cx
-                                    .sigs
-                                    .primitive_methods
-                                    .get(&kind.method_key())
-                                    .is_some_and(|ms| ms.contains_key(&name))
+                                if !matches!(kind, Kind::Slice(_) | Kind::Array(..))
+                                    || self
+                                        .cx
+                                        .sigs
+                                        .primitive_methods
+                                        .get(&kind.method_key())
+                                        .is_some_and(|ms| ms.contains_key(&name))
                                 {
                                     let shown = self.show(receiver);
                                     self.find_primitive_method(receiver, &shown, &name, last, true)
@@ -11539,14 +11551,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                     Method::Unknown
                                 }
                             }),
-                        Kind::Int(_)
-                        | Kind::Nat
-                        | Kind::LogicInt
-                        | Kind::Bool
-                        | Kind::Char
-                        | Kind::Float(_)
-                        | Kind::Tuple(_)
-                        | Kind::Std(..) => {
+                        Kind::Std(..) => {
                             let shown = self.show(receiver);
                             self.find_primitive_method(receiver, &shown, &name, last, true)
                         }
@@ -12813,9 +12818,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.undetermined(n, f, &targs);
         }
         self.record_input_indices(n, f, &targs);
+        // A repeat needs the resolved initializer even when the caller
+        // requested diagnostics alone and the method is monomorphic.
         // `*f(..)` is the place that an `f` which returns by a borrow returns
         let borrows = self.f.ret_mode != Mode::Val || f.ret_mode != Mode::Val;
-        if self.cx.locals || self.logic || !f.generics.is_empty() || borrows {
+        if self.cx.locals || self.logic || !f.generics.is_empty() || borrows || f.name == "uninit" {
             self.calls.push((n.index(), fid, targs.clone()));
         } else if self
             .contract_call
@@ -17963,6 +17970,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
         self.require_kept(p, ty, self.consumes_temporary(e));
     }
 
+    /// Whether `e` is written as a variant that has no fields, which
+    /// `[e; N]` makes new for each element (`types.array.repeat`).
+    fn is_fieldless_variant(&self, e: Node<'r>) -> bool {
+        match e.kind() {
+            K::ParenExpr => first_expr(e).is_some_and(|v| self.is_fieldless_variant(v)),
+            K::CallExpr => first_expr(e).is_some_and(|f| self.is_fieldless_variant(f)),
+            K::PathExpr => last_segment(e).is_some_and(|name| {
+                match self.cx.reader.def(self.file, name.index()) {
+                    Some(Def::Variant(id, i)) => (self.cx.sigs.adts.get(&id))
+                        .is_some_and(|a| a.variants[i as usize].payload.is_empty()),
+                    _ => false,
+                }
+            }),
+            _ => false,
+        }
+    }
+
     /// A constructor temporary can be borrowed for the call, but
     /// matching it by value consumes it even if every field is ignored.
     fn consumes_temporary(&self, e: Node<'r>) -> bool {
@@ -18676,8 +18700,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some(l) => self.repeat_count(*l),
             None => self.unknown(),
         };
+        let fresh = parts.first().is_some_and(|&value| {
+            let call = unparen(value);
+            call.kind() == K::CallExpr
+                && self
+                    .calls
+                    .iter()
+                    .rev()
+                    .find(|(at, _, _)| *at == call.index())
+                    .is_some_and(|(_, f, _)| {
+                        partial_initializer(
+                            &self.cx.reader,
+                            self.cx.sigs,
+                            &self.cx.sigs.fns[f.0 as usize],
+                        )
+                    })
+        });
+        let variant = (parts.first()).is_some_and(|e| self.is_fieldless_variant(*e));
         // logical code names one value many times and copies nothing
-        if !self.logic {
+        if !variant && !fresh && !self.logic {
             self.repeats.push((n.span(), elem, len));
         }
         self.mk(Kind::Array(elem, len))
@@ -19530,8 +19571,34 @@ fn proposition_of(proof: Node<'_>) -> Option<Node<'_>> {
     proof.child(K::ParenExpr).or_else(|| proof.child(K::Lit))
 }
 
+/// The trait member or its generated inherent forwarder. An unrelated
+/// inherent method with the same name keeps ordinary repeat semantics.
+pub(crate) fn partial_initializer(reader: &Reader<'_>, sigs: &Sigs, f: &FnSig) -> bool {
+    if f.name != "uninit" || f.receiver.is_some() || !f.params.is_empty() {
+        return false;
+    }
+    let Some(tr) = reader.std().std_item("partial", "Partible") else {
+        return false;
+    };
+    if f.trait_owner == Some(tr) {
+        return true;
+    }
+    let Some(owner) = f.owner else { return false };
+    let imp = &sigs.impls[owner.0 as usize];
+    match &imp.interface {
+        Some((Def::Item(id), _)) => *id == tr,
+        None => reader
+            .std()
+            .file(f.file)
+            .expansion
+            .as_ref()
+            .is_some_and(|e| reader.node(f.file, f.node).span().start >= e.written),
+        _ => false,
+    }
+}
+
 /// `e` without the parentheses around it.
-fn unparen(mut e: Node<'_>) -> Node<'_> {
+pub(crate) fn unparen(mut e: Node<'_>) -> Node<'_> {
     while e.kind() == K::ParenExpr
         && let Some(inner) = e.children().find(|c| !c.is_token())
     {

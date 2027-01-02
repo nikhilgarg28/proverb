@@ -4993,6 +4993,7 @@ impl<'a> Emit<'a> {
                     return Err(wrong());
                 };
                 t::ExprKind::Repeat {
+                    fresh: false,
                     value: Box::new(self.constant_expr(at, value, elem, scope)?),
                     len,
                 }
@@ -5094,6 +5095,7 @@ impl<'a> Emit<'a> {
                     return Err(wrong());
                 };
                 t::ExprKind::Repeat {
+                    fresh: false,
                     value: Box::new(self.constant_expr(at, value, elem, scope)?),
                     len,
                 }
@@ -6223,7 +6225,16 @@ impl<'a> Emit<'a> {
                 let t::Ty::Array { len, .. } = self.tys[ty.0 as usize].clone() else {
                     return unsupported(n, "a repeated value of another type than an array");
                 };
-                t::ExprKind::Repeat { value, len }
+                let operand = crate::check::unparen(n.children().find(|c| !c.is_token()).unwrap());
+                let fresh = operand.kind() == K::CallExpr
+                    && self.body.calls.get(&operand.index()).is_some_and(|call| {
+                        crate::check::partial_initializer(
+                            &crate::items::Reader::new(self.resolved),
+                            self.sigs,
+                            &self.sigs.fns[call.function.0 as usize],
+                        )
+                    });
+                t::ExprKind::Repeat { value, len, fresh }
             }
             K::Block => t::ExprKind::Block(self.passing_block(n)?),
             K::IfExpr => {

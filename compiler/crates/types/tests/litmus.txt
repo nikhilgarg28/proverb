@@ -303,22 +303,27 @@ ops-using/tuple-of-values-is-no-scope.reject.prvb: P0225
 ops-using/using-block-value.accept.prvb: P0200
 ops-using/using-enter-called.reject.prvb: P0229
 ops-using/using-in-loop.accept.prvb: P0203
-partial/array-of-structs.accept.prvb: P0203
-partial/array-of-structs.reject.prvb: P0203
-partial/derive-with-enum-field.accept.prvb: P0203
-partial/drop-array.accept.prvb: P0203
-partial/drop.accept.prvb: P0203
+partial/derive-dependent-field.reject.prvb: P0225
+partial/derive-on-enum.reject.prvb: P0225
+partial/derive-with-drop.reject.prvb: P0225
+partial/derive-with-permission.reject.prvb: P0225
+partial/derive-with-phantom.reject.prvb: P0225
+partial/derive-with-proof.reject.prvb: P0225
 partial/finish-array.accept.prvb: P0203
 partial/finish-array.reject.prvb: P0203
-partial/finish-borrowed.accept.prvb: P0203 P0202
-partial/finish-box.accept.prvb: P0203 P0230
+partial/finish-borrowed.accept.prvb: P0202
+partial/finish-box.accept.prvb: P0230
 partial/finish-empty.accept.prvb: P0203
 partial/finish-slice.accept.prvb: P0203
-partial/finish.accept.prvb: P0203
-partial/finish.reject.prvb: P0203
-partial/generic.reject.prvb: P0203
-partial/nested.accept.prvb: P0203
+partial/generic.accept.prvb: P0225
+partial/nested.accept.prvb: P0225 P0203 P0225 P0203
 partial/nested.reject.prvb: P0203
+partial/open-borrowed.reject.prvb: P0200
+partial/private-field.reject.prvb: P0225
+partial/repeat.reject.prvb: P0225
+partial/slot-discard.reject.prvb: P0225
+partial/slot-get-mut.accept.prvb: P0203
+partial/slot.accept.prvb: P0203
 partial/spare-left.reject.prvb: P0203
 partial/spare-not-ended.reject.prvb: P0203
 partial/spare.accept.prvb: P0203
@@ -443,14 +448,9 @@ type-numeric/statement-result.reject.prvb: P0200
 type-numeric/target-type-identity.reject.prvb: P0200
 type-numeric/tuple-arity.reject.prvb: P0206
 type-numeric/unsigned-negation.reject.prvb: P0206
-types-array/repeat-none-any-type.accept.prvb: P0225
-types-array/repeat-none-linear-dropped.reject.prvb: P0225
-types-array/repeat-none-linear.accept.prvb: P0225
-types-array/repeat-union-variant.accept.prvb: P0225
 types-array/repeat-variable-that-is-none.reject.prvb: P0225
 types-array/repeat-variant-with-a-permission.reject.prvb: P0225
 types-array/repeat-variant-with-a-value.reject.prvb: P0225
-types-array/repeat-variant-with-drop.accept.prvb: P0225
 types-class/copy-generic-bound.reject.prvb: P0225
 types-class/copy-generic-field.reject.prvb: P0215
 types-class/copy-generic-own-drop.reject.prvb: P0215 P0225

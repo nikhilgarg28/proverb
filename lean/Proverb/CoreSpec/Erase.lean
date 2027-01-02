@@ -1639,7 +1639,18 @@ partial def forcedSpecialize : List String :=
     else match P.bodies.lookup n with
       | none => some n
       | some b =>
-        if (sigTys sig ++ stmtTys b).any (fun t => misaligned P t || needsRecordTable P t) || callsDynamicPointer sig b then some n
+        -- Borrowing an array passes just the address. Constructing one
+        -- by value needs the layout of its elements.
+        let needsStride := fun (t : Kernel.Ty) => match t with
+          | .array elem _ => mentionsParam elem
+          | _ => false
+        let owned := sig.params.any (fun (_, mode, t) => mode == .val && needsStride t) ||
+          match sig.ret with
+          | .owned t => needsStride t
+          | .places _ => false
+        if owned || (stmtTys b).any needsStride ||
+           (sigTys sig ++ stmtTys b).any (fun t => misaligned P t || needsRecordTable P t) ||
+           callsDynamicPointer sig b then some n
         else none
   go required
 
@@ -4439,6 +4450,16 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
       if (← liftE (rty P t)) matches .array _ 0 then pure (some (.array []))
       else pure (some (.arrayRepeat o))
     | none => throwE (unsupported "an array of logical values")
+  | .repeatedVariant ty v _ => do
+    let ty ← liftM (closeTy P ty)
+    let rt ← liftE (rty P ty)
+    if !rt.isRuntime then throwE (unsupported "an array of logical values")
+    let vs ← liftE (enumVariants P ty)
+    let some vi := vs.findIdx? (·.1 == v)
+      | throwE (unsupported "a variant its enum does not declare")
+    let one ← liftM (temp rt)
+    emit (.assign ⟨one, []⟩ (.enum rt.show vi []))
+    return some (.arrayRepeat (.read ⟨one, []⟩))
   | .len p => do
     let .whole path source ← place P p
       | throwE (unsupported "the length of a place that is not whole")

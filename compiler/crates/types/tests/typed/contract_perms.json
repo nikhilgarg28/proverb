@@ -3,7 +3,7 @@
   "paths": [
     "contract_perms::Asserted"
   ],
-  "file": 87,
+  "file": 88,
   "module": "contract_perms",
   "node": 33,
   "tys": [],
@@ -29,7 +29,7 @@
     "contract_perms::Assurance",
     "foundation::perm::Fungible"
   ],
-  "file": 87,
+  "file": 88,
   "module": "contract_perms",
   "node": 9,
   "tys": [],
@@ -69,7 +69,7 @@
     "foundation::perm::Fungible",
     "foundation::perm::impl#1e0914634eefb0d953a226fcae9d9f4c233069c1098c5a9450ef2c42e855a5d1"
   ],
-  "file": 87,
+  "file": 88,
   "module": "contract_perms",
   "node": 41,
   "tys": [
@@ -130,7 +130,7 @@
     "contract_perms::guarded",
     "contract_perms::Assurance"
   ],
-  "file": 87,
+  "file": 88,
   "module": "contract_perms",
   "node": 61,
   "tys": [
@@ -241,7 +241,7 @@
     "contract_perms::Asserted",
     "contract_perms::impl#d8fc1da97853b03da2991324a54bc1e9bb8402ad0b2c6a33084c9ea051f20fd5"
   ],
-  "file": 87,
+  "file": 88,
   "module": "contract_perms",
   "node": 109,
   "tys": [
@@ -372,7 +372,7 @@
   "paths": [
     "contract_perms::halve"
   ],
-  "file": 87,
+  "file": 88,
   "module": "contract_perms",
   "node": 156,
   "tys": [

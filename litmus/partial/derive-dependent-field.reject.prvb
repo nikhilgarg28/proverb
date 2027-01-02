@@ -1,0 +1,10 @@
+//~ question: May a field depend on a value that could still be empty?
+//~ spec: partial.derive.reject
+// Regression for the accepted rule in RFC 0216.
+
+use std::partial::Partible;
+
+struct Tag<n: Nat> { value: u32 }
+
+#[derive(Partible)] //~ error[P0225]: the type of `tag` depends on `n`
+struct Row { n: u32, tag: Tag<{model!(n)}> }
