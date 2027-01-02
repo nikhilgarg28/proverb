@@ -898,6 +898,7 @@ mod tests {
                     tag_values: if declared { vec![1, 9] } else { vec![] },
                     phantom: false,
                     derived_drop: false,
+                    closed: vec![],
                 });
             }
             c::terms::with_ids(&mut st, || {
