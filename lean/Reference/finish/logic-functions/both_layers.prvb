@@ -1,2 +1,7 @@
-logic fn id(x: bool) -> bool { x }
-logic fn both_layers(a: bool) -> @(id(id(a)) === unfold!(id(unfold!(id(a))))) { _ }
+logic fn id(x: bool) -> bool {
+    x
+}
+
+logic fn both_layers(a: bool) -> @(id(id(a)) === unfold!(id(unfold!(id(a))))) {
+    _
+}
