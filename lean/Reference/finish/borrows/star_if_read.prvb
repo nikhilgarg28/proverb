@@ -1,0 +1,7 @@
+fn f(x: &bool, a: u32, b: u32) -> u32 {
+    if *x {
+        a
+    } else {
+        b
+    }
+}

@@ -3,5 +3,5 @@
 
 
         fn failed(n: &mut u32) -> u32 {
-            match &mut n { slot if { slot = 42u32; false } => 0u32, current => current } //~ error[P0243]: a guard cannot change `slot`
+            match &mut *n { slot if { *slot = 42u32; false } => 0u32, current => *current } //~ error[P0243]: a guard cannot change `slot`
         }

@@ -9,5 +9,5 @@ static mut COUNT: u32 = 0;
 
 fn bad() -> u32 needs(&Globals, &Abort) {
     let Some(cell) = COUNT.acquire() else { abort() };
-    cell.get() //~ error[P0311]: the permission is linear and still held
+    *cell.get() //~ error[P0311]: the permission is linear and still held
 }

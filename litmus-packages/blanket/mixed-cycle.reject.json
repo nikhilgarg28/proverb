@@ -1,0 +1,17 @@
+{
+  "question": "Can a definition point back along a bound edge?",
+  "spec": [
+    "core.check.impl.founded.assoc",
+    "core.check.impl.founded"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait A { type Item; }\ntrait B { type Item; }\nimpl<T: A> B for T { type Item = T; }\nimpl<T> A for T { type Item = <T as B>::Item; }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "cycle"
+  }
+}

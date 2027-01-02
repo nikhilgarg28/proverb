@@ -2,4 +2,4 @@
 //~ spec: ops.using, types.class.discard
 
 #[derive(!Discard)] struct Ticket { n: u32 }
-        fn bad(n: u32) { using<key> n.lend() as r { Ticket { n: r.get() } }; } //~ error[P0311]: a linear value would be discarded here
+        fn bad(n: u32) { using<key> *n.lend() as r { Ticket { n: r.get() } }; } //~ error[P0311]: a linear value would be discarded here

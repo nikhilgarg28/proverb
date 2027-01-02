@@ -1,0 +1,21 @@
+//~ question: Does a byte missing in one variant because of padding prevent a common read?
+//~ spec: layout.repr.common
+
+#[repr(C)]
+#[derive(Copy)]
+struct Frame {
+    kind: u8,
+    code: u32,
+}
+
+#[repr(C)]
+union Data {
+    Raw([u8; 8]),
+    Header(Frame),
+}
+
+fn read(d: &Data) -> u8 {
+    d.common(2) //~ error[P0312]: cannot prove
+}
+
+fn main() {}

@@ -90,6 +90,54 @@ pub(super) fn names(t: &Ty, each: Visit<'_>) {
     }
 }
 
+/// An implementation at closed types, with those that meet its bounds: the
+/// evidence of `core.check.evidence` without what has no run-time type.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize)]
+pub struct RImpl {
+    name: Name,
+    types: Vec<RTy>,
+    reqs: Vec<RImpl>,
+}
+
+impl RImpl {
+    fn names(&self, each: Visit<'_>) {
+        each(&self.name);
+        self.types.iter().for_each(|t| t.names(each));
+        self.reqs.iter().for_each(|r| r.names(each));
+    }
+
+    /// The evidence it was recorded from: what is needed to lay a type out.
+    pub(super) fn evidence(&self) -> c::Ev {
+        c::Ev::Impl {
+            name: self.name,
+            types: self.types.iter().map(super::link::runtime_type).collect(),
+            indices: Default::default(),
+            reqs: RImpl::list(&self.reqs).into(),
+        }
+    }
+
+    pub(super) fn list(impls: &[RImpl]) -> Vec<c::Ev> {
+        impls.iter().map(RImpl::evidence).collect()
+    }
+}
+
+impl std::fmt::Display for RImpl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)?;
+        if !self.types.is_empty() || !self.reqs.is_empty() {
+            f.write_str("<")?;
+            for (i, t) in self.types.iter().enumerate() {
+                write!(f, "{}{t}", if i == 0 { "" } else { ", " })?;
+            }
+            for (i, r) in self.reqs.iter().enumerate() {
+                write!(f, "{}{r}", if i == 0 { "; " } else { ", " })?;
+            }
+            f.write_str(">")?;
+        }
+        Ok(())
+    }
+}
+
 /// The names of the implementations in evidence, and of the declarations in
 /// its types.
 pub(super) fn evidence_names(e: &c::Ev, each: Visit<'_>) {
@@ -139,6 +187,9 @@ pub enum RTyKind {
     Named {
         name: Name,
         args: Vec<RTy>,
+        /// The implementations that its declaration's bounds were met by,
+        /// where its layout asks for them ([`Cx::names_bound_types`]).
+        impls: Vec<RImpl>,
     },
     FnPtr(Vec<(crate::Mode, RTy)>, RTy),
     /// The address of a function that foreign code calls.
@@ -245,9 +296,10 @@ impl RTy {
     /// The names of the declarations in it: structs, enums and traits.
     pub(super) fn names(&self, each: Visit<'_>) {
         match &**self {
-            RTyKind::Named { name, args } => {
+            RTyKind::Named { name, args, impls } => {
                 each(name);
                 args.iter().for_each(|t| t.names(each));
+                impls.iter().for_each(|i| i.names(each));
             }
             RTyKind::Table(name) => each(name),
             RTyKind::Package(t, groups) => {
@@ -405,11 +457,14 @@ impl fmt::Display for RTy {
                 }
                 f.write_str(")")
             }
-            RTyKind::Named { name, args } => {
+            RTyKind::Named { name, args, impls } => {
                 f.write_str(name)?;
-                if !args.is_empty() {
+                if !args.is_empty() || !impls.is_empty() {
                     f.write_str("<")?;
                     list(f, args)?;
+                    for (i, r) in impls.iter().enumerate() {
+                        write!(f, "{}{r}", if i == 0 { "; " } else { ", " })?;
+                    }
                     f.write_str(">")?;
                 }
                 Ok(())
@@ -876,7 +931,11 @@ impl<'p> Cx<'p> {
                                     None
                                 }
                             });
-                        match fixed {
+                        // A declared binding wins. Otherwise only named
+                        // evidence can expose the blanket definition.
+                        match fixed
+                            .or_else(|| evidence.0.first().and_then(|e| self.ev_assoc(e, name)))
+                        {
                             Some(u) => self.norm_seeing(&u, scope, &seen, merged),
                             None => kept,
                         }
@@ -1021,9 +1080,19 @@ impl<'p> Cx<'p> {
                 } else {
                     all(args)?
                 };
+                let impls = if self.names_bound_types(name) {
+                    let Ty::Named { evidence, .. } = t else {
+                        unreachable!("a named type")
+                    };
+                    // all of them or none: they are given to the bounds in order
+                    self.record_impls(&evidence.0)?.unwrap_or_default()
+                } else {
+                    vec![]
+                };
                 let r = RTyKind::Named {
                     name: name.as_str().into(),
                     args,
+                    impls,
                 };
                 if let Some(n) = self.align_number(t)
                     && proverb_target::alignment(n).is_none()
@@ -1060,6 +1129,58 @@ impl<'p> Cx<'p> {
             }
             Ty::Logical { .. } => RTyKind::Erased,
         }))
+    }
+
+    /// Whether the layout of the struct or enum `name` asks which
+    /// implementations met its bounds: a field or a payload as declared has a
+    /// projection, or passes one of the bounds on.
+    fn names_bound_types(&self, name: &str) -> bool {
+        let asks = |t: &Ty| {
+            any_component(t, &|u| match u {
+                Ty::Assoc { .. } => true,
+                Ty::Named { evidence, .. } => {
+                    evidence.0.iter().any(|e| matches!(e, c::Ev::Bound { .. }))
+                }
+                _ => false,
+            })
+        };
+        if let Some(d) = declared(&self.p.structs, name) {
+            d.stored().any(|(_, t)| asks(t))
+        } else if let Some(d) = declared(&self.p.enums, name) {
+            d.variants.iter().any(|(_, ts)| ts.iter().any(asks))
+        } else {
+            false
+        }
+    }
+
+    /// The implementations that `es` names, at their types, or `None` where
+    /// one is not named. A hidden type has one placeholder there, as in `rty`.
+    fn record_impls(&self, es: &[c::Ev]) -> Result<Option<Vec<RImpl>>> {
+        let mut impls = vec![];
+        for e in es {
+            let c::Ev::Impl {
+                name, types, reqs, ..
+            } = e
+            else {
+                return Ok(None);
+            };
+            let types = types
+                .iter()
+                .map(|t| match t {
+                    Ty::Param { .. } => Ok(RTy::int(8, false)),
+                    _ => self.rty(t),
+                })
+                .collect::<Result<_>>()?;
+            let Some(reqs) = self.record_impls(reqs)? else {
+                return Ok(None);
+            };
+            impls.push(RImpl {
+                name: name.as_str().into(),
+                types,
+                reqs,
+            });
+        }
+        Ok(Some(impls))
     }
 
     /// Whether another core type may have the runtime type of `t`: some part
@@ -1312,6 +1433,24 @@ impl<'p> Cx<'p> {
         Ok(around)
     }
 
+    /// The spare values that the proofs of the struct `t`, declared as `d`, leave its
+    /// field `f`, where that has the type `ft` (`core.check.spare`).
+    pub(crate) fn bounded_number(
+        &self,
+        d: &c::StructDecl,
+        t: &Ty,
+        f: &str,
+        ft: &Ty,
+    ) -> c::conditions::Read {
+        let Ty::Named { args, .. } = t else {
+            return c::conditions::Read::Nothing;
+        };
+        let types: Vec<_> = (d.type_params.iter().map(|p| p.name.as_str().into()))
+            .zip(args.iter().cloned())
+            .collect();
+        c::conditions::read(d, &types, f, ft, self.target.pointer_width.bits())
+    }
+
     /// The fields of a struct type, as closed core types, in declaration order.
     pub(crate) fn struct_fields(&self, t: &Ty) -> Result<Vec<(String, Ty)>> {
         let Ty::Named {
@@ -1396,6 +1535,44 @@ impl<'p> Cx<'p> {
             },
             _ => None,
         }
+    }
+
+    /// Whether a part with a type of these has no values, as the layout of a
+    /// type around it asks (`layout.enum.absent`, `layout_term` of the core).
+    pub(crate) fn any_never(&self, ts: &[Ty]) -> Result<bool> {
+        for t in ts {
+            if self.never(t)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether a type has no values: it is `!`, or has a part that has none.
+    pub(crate) fn never(&self, t: &Ty) -> Result<bool> {
+        Ok(match t {
+            Ty::Never => true,
+            Ty::Tuple { elems, .. } => self.any_never(elems)?,
+            Ty::Array { elem, len } => !matches!(len, Len::Lit { n: 0 }) && self.never(elem)?,
+            Ty::Named { name, .. } => {
+                if declared(&self.p.structs, name).is_some() {
+                    let fields = self.struct_fields(t)?;
+                    fields
+                        .iter()
+                        .try_fold(false, |n, f| Ok(n || self.never(&f.1)?))?
+                } else if declared(&self.p.enums, name)
+                    .is_some_and(|d| !d.phantom && !d.union && d.tag.is_none())
+                {
+                    let variants = self.enum_variants(t)?;
+                    variants
+                        .iter()
+                        .try_fold(true, |n, v| Ok(n && self.any_never(&v.1)?))?
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        })
     }
 
     /// The variants of an enum type, each with its payload as closed types.

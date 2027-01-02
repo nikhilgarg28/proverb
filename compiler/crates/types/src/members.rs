@@ -4,11 +4,16 @@
 //! renamed in order. Core checks conversion after the source structure check.
 
 use crate::codes;
-use crate::items::{FnSig, GenericKind, ImplId, ImplSig, Reader, Sigs, TraitSig};
+use crate::items::{
+    Equality, FnSig, Generic, GenericKind, ImplId, ImplSig, Reader, Sigs, TraitApplication,
+    TraitSig,
+};
 use crate::revise::Row;
 use crate::ty::{Kind, Store, Ty, Types};
-use proverb_resolve::{Def, FileId};
+use proverb_resolve::{Def, FileId, ItemId};
+use proverb_syntax::diag::Invented;
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
+use std::borrow::Cow;
 
 pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = vec![];
@@ -53,18 +58,99 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
                 trait_name,
                 found: None,
             };
-            cx.compare(
-                imp.self_ty,
-                arguments,
-                imp.generics.len(),
-                1 + tr.generics.len(),
-            );
+            cx.compare(arguments, imp.generics.len(), 1 + tr.generics.len());
             if let Some(d) = cx.found {
                 out.push((own.file, d));
             }
         }
     }
     out
+}
+
+/// The bounds of `own`, a method of the implementation `imp`, with those on
+/// its own parameters in the order of `declared`, its declaration in the
+/// trait. The order that a method writes them in is free, but what meets the
+/// bounds of a call through the trait is passed by position.
+pub(crate) fn bounds_in_order<'a>(
+    sigs: &Sigs,
+    imp: ImplId,
+    own: &'a FnSig,
+    declared: &FnSig,
+) -> Cow<'a, [TraitApplication]> {
+    let mut store = Types::new(&sigs.interner);
+    let header = &sigs.impls[imp.0 as usize];
+    let (impl_count, trait_count) = (header.generics.len(), declared.inherited_generics);
+    let parameter = |store: &Types, t: Ty, first: usize| match store.kind(t) {
+        Kind::Param(i) => (i as usize).checked_sub(first),
+        _ => None,
+    };
+    let of = |f: &FnSig, first: usize| -> Vec<(usize, ItemId)> {
+        let mut on: Vec<_> = (f.bounds.iter())
+            .filter_map(|b| Some((parameter(&store, b.receiver, first)?, b.interface)))
+            .collect();
+        on.sort_by_key(|&(i, _)| i);
+        on
+    };
+    let (ours, theirs) = (of(own, impl_count), of(declared, trait_count));
+    let twice = |on: &[(usize, ItemId)]| (1..on.len()).any(|i| on[..i].contains(&on[i]));
+    if ours == theirs && !twice(&ours) {
+        return Cow::Borrowed(&own.bounds);
+    }
+    let Some(arguments) = &header.interface_args else {
+        return Cow::Borrowed(&own.bounds);
+    };
+    let args = member_args(&mut store, header, arguments, own);
+    let mut normal =
+        |b: &TraitApplication, args: Option<&[Ty]>| normal_bound(sigs, &mut store, imp, b, args);
+    let known: Vec<_> = own.bounds.iter().map(|b| normal(b, None)).collect();
+    let asked: Vec<_> = (declared.bounds.iter())
+        .map(|b| normal(b, Some(&args)))
+        .collect();
+    let on_own = |b: &TraitApplication| parameter(&store, b.receiver, impl_count).is_some();
+    let mut out: Vec<_> = (own.bounds.iter().filter(|b| !on_own(b)))
+        .cloned()
+        .collect();
+    for b in asked.iter().filter(|b| on_own(b)) {
+        // one that the method lacks is an error of `check`
+        let Some(at) = known.iter().position(|k| k == b) else {
+            return Cow::Borrowed(&own.bounds);
+        };
+        out.push(own.bounds[at].clone());
+    }
+    Cow::Owned(out)
+}
+
+/// What a method's declaration in the trait is read at: `Self`, the trait's
+/// parameters, then the member's own, which are the implementation member's
+/// in order.
+fn member_args(store: &mut Types, imp: &ImplSig, arguments: &[Ty], own: &FnSig) -> Vec<Ty> {
+    let mut args = vec![imp.self_ty];
+    args.extend_from_slice(arguments);
+    args.extend((imp.generics.len()..own.generics.len()).map(|i| store.mk(Kind::Param(i as u32))));
+    args
+}
+
+/// A type of a method of `imp`, or one of its declaration at `args`, with the
+/// projections that the implementation fixes replaced.
+fn normal_in(sigs: &Sigs, store: &mut Types, imp: ImplId, t: Ty, args: Option<&[Ty]>) -> Ty {
+    let t = args.map_or(t, |args| store.subst(t, args));
+    crate::projection::direct(sigs, store, Some(imp), t)
+}
+
+fn normal_bound(
+    sigs: &Sigs,
+    store: &mut Types,
+    imp: ImplId,
+    b: &TraitApplication,
+    args: Option<&[Ty]>,
+) -> TraitApplication {
+    TraitApplication {
+        interface: b.interface,
+        receiver: normal_in(sigs, store, imp, b.receiver, args),
+        arguments: (b.arguments.iter())
+            .map(|&t| normal_in(sigs, store, imp, t, args))
+            .collect(),
+    }
 }
 
 /// Presence depends only on the declarations, even for an unused
@@ -206,7 +292,7 @@ struct Member<'a, 'r> {
 }
 
 impl Member<'_, '_> {
-    fn compare(&mut self, receiver: Ty, arguments: &[Ty], impl_count: usize, trait_count: usize) {
+    fn compare(&mut self, arguments: &[Ty], impl_count: usize, trait_count: usize) {
         let (own, declared) = (self.own, self.declared);
         let own_generics = &own.generics[impl_count.min(own.generics.len())..];
         let declared_generics = &declared.generics[trait_count.min(declared.generics.len())..];
@@ -270,12 +356,20 @@ impl Member<'_, '_> {
             };
             return self.report(codes::WRONG_COUNT, message, own.name_span, "declared here");
         }
-        // the trait's scope: `Self`, the trait's parameters, then the
-        // member's own, which are the implementation member's in order
-        let mut args = vec![receiver];
-        args.extend_from_slice(arguments);
-        for j in 0..own_generics.len() {
-            args.push(self.store.mk(Kind::Param((impl_count + j) as u32)));
+        let header = &self.sigs.impls[self.imp.0 as usize];
+        let args = member_args(&mut self.store, header, arguments, own);
+        if let Some((message, at)) = self
+            .class_difference(own_generics, declared_generics)
+            .or_else(|| self.outer_class(&own.generics[..impl_count.min(own.generics.len())]))
+            .or_else(|| self.bound_difference(impl_count, &args))
+        {
+            self.report(codes::MISMATCH, message, at, "declared here");
+            if let Some(d) = self.found.take() {
+                self.found = Some(d.help(
+                    "a caller may know only the trait, so give the method the same bounds there and here",
+                ));
+            }
+            return;
         }
         match (own.receiver, declared.receiver) {
             (Some((a, _)), Some((b, _))) if a != b => {
@@ -308,13 +402,14 @@ impl Member<'_, '_> {
             }
             _ => {}
         }
-        // A bare logical receiver means ModelOf<Self>. When only one
+        // Where bare self is allowed, Self is its own model. When only one
         // side spells a type, compare in the same scopes as the parameters.
         let mut actual = own.written_receiver;
         let mut expected = declared.written_receiver;
         if own.logic && actual.is_some() != expected.is_some() {
             if actual.is_none() {
-                actual = crate::projection::model_projection(self.sigs, &mut self.store, receiver);
+                actual =
+                    crate::projection::model_projection(self.sigs, &mut self.store, header.self_ty);
             } else {
                 let this = self.store.mk(Kind::Param(0));
                 expected = crate::projection::model_projection(self.sigs, &mut self.store, this);
@@ -421,6 +516,184 @@ impl Member<'_, '_> {
                 "declared here",
             );
         }
+    }
+
+    /// A parameter that has a class here and not in the trait, or the other
+    /// way.
+    fn class_difference(&self, own: &[Generic], declared: &[Generic]) -> Option<(String, Span)> {
+        type Has = fn(&Generic) -> bool;
+        let classes: [(&str, Has); 6] = [
+            ("Copy", |g| g.copy),
+            ("Logical", |g| g.logical),
+            ("Literal", |g| g.literal),
+            ("Closed", |g| g.closed),
+            ("?Discard", |g| g.maybe_linear),
+            ("?Send", |g| g.maybe_local),
+        ];
+        for (a, b) in own.iter().zip(declared) {
+            for (class, has) in classes {
+                if has(a) != has(b) {
+                    let written = format!("{}: {class}", a.name);
+                    return Some((self.one_sided(&written, has(a)), self.declared_at(a)));
+                }
+            }
+        }
+        None
+    }
+
+    /// A class that the method's `where` clause asks of a parameter of the
+    /// implementation.
+    fn outer_class(&self, outer: &[Generic]) -> Option<(String, Span)> {
+        let imp = &self.sigs.impls[self.imp.0 as usize];
+        outer.iter().zip(&imp.generics).find_map(|(a, b)| {
+            let class = match () {
+                () if a.copy && !b.copy => "Copy",
+                () if b.maybe_linear && !a.maybe_linear => "Discard",
+                () if b.maybe_local && !a.maybe_local => "Send",
+                () => return None,
+            };
+            let written = format!("{}: {class}", a.name);
+            Some((self.one_sided(&written, true), self.own.name_span))
+        })
+    }
+
+    /// A bound of the method that its declaration in the trait lacks, or one
+    /// of the declaration on the method's own parameters that is missing
+    /// here. A condition on other types (`where Self::Item: Ord`) may be
+    /// left out: the implementation fixes those types.
+    fn bound_difference(&mut self, impl_count: usize, args: &[Ty]) -> Option<(String, Span)> {
+        let (own, declared, imp) = (
+            self.own,
+            self.declared,
+            &self.sigs.impls[self.imp.0 as usize],
+        );
+        // a method also has the bounds of its implementation
+        let mut normal = |bounds: &[TraitApplication]| -> Vec<_> {
+            bounds.iter().map(|b| self.normal_bound(b, None)).collect()
+        };
+        let (mut ours, outer) = (normal(&own.bounds), normal(&imp.bounds));
+        ours.retain(|b| !outer.contains(b));
+        let theirs: Vec<_> = (declared.bounds.iter())
+            .map(|b| self.normal_bound(b, Some(args)))
+            .collect();
+        for (side, others, here) in [(&ours, &theirs, true), (&theirs, &ours, false)] {
+            for b in side {
+                if others.contains(b)
+                    || self.bound_unclear(b)
+                    || !here && !self.on_own(b.receiver, impl_count)
+                {
+                    continue;
+                }
+                let arguments: Vec<_> = b.arguments.iter().map(|&t| self.show_own(t)).collect();
+                let bound = crate::show_bound(self.reader, b.interface, &arguments);
+                let parameter = self.own_parameter(b.receiver);
+                let at = parameter.map_or(own.name_span, |g| self.declared_at(g));
+                // a closure's type is the bound of a parameter that nobody wrote
+                let message = if parameter.is_some_and(|g| Invented::spelled(&g.name)) {
+                    let (name, of) = (&own.name, self.trait_name);
+                    match here {
+                        true => {
+                            format!("`{name}` takes a closure `{bound}` here, and not in `{of}`")
+                        }
+                        false => {
+                            format!("`{name}` takes a closure `{bound}` in `{of}`, and not here")
+                        }
+                    }
+                } else {
+                    let receiver = self.show_own(b.receiver);
+                    self.one_sided(&format!("{receiver}: {bound}"), here)
+                };
+                return Some((message, at));
+            }
+        }
+        let mut normal = |equalities: &[Equality], args: Option<&[Ty]>| -> Vec<_> {
+            (equalities.iter())
+                .map(|e| {
+                    (
+                        self.normal_in(e.projection, args),
+                        self.normal_in(e.value, args),
+                    )
+                })
+                .collect()
+        };
+        let mut ours = normal(&own.equalities, None);
+        let outer = normal(&imp.equalities, None);
+        ours.retain(|e| !outer.contains(e));
+        let theirs = normal(&declared.equalities, Some(args));
+        for (side, others, here) in [(&ours, &theirs, true), (&theirs, &ours, false)] {
+            for &(projection, value) in side {
+                if projection == value
+                    || others.contains(&(projection, value))
+                    || unclear(&self.store, projection)
+                    || unclear(&self.store, value)
+                    || !here && !self.on_own(projection, impl_count)
+                {
+                    continue;
+                }
+                let (left, right) = (self.show_own(projection), self.show_own(value));
+                let what = format!("{left} = {right}");
+                return Some((self.one_sided(&what, here), own.name_span));
+            }
+        }
+        let ours = own.projected_copy.clone();
+        let ours: Vec<_> = ours.iter().map(|&t| self.normal_in(t, None)).collect();
+        let theirs = declared.projected_copy.clone();
+        let theirs: Vec<_> = (theirs.iter())
+            .map(|&t| self.normal_in(t, Some(args)))
+            .collect();
+        for (side, others, here) in [(&ours, &theirs, true), (&theirs, &ours, false)] {
+            for &t in side {
+                if !others.contains(&t)
+                    && !unclear(&self.store, t)
+                    && (here || self.on_own(t, impl_count))
+                {
+                    let what = format!("{}: Copy", self.show_own(t));
+                    return Some((self.one_sided(&what, here), own.name_span));
+                }
+            }
+        }
+        None
+    }
+
+    fn one_sided(&self, what: &str, here: bool) -> String {
+        let (name, of) = (&self.own.name, self.trait_name);
+        match here {
+            true => format!("`{name}` has the bound `{what}` here, and not in `{of}`"),
+            false => format!("`{name}` has the bound `{what}` in `{of}`, and not here"),
+        }
+    }
+
+    /// Whether a type mentions one of the method's own parameters.
+    fn on_own(&self, t: Ty, impl_count: usize) -> bool {
+        (impl_count..self.own.generics.len())
+            .any(|i| crate::defaults::mentions(&self.store, t, i as u32))
+    }
+
+    /// Where the implementation declares a parameter.
+    fn declared_at(&self, g: &Generic) -> Span {
+        self.reader.node(self.own.file, g.decl).span()
+    }
+
+    /// The method's own parameter that a type is.
+    fn own_parameter(&self, t: Ty) -> Option<&Generic> {
+        match self.store.kind(t) {
+            Kind::Param(i) if i as usize >= self.own.inherited_generics => {
+                self.own.generics.get(i as usize)
+            }
+            _ => None,
+        }
+    }
+
+    fn normal_in(&mut self, t: Ty, args: Option<&[Ty]>) -> Ty {
+        normal_in(self.sigs, &mut self.store, self.imp, t, args)
+    }
+
+    fn normal_bound(&mut self, b: &TraitApplication, args: Option<&[Ty]>) -> TraitApplication {
+        normal_bound(self.sigs, &mut self.store, self.imp, b, args)
+    }
+
+    fn bound_unclear(&self, b: &TraitApplication) -> bool {
+        unclear(&self.store, b.receiver) || b.arguments.iter().any(|&t| unclear(&self.store, t))
     }
 
     /// Conversion can compute arithmetic. Reject disagreements in the

@@ -22,6 +22,7 @@ pub const MOVED_FROM_SHARED: Code = Code(308);
 pub const ALIAS_NOT_WHOLE: Code = Code(309);
 pub const USED_MOVED: Code = Code(310);
 pub const UNCONSUMED_LINEAR: Code = Code(311);
+pub const CONST_DROP: Code = Code(340);
 pub const PROOF_NOT_FOUND: Code = Code(312);
 pub const LOCAL_ACCESSOR_RESULT: Code = Code(315);
 pub const UNDETERMINED_NEED: Code = Code(321);
@@ -81,6 +82,7 @@ pub const ALL: &[Code] = &[
     ALIAS_NOT_WHOLE,
     USED_MOVED,
     UNCONSUMED_LINEAR,
+    CONST_DROP,
     PROOF_NOT_FOUND,
     LOCAL_ACCESSOR_RESULT,
     UNDETERMINED_NEED,

@@ -20,7 +20,7 @@ impl Order for u32 {
         gives(@((r === true ==> Self::below(a,b)) && (r === false ==> Self::below(b,a)))) {
         let known: @(Self::below(a,b) <==> (a <= b)) = prove!(_) by |g: Goal| g.open(names!(Self::below)).check();
         let known2: @(Self::below(b,a) <==> (b <= a)) = prove!(_) by |g: Goal| g.open(names!(Self::below)).check();
-        a <= b
+        *a <= *b
     }
 }
 fn max<T: Copy + Order>(a: T,b: T) -> (r: T) gives(@(T::below(a,r) && T::below(b,r))) {

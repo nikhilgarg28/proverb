@@ -688,6 +688,25 @@ impl<'a> Emit<'a> {
             return unsupported(n, "an index in logical code without std's `List`");
         };
         let list = self.term(base)?;
+        // A captured sequence already holds snapshots. Reading one
+        // element must not take its model or snapshot a second time.
+        if let t::Ty::Snap(t) = self.tys[list.ty.0 as usize]
+            && matches!(
+                self.tys[t.0 as usize],
+                t::Ty::Array { .. } | t::Ty::Slice(_)
+            )
+        {
+            let ty = self.expr_ty(n)?;
+            return Ok(t::Expr {
+                node: t::NodeId(n.index()),
+                ty,
+                role: self.role(ty),
+                kind: t::ExprKind::Builtin {
+                    name: "sequence.snapshot_index".into(),
+                    args: vec![list, self.term(idx)?],
+                },
+            });
+        }
         let elem = match &self.tys[list.ty.0 as usize] {
             t::Ty::Adt { args, .. } if args.len() == 1 => args[0],
             _ => return unsupported(base, "an index of something other than a list"),
@@ -810,6 +829,26 @@ impl<'a> Emit<'a> {
                 }
             },
             K::FieldExpr => return self.read(n),
+            K::CallExpr if self.tuple_constructor(n).is_some() => {
+                let id = self.tuple_constructor(n).unwrap();
+                let adt = &self.sigs.adts[&id];
+                let names = adt
+                    .fields
+                    .iter()
+                    .map(|f| f.name.clone())
+                    .collect::<Vec<_>>();
+                let mut fields = Vec::new();
+                for (arg, name) in n
+                    .child(K::Args)
+                    .into_iter()
+                    .flat_map(|l| l.children())
+                    .filter(|c| !c.is_token())
+                    .zip(names)
+                {
+                    fields.push((name, self.term(arg)?));
+                }
+                t::ExprKind::Struct { fields, base: None }
+            }
             K::CallExpr if self.variant_callee(n).is_some() => self.logic_variant(n)?,
             K::CallExpr if self.applies_proof(n) => return self.apply_proof(n),
             K::CallExpr if self.applies_function(n) => self.apply_function(n)?,
@@ -938,6 +977,21 @@ impl<'a> Emit<'a> {
                 self.decided_call(n, kind)?
             }
             K::StructExpr => self.logic_struct(n)?,
+            K::RepeatExpr => {
+                let Some(inner) = n.children().find(|c| !c.is_token()) else {
+                    return unsupported(n, "a repeated array without a value");
+                };
+                let value = Box::new(self.term(inner)?);
+                let ty = self.expr_ty(n)?;
+                let array = match self.tys[ty.0 as usize] {
+                    t::Ty::Snap(ty) => ty,
+                    _ => ty,
+                };
+                let t::Ty::Array { len, .. } = self.tys[array.0 as usize].clone() else {
+                    return unsupported(n, "a repeated value of another type than an array");
+                };
+                t::ExprKind::Repeat { value, len }
+            }
             K::TupleExpr => t::ExprKind::Tuple(
                 n.children()
                     .filter(|c| !c.is_token())
@@ -963,6 +1017,7 @@ impl<'a> Emit<'a> {
                 }
                 return Ok(e);
             }
+            K::OffsetExpr => self.field_offset(n)?,
             K::MatchesExpr => self.matches_form(n)?,
             K::ProveExpr | K::AssumeExpr => return self.prove(n),
             K::DecideExpr => match n.children().find(|c| !c.is_token()) {
@@ -978,6 +1033,30 @@ impl<'a> Emit<'a> {
             K::FinalExpr => return self.final_value(n),
             K::SnapExpr => return self.snap_value(n),
             K::Hole => return self.hole(n),
+            // A lossless cast between unsigned machine integers preserves
+            // the Nat denoted by the operand. In particular a field test
+            // can index with the same `n as usize` as its proposition.
+            // Never erase a narrowing cast, including on a 32-bit target.
+            K::CastExpr => {
+                let Some(value) = n.children().find(|c| super::is_expr(c.kind())) else {
+                    return unsupported(n, "a cast without its operand");
+                };
+                let int = |node: Node<'_>| {
+                    self.body
+                        .exprs
+                        .get(&node.index())
+                        .and_then(|&ty| match self.view.kind(ty) {
+                            Kind::Int(i) if !i.signed() => Some(i.bits(self.sigs.target)),
+                            _ => None,
+                        })
+                };
+                if let (Some(from), Some(to)) = (int(value), int(n))
+                    && from <= to
+                {
+                    return self.term(value);
+                }
+                return unsupported(n, "a cast that can change the number in logical code");
+            }
             K::IndexExpr => return self.logic_index(n),
             _ => return unsupported(n, format!("this logical expression ({:?})", n.kind())),
         };
@@ -1199,6 +1278,12 @@ impl<'a> Emit<'a> {
             _ => None,
         };
         Ok(Evidence::Strategy(match named {
+            // A derive marks its layout proof with an explicit call to
+            // check. Only these generated proofs can apply the kernel's
+            // field lemmas. In particular, a #[check] is user code.
+            Some("check") if std.file(self.file).in_derive(e.span().start) => {
+                Some(t::Strategy::ReaderField)
+            }
             Some("check") => None,
             Some("compute") => Some(t::Strategy::Compute),
             Some(_) => Some(t::Strategy::Linear),
@@ -1384,6 +1469,19 @@ impl<'a> Emit<'a> {
     }
 
     /// The variant a call in logical code constructs, if its callee is one.
+    // Tuple struct literals are calls only in the syntax. A logical
+    // constructor builds the same record as a named-field literal.
+    fn tuple_constructor(&self, n: Node<'a>) -> Option<proverb_resolve::ItemId> {
+        let f = n.children().find(|c| !c.is_token())?;
+        if f.kind() != K::PathExpr {
+            return None;
+        }
+        let Def::Item(id) = self.variant_def(f)? else {
+            return None;
+        };
+        self.sigs.adts.get(&id)?.tuple.then_some(id)
+    }
+
     fn variant_callee(&mut self, n: Node<'a>) -> Option<(proverb_resolve::ItemId, u32)> {
         let f = n.children().find(|c| !c.is_token())?;
         if f.kind() != K::PathExpr {
@@ -1993,17 +2091,58 @@ impl<'a> Emit<'a> {
             let is_snap = |k: Kind| matches!(k, Kind::Std(crate::ty::Std::Snap, _));
             if is_snap(self.view.kind(p))
                 && m == Mode::Val
-                && self
-                    .body
-                    .exprs
-                    .get(&a.index())
-                    .is_some_and(|&t| !is_snap(self.view.kind(t)) && !self.view.kind(t).logical())
+                && let Some(&ty) = self.body.exprs.get(&a.index())
+                && !is_snap(self.view.kind(ty))
             {
+                // An exit receiver denotes the place at the end of the
+                // borrow, just like the operand of snap!(final!(x)).
+                let mut place = a;
+                while place.kind() == K::ParenExpr
+                    && let Some(inner) = place.children().find(|c| !c.is_token())
+                {
+                    place = inner;
+                }
+                let k = self.view.kind(ty);
+                // Normalization can hide the model binder: ModelOf<Ptr<T>>
+                // is Ptr<T>. Pass the logical local itself (core.check.snapshot.ptr).
+                if matches!(k, Kind::Std(crate::ty::Std::Ptr, _) | Kind::Bool)
+                    && place.kind() == K::PathExpr
+                    && let Some(Def::Local(l)) = self.def_of_path(place)
+                    && let Some(&id) = self.local_index.get(&l.decl)
+                    && let declared = self.locals[id.0 as usize].ty
+                    && let t::Ty::Assoc { r#trait, .. } = self.tys[declared.0 as usize]
+                    && let Some(model) = self.sigs.model_trait
+                    && self.paths[r#trait.0 as usize].as_str()
+                        == super::item_path(self.resolved, self.sigs, model)
+                {
+                    args.push(t::Expr {
+                        node: t::NodeId(place.index()),
+                        ty: declared,
+                        role: t::Role::Term,
+                        kind: t::ExprKind::Local(id),
+                    });
+                    continue;
+                }
+                // A reduced Snap<T> need not carry a Snap type constructor.
+                // An explicit capture or a logic call already yields a term.
+                if matches!(place.kind(), K::SnapExpr | K::ModelExpr)
+                    || self.calls_logic_fn(place)
+                    || self.sigs.logical_value(k)
+                    || matches!(k, Kind::Param(i) if self.generics.get(i as usize).is_some_and(|g| g.logical))
+                {
+                    args.push(self.term(a)?);
+                    continue;
+                }
                 let was = std::mem::replace(&mut self.logic, false);
-                let inner = self.value(a);
+                let inner = if place.kind() == K::FinalExpr {
+                    self.final_value(place)
+                } else {
+                    self.value(a)
+                };
                 self.logic = was;
                 let inner = inner?;
-                let ty = self.intern(t::Ty::Snap(inner.ty));
+                let of = self.expr_ty(a)?;
+                let ty = self.intern(t::Ty::Snap(of));
                 args.push(t::Expr {
                     node: t::NodeId(a.index()),
                     ty,
@@ -2043,12 +2182,98 @@ impl<'a> Emit<'a> {
             });
         }
         self.indexed_type_args(sig, &mut callee, &at_param, &args);
+        self.unsized_measure(n, &mut callee, &mut args)?;
         let needs = self.call_needs(n, sig, &callee.types)?;
         Ok(t::ExprKind::Call {
             callee,
             args,
             needs,
         })
+    }
+
+    /// For a transparent unsized record only the tail contributes to
+    /// its extent. A stored borrow still has its own descriptor layout.
+    fn unsized_measure(
+        &mut self,
+        n: Node<'a>,
+        callee: &mut t::Callee,
+        values: &mut [t::Expr],
+    ) -> R<()> {
+        let [ty] = callee.types.as_mut_slice() else {
+            return Ok(());
+        };
+        let Some(call) = self.body.calls.get(&n.index()) else {
+            return Ok(());
+        };
+        let [arg] = call.arguments.as_slice() else {
+            return Ok(());
+        };
+        if !crate::unsized_kind(self.sigs, self.view.kind(*arg)) {
+            return Ok(());
+        }
+        let Some(tag) = [
+            "layout.align",
+            "layout.fits",
+            "bytes.fits",
+            "bytes.value_size",
+        ]
+        .into_iter()
+        .find(|tag| {
+            self.resolved
+                .world
+                .lang_item(tag)
+                .and_then(|id| self.sigs.fn_of_item.get(&id))
+                == Some(&call.function)
+        }) else {
+            return Ok(());
+        };
+        let mut prefix = Vec::new();
+        if let Kind::Adt(id, _) = self.view.kind(*arg) {
+            let (field, earlier) = self.sigs.adts[&id]
+                .fields
+                .split_last()
+                .expect("unsized tail");
+            let t::Ty::Adt { args, .. } = self.tys[ty.0 as usize].clone() else {
+                return unsupported(n, "the type of an unsized field");
+            };
+            if tag == "layout.fits" {
+                // A zero-sized field (e.g. [Huge; 0]) can contain an
+                // out-of-range part. Keep it in the range calculation.
+                for part in earlier.iter().filter(|f| !f.logical) {
+                    prefix.push(self.ty_with(n, part.ty, &args)?);
+                }
+            }
+            *ty = self.ty_with(n, field.ty, &args)?;
+            if tag == "bytes.value_size"
+                && let [x] = values
+            {
+                *x = t::Expr {
+                    node: x.node,
+                    ty: self.intern(t::Ty::Snap(*ty)),
+                    role: t::Role::Term,
+                    kind: t::ExprKind::Field {
+                        base: Box::new(x.clone()),
+                        field: field.name.clone(),
+                    },
+                };
+            }
+        }
+        // For the two layout queries the element determines the
+        // answer. The byte queries instead distinguish slices and text.
+        if matches!(tag, "layout.align" | "layout.fits") {
+            *ty = match self.tys[ty.0 as usize] {
+                t::Ty::Slice(elem) => elem,
+                t::Ty::Str => self.intern(t::Ty::Int(t::IntTy::U8)),
+                _ => return unsupported(n, "the layout of an unsized field"),
+            };
+            if !prefix.is_empty() {
+                // Each preceding field has zero size and alignment one,
+                // so adding them cannot alter the element's own extent.
+                prefix.push(*ty);
+                *ty = self.intern(t::Ty::Tuple(prefix));
+            }
+        }
+        Ok(())
     }
 
     /// A type argument that is an indexed record, its indices read from an

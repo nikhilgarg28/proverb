@@ -1,0 +1,13 @@
+{
+  "question": "Can a static have a type with private fields from another module?",
+  "spec": [
+    "static.made"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "mod gate;\nuse gate::Gate;\n\nstatic DOOR: Gate = Gate::new(true);\nfn pass() -> bool needs(&Globals) { DOOR.is_open() }\n",
+    "app/gate.prvb": "use std::sync::{Atomic, Relaxed};\n\npub struct Gate { open: Atomic<bool> }\nimpl Gate {\n    pub const fn new(open: bool) -> Gate { Gate { open: Atomic::new(open) } }\n    pub fn is_open(&self) -> bool { self.open.load(Relaxed) }\n}\n"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "question": "Does the bound `Closed` make a parameter known enough for a block?",
+  "spec": [
+    "core.check.run",
+    "types.array.repeat.const"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Empty<T: Closed> { ok: @(size_of<T>() == 0) }\nconst fn empty<T: Closed>() -> Empty<T> {\n    if size_of<T>() == 0 { Empty { ok: _ } } else { loop {} }\n}\nfn claim<T: Closed>() -> [Empty<T>; 1] { [const { empty::<T>() }; 1] }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`T`"
+  }
+}

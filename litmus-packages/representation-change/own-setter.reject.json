@@ -1,0 +1,17 @@
+{
+  "question": "May a caller supply its own setter for a value whose proof rules out some numbers?",
+  "spec": [
+    "reprchange.write"
+  ],
+  "rfc": "0187",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "cannot prove the condition",
+    "code": "P0312"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use foundation::mem::view_mut_with;\n\n#[repr(transparent)]\nstruct Nanos { n: u32, ok: @(n < 1000000000) }\n\nfn edit(x: &mut Nanos, put: Snap<u32> -> Snap<Nanos>) -> &mut u32\n    needs(@(put(snap!(x).n) === snap!(x)))\n{\n    view_mut_with<Nanos, u32>(&mut x, |a: Snap<Nanos>| a.n, put)\n}\n\nfn main() {}\n"
+  }
+}

@@ -1,3 +1,4 @@
+import Reference.ContractSlots
 import Proverb.CoreSpec.Lemmas
 
 /-! Resolved, monomorphic fragment. Names are binding IDs. Fields, function
@@ -52,12 +53,28 @@ private theorem Ty.equal_spec (a : Ty) : ∀ b, Ty.equal a b = true ↔ a = b :=
 
 instance : DecidableEq Ty := fun a b => decidable_of_iff _ (Ty.equal_spec a b)
 
+class Connectives (L : Type) where
+  conj : L → L → L
+  disj : L → L → L
+  imp : L → L → L
+  neg : L → L
+
 inductive Need where
+  | conj (a b : Need)
+  | disj (a b : Need)
+  | imp (a b : Need)
+  | neg (a : Need)
+  | falseProp
+  | above (x : String) (n : Nat)
+  | same (x y : String)
   | equal (x : String) (n : Nat)
+  | equalU32 (x : String) (n : Nat)
   | bound (x : String) (n : Nat)
   | apart (x y : String)
   | lt (x y : String)
   deriving DecidableEq, Repr
+
+abbrev Need.positive (x : String) : Need := .above x 0
 
 inductive ArrayIndex where
   | localVar (name : String)
@@ -65,11 +82,15 @@ inductive ArrayIndex where
   deriving Repr, DecidableEq
 
 inductive ProofValue where
+  | u32Literal (n : Nat)
   | localVar (x : String)
   | literal (n : Nat)
   deriving Repr, DecidableEq
 
 inductive Atom where
+  | absurd (proof : Option String)
+  | proofInput (name : Option String)
+  | prove (goal : Need) (byName : Option String)
   | proveEq (x : String) (field : Option String) (rhs : ProofValue)
   | unit | bool (v : Bool) | num (n : Int) (w : Nat) (signed : Bool) (size : Bool := false)
   | integer (magnitude : Nat) (negative : Bool) (suffix : Option Ty)
@@ -78,7 +99,7 @@ inductive Atom where
   | nested (root : String) (fields : List String)
   | negativeUnsigned (value width : Nat)
   | applied (fn arg : String)
-  | passing (fn : String) (modes : List Mode) (args : List Atom)
+  | passing (fn : String) (modes : List Mode) (args : List Atom) (proofs : Contract.Arguments := {})
   | callValue (fn : String) (arg : Atom)
   | indexed (x : String) (i : ArrayIndex)
   | writeIndex (x : String) (n : Nat) (result : Atom)
@@ -117,7 +138,7 @@ inductive Tree where
   | done
   | implicitReturn
   | afterTerminal (terminal following : Tree)
-  | ret (a : Atom)
+  | ret (a : Atom) (proofs : Contract.Slots (Option String) := .omitted)
   | bind (x : String) (value : Atom) (next : Tree) (mutable : Bool := false)
   | letPlace (pat : LetPlacePattern) (root : String) (next : Tree)
   | matchPlace (pat : LetPlacePattern) (root : String) (arm next : Tree)
@@ -163,6 +184,7 @@ theorem Assigned.merge_comm (a b : Assigned) : a.merge b = b.merge a := by
 structure Binding where
   mutable : Bool := false
   assigned : Assigned := .onNoPath
+  kept : Option (Need × String) := none
   deriving DecidableEq, Repr
 
 abbrev Params := List (String × Mode × Ty)
@@ -171,8 +193,15 @@ structure Header where
   params : Params
   result : Ty := .unit
   needs : List Need := []
+  needNames : List (Option String) := []
+  resultName : String := "result"
+  gives : List (String × Need) := []
   dropDef : Bool := false
   finalEquals : List (String × String) := []
+  mutableParams : List String := []
+  writtenStars : List String := []
+  xorPrimitive : Bool := false
+  comparison : Option CmpOp := none
 
 structure World where
   records : List (String × Record) := []
@@ -244,8 +273,12 @@ structure JoinSummary (T L : Type) where
   listed : List (Listed T) := []
   params : List (String × L) := []
   args : List (LArg T L) := []
+  edgeArgs : At (List (LArg T L)) := []
   facts : List (String × Origin T)
   entry : Flow T L
+
+def JoinSummary.argsFor (j : JoinSummary T L) (tag : Site) :=
+  j.args ++ (j.edgeArgs.lookup tag).getD []
 
 mutual
   def Ty.core : Ty → CTy T L
@@ -270,8 +303,22 @@ structure LogicLaws (K : Logic T L) : Prop where
 
 def Ty.word := Ty.int 64 false true
 
+section
+variable [Connectives L]
+
 def Need.prop (K : Logic T L) (params : Params) : Need → L
-  | .equal x n =>
+  | .conj a b => Connectives.conj (a.prop K params) (b.prop K params)
+  | .disj a b => Connectives.disj (a.prop K params) (b.prop K params)
+  | .imp a b => Connectives.imp (a.prop K params) (b.prop K params)
+  | .neg a => Connectives.neg (a.prop K params)
+  | .falseProp => K.falseProp
+  | .above x n =>
+    let (bits,size) := match params.lookup x with
+      | some (_,.int w false z) => (w,z)
+      | _ => (32,false)
+    K.inBounds (K.indexModel bits (K.const (.int n bits false size))) (K.indexModel bits (K.var x))
+  | .same x y => (K.eqAt (params.map fun (n,_,t) => (n,K.snap t.core)) (K.var x) (K.var y)).getD K.falseProp
+  | .equal x n | .equalU32 x n =>
     let size := params.any fun (y,_,t) => y == x && t == Ty.word
     let bits := if size then 64 else 32
     (K.eqAt [(x,K.snap (Ty.int bits false size).core)] (K.var x)
@@ -280,15 +327,21 @@ def Need.prop (K : Logic T L) (params : Params) : Need → L
   | .apart x y => K.ne (K.indexModel 64 (K.var x)) (K.indexModel 64 (K.var y))
   | .lt x y => K.inBounds (K.indexModel 64 (K.var x)) (K.indexModel 64 (K.var y))
 
+def Header.needName (h : Header) (i : Nat) :=
+  (h.needNames[i]?.join).getD ("$h" ++ toString i)
+
 def Header.sig (K : Logic T L) (h : Header) : FnSig T L :=
   let params := h.params.map fun (x,m,t) => (x,m,t.core)
   let contentTypes := params.map (fun (x,_,t) => (x,K.snap t)) ++
     params.filterMap (fun (x,m,t) => if m = .mut then some (finalName x,K.snap t) else none)
   { params
     ret := .owned h.result.core
-    needs := h.needs.zipIdx.map fun (a,n) => ⟨"$h" ++ toString n, a.prop K h.params⟩
-    gives := h.finalEquals.filterMap fun (x,y) =>
-      (K.eqAt contentTypes (K.var (finalName x)) (K.var y)).map fun A => ("$post." ++ x,A)
+    needs := h.needs.zipIdx.map fun (a,n) => ⟨h.needName n, a.prop K h.params⟩
+    result := h.resultName
+    gives := (h.finalEquals.filterMap fun (x,y) =>
+      (K.eqAt contentTypes (K.var (finalName x)) (K.var y)).map fun A => ("$post." ++ x,A)) ++
+      h.gives.map fun (name,q) => (name,q.prop K ((h.resultName,.val,h.result)::h.params))
+    intrinsic := if let some op := h.comparison then some (.cmp op) else if h.xorPrimitive then some (.arith .xor .wrapping) else none
     dropDef := h.dropDef }
 
 def initial (K : Logic T L) (h : Header) : Flow T L :=
@@ -418,6 +471,17 @@ def declarations (K : Logic T L) (w : World) : Decls T L where
 
 theorem fragmentValue (K : Logic T L) (w : World) (ty : CTy T L) :
     ¬ (declarations K w).lentOnly ty := id
+
+/-- No type of the fragment is a slice or text. -/
+theorem sizedCore (K : Logic T L) (w : World) (t : Ty) :
+    (declarations K w).unsized (t.core : CTy T L) = false := by
+  cases t <;> simp [declarations, Ty.core, CTy.unsized]
+
+theorem sizedHeader (K : Logic T L) (w : World) (h : Header) :
+    (declarations K w).sizedSignature (h.sig K) = true := by
+  simp [Decls.sizedSignature, Header.sig, sizedCore]
+
+end
 
 theorem unmergedWrite [DecidableEq T] {K : Logic T L} {D : Decls T L} {s after : State T L}
     {p : RPlace T} {c : Content T L}

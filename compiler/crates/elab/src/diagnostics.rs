@@ -153,6 +153,17 @@ pub fn elaboration(
         && let Some(f) = resolved.world.files.get(error.file as usize)
     {
         let tree = &f.parsed.tree;
+        if error.code == 312
+            && let Some((site, field)) = f.zero_proof(tree.node(node.0).span().start, |n| matches!(resolved.files[error.file as usize].uses.def(n), Some(proverb_resolve::Def::Item(id)) if resolved.world.is_lang(id, "bytes.zero")))
+        {
+            let d = Diagnostic::new(
+                proverb_types::codes::BYTE_DERIVE,
+                format!("cannot prove `{field}` for the zero value"),
+                site,
+                format!("the proof of `{field}` does not follow for these zero fields"),
+            ).help("construct the value with an explicit proof, or remove the Zeroable derive");
+            return Ok((error.file, d));
+        }
         return Ok((
             error.file,
             source_error(error, tree.node(node.0), tree, &f.text),
@@ -199,8 +210,9 @@ fn range_proof() -> Failure {
 pub fn rejection<'a>(
     e: &CoreError,
     origins: &[FnOrigins],
-    file: impl Fn(u32) -> Option<(&'a Tree, &'a SourceText)>,
+    lookup: impl Fn(u32) -> Option<&'a proverb_resolve::File>,
 ) -> Result<(u32, Diagnostic), Failure> {
+    let file = |i| lookup(i).map(|f| (&f.parsed.tree, &f.text));
     let mut failure = chapter13_failure(e);
     match e.why.as_deref() {
         Some(Why::Note(why)) => failure.notes.push(why.to_string()),
@@ -327,6 +339,20 @@ pub fn rejection<'a>(
     // The call producing the returned value may have no preconditions.
     // The obligation here belongs to the enclosing function.
     if guarantee {
+        if let Some((site, name)) =
+            lookup(f.file).and_then(|source| source.field_test(tree.node(f.decl.0).span().start))
+        {
+            let d = Diagnostic::new(
+                proverb_types::codes::BYTE_DERIVE,
+                format!("cannot prove that the test decides `{name}`"),
+                site,
+                format!(
+                    "cannot rule out that `{name}` can hold where this is false, or the reverse"
+                ),
+            )
+            .help("make the test true exactly when the proposition holds");
+            return Ok((f.file, d));
+        }
         failure.message = GUARANTEE.into();
         failure.help = GUARANTEE_HELP.into();
         if let Some(gives) = tree.node(f.decl.0).child(Kind::Gives) {

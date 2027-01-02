@@ -27,7 +27,7 @@ enum Suit { Clubs, Diamonds, Hearts, Spades }
 #[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq)]
 enum Token<T, U> where T: Copy { Open, Word(T), Close, Pair(U, u32), Comma, Suited(Suit), End }
 
-fn suits(a: &Suit, b: &Suit) -> (r: bool) gives(@(r <==> a == b)) { a == b }
+fn suits(a: &Suit, b: &Suit) -> (r: bool) gives(@(r <==> a == b)) { *a == *b }
 
 logic fn wide(x: Wide, y: Wide, z: Wide, h: @(x == y), k: @(y == z)) -> @(z == x) {
     let xz: @(x == z) = Wide::trans(x, y, z, h, k);

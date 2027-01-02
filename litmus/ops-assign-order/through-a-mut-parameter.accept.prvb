@@ -3,7 +3,7 @@
 //~ rfc: 0161
 
 fn add(x: &mut u32) gives(@(final!(x) === 102)) {
-    x += { x = 100; 2 };
+    *x += { *x = 100; 2 };
 }
 
 fn main() -> u32 {

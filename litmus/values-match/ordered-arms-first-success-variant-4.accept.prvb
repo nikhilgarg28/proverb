@@ -20,7 +20,7 @@ fn observe_twice(p: &Parcel<u32>) -> u32 {
 }
 
 fn next(calls: &mut u32) -> Parcel<u32> {
-    if calls == 0 { calls = 1; } else { calls = 2; }
+    if *calls == 0 { *calls = 1; } else { *calls = 2; }
     Parcel::Empty
 }
 

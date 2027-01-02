@@ -53,13 +53,18 @@ def lengthAtom (f : File) (cs : Lengths) (n : Nat) : Except String Nat := do
     (cs.lookup x).require "unresolved array length"
   | _ => throw "nonconstant array length"
 
+-- The parser represents shifts and inclusive comparisons as sequences
+-- of tokens. Match the entire operator, never an individual character.
+private def operatorTokens (f : File) (n : Nat) : List String :=
+  ((f.children n).filter f.isToken).toList.map f.kind
+
 def lengthDecl (f : File) (n : Nat) : Except String (String × Nat) := do
   let x ← ident f n
   let t ← node f n 0
   unless f.kind t == "PathType" && (← simplePath f t) == "usize" do
     throw "constant type outside fragment"
   let e ← node f n 1
-  let len ← if f.kind e == "BinExpr" && f.has e "Plus" then do
+  let len ← if f.kind e == "BinExpr" && operatorTokens f e == ["Plus"] then do
     pure ((← lengthAtom f [] (← node f e 0)) + (← lengthAtom f [] (← node f e 1)))
   else lengthAtom f [] e
   unless len < 2^64 do throw "array length overflows usize"
@@ -95,7 +100,9 @@ def integer (s : String) (neg : Bool) : Except String Atom := do
   return .integer v neg explicit
 
 def callParts (f : File) (e : Nat) : Except String (String × Array Nat) := do
-  let fn ← simplePath f (← node f e 0)
+  let callee ← node f e 0
+  if f.kind callee == "FieldExpr" then throw "gap: ops.deref.auto"
+  let fn ← simplePath f callee
   let args ← child f e "Args"
   return (fn,f.nodes args)
 
@@ -105,12 +112,125 @@ def variantPath (f : File) (n : Nat) : Option (String × String) := do
     f.kind i == "PathSeg" && (f.nodes i).isEmpty)
   return (← (ident f ty).toOption,← (ident f tag).toOption)
 
+-- spec: ops.deref.written
+-- Parse the operand first. In particular *x.f is not (*x).f.
+private partial def unparen (f : File) (n : Nat) : Except String Nat := do
+  if f.kind n == "ParenExpr" then unparen f (← node f n 0) else pure n
+
+def starRoot (f : File) (n : Nat) : Except String String := do
+  unless operatorTokens f n == ["Star"] do throw "gap: ops.deref.written"
+  let x ← unparen f (← node f n 0)
+  unless f.kind x == "PathExpr" do throw "gap: ops.deref.trait"
+  simplePath f x
+
+private def xorName (e : Nat) := "$xor." ++ toString e
+
 private partial def assignmentPlace (f : File) (n : Nat) :
     Except String (String × List String) := do
+  if f.kind n == "ParenExpr" then return ← assignmentPlace f (← node f n 0)
+  if f.kind n == "DerefExpr" then return (← starRoot f n, [])
   if f.kind n == "FieldExpr" then
     let (root, path) ← assignmentPlace f (← node f n 0)
     return (root, path ++ [← fieldName f n])
   return (← simplePath f n, [])
+
+private def importsItem (f : File) (path : List String) : Bool :=
+  (f.nodes 0).any fun i =>
+    f.kind i == "UseItem" && (f.useParts i).segs.toList.map (f.text ·) == path
+
+partial def comparison (f : File) (cs : Lengths) (parameters : Params) (n : Nat) : Except String Need := do
+  let b ← unparen f n
+  if f.kind b == "PrefixExpr" && operatorTokens f b == ["Bang"] then
+    return .neg (← comparison f cs parameters (← node f b 0))
+  if f.kind b == "BinExpr" then
+    let pair := fun token => operatorTokens f b == [token,token]
+    if pair "Amp" || pair "Pipe" || operatorTokens f b == ["Implies"] then
+      unless (f.nodes b).size == 2 do throw "named operands outside fragment"
+      let left ← comparison f cs parameters (← node f b 0)
+      let right ← comparison f cs parameters (← node f b 1)
+      if pair "Amp" then return .conj left right
+      if pair "Pipe" then return .disj left right
+      return .imp left right
+  if ["PathExpr","PathType"].contains (f.kind b) && (simplePath f b).toOption == some "False" &&
+      importsItem f ["std","logical","False"] then return .falseProp
+  unless f.kind b == "BinExpr" do throw "noncomparison requirement"
+  let x ← simplePath f (← node f b 0)
+  let y ← node f b 1
+  let op := operatorTokens f b
+  if op == ["Gt"] || op == ["Lt","Eq"] then
+    let q ← if f.kind y == "PathExpr" then
+        pure (Need.lt (← simplePath f y) x)
+      else do
+        unless f.kind y == "Lit" do throw "expected literal threshold"
+        pure (.above x (← literalNat (f.text (← child f y "Int"))))
+    return if op == ["Gt"] then q else .neg q
+  if operatorTokens f b == ["EqEqEq"] && f.kind y == "PathExpr" then return .same x (← simplePath f y)
+  if operatorTokens f b == ["EqEqEq"] then
+    let .integer n false suffix ← integer (f.text (← child f y "Int")) false
+      | throw "expected integer equality"
+    match suffix with
+    | none => return .equal x n
+    | some (.int 32 false false) => return .equalU32 x n
+    | _ => throw "unsupported equality suffix"
+  if operatorTokens f b == ["NeEq"] then return .apart x (← simplePath f y)
+  unless op == ["Lt"] || op == ["Gt","Eq"] do throw "non-bound requirement"
+  let wrap := fun (q : Need) => if op == ["Lt"] then q else .neg q
+  if f.kind y == "PathExpr" then
+    let name ← simplePath f y
+    if parameters.any (fun (x,_,_) => x == name) then return wrap (.lt x name)
+  match lengthAtom f cs y with
+  | .ok len => return wrap (.bound x len)
+  | .error _ => return wrap (.lt x (← simplePath f y))
+
+private def proofName (f : File) (n : Nat) : Except String (Option String) := do
+  if f.kind n == "Hole" then return none
+  unless f.kind n == "PathExpr" do throw "unsupported proof term"
+  return some (← simplePath f n)
+
+private def proofExpr (f : File) (cs : Lengths) (e : Nat) (due : Option Need := none) :
+    Except String Atom := do
+  let paren ← child f e "ParenExpr"
+  let byName ← match f.nodes e with
+    | #[_] => pure none
+    | #[_,term] => proofName f term
+    | _ => throw "unsupported proof initializer"
+  if f.kind (← node f paren 0) == "Hole" then
+    let some q := due | throw "no proof due"
+    if byName.isNone then throw "missing explicit proof"
+    return .prove q byName
+  let q ← comparison f cs [] paren
+  if due.any (· != q) then throw "different written proof template"
+  return .prove q byName
+
+private def inputs (f : File) (n : Nat) : Except String (Contract.Slots (Option String)) := do
+  if f.kind n == "Args" then return .positional (← (f.nodes n).toList.mapM (proofName f))
+  unless f.kind n == "NamedPerms" do throw "expected proof arguments"
+  return .named (← (f.nodes n).toList.mapM fun entry => do
+    let #[arg] := f.nodes entry | throw "expected named proof argument"
+    return (← ident f entry,← proofName f arg))
+
+private def outputs (f : File) (n : Nat) : Except String (Contract.Slots String) := do
+  if f.has n "Ident" && !f.has n "LParen" then return .positional [← ident f n]
+  if f.has n "LParen" then
+    unless (f.children n).all (fun i => ["LParen","RParen","Ident","Comma"].contains (f.kind i)) do
+      throw "unsupported positional proof binder"
+    return .positional (((f.children n).filter (fun i => f.kind i == "Ident")).map f.text).toList
+  let names ← child f n "NamedPerms"
+  return .named (← (f.nodes names).toList.mapM fun entry => do
+    let #[a,b] := (f.children entry).filter (fun t => f.kind t == "Ident")
+      | throw "expected named proof binder"
+    return (f.text a,f.text b))
+
+private def withProofs (a : Atom) (args : Contract.Arguments) : Except String Atom :=
+  match a with
+  | .passing f ms xs _ => pure (.passing f ms xs args)
+  | .applied f x => pure (.passing f [.val] [.localVar x] args)
+  | .callValue f x => pure (.passing f [.val] [x] args)
+  | _ => throw "expected call with proof arguments"
+
+private def hasContract (f : File) (name : String) : Bool :=
+  (f.nodes 0).any fun i => f.kind i == "FnItem" && (f.has i "Needs" || f.has i "Gives") &&
+    (ident f i).toOption == some name
 
 partial def atom (f : File) (n : Nat) : Except String Atom := do
   match f.kind n with
@@ -123,18 +243,25 @@ partial def atom (f : File) (n : Nat) : Except String Atom := do
     else if f.has n "False" then pure (.bool false)
     else throw "unsupported literal"
   | "PrefixExpr" =>
-    unless f.has n "Minus" do throw "unsupported prefix expression"
+    unless operatorTokens f n == ["Minus"] do throw "unsupported prefix expression"
     let e ← node f n 0
     integer (f.text (← child f e "Int")) true
+  | "DerefExpr" => return .localVar (← starRoot f n)
   | "FieldExpr" =>
     let (x,path) ← assignmentPlace f n
     return match path with | [field] => .field x field | _ => .nested x path
+  | "WithPerms" =>
+    let #[call,proofs] := f.nodes n | throw "expected call and proof arguments"
+    withProofs (← atom f call) {needs := ← inputs f proofs}
   | "CallExpr" =>
     if let some (ty,tag) := variantPath f (← node f n 0) then
       let args := f.nodes (← child f n "Args")
       return .variant ty tag (← args.mapM (atom f)).toList
     let (name,args) ← callParts f n
-    if args.any (fun a => f.kind a == "RefExpr") then
+    if name == "unreachable" then
+      let #[proof] := args | throw "unreachable expects one proof"
+      return .absurd (← proofName f proof)
+    if hasContract f name || args.size > 1 || args.any (fun a => f.kind a == "RefExpr") then
       let actuals ← args.toList.mapM fun a => do
         if f.kind a == "RefExpr" then
           let m := if f.has a "Mut" then Mode.mut else Mode.shr
@@ -164,11 +291,17 @@ partial def atom (f : File) (n : Nat) : Except String Atom := do
       return (field,v)
     return .record name fields.toList
   | "Block" =>
+    if let #[st] := f.nodes n then
+      unless f.kind st == "ExprStmt" && !f.has st "Semi" do throw "expected block value"
+      let v ← node f st 0
+      if f.kind v == "WithPerms" && f.kind (← unparen f (← node f v 0)) != "CallExpr" then
+        throw "return entries outside function tail"
+      return ← atom f v
     let #[first,last] := f.nodes n | throw "expected assignment and result"
     unless f.kind first == "ExprStmt" && f.has first "Semi" &&
         f.kind last == "ExprStmt" && !f.has last "Semi" do throw "unsupported argument block"
     let assign ← child f first "AssignExpr"
-    unless f.has assign "Eq" do throw "expected simple assignment"
+    unless operatorTokens f assign == ["Eq"] do throw "expected simple assignment"
     let x ← simplePath f (← node f assign 0)
     let n ← literalNat (f.text (← child f (← node f assign 1) "Int"))
     return .writeIndex x n (← atom f (← node f last 0))
@@ -183,13 +316,66 @@ def elemArg (f : File) (n : Nat) : Except String (String × String) := do
   unless f.kind e == "IndexExpr" do throw "non-element argument in element pair"
   return (← simplePath f (← node f e 0),← simplePath f (← node f e 1))
 
-def armParts (f : File) (e : Nat) : Except String (String × Nat × Option Nat) := do
-  let c ← simplePath f (← node f e 0)
+private def comparisonName (e : Nat) := "$compare." ++ toString e
+
+-- Conditions and boolean locals use the same typed primitive. Preserve
+-- both the written operand order and the full operator token sequence.
+private def runtimeOp (f : File) (n : Nat) : Except String CmpOp := do
+  unless f.kind n == "BinExpr" && (f.nodes n).size == 2 do throw "expected binary comparison"
+  match operatorTokens f n with
+  | ["EqEq"] => return .eq
+  | ["Ne"] => return .ne
+  | ["Gt"] => return .gt
+  | ["Lt"] => return .lt
+  | ["Gt","Eq"] => return .ge
+  | ["Lt","Eq"] => return .le
+  | _ => throw "unsupported comparison"
+
+private def operands (f : File) (n : Nat) : Except String (Atom × Atom) := do
+  let operand : Nat → Except String Atom := fun i => do
+    let a ← atom f (← unparen f (← node f n i))
+    unless a matches .integer _ false _ | .localVar _ | .bool _ do throw "comparison operand"
+    pure a
+  return (← operand 0,← operand 1)
+
+private def runtimeComparison (f : File) (n : Nat) : Except String Atom := do
+  discard (runtimeOp f n)
+  let (a,b) ← operands f n
+  return .passing (comparisonName n) [.val,.val] [a,b]
+
+private partial def testSubject (f : File) (e : Nat) : Except String (Nat × Bool) := do
+  let n ← unparen f e
+  if f.kind n == "PrefixExpr" && operatorTokens f n == ["Bang"] then
+    let (x,negative) ← testSubject f (← node f n 0)
+    return (x,!negative)
+  return (n,false)
+
+private def reverseArms : Tree → Tree
+  | .branch c l r k => .branch c r l k
+  | .tailIf c l r => .tailIf c r l
+  | .valueIf c l r d k => .valueIf c r l d k
+  | t => t
+
+private def condition (f : File) (e : Nat) : Except String (String × (Tree → Tree)) := do
+  if f.has e "Colon" then throw "named condition outside fragment"
+  let (cond,negative) ← testSubject f (← node f e 0)
+  let wrap : Tree → Tree := if negative then reverseArms else id
+  if f.kind cond == "BinExpr" then
+    let value ← runtimeComparison f cond
+    let c := "$guard." ++ toString e
+    return (c,fun t => .bind c value (wrap t))
+  let c ← if f.kind cond == "DerefExpr" then starRoot f cond else simplePath f cond
+  return (c,wrap)
+
+def armParts (f : File) (e : Nat) : Except String (String × (Tree → Tree) × Nat × Option Nat) := do
+  -- Written stars are checked against parameter modes by writtenDeref.
+  -- The branch reads the same boolean place as a direct parameter read.
+  let (c,wrap) ← condition f e
   let yes ← node f e 1
   let no := (f.nodes e)[2]?
   unless f.kind yes == "Block" && no.all (fun x => f.kind x == "Block") do
     throw "else-if or non-block arm"
-  return (c,yes,no)
+  return (c,wrap,yes,no)
 
 def tailAtom (f : File) (b : Nat) : Option Atom := do
   let #[stmt] := f.nodes b | none
@@ -238,6 +424,69 @@ private def patternRoot (f : File) (n : Nat) : Except String (String × (Tree �
     let x := "$temporary." ++ toString n
     return (x,fun body => .bind x value body)
 
+-- A suffix on a call supplies its inputs. On a scalar return it
+-- supplies the enclosing function's outgoing proofs.
+private def returnTree (f : File) (n : Nat) : Except String Tree := do
+  let e ← unparen f n
+  if f.kind e == "WithPerms" then
+    let #[value,proofs] := f.nodes e | throw "expected result and return proofs"
+    if f.kind (← unparen f value) != "CallExpr" then
+      return .ret (← atom f value) (← inputs f proofs)
+  return .ret (← atom f e)
+
+-- The temporary is initialized exactly on edges which supply a value.
+-- No proof binder enters the scope of a sibling expression.
+private partial def tailAssignment (f : File) (dst : String) (slots : Contract.Slots String)
+    (nodeId : Nat) : Except String Tree := do
+  let n ← unparen f nodeId
+  if f.kind n == "Block" then
+    let #[st] := f.nodes n | throw "branch with local statements outside tail fragment"
+    unless f.kind st == "ExprStmt" do throw "expected expression arm"
+    let v ← node f st 0
+    if f.has st "Semi" && f.kind v != "ReturnExpr" then throw "expected arm value"
+    return ← tailAssignment f dst slots v
+  if f.kind n == "ReturnExpr" then
+    let some v := (f.nodes n)[0]? | return .ret .unit
+    return ← returnTree f v
+  let value ← atom f n
+  let rhs ← match value with
+    | .passing callee ms xs args => do
+      unless ms.all (· == .val) && xs.all (fun a => a matches .localVar _ | .integer .. | .bool _) do
+        throw "complex branch arguments outside tail fragment"
+      pure (Atom.passing callee ms xs {args with tail := some (n,slots)})
+    | .localVar _ | .integer .. | .bool _ => pure value
+    | _ => throw "unsupported arm value"
+  return .assign dst rhs .done
+
+private def tailBinding (f : File) (st v : Nat) (x : String) (mutable : Bool)
+    (annotation : Option Ty) (next : Tree) : Except String Tree := do
+  let slots ← match f.child st "PermBinds" with
+    | some binds => outputs f binds
+    | none => pure .omitted
+  if slots.values.contains x then throw "overlapping output names"
+  let dst := "$tail." ++ toString st
+  let rest := Tree.bind x (.localVar dst) next mutable
+  let arm := tailAssignment f dst slots
+  let checkEntries := fun (arms : List Tree) => do
+    unless slots.values.isEmpty || arms.any (fun a => a matches .assign _ (.passing ..) ..) do
+      throw "no call supplying branch entries"
+  let body ← if f.kind v == "IfExpr" then do
+      let (c,wrap,l,some r) ← armParts f v | throw "expected else for conditional value"
+      let left ← arm l
+      let right ← arm r
+      checkEntries [left,right]
+      pure (wrap (.branch c left right rest))
+    else do
+      let root ← simplePath f (← node f v 0)
+      let arms ← ((f.nodes v).drop 1).toList.mapM fun a => do
+        unless f.kind a == "MatchArm" && !f.has a "If" do throw "unsupported match arm"
+        let pat ← enumPattern f (← node f a 0)
+        unless pat.names.isEmpty do throw "payload binders outside tail fragment"
+        return (pat,← arm (← node f a 1))
+      checkEntries (arms.map Prod.snd)
+      pure (Tree.matchEnum root arms rest)
+  return .pending dst annotation false body
+
 partial def block (f : File) (cs : Lengths) (r : Ty) (outer : Bool) (n : Nat) : Except String Tree :=
   statements f cs r outer (f.nodes n).toList
 where
@@ -251,10 +500,10 @@ where
         if f.has st "WildPat" && !f.has st "Colon" then
           if let some e := ns[0]? then
             if f.kind e == "IfExpr" then
-              let (c,l,some r') ← armParts f e | throw "discarded conditional without else"
+              let (c,wrap,l,some r') ← armParts f e | throw "discarded conditional without else"
               let (some a,some b) := (tailAtom f l,tailAtom f r')
                 | throw "discarded conditional arms outside fragment"
-              return .valueIf c a b true (← next ())
+              return wrap (.valueIf c a b true (← next ()))
         let pattern ← node f st 0
         if ["WildPat","TuplePat","StructPat"].contains (f.kind pattern) then
           unless !f.has st "Colon" && f.has st "Eq" do throw "annotated or deferred pattern"
@@ -263,15 +512,42 @@ where
           return wrap (.letPlace (← letPlacePattern f pattern) root (← next ()))
         let pat ← child f st "IdentPat"
         let x ← ident f pat
+        if let some ty := f.child st "ProofType" then
+          unless f.has st "Eq" do throw "missing proof initializer"
+          let v ← ns.back?.require "missing proof"
+          let q ← comparison f cs [] (← node f ty 0)
+          if f.kind v == "ProveExpr" then
+            return .bind x (← proofExpr f cs v (some q)) (← next ()) (f.has pat "Mut")
+          return .bind x (.prove q (← proofName f v)) (← next ()) (f.has pat "Mut")
+        if !f.has st "Colon" && f.has st "Eq" then
+          if let some v := ns.back? then
+            if f.kind v == "ProveExpr" then
+              if f.has pat "Mut" then throw "mutable proof needs a template"
+              return .bind x (← proofExpr f cs v) (← next ()) false
         let annotated := f.has st "Colon"
         let annotation ← if annotated then some <$> (node f st 1 >>= ty f cs) else pure none
         if !f.has st "Eq" then return .pending x annotation (f.has pat "Mut") (← next ())
         let v ← ns.back?.require "missing initializer"
-        let a ← atom f v
+        if f.kind v == "IfExpr" || f.kind v == "MatchExpr" then
+          return ← tailBinding f st v x (f.has pat "Mut") annotation (← next ())
+        let init ← unparen f v
+        let a ← if f.kind init == "BinExpr" then do
+            if f.has st "PermBinds" then throw "comparison has no proof outputs"
+            runtimeComparison f init
+          else atom f v
+        let a ← match f.child st "PermBinds" with
+          | none => pure a
+          | some binds => do
+            let needs := match a with | .passing _ _ _ args => args.needs | _ => .omitted
+            withProofs a {needs,gives := ← outputs f binds}
         return .bind x (annotation.elim a (.annotated a)) (← next ()) (f.has pat "Mut")
       | "ExprStmt" =>
         let e ← node f st 0
         match f.kind e with
+        | "WhileExpr" =>
+          let (c,wrap) ← condition f e
+          let b ← block f cs r false (← child f e "Block")
+          return .loop (wrap (.branch c b (.transfer .leave) .done)) (← next ())
         | "LoopExpr" =>
           let b ← block f cs r false (← child f e "Block")
           return .loop b (← next ())
@@ -287,7 +563,7 @@ where
               -- Preserve the tail result so typing does not reject it as a
               -- discarded statement before the borrowed-pattern gap is reached.
               let body ← if f.kind b == "Block" then block f cs r returns b
-                else if returns then pure (.ret (← atom f b))
+                else if returns then returnTree f b
                 else pure (.statement (← atom f b) .done)
               let k ← if returns then pure .done else next ()
               return wrap (.matchPlace (← letPlacePattern f pat) root body k)
@@ -296,48 +572,80 @@ where
             let pattern ← enumPattern f (← node f arm 0)
             let b ← node f arm 1
             let body ← if f.kind b == "Block" then block f cs r returns b
-              else if returns then pure (.ret (← atom f b))
+              else if returns then returnTree f b
               else pure (.statement (← atom f b) .done)
             return (pattern,body)
           if returns then return wrap (.matchEnum root arms .done)
           return wrap (.matchEnum root arms (← next ()))
         | "IfExpr" =>
-          let (c,l,rhs) ← armParts f e
+          let (c,wrap,l,rhs) ← armParts f e
           -- A final unit statement retains its source join before the
           -- implicit return. A result-producing if returns from its arms.
           if outer && rest.isEmpty && !f.has st "Semi" && r != .unit then
             let yes ← block f cs r true l
             let no ← rhs.mapM (block f cs r true)
-            return .tailIf c yes (no.getD .implicitReturn)
+            return wrap (.tailIf c yes (no.getD .implicitReturn))
           if let some b := rhs then
             if let (some x,some y) := (tailAtom f l,tailAtom f b) then
-              return .valueIf c x y (f.has st "Semi") (← next ())
+              return wrap (.valueIf c x y (f.has st "Semi") (← next ()))
           let yes ← block f cs r false l
           let no ← rhs.mapM (block f cs r false)
-          return .branch c yes (no.getD .done) (← next ())
+          return wrap (.branch c yes (no.getD .done) (← next ()))
         | "AssignExpr" =>
-          unless f.has e "Eq" && f.has st "Semi" do throw "assignment outside statement fragment"
+          unless f.has st "Semi" do throw "assignment outside statement fragment"
+          if operatorTokens f e == ["CaretEq"] then
+            let lhs ← unparen f (← node f e 0)
+            unless f.kind lhs == "DerefExpr" do throw "compound assignment outside fragment"
+            let x ← starRoot f lhs
+            let rhs ← atom f (← node f e 1)
+            -- Evaluate the RHS before reading the parameter. XOR commutes.
+            return .assign x (.passing (xorName e) [.val,.val] [rhs,.localVar x]) (← next ())
+          unless operatorTokens f e == ["Eq"] do throw "assignment outside statement fragment"
           let (x,fields) ← assignmentPlace f (← node f e 0)
-          return .assign x (← atom f (← node f e 1)) (← next ()) fields
+          let rhs ← node f e 1
+          if fields.isEmpty && f.kind rhs == "ProveExpr" then
+            -- The assignment has a proof due only for a kept binder.
+            -- Its current template is instantiated by refreshProof.
+            let paren ← child f rhs "ParenExpr"
+            if f.kind (← node f paren 0) == "Hole" then
+              let #[_,term] := f.nodes rhs | throw "missing proof after by"
+              let some h ← proofName f term | throw "missing explicit proof"
+              return .assign x (.proofInput (some h)) (← next ())
+            return .assign x (← proofExpr f cs rhs) (← next ())
+          if fields.isEmpty && f.kind rhs == "Hole" then return .assign x (.proofInput none) (← next ())
+          return .assign x (← atom f rhs) (← next ()) fields
         | "ReturnExpr" | "BreakExpr" | "ContinueExpr" =>
           let transfer ← if f.kind e == "ReturnExpr" then do
-            let value ← (f.nodes e)[0]?.mapM (atom f)
-            pure (.ret (value.getD .unit))
+            match (f.nodes e)[0]? with
+            | none => pure (.ret .unit)
+            | some value => returnTree f value
           else do
             unless (f.nodes e).isEmpty && (f.children e).size == 1 do throw "label or value on transfer"
             pure (.transfer (if f.kind e == "BreakExpr" then .leave else .again))
           if rest.isEmpty then return transfer
           return .afterTerminal transfer (← next ())
         | "ProveExpr" =>
-          let #[paren] := f.nodes e | throw "explicit proof outside fragment"
+          unless f.has st "Semi" do throw "expected proof statement"
+          let paren ← child f e "ParenExpr"
+          if let #[_,term] := f.nodes e then
+            return .statement (.prove (← comparison f cs [] paren) (← proofName f term)) (← next ())
+          unless (f.nodes e).size == 1 do throw "unsupported proof statement"
+          if !(operatorTokens f (← node f paren 0) == ["EqEqEq"]) then
+            return .statement (.prove (← comparison f cs [] paren) none) (← next ())
           let b ← node f paren 0
-          unless f.kind b == "BinExpr" && f.has b "EqEqEq" && f.has st "Semi" do
+          unless f.kind b == "BinExpr" && operatorTokens f b == ["EqEqEq"] && f.has st "Semi" do
             throw "expected equality proof statement"
           let (x,fields) ← assignmentPlace f (← node f b 0)
           unless fields.length ≤ 1 do throw "expected a local or field"
           let r ← node f b 1
           let value ← if f.kind r == "PathExpr" then ProofValue.localVar <$> simplePath f r
-            else ProofValue.literal <$> literalNat (f.text (← child f r "Int"))
+            else do
+              let .integer n false suffix ← integer (f.text (← child f r "Int")) false
+                | throw "expected integer comparison"
+              match suffix with
+              | none => pure (.literal n)
+              | some (.int 32 false false) => pure (.u32Literal n)
+              | _ => throw "unsupported proof literal suffix"
           return .statement (.proveEq x fields.head? value) (← next ())
         | "CallExpr" =>
           if (variantPath f (← node f e 0)).isSome then
@@ -345,10 +653,13 @@ where
             if rest.isEmpty && !f.has st "Semi" && outer then return .ret a
             return .statement a (← next ())
           let (name,args) ← callParts f e
+          if name == "unreachable" then
+            unless rest.isEmpty do throw "statements after unreachable"
+            return .ret (← atom f e)
           if let #[a,b] := args then
             if let (.ok (x,i),.ok (y,j)) := (elemArg f a,elemArg f b) then
               if x == y && f.has st "Semi" then return .elements name x i j (← next ())
-          if args.any (fun a => f.kind a == "RefExpr") then
+          if hasContract f name || args.size > 1 || args.any (fun a => f.kind a == "RefExpr") then
             let a ← atom f e
             if rest.isEmpty && !f.has st "Semi" && outer then return .ret a
             return .statement a (← next ())
@@ -361,29 +672,12 @@ where
           | .localVar x => return .call name x (← next ())
           | value => return .statement (.callValue name value) (← next ())
         | _ =>
+          if rest.isEmpty && !f.has st "Semi" && outer then return ← returnTree f e
           let v ← atom f e
           if rest.isEmpty && !f.has st "Semi" then
-            if outer then return .ret v
             let .unit := v | throw "value-producing statement arm"
           return .statement v (← next ())
       | k => throw s!"unsupported statement {k}"
-
-def need (f : File) (cs : Lengths) (parameters : Params) (n : Nat) : Except String Need := do
-  let proof ← child f n "ProofType"
-  let e ← node f proof 0
-  let b ← if f.kind e == "ParenExpr" then node f e 0 else pure e
-  unless f.kind b == "BinExpr" do throw "noncomparison requirement"
-  let x ← simplePath f (← node f b 0)
-  let y ← node f b 1
-  if f.has b "EqEqEq" then return .equal x (← literalNat (f.text (← child f y "Int")))
-  if f.has b "NeEq" then return .apart x (← simplePath f y)
-  unless f.has b "Lt" do throw "non-bound requirement"
-  if f.kind y == "PathExpr" then
-    let name ← simplePath f y
-    if parameters.any (fun (x,_,_) => x == name) then return .lt x name
-  match lengthAtom f cs y with
-  | .ok len => return .bound x len
-  | .error _ => return .lt x (← simplePath f y)
 
 def fn (f : File) (cs : Lengths) (item : Nat) : Except String (String × Header × Tree) := do
   let parts := f.nodes item
@@ -394,18 +688,60 @@ def fn (f : File) (cs : Lengths) (item : Nat) : Except String (String × Header 
   unless parts.all (fun n => ["Params","Ret","Needs","Gives","Block"].contains (f.kind n)) do
     throw "function declaration outside fragment"
   let name ← ident f item
-  let params ← ((f.nodes (← child f item "Params")).mapM (parameter f cs)).map Array.toList
-  let result ← (f.child item "Ret").mapM (fun n => node f n 0 >>= ty f cs)
-  let r := result.getD .unit
-  let requires ← (f.child item "Needs").mapM fun n => (f.nodes n).mapM (need f cs params)
-  let posts ← (f.child item "Gives").mapM fun gs => (f.nodes gs).mapM fun g => do
+  let raw := f.nodes (← child f item "Params")
+  let (proofs,values) := raw.toList.partition fun n => f.has n "ProofType"
+  let params ← values.mapM (parameter f cs)
+  let mutableParams := (values.zip params).filterMap fun (i,x,_,_) =>
+    if f.has i "Mut" then some x else none
+  let (resultName,r) ← match f.child item "Ret" with
+    | none => pure ("$result",Ty.unit)
+    | some ret => do
+      let t ← node f ret 0
+      if f.kind t != "NamedRet" then pure ("$result",← ty f cs t)
+      else
+        let #[param] := f.nodes t | throw "expected one named result"
+        let (x,.val,t) ← parameter f cs param | throw "borrowed result"
+        pure (x,t)
+  -- A standalone body may refer to erased inputs in its local telescope.
+  -- Do not publish those inputs as contract slots at call sites.
+  if !proofs.isEmpty then
+    if proofs.any (fun i => f.has i "Mut") then throw "mutable proof parameter"
+    for i in [:f.elems.size] do
+      if f.kind i == "CallExpr" && (callParts f i).toOption.map Prod.fst == some name then
+        throw "calling a function with proof parameters"
+  let reqs := proofs ++ (((f.child item "Needs").map f.nodes).getD #[]).toList
+  let needNames := reqs.map fun g => (f.child g "Ident").map f.text
+  let requires ← reqs.mapM fun g => do
+    comparison f cs params (← node f (← child f g "ProofType") 0)
+  let mut finalEquals := []
+  let mut gives := []
+  for g in ((f.child item "Gives").map f.nodes).getD #[] do
     let e ← node f (← child f g "ProofType") 0
-    let b ← if f.kind e == "ParenExpr" then node f e 0 else pure e
-    unless f.kind b == "BinExpr" && f.has b "EqEqEq" do throw "expected final equality"
-    let left ← child f b "FinalExpr"
-    return (← simplePath f (← node f left 0), ← simplePath f (← node f b 1))
-  let body ← block f cs r true (← child f item "Block")
-  return (name,{params,result := r,needs := (requires.getD #[]).toList,finalEquals := (posts.getD #[]).toList},body)
+    let b ← unparen f e
+    if let some left := f.child b "FinalExpr" then
+      unless operatorTokens f b == ["EqEqEq"] && (← node f b 0) == left && gives.isEmpty do
+        throw "expected leading final equality"
+      finalEquals := finalEquals ++ [(← simplePath f (← node f left 0), ← simplePath f (← node f b 1))]
+    else
+      let label := ((f.child g "Ident").map f.text).getD ("$give." ++ toString gives.length)
+      gives := gives ++ [(label,← comparison f cs ((resultName,.val,r)::params) e)]
+  let names := params.map Prod.fst ++ needNames.filterMap id ++ gives.map Prod.fst
+  unless names.Nodup && (gives.isEmpty || !names.contains resultName) do
+    throw "overlapping contract names"
+  let root ← child f item "Block"
+  let mut stars := []
+  let mut bound := []
+  for i in [root:f.elems[root]!.next] do
+    if f.kind i == "IdentPat" then bound := (← ident f i) :: bound
+    if f.kind i == "DerefExpr" then
+      let x ← starRoot f i
+      if bound.contains x || (params.lookup x).isNone then
+        throw "gap: dereference outside parameter fragment"
+      stars := x :: stars
+  if name == "unreachable" || names.contains "unreachable" || bound.contains "unreachable" then
+    throw "shadowed unreachable"
+  let body ← block f cs r true root
+  return (name,{params,mutableParams,result := r,writtenStars := stars,needs := requires,needNames,resultName,gives,finalEquals},body)
 
 def classes (f : File) (n : Nat) : Except String (Bool × Bool) := do
   match ((f.nodes n).filter (f.kind · == "Bounds")).toList with
@@ -423,6 +759,44 @@ def classes (f : File) (n : Nat) : Except String (Bool × Bool) := do
     | _,_ => throw "aggregate attribute outside fragment"
   | _ => throw "aggregate attribute outside fragment"
 
+-- A bare reference argument is not a written reborrow. In a file
+-- using prefix stars, do not misreport it as a value-mode disagreement.
+private def checkImplicitArgs (f : File) (w : World) (item : Nat) : Except String Unit := do
+  let some h := w.functions.lookup (← ident f item) | return
+  for i in [item:f.elems[item]!.next] do
+    if f.kind i != "CallExpr" then continue
+    let .ok (name,args) := callParts f i | continue
+    let some target := w.functions.lookup name | continue
+    for (arg,(_,mode,_)) in args.toList.zip target.params do
+      if mode == .val then continue
+      let a ← unparen f arg
+      if f.kind a != "PathExpr" then continue
+      let some (m,_) := h.params.lookup (← simplePath f a) | continue
+      if m != .val then throw "gap: ops.deref.coerce"
+
+-- Determine the primitive's width only from a declared type, a literal
+-- suffix or a copy of a previously typed place in an enclosing block.
+-- The ordinary argument checker still verifies both actual operands.
+private def comparisonType (f : File) (cs : Lengths) (params : Params)
+    (item site : Nat) (x : String) : Except String Ty := do
+  let mut types := params.map fun (name,_,t) => (name,some t)
+  for block in [item:site] do
+    if f.kind block != "Block" || !f.within site block then continue
+    for st in f.nodes block do
+      if f.kind st != "LetStmt" || f.elems[st]!.next > site then continue
+      let some pat := f.child st "IdentPat" | continue
+      let name ← ident f pat
+      let t := if f.has st "Colon" then
+          (node f st 1 >>= ty f cs).toOption
+        else do
+          let value ← (f.nodes st).back?
+          match (← (atom f value).toOption) with
+          | .integer _ _ suffix => suffix
+          | .localVar y => (types.lookup y).join
+          | _ => none
+      types := (name,t)::types
+  (types.lookup x).join.require "comparison operand type outside fragment"
+
 def convert (f : File) : Except String (List Input) := do
   unless f.kind 0 == "File" do throw "invalid compiler tree root"
   let items := f.nodes 0
@@ -437,8 +811,14 @@ def convert (f : File) : Except String (List Input) := do
     | "UseItem" =>
       let parts := f.useParts n
       let path := parts.segs.toList.map (f.text ·)
-      unless path == ["std","mem","swap"] && parts.alias.isNone && parts.list.isNone &&
-          !f.has n "Vis" do throw "import outside fragment"
+      unless parts.alias.isNone && parts.list.isNone && !f.has n "Vis" do
+        throw "import outside fragment"
+      if path == ["std","ops","unreachable"] || path == ["std","logical","False"] then
+        if (items.filter fun i => f.kind i == "UseItem" &&
+            (f.useParts i).segs.toList.map (f.text ·) == path).size != 1 then
+          throw "duplicate logic import"
+        continue
+      unless path == ["std","mem","swap"] do throw "import outside fragment"
       let u := Ty.int 32 false
       let sig : Header := {params := [("a",.mut,u),("b",.mut,u)], finalEquals := [("a","b"),("b","a")]}
       w := {w with functions := ("swap",sig)::w.functions}
@@ -475,7 +855,9 @@ def convert (f : File) : Except String (List Input) := do
       let #[trait,forTy,body] := f.nodes n | throw "implementation outside fragment"
       unless f.kind body == "ItemList" && !f.has n "Unsafe" do
         throw "implementation outside fragment"
-      unless (← simplePath f trait) == "Drop" do throw "non-Drop implementation"
+      let traitName ← simplePath f trait
+      if ["Deref","DerefMut"].contains traitName then throw "gap: ops.deref.trait"
+      unless traitName == "Drop" do throw "non-Drop implementation"
       let name ← simplePath f forTy
       unless (w.records.lookup name).isSome do throw "Drop before record declaration"
       let members := f.nodes body
@@ -509,14 +891,46 @@ def convert (f : File) : Except String (List Input) := do
       let b ← block f cs .unit true (← child f method "Block")
       w := {w with records := w.records.map fun (x,d) => (x,{d with drop := d.drop || x == name})}
       rest := ("$method." ++ name,{params := [("self",.mut,.record name)],dropDef := true},b)::rest
-    | "FnItem" => rest := (← fn f cs n)::rest
+    | "FnItem" =>
+      let decl ← fn f cs n
+      rest := decl :: rest
+      -- A parameter is a stable place. Use Core's existing two-input
+      -- xor primitive, then the ordinary assignment check and write.
+      for i in [n:f.elems[n]!.next] do
+        let site ← match f.kind i with
+          | "IfExpr" | "WhileExpr" => pure (some (← testSubject f (← node f i 0)).1)
+          | "LetStmt" => do
+            if f.has i "Eq" && !f.has i "ProofType" then
+              pure (some (← unparen f (← (f.nodes i).back?.require "missing initializer")))
+            else pure none
+          | _ => pure none
+        if let some cond := site then
+          if f.kind cond == "BinExpr" then
+            let op ← runtimeOp f cond
+            let (a,b) ← operands f cond
+            let ty ← match a,b with
+              | .localVar x,_ | _,.localVar x => comparisonType f cs decl.2.1.params n i x
+              | _,_ => throw "comparison without a typed place"
+            unless (ty matches .int _ false _) || (ty == .bool && (op == .eq || op == .ne)) do
+              throw "gap: comparison outside unsigned or boolean fragment"
+            let sig : Header := {params := [("a0",.val,ty),("a1",.val,ty)],result := .bool,comparison := some op}
+            w := {w with functions := (comparisonName cond,sig)::w.functions}
+        if f.kind i == "AssignExpr" && operatorTokens f i == ["CaretEq"] then
+          let x ← starRoot f (← unparen f (← node f i 0))
+          let some (_,ty) := decl.2.1.params.lookup x | throw "xor outside parameter fragment"
+          unless ty matches .int .. | .bool do throw "gap: nonprimitive xor assignment"
+          let op : Header := {params := [("a0",.val,ty),("a1",.val,ty)],result := ty,xorPrimitive := true}
+          w := {w with functions := (xorName i,op)::w.functions}
     | k => throw s!"unsupported item {k}"
   if rest.isEmpty then throw "no function bodies"
   w := {w with functions := rest.map (fun (x,h,_) => (x,h)) ++ w.functions}
+  if rest.any (fun (_,h,_) => !h.writtenStars.isEmpty) then
+    for item in items do
+      if f.kind item == "FnItem" then checkImplicitArgs f w item
   return rest.reverse.map fun (_,h,b) =>
-    ⟨w,h,b.fold resolve "body" (h.params.map fun t => (t.1,t.1))⟩
+    ⟨w,h,b.fold resolve "body" h.bindings⟩
 
-def isolated (kinds : Array String) (tokens : Array Bool) (j : Json) : Except String (List Input) := do
+def isolatedFile (kinds : Array String) (tokens : Array Bool) (j : Json) : Except String File := do
   let #[pkg] ← (← j.getObjVal? "packages").getArr? | throw "multiple packages or no package"
   let files ← (← pkg.getObjVal? "files").getArr?
   unless files.size == 1 do throw "multiple source files or no source"
@@ -525,6 +939,63 @@ def isolated (kinds : Array String) (tokens : Array Bool) (j : Json) : Except St
   let #[f] := p.files | throw "multiple source files or no source"
   if f.block.isSome then throw "split module"
   if f.elems.any (fun e => e.kind == "Error") then throw "compiler syntax error"
-  convert f
+  return f
+
+def isolated (kinds : Array String) (tokens : Array Bool) (j : Json) : Except String (List Input) := do
+  convert (← isolatedFile kinds tokens j)
+
+open Sample in
+private def logicalProofType (f : File) (ty : Nat) : Except String SortOf := do
+  let prop ← unparen f (← node f ty 0)
+  if ["PathType","PathExpr"].contains (f.kind prop) &&
+      (simplePath f prop).toOption == some "False" && importsItem f ["std","logical","False"] then
+    return .falseProp
+  unless f.kind prop == "BinExpr" && operatorTokens f prop == ["EqEqEq"] do throw "logical proof outside fragment"
+  let lit : Nat → Except String Nat := fun i => do
+    let v ← node f prop i
+    unless f.kind v == "Lit" do throw "expected natural literal"
+    literalNat (f.text (← child f v "Int"))
+  return .equal (.numeral (← lit 0)) (.numeral (← lit 1))
+
+open Sample in
+private def logicalElimination (f : File) (item : Nat) : Except String LogicalAbsurd := do
+  let mut paths : List (List String) := []
+  for i in f.nodes 0 do
+    if i == item then continue
+    unless f.kind i == "UseItem" do throw "other declarations with logical elimination"
+    let u := f.useParts i
+    let path := u.segs.toList.map (f.text ·)
+    unless u.alias.isNone && u.list.isNone && !f.has i "Vis" &&
+        [["std","logical","False"],["std","ops","unreachable"]].contains path &&
+        !paths.contains path do throw "unsupported logic import"
+    paths := path :: paths
+  unless (← ident f item) != "unreachable" &&
+      (f.children item).all (fun i => ["Logic","Fn","Ident","Params","Arrow","Ret","Block"].contains (f.kind i))
+    do throw "unsupported logical declaration"
+  let mut ctx : List (String × SortOf) := []
+  for arg in f.nodes (← child f item "Params") do
+    let x ← ident f arg
+    unless f.kind arg == "Param" && !f.has arg "Mut" && x != "unreachable" &&
+        (ctx.lookup x).isNone do throw "unsupported logical parameter"
+    ctx := (x,← logicalProofType f (← child f arg "ProofType")) :: ctx
+  let ret ← node f (← child f item "Ret") 0
+  let expected ← if f.kind ret == "ProofType" then
+      LogicalTarget.proof <$> logicalProofType f ret
+    else do
+      match ← simplePath f ret with
+      | "Nat" => pure LogicalTarget.nat
+      | "bool" => pure LogicalTarget.bool
+      | _ => throw "logical result outside elimination fragment"
+  let #[st] := f.nodes (← child f item "Block") | throw "expected a logical tail expression"
+  unless f.kind st == "ExprStmt" && !f.has st "Semi" do throw "expected a logical expression"
+  let .absurd proof ← atom f (← node f st 0) | throw "logical body outside elimination fragment"
+  return ⟨ctx,expected,proof⟩
+
+def verdictInput (kinds : Array String) (tokens : Array Bool) (j : Json) :
+    Except String (Sum Sample.LogicalAbsurd (List Input)) := do
+  let f ← isolatedFile kinds tokens j
+  if let #[item] := (f.nodes 0).filter (fun i => f.kind i == "FnItem" && f.has i "Logic") then
+    return .inl (← logicalElimination f item)
+  return .inr (← convert f)
 
 end Reference.Shared.JsonInput

@@ -522,7 +522,12 @@ pub(super) fn own_call(st: &mut super::Store, path: &str, sig: &c::FnSig) -> c::
         types: sig
             .type_params
             .iter()
-            .map(|p| c::Ty::Param { name: p.name })
+            .map(|p| match p.r#const {
+                true => c::Ty::Const {
+                    arg: c::Len::Param { name: p.name },
+                },
+                false => c::Ty::Param { name: p.name },
+            })
             .collect(),
         indices: sig.generic.iter().map(|(x, _)| term(x)).collect(),
         // each bound by itself (`core.check.evidence`)

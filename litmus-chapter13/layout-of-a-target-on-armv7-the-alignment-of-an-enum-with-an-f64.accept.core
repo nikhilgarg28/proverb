@@ -77,14 +77,20 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 #[intrinsic(align_of)]
 fn query<T: ?Discard>() -> (result: val usize);
 
-fn main() -> (result: val usize; pf: @55092f83) {
+fn main() -> (result: val usize; pf: @677530eb) {
     var n: usize;
     n := query<Tagged<f64>>();
     return (copy n; Eq.refl.{1} Nat 8)
 }
 
-@d6cfa13c := Layout.field 2147483647 (Layout.placed 0 0 Bool.false) (Layout.scalar 2147483647 3)
-@610fa6e9 := Layout.whole 2147483647 @d6cfa13c
-@6ed34c19 := Layout.either 2147483647 (Layout.whole 2147483647 (Layout.placed 0 0 Bool.false)) @610fa6e9
-@d09ebcf3 := Layout.align 2147483647 @6ed34c19
-@55092f83 := Eq.{1} Nat @d09ebcf3 8
+@e75ab416 := Layout.scan 2147483647 (Layout.scanned 2147483647) (Layout.placed 0 0 0 Layout.nothing) 0
+@8363a593 := Layout.field 2147483647 (Layout.placed 0 0 0 Layout.nothing) (Layout.make 2147483647 3 1)
+@7b548762 := Layout.scan 2147483647 @e75ab416 @8363a593 1
+@b620a2a0 := Layout.beside 2147483647 @7b548762 Layout.beside_none (Layout.placed 0 0 0 Layout.nothing) 0
+@df484fa9 := Layout.beside 2147483647 @7b548762 @b620a2a0 @8363a593 1
+@03a5acb5 := Layout.after 2147483647 (Layout.tag 0) (Layout.placed 0 0 0 Layout.nothing) (Layout.placed 1 0 0 Layout.nothing)
+@44dc053a := Layout.field 2147483647 (Layout.placed 1 0 0 Layout.nothing) (Layout.make 2147483647 3 1)
+@15267a81 := Layout.after 2147483647 @03a5acb5 @8363a593 @44dc053a
+@7ea62a58 := Layout.enum 2147483647 Bool.true Bool.true @7b548762 @df484fa9 @15267a81 0
+@78b2ccf3 := Layout.align 2147483647 @7ea62a58
+@677530eb := Eq.{1} Nat @78b2ccf3 8

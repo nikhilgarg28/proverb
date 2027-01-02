@@ -65,6 +65,8 @@ pub enum Rule {
     CheckDropDef,
     #[serde(rename = "core.check.element")]
     CheckElement,
+    #[serde(rename = "core.check.array-loan")]
+    CheckArrayLoan,
     #[serde(rename = "core.check.end")]
     CheckEnd,
     #[serde(rename = "core.check.enter")]
@@ -113,6 +115,8 @@ pub enum Rule {
     CheckSelect,
     #[serde(rename = "core.check.foreign")]
     CheckForeign,
+    #[serde(rename = "core.check.spare")]
+    CheckSpare,
     #[serde(rename = "core.check.static")]
     CheckStatic,
     #[serde(rename = "core.check.static-mut")]
@@ -123,6 +127,8 @@ pub enum Rule {
     CheckTake,
     #[serde(rename = "core.check.trait")]
     CheckTrait,
+    #[serde(rename = "core.check.trait.acyclic")]
+    CheckTraitAcyclic,
     #[serde(rename = "core.check.evidence")]
     CheckEvidence,
     #[serde(rename = "core.check.impl.founded")]
@@ -171,6 +177,10 @@ pub enum Rule {
     CellPrimitive,
     #[serde(rename = "perm.struct")]
     PermStruct,
+    #[serde(rename = "layout.repr.common")]
+    LayoutReprCommon,
+    #[serde(rename = "layout.repr.tag")]
+    LayoutReprTag,
     #[serde(rename = "types.class.phantom")]
     TypesClassPhantom,
     #[serde(rename = "types.tuple.dependent")]
@@ -201,6 +211,7 @@ impl Rule {
             Rule::CheckCopy => "core.check.copy",
             Rule::CheckDestruct => "core.check.destruct",
             Rule::CheckDropDef => "core.check.drop-def",
+            Rule::CheckArrayLoan => "core.check.array-loan",
             Rule::CheckElement => "core.check.element",
             Rule::CheckEnd => "core.check.end",
             Rule::CheckEnter => "core.check.enter",
@@ -226,10 +237,12 @@ impl Rule {
             Rule::CheckReturn => "core.check.return",
             Rule::CheckSelect => "core.check.select",
             Rule::CheckForeign => "core.check.foreign",
+            Rule::CheckSpare => "core.check.spare",
             Rule::CheckStatic => "core.check.static",
             Rule::CheckStaticMut => "core.check.static-mut",
             Rule::StaticAlign => "static.align",
             Rule::CheckTake => "core.check.take",
+            Rule::CheckTraitAcyclic => "core.check.trait.acyclic",
             Rule::CheckTrait => "core.check.trait",
             Rule::CheckEvidence => "core.check.evidence",
             Rule::CheckImplFounded => "core.check.impl.founded",
@@ -262,6 +275,8 @@ impl Rule {
             Rule::ForeignObject => "foreign.object.foreign",
             Rule::CellPrimitive => "cell.primitive",
             Rule::PermStruct => "perm.struct",
+            Rule::LayoutReprCommon => "layout.repr.common",
+            Rule::LayoutReprTag => "layout.repr.tag",
             Rule::TypesClassPhantom => "types.class.phantom",
             Rule::TypesTupleDependent => "types.tuple.dependent",
         }

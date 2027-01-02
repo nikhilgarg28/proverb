@@ -27,6 +27,9 @@ inductive Gone where
 inductive Stored where
   | empty
   | gone (ids : List Identity) (how : Gone)
+  /-- Only unpacking vacant storage starts construction. A live record,
+  including a destructor receiver stripped of its debt, stays a node. -/
+  | building (ty : Kernel.Ty) (parts : List (String × Stored))
   | scalar (c : Run.Cell)
   | node (name : String) (id : Option Identity) (tag : Option String)
       (parts : List (String × Stored))
@@ -51,6 +54,7 @@ structure Failure where
 /- Tombstones keep diagnostic history but contribute no owners. -/
 mutual
   def Stored.ids : Stored → List Identity
+    | .building _ fields => fieldIds fields
     | .node _ id _ fields => id.toList ++ fieldIds fields
     | _ => []
   def fieldIds : List (String × Stored) → List Identity
@@ -71,6 +75,7 @@ def Stored.available (s : Slot) (dropping : Bool) : Stored → Except Failure Un
 
 mutual
   def Stored.whole (s : Slot) (dropping : Bool) : Stored → Except Failure Unit
+    | .building .. => .error ⟨s,.emptyRead⟩
     | .node _ _ _ fs => wholeFields s dropping fs
     | v => v.available s dropping
   def wholeFields (s : Slot) (dropping : Bool) : List (String × Stored) → Except Failure Unit
@@ -86,10 +91,13 @@ def alter (s : Slot) (dropping : Bool) (op : Stored → Except Failure (α × St
   | [], v => op v
   | f::fs, v => do
     v.available s dropping
-    let .node n id tag parts := v | throw ⟨s,.badProjection⟩
+    let (parts,rebuild) ← match v with
+      | .node n id tag parts => pure (parts,Stored.node n id tag)
+      | .building ty parts => pure (parts,Stored.building ty)
+      | _ => throw ⟨s,.badProjection⟩
     let some child := parts.lookup f | throw ⟨s,.badProjection⟩
     let (result,next) ← alter s dropping op fs child
-    return (result,.node n id tag (parts.map fun (k,x) => (k, if k == f then next else x)))
+    return (result,rebuild (parts.map fun (k,x) => (k, if k == f then next else x)))
 
 def readAt (s : Slot) (how : Option Gone) (root : Stored) : Except Failure (Stored × Stored) :=
   let dropping := how == some .dropped
@@ -137,6 +145,7 @@ structure Resume where
 
 structure Machine where
   heap : List (Nat × Stored) := []
+  types : List (Nat × Kernel.Ty) := []
   nextBlock : Nat := 0
   nextId : Nat := 0
   frame : Frame := {}
@@ -154,8 +163,9 @@ structure CoverageGap where
   form : String
   deriving Repr
 
-def Machine.alloc (m : Machine) (x : String) (v : Stored) : Machine :=
+def Machine.alloc (m : Machine) (x : String) (ty : Kernel.Ty) (v : Stored) : Machine :=
   { m with nextBlock := m.nextBlock + 1
+           types := (m.nextBlock,ty)::m.types
            heap := (m.nextBlock,v)::m.heap
            frame := {m.frame with locals := (x,m.nextBlock)::m.frame.locals} }
 
@@ -170,6 +180,7 @@ def Machine.free (m : Machine) (x : String) : Except Failure Machine := do
   let some v := m.heap.lookup b | throw ⟨⟨b,[]⟩,.freedStorage⟩
   v.endAt ⟨b,[]⟩
   return {m with heap := m.heap.filter (·.1 != b)
+                 types := m.types.filter (·.1 != b)
                  frame := {m.frame with locals := m.frame.locals.filter (·.2 != b)}}
 
 open Kernel
@@ -235,6 +246,7 @@ mutual
       let .scalar (.int n) ← operand i | throw (.fault ⟨s,.badProjection⟩)
       return {s with path := s.path ++ [toString n]}
     | .range .. => gap "range"
+    | .fixed .. => gap "fixed-length view"
     | .stat .. => gap "static"
     | .anyPayload .. => gap "anyPayload"
 
@@ -248,6 +260,7 @@ mutual
       access s (some .moveBorrowed)
       change s (readAt s (some .moved))
     | .param .. => gap "const parameter"
+    | .offsetOf .. => gap "field offset"
     | .fnAddr .. => gap "function address"
     | .staticAddr .. => gap "static address"
 end
@@ -320,7 +333,7 @@ def invoke (P : Program) (name : String) (args : List Stored) (dest : Option Slo
   if args.length != owned.length then gap "call arity"
   let m ← get
   set {m with frame := {loans}, stack := ⟨m.frame,dest,next⟩::m.stack}
-  for ((x,_,_),v) in owned.zip args do modify (·.alloc x v)
+  for ((x,_,ty),v) in owned.zip args do modify (·.alloc x ty v)
   return .exec body
 
 /-- Only an explicit Core drop starts glue. A user destructor receives
@@ -404,7 +417,7 @@ def consume (s : Slot) (id : Option Identity) : Action Unit := do
     if i.kind == .drop then throw (.fault ⟨s,.missingDrop i⟩)
     emit (.discharge i)
 
-def byValue (o : Operand KTm KTy) (arms : List (String × Option (List String) × Body)) :
+def byValue (P : Program) (o : Operand KTm KTy) (arms : List (String × Option (List String) × Body)) :
     Action Control := do
   let (s,v) ← match o with
     | .copy p | .move p => do
@@ -414,10 +427,12 @@ def byValue (o : Operand KTm KTy) (arms : List (String × Option (List String) �
   let tag ← tagOf s v
   let some (binders,k) := arms.lookup tag | throw (.fault ⟨s,.badTag⟩)
   if let some xs := binders then
-    let .node _ id _ parts ← operand o | throw (.fault ⟨s,.badTag⟩)
-    if xs.length != parts.length then gap "variant arity"
+    let .node name id _ parts ← operand o | throw (.fault ⟨s,.badTag⟩)
+    let some d := P.enums.find? (·.name == name) | gap "missing enum"
+    let some ts := d.variants.lookup tag | gap "missing variant"
+    if xs.length != parts.length || ts.length != xs.length then gap "variant arity"
     consume s id
-    for (x,(_,field)) in xs.zip parts do modify (·.alloc x field)
+    for ((x,ty),(_,field)) in (xs.zip ts).zip parts do modify (·.alloc x ty field)
   return .exec k
 
 /-- Discard inner targets when jumping out of their scope. A continue
@@ -429,8 +444,43 @@ def transfer (kind : JumpKind) (name : String) (repeatLoop := false) : Action Co
   set {m with frame := {m.frame with targets := if repeatLoop then targets else outer}}
   return .exec (if repeatLoop then dest.target else dest.afterLoop.getD dest.target)
 
+def layoutFields (P : Program) : Ty → Option (List (String × Ty))
+  | .named n [] [] [] => (P.structs.find? (·.name == n)).map (·.fields)
+  | .tuple ts [] => some (ts.zipIdx.map fun (t,i) => (toString i,t))
+  | _ => none
+
+def placeType (P : Program) (s : Slot) : Action Ty := do
+  let some root := (← get).types.lookup s.block | gap "unknown block type"
+  let mut t := root
+  for field in s.path do
+    let some next := (layoutFields P t).bind (·.lookup field) | gap "unknown field type"
+    t := next
+  return t
+
+/-- Inspect the slot itself without reading its contents. The parent
+path must still be accessible. -/
+def unpackAt (P : Program) (s : Slot) : Action Unit := do
+  match ← change s (alter s false (fun v => .ok (v,v)) s.path) with
+  | .empty | .gone .. =>
+    let t ← placeType P s
+    let some fs := layoutFields P t | gap "unpack layout"
+    write s (.building t (fs.map fun (f,_) => (f,.empty)))
+  | _ => pure ()
+
+/-- Building from scratch incurs the same obligation as a constructor.
+Repacking a live node never creates or replaces its identity. -/
+def packAt (P : Program) (s : Slot) : Action Unit := do
+  match ← peek s with
+  | .building t fields =>
+    checked (wholeFields s false fields)
+    let v ← match t with
+      | .tuple .. => pure (Stored.node "" none none fields)
+      | _ => construct P t none fields
+    change s (alter s false (fun _ => .ok ((),v)) s.path)
+  | v => checked (v.whole s false)
+
 def exec (P : Program) : Body → Action Control
-  | .var x _ k => do modify (·.alloc x .empty); return .exec k
+  | .var x ty k => do modify (·.alloc x ty .empty); return .exec k
   | .assign p (.call f args ..) k => do call P f args (← slot p) k
   | .assign p rhs k => do
     let s ← slot p
@@ -447,16 +497,16 @@ def exec (P : Program) : Body → Action Control
     return .exec k
   | .unpack p k => do
     let s ← slot p
-    discard (peek s)
+    unpackAt P s
     if (← get).frame.loans.any (fun (_,base,_) => covers base s) then
       modify fun m => {m with frame := {m.frame with opened := s::m.frame.opened}}
     return .exec k
   | .pack p _ k => do
     let s ← slot p
-    checked ((← peek s).whole s false)
+    packAt P s
     modify fun m => {m with frame := {m.frame with opened := m.frame.opened.erase s}}
     return .exec k
-  | .case o _ arms => byValue o arms
+  | .case o _ arms => byValue P o arms
   | .casePlace false p _ arms => do
     let s ← slot p
     let tag ← tagOf s (← peek s)

@@ -593,21 +593,34 @@ BORROW_GAPS = {
 }
 
 
+# Distinguish a move through &, a missing Deref implementation and a non-boolean condition.
+STAR_REJECTIONS = {
+    "star_shared.prvb": "values.modes.meaning",
+    "star_plain.prvb": "ops.deref.star",
+    "star_if_plain.prvb": "ops.deref.star",
+    "star_if_type.prvb": "types.primitive",
+}
+
+
 def check_borrows(rows):
-    missing = BORROW_GAPS.keys() - {row["fixture"] for row in rows}
+    missing = (BORROW_GAPS.keys() | STAR_REJECTIONS.keys()) - {row["fixture"] for row in rows}
     if missing:
         print("Missing borrow fixtures:", sorted(missing))
     passed = not missing
     for row in rows:
         expected = BORROW_GAPS.get(row["fixture"])
-        if expected is None:
+        rejection = STAR_REJECTIONS.get(row["fixture"])
+        if rejection:
+            matches = (row["result"] == "agree" and row["model"] == "reject"
+                       and row["detail"] == [rejection])
+        elif expected is None:
             matches = row["result"] == "agree"
         else:
             rule, reason = expected
             matches = (row["result"] == "gap" and row["gapRules"] == [rule]
                        and row["detail"] == [reason] and row["compiler"]["verdict"] == "accept")
         if not matches:
-            print(f'{row["fixture"]}: expected {expected or "agree"}, got {row["result"]} '
+            print(f'{row["fixture"]}: expected {expected or rejection or "agree"}, got {row["result"]} '
                   f'{row["gapRules"]} {row["detail"]}, compiler {row["compiler"]["verdict"]}')
             passed = False
     return passed
@@ -848,6 +861,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--xtask", type=Path, default=ROOT / "compiler/target/debug/xtask")
     parser.add_argument("--proverb", type=Path, default=ROOT / "compiler/target/debug/proverb")
+    parser.add_argument("--logic-only", action="store_true", help="only compare pure logic functions")
     parser.add_argument("--bodies", action="store_true", help="run Lean checkFn on the ten preselected compiler bodies")
     parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--cases", type=int, default=2000)
@@ -857,6 +871,8 @@ def main():
     parser.add_argument("--mutations", action="store_true", help="replay the generated inputs against the known bugs")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    if args.bodies and args.logic_only:
+        parser.error("choose either bodies or logic functions")
     if args.cases < 1 or args.jobs < 1 or args.certificates < 0:
         parser.error("provide positive case and job counts and a nonnegative certificate count")
     args.xtask, args.proverb = args.xtask.resolve(), args.proverb.resolve()
@@ -875,7 +891,7 @@ def main():
                 else row["kernel"] != "accept"
                 for row in rows
             )
-        else:
+        elif not args.logic_only:
             print(f"seed {args.seed}, {args.cases} generated programs", flush=True)
             cases = generate(args.seed, args.cases)
             # Compare directed borrow programs through the very same compiler
@@ -965,6 +981,14 @@ def main():
                 for name, why in refusals.items():
                     print(f'{name}: {why.splitlines()[0]}', flush=True)
                 failed |= bool(memories or refusals)
+        if not args.bodies:
+            compare_logic = runpy.run_path(str(LEAN / "logic-functions.py"))["compare"]
+            logic, logic_failed = compare_logic(args, work / "logic", evaluate)
+            if args.logic_only:
+                summary, failed = logic, logic_failed
+            else:
+                summary["logic"] = logic
+                failed |= logic_failed
     if args.out:
         args.out.write_text(json.dumps(summary, indent=2) + "\n")
     return int(failed)

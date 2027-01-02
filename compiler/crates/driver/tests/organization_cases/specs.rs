@@ -509,8 +509,8 @@ fn variations() -> Vec<Variation> {
             x.outside = "pub mod other { pub struct Widget { pub n: u32 } }".into();
         }
         if x.implementation.contains("crate::t10::Rank10") {
-            x.outside = "pub mod t10 { pub trait Rank10 { logic fn rank10(self) -> Nat; } \
-                         impl Rank10 for u32 { logic fn rank10(self) -> Nat { 1 } } }"
+            x.outside = "pub mod t10 { use std::logical::ModelOf; pub trait Rank10 { logic fn rank10(self: ModelOf<Self>) -> Nat; } \
+                         impl Rank10 for u32 { logic fn rank10(self: ModelOf<Self>) -> Nat { 1 } } }"
                 .into();
         }
     }

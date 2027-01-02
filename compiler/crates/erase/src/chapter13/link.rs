@@ -64,6 +64,26 @@ pub(super) fn link_roots(
     .map(|(program, _)| program)
 }
 
+/// Both counts come from the same validated prefix. A declaration
+/// without a body in that prefix cannot be used to inline a client body.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Prebuilt {
+    pub(super) fns: usize,
+    pub(super) bodies: usize,
+}
+
+pub(super) fn prebuilt(
+    st: &proverb_store::terms::Store,
+    p: &c::Program,
+    library: Option<&c::kernel::LibraryKernel>,
+) -> Prebuilt {
+    let library = library.and_then(|library| library.prefix(st, p));
+    library.map_or_else(Prebuilt::default, |library| Prebuilt {
+        fns: library.fns.len(),
+        bodies: library.bodies.len(),
+    })
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Roots<'a> {
     /// Every function that can start a program, but for those of a library
@@ -338,6 +358,7 @@ impl Drawing {
     fn new(cx: &Cx<'_>, (table, t, evidence): &TableAt, receiver: &ClosedType) -> Result<Self> {
         let key = match table {
             Table::Record => super::DataKey::Record(receiver.clone()),
+            Table::Enum => super::DataKey::Enum(receiver.clone()),
             Table::Members(b) => super::DataKey::members(cx.st, receiver.clone(), b)?,
         };
         Ok(Self {
@@ -449,7 +470,7 @@ pub(super) fn link_with<M: Send>(
         }
     } else {
         // Skip before indexing. Iterating through a mapped prefix decodes every signature.
-        for i in cx.prebuilt..cx.p.fns.len() {
+        for i in cx.prebuilt.fns..cx.p.fns.len() {
             let (name, sig) = &cx.p.fns[i];
             let Some(root) = Instance::root(name, sig) else {
                 continue;
@@ -1066,7 +1087,12 @@ impl<'a, 'p> Linker<'a, 'p> {
             let item = &mut self.image().statics[slot];
             item.ty = types[item.ty.0];
             for word in &mut item.init {
-                if let Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) = word {
+                if let Operand::SizeOf(t)
+                | Operand::AlignOf(t)
+                | Operand::OffsetOf(t, _)
+                | Operand::SpareOf(t, _)
+                | Operand::EnumOf(t, _) = word
+                {
                     *t = types[t.0];
                 }
             }
@@ -1127,12 +1153,18 @@ pub(super) fn runtime_type(t: &RTy) -> Ty {
             logicals: List::new(),
             body: Box::new(runtime_type(payload)),
         },
-        RTyKind::Named { name, args } => Ty::Named {
-            name: *name,
-            args: all(args).into(),
-            indices: List::new(),
-            evidence: Default::default(),
-        },
+        RTyKind::Named { name, args, impls } => {
+            let mut ty = Ty::Named {
+                name: *name,
+                args: all(args).into(),
+                indices: List::new(),
+                evidence: Default::default(),
+            };
+            if let Ty::Named { evidence, .. } = &mut ty {
+                evidence.0 = super::ty::RImpl::list(impls).into();
+            }
+            ty
+        }
         RTyKind::FnPtr(ps, r) | RTyKind::ExternFn(ps, r) => {
             let modes = ps.iter().map(|p| match p.0 {
                 Mode::Value => c::Mode::Val,
@@ -1216,6 +1248,7 @@ impl Linker<'_, '_> {
             let ty = RTyKind::Named {
                 name: name.as_str().into(),
                 args: vec![],
+                impls: vec![],
             };
             let id = self.runtime(&ty.into())?;
             let linkage = match self.program.types[id.0] {
@@ -1253,6 +1286,7 @@ impl Linker<'_, '_> {
             fields: vec![],
             align: None,
             shared_writes: false,
+            numbers: vec![],
         });
         let mut fields = vec![];
         for (i, e) in parts.iter().enumerate() {
@@ -1372,6 +1406,7 @@ impl Linker<'_, '_> {
                     fields: vec![],
                     align: None,
                     shared_writes: false,
+                    numbers: vec![],
                 });
                 let word = self.runtime(&self.cx.usize_rty())?;
                 let bp = super::body::byte_ptr();
@@ -1392,11 +1427,13 @@ impl Linker<'_, '_> {
                         name: "drop".into(),
                         ty: drop,
                     },
-                    Field {
-                        name: "pointer".into(),
-                        ty: self.runtime(&RTy::bool())?,
-                    },
                 ];
+                for name in ["at", "bytes", "first", "last", "never", "integer"] {
+                    fields.push(Field {
+                        name: name.into(),
+                        ty: self.runtime(&RTy::int(64, false))?,
+                    });
+                }
                 if *n > 0 {
                     fields.push(Field {
                         name: "args".into(),
@@ -1417,6 +1454,7 @@ impl Linker<'_, '_> {
                     has_erased_fields: false,
                     foreign: false,
                     shared_writes: false,
+                    numbers: vec![],
                     fields: vec![],
                     align: None,
                 });
@@ -1442,6 +1480,7 @@ impl Linker<'_, '_> {
                     variants: vec![],
                     untagged: true,
                     tag: None,
+                    tag_values: vec![],
                 });
                 let mut variants = vec![];
                 for (name, held) in super::body::result::payloads(self.cx, of)? {
@@ -1449,6 +1488,7 @@ impl Linker<'_, '_> {
                     variants.push(Variant {
                         name,
                         fields: vec![ty],
+                        never: false,
                     });
                 }
                 self.image().enums[e].variants = variants;
@@ -1467,6 +1507,7 @@ impl Linker<'_, '_> {
                     fields: vec![],
                     align: None,
                     shared_writes: false,
+                    numbers: vec![],
                 });
                 let mut fields = vec![];
                 for (i, (_, sig)) in runtime_members(self.cx, r#trait)?.into_iter().enumerate() {
@@ -1482,12 +1523,18 @@ impl Linker<'_, '_> {
                     vec![(crate::Mode::Value, bp), (crate::Mode::Value, bp)],
                     RTy::unit(),
                 ))?;
+                let spare = self.runtime(&RTy::int(64, false))?;
                 for a in &trait_decl(self.cx, r#trait)?.assocs {
                     let record = [
                         ("size", word),
                         ("align", word),
                         ("drop", drop),
-                        ("pointer", self.runtime(&RTy::bool())?),
+                        ("at", spare),
+                        ("bytes", spare),
+                        ("first", spare),
+                        ("last", spare),
+                        ("never", spare),
+                        ("integer", spare),
                     ];
                     for (w, ty) in record {
                         fields.push(Field {
@@ -1514,7 +1561,7 @@ impl Linker<'_, '_> {
             }
             // the pointer is all of the struct that runs, and foreign code
             // sees no more (`foreign.own.cross`)
-            RTyKind::Named { name, args }
+            RTyKind::Named { name, args, .. }
                 if let [object] = &args[..]
                     && let Some(decl) = declared(&self.cx.p.structs, name)
                     && decl.owns_foreign() =>
@@ -1550,6 +1597,7 @@ impl Linker<'_, '_> {
                         fields: vec![],
                         align,
                         shared_writes,
+                        numbers: vec![],
                     });
                     if foreign {
                         let byte = self.id(&RTy::int(8, false))?;
@@ -1598,10 +1646,20 @@ impl Linker<'_, '_> {
                         return Ok(Some(id));
                     }
                     let decl_fields = self.cx.struct_fields(&ty)?;
-                    let mut fields = vec![];
+                    let (mut fields, mut numbers) = (vec![], vec![]);
                     for (f, ft) in &decl_fields {
                         let rt = self.cx.rty(ft)?;
+                        let bounds = self.cx.bounded_number(decl, &ty, f, ft);
                         if let Some(ty) = self.id(&rt)? {
+                            match bounds {
+                                c::conditions::Read::Nothing => {}
+                                c::conditions::Read::Spare(s) => {
+                                    numbers.push((fields.len(), s.map(|s| (s.first, s.last))));
+                                }
+                                c::conditions::Read::Open => {
+                                    return Err(unsupported("an unsubstituted type parameter"));
+                                }
+                            }
                             fields.push(Field {
                                 name: f.to_string(),
                                 ty,
@@ -1611,12 +1669,14 @@ impl Linker<'_, '_> {
                     let d = &mut self.image().structs[s];
                     d.has_erased_fields = fields.len() != decl_fields.len();
                     d.fields = fields;
+                    d.numbers = numbers;
                     return Ok(Some(id));
                 }
                 let e = self.program.enums.len();
                 let id = self.reserve(t, Type::Enum(e));
                 let decl = declared(&self.cx.p.enums, name);
                 let tag = decl.and_then(|d| d.tag.as_ref());
+                let tag_values = decl.map(|d| d.tag_values.clone()).unwrap_or_default();
                 self.image().enums.push(Enum {
                     name: t.to_string(),
                     linkage: match tag {
@@ -1626,6 +1686,7 @@ impl Linker<'_, '_> {
                     variants: vec![],
                     untagged: decl.is_some_and(|d| d.union),
                     tag: None,
+                    tag_values,
                 });
                 if let Some(tag) = tag {
                     let tag = self.runtime(&self.cx.rty(tag)?)?;
@@ -1638,7 +1699,12 @@ impl Linker<'_, '_> {
                         let rt = self.cx.rty(ft)?;
                         fields.extend(self.id(&rt)?);
                     }
-                    variants.push(Variant { name: v, fields });
+                    let never = self.cx.any_never(&payload)?;
+                    variants.push(Variant {
+                        name: v,
+                        fields,
+                        never,
+                    });
                 }
                 self.image().enums[e].variants = variants;
                 return Ok(Some(id));

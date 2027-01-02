@@ -497,6 +497,51 @@ fn reusing_an_empty_vec_preserves_capacity_and_nan_payloads() {
 }
 
 #[test]
+fn vec_reserve_preserves_storage_and_elements() {
+    assert_source_returns_42(include_str!("source-runs/vec-reserve.prvb"));
+}
+
+#[test]
+fn vec_reserve_guarantees_room_only_on_success() {
+    let source = r#"
+use foundation::logical::{List, len};
+use std::perm::Heap;
+fn check(v: &mut Vec<u32, Malloc>, additional: usize) needs(&Heap) {
+    let before = snap!(v);
+    let cap = v.capacity();
+    prove!(cap === len(Vec::elems(before)) + Vec::room(before));
+    let Ok(_) = v.reserve(additional) else { return; };
+    prove!(additional <= Vec::room(snap!(v)));
+    prove!(Vec::elems(snap!(v)) === Vec::elems(before));
+}
+fn singleton(v: &mut Vec<u32, Malloc>, x: u32, y: u32)
+    needs(&Heap, @(Vec::elems(snap!(v)) === List::Cons(snap!(x), List::Nil)))
+{
+    let _ = v.reserve(1);
+    prove!(Vec::elems(snap!(v)) === List::Cons(snap!(x), List::Nil));
+}
+fn main() {}
+"#;
+    let check = |text: &str| {
+        proverb_testkit::checked::with_program(text, proverb_target::Target::host(), |_, _| ())
+    };
+    check(source).unwrap();
+    for invalid in [
+        source.replace(
+            "let Ok(_) = v.reserve(additional) else { return; };",
+            "let _ = v.reserve(additional);",
+        ),
+        source.replace(
+            "prove!(Vec::elems(snap!(v)) === List::Cons(snap!(x), List::Nil));",
+            "prove!(Vec::elems(snap!(v)) === List::Cons(snap!(y), List::Nil));",
+        ),
+    ] {
+        let error = check(&invalid).unwrap_err();
+        assert!(error.contains("elab.hole"), "{error}");
+    }
+}
+
+#[test]
 fn a_vector_is_read_written_and_extended_through_slices() {
     assert_source_returns_42(include_str!("source-runs/vec-slices.prvb"));
 }
@@ -1086,6 +1131,15 @@ fn a_generic_value_that_holds_a_record_is_dropped() {
     assert_source_returns_42(include_str!("source-runs/drop-values-with-records.prvb"));
 }
 
+/// Facts about a value of an enum are at the universe of its snapshot type,
+/// and those about its model at that of its model type.
+#[test]
+fn facts_about_an_enum_that_holds_a_record_are_proved() {
+    assert_source_returns_42(include_str!(
+        "source-runs/facts-about-enums-with-records.prvb"
+    ));
+}
+
 #[test]
 fn logic_fns_in_a_cycle_end_by_their_measures() {
     assert_source_returns_42(include_str!("source-runs/logic-fns-in-a-cycle.prvb"));
@@ -1159,6 +1213,11 @@ fn f(p: Pair) -> u32 { let t = &p.both(); let v = t; v.0.n }";
 #[test]
 fn proof_fields_quantify() {
     assert_source_returns_42(include_str!("source-runs/quantified-proof-fields.prvb"));
+}
+
+#[test]
+fn an_owner_moves_out_of_a_wrapper_by_coerce() {
+    assert_source_returns_42(include_str!("source-runs/coerce-out-of-a-wrapper.prvb"));
 }
 
 #[test]
@@ -2019,6 +2078,13 @@ fn generic_code_follows_a_step_by_its_bounds() {
     assert_source_returns_42(include_str!("source-runs/step-generic.prvb"));
 }
 
+/// `ops.deref.auto`: a dot and an index go through several types, and the
+/// nearest member is taken.
+#[test]
+fn a_dot_and_an_index_follow_any_number_of_types() {
+    assert_source_returns_42(include_str!("source-runs/step-chain.prvb"));
+}
+
 #[test]
 fn a_loop_s_exit_knows_what_its_condition_came_to() {
     assert_source_returns_42(include_str!("source-runs/loop-exit-results.prvb"));
@@ -2288,6 +2354,20 @@ fn a_function_pointer_in_a_generic_struct_takes_one_word() {
 }
 
 #[test]
+fn a_method_with_its_traits_bounds_in_another_order_runs() {
+    assert_source_returns_42(include_str!(
+        "source-runs/member-bounds-in-another-order.prvb"
+    ));
+}
+
+#[test]
+fn a_method_with_one_trait_bounding_it_twice_runs() {
+    assert_source_returns_42(include_str!(
+        "source-runs/member-bounds-with-a-trait-twice.prvb"
+    ));
+}
+
+#[test]
 fn a_member_that_nothing_calls_may_need_several_permissions() {
     assert_source_returns_42(include_str!(
         "source-runs/uncalled-member-with-permissions.prvb"
@@ -2297,4 +2377,9 @@ fn a_member_that_nothing_calls_may_need_several_permissions() {
 #[test]
 fn an_addition_that_saturates_stops_at_the_end_of_its_type() {
     assert_source_returns_42(include_str!("source-runs/saturating-add.prvb"));
+}
+
+#[test]
+fn closed_parameters_of_implementations_and_types_take_closed_types() {
+    assert_source_returns_42(include_str!("source-runs/closed-implementations.prvb"));
 }

@@ -8,9 +8,9 @@ fn choose<T: Copy>(p: &mut Pair<T>, b: bool, u: T, v: T)
           @(model!(final!(p)).second === model!(u)),
           @(model!(final!(p)).keep === model!(p).keep)) {
     let slot = &mut p.first;
-    { let sibling = &mut p.second; sibling = v; }
-    { let flag = &mut p.flag; flag = b; }
-    if p.flag { slot = u; prove(model!(slot) === model!(u)); } else { slot = v; } //~ error[P0312]: no fact in scope proves what this needs
+    { let sibling = &mut p.second; *sibling = v; }
+    { let flag = &mut p.flag; *flag = b; }
+    if p.flag { *slot = u; prove(model!(slot) === model!(u)); } else { *slot = v; } //~ error[P0312]: no fact in scope proves what this needs
 }
 fn main() -> u32 {
     let mut p = Pair { first: 4u32, second: 7u32, keep: 13u32, flag: false };

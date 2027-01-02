@@ -1,0 +1,12 @@
+{
+  "question": "May a caller supply its own setter for a value whose proof rules out some numbers?",
+  "spec": [
+    "reprchange.write"
+  ],
+  "rfc": "0187",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use foundation::mem::view_mut_with;\n\n#[repr(transparent)]\nstruct Id { n: u32 }\n\nfn edit(x: &mut Id) -> &mut u32 {\n    view_mut_with<Id, u32>(&mut x, |a: Snap<Id>| a.n, |y: Snap<u32>| Id { n: y })\n}\n\nfn main() {}\n"
+  }
+}

@@ -11,5 +11,5 @@ fn step<T: ?Discard, before: List<Snap<T>>>(s: &[T]) -> usize
 
 fn count(s: &[u32]) -> usize {
     let before: List<Snap<u32>> = snapshots<u32>(snap!(s));
-    step<u32, before>(&s)
+    step<u32, before>(s)
 }

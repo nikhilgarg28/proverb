@@ -1,0 +1,30 @@
+#[intrinsic(same_type)]
+fn same<T, U>() -> (result: val bool);
+
+fn isWord<T>() -> (result: val bool) {
+    var b: bool;
+    b := same<T, u32>();
+    return (copy b)
+}
+
+fn main() -> (result: val u32) {
+    var x: bool;
+    x := isWord<u32>();
+    var y: bool;
+    y := isWord<i32>();
+    case copy x as hx of {
+        true => {
+            case copy y as hy of {
+                true => {
+                    return (1u32)
+                }
+                false => {
+                    return (42u32)
+                }
+            }
+        }
+        false => {
+            return (1u32)
+        }
+    }
+}

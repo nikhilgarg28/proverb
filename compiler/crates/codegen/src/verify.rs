@@ -202,19 +202,24 @@ fn check_types(
                 Type::Enum(e) => {
                     let d = &p.enums[e];
                     if let Some(tag) = d.tag {
-                        let integer = matches!(
-                            p.types.get(tag.0),
-                            Some(
-                                Type::U32
-                                    | Type::Integer {
-                                        bits: 8 | 16 | 32 | 64,
-                                        ..
-                                    }
-                            )
-                        );
-                        if d.untagged || !integer {
-                            return Err(format!("{}: invalid type of a tag", d.name));
+                        let bits = match p.types.get(tag.0) {
+                            Some(Type::U32) => 32,
+                            Some(Type::Integer {
+                                bits: bits @ (8 | 16 | 32 | 64),
+                                ..
+                            }) => *bits,
+                            _ => return Err(format!("{}: invalid type of a tag", d.name)),
+                        };
+                        let values: std::collections::HashSet<_> = d.tag_values.iter().collect();
+                        if d.untagged
+                            || d.tag_values.len() != d.variants.len()
+                            || values.len() != d.variants.len()
+                            || values.iter().any(|&&v| u128::from(v) >= (1u128 << bits))
+                        {
+                            return Err(format!("{}: invalid stored enum tags", d.name));
                         }
+                    } else if !d.tag_values.is_empty() {
+                        return Err(format!("{}: tag values without a tag", d.name));
                     }
                     work.extend(
                         d.variants
@@ -510,17 +515,56 @@ impl Verify<'_> {
                 self.ty(Type::Char)
             }
             Operand::Unit => self.ty(Type::Unit),
+            Operand::OffsetOf(t, i) => {
+                let Some(Type::Struct(s)) = self.p.types.get(t.0) else {
+                    return Err("an offset outside a struct".into());
+                };
+                if self
+                    .p
+                    .structs
+                    .get(*s)
+                    .and_then(|s| s.fields.get(i))
+                    .is_none()
+                {
+                    return Err(format!("unknown field {i} of struct {s}"));
+                }
+                self.word()
+            }
             Operand::SizeOf(t) | Operand::AlignOf(t) => {
                 if t.0 >= self.p.types.len() {
                     return Err(format!("unknown type {}", t.0));
                 }
                 self.ty(self.p.usize_type())
             }
-            Operand::IsPointer(t) => {
+            Operand::EnumOf(t, i) => {
+                // all its words: of the enum, of each variant, of each field
+                let words = match self.p.types.get(t.0) {
+                    Some(Type::Enum(e))
+                        if !self.p.enums[*e].untagged && self.p.tag_bits(*e).is_none() =>
+                    {
+                        use proverb_erase::{ENUM_HEADER, ENUM_PART, ENUM_RESULT};
+                        let variants = self.p.enums[*e].variants.iter();
+                        let each = variants.map(|v| ENUM_HEADER + ENUM_PART * v.fields.len());
+                        ENUM_RESULT + each.sum::<usize>()
+                    }
+                    _ => 0,
+                };
+                if i >= words {
+                    return Err(format!("no word {i} of an enum of type {}", t.0));
+                }
+                self.ty(Type::Integer {
+                    bits: 64,
+                    signed: false,
+                })
+            }
+            Operand::SpareOf(t, _) => {
                 if t.0 >= self.p.types.len() {
                     return Err(format!("unknown type {}", t.0));
                 }
-                self.ty(Type::Bool)
+                self.ty(Type::Integer {
+                    bits: 64,
+                    signed: false,
+                })
             }
         }
     }
@@ -680,6 +724,15 @@ impl Verify<'_> {
                     return Err("reversed literal range".into());
                 }
                 self.ty(Type::Slice(t))
+            }
+            Value::SliceData(p) => {
+                if !matches!(self.p.types[self.place(p)?.0], Type::Slice(_)) {
+                    return Err("slice data requires a descriptor".into());
+                }
+                if !matches!(self.p.types.get(expected.0), Some(Type::Pointer(_))) {
+                    return Err("slice data requires a pointer destination".into());
+                }
+                Ok(expected)
             }
             Value::Len(p, bits) => {
                 if !matches!(
@@ -842,6 +895,10 @@ impl Verify<'_> {
             }
             Value::Address(p) => self.ty(Type::Pointer(self.place(p)?)),
             Value::Load(l) => self.pointee(*l),
+            Value::PointerAddress(o) => {
+                self.pointer(o)?;
+                self.word()
+            }
             Value::PointerCast(o, to) => {
                 let from = self.operand(o)?;
                 if !matches!(self.p.types[from.0], Type::Pointer(_))
@@ -888,7 +945,9 @@ impl Verify<'_> {
                 Ok(expected)
             }
             Value::SlotMark => self.word(),
-            Value::Offset(base, bytes) => {
+            Value::PointerTag(base, bytes)
+            | Value::PointerClear(base, bytes)
+            | Value::Offset(base, bytes) => {
                 self.pointer(base)?;
                 self.expect(self.operand(bytes)?, self.word()?)?;
                 if !matches!(self.p.types.get(expected.0), Some(Type::Pointer(_))) {
@@ -1490,10 +1549,13 @@ fn value_uses(v: &Value, out: &mut Vec<LocalId>) {
         | Value::CharConversion(o)
         | Value::FloatBitConversion(o)
         | Value::PointerCast(o, _)
+        | Value::PointerAddress(o)
         | Value::IsNull(o)
         | Value::JoinThread(o)
         | Value::ArrayRepeat(o) => operand_uses(o, out),
         Value::Prim(_, _, a, b)
+        | Value::PointerTag(a, b)
+        | Value::PointerClear(a, b)
         | Value::Offset(a, b)
         | Value::Slot(a, b)
         | Value::TryAlloc(a, b)
@@ -1524,7 +1586,7 @@ fn value_uses(v: &Value, out: &mut Vec<LocalId>) {
             index_uses(a, out);
             index_uses(b, out);
         }
-        Value::Len(p, _) => place_uses(p, out),
+        Value::Len(p, _) | Value::SliceData(p) => place_uses(p, out),
         Value::SlotMark | Value::EmptyPtr | Value::NullPtr => {}
     }
 }

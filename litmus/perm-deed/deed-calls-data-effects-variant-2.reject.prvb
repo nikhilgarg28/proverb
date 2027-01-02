@@ -44,7 +44,7 @@ use std::perm::{Asset, Share};
 fn replace_and_forward<R: ?Discard + Charter>(
     current: &mut bool, next: bool, place: Asset<R>, stake: R, share: Share<R, place, stake>
 ) -> (returned: Share<R, place, stake>, data: bool) {
-    current = next;
+    *current = next;
     (share, next)
 }
 

@@ -194,7 +194,8 @@ inductive Const where
 parts. -/
 inductive Datum where
   | const (c : Const)
-  /-- A tuple's components or a struct's fields, in the type's order. -/
+  /-- A tuple's components or a struct's fields, in the type's order. In a
+  shared static, also the one content of a cell. -/
   | fields (xs : List Datum)
   /-- A variant of an enum or a union, with its payload. -/
   | variant (v : String) (xs : List Datum)
@@ -243,6 +244,8 @@ inductive Place (Tm LT : Type) where
   | elem (p : Place Tm LT) (index : Operand Tm LT) (proof : Tm)
   /-- `p[o..o; t]`; `t` proves the range is in bounds. -/
   | range (p : Place Tm LT) (lo hi : Operand Tm LT) (proof : Tm)
+  /-- The same elements as an array. The proof is at the current length. -/
+  | fixed (p : Place Tm LT) (width : Len) (proof : Tm)
   /-- `p@V`, the payload of variant `V`. -/
   | payload (p : Place Tm LT) (variant : String)
   /-- `p@any`, the payload of an open trait value place (`core.any.open`). -/
@@ -254,6 +257,8 @@ inductive Operand (Tm LT : Type) where
   | const (c : Const)
   /-- The value of a const parameter, a `usize` (`core.syntax.const`). -/
   | param (n : String)
+  /-- A field offset computed from the layout arguments (`layout.offset`). -/
+  | offsetOf (record : CTy Tm LT) (field : String)
   | fnAddr (g : String) (types : List (CTy Tm LT)) (indices : List Tm) (evidence : List (Ev Tm LT) := [])
   /-- `&static p`, the address of a place in a static that is not
   `static mut` (`core.check.static-addr`). -/
@@ -567,6 +572,10 @@ structure TyParam (Tm LT : Type) where
   /-- Bounded `Phantom` (`types.class.phantom`): its values have no runtime
   representation (`types.class.phantom`, `erase.phantom`). -/
   phantom : Bool := false
+  /-- A view accepts the contents of a slice or text as well as a sized
+  value. The byte extent and its admissibility are parameters of its
+  contract, independent of the representation of a borrow. -/
+  byteExtent : Bool := false
   /-- May stand for a foreign object (`foreign.object.foreign`), so a value of
   it is only ever behind a borrow or a pointer. -/
   maybeForeign : Bool := false
@@ -667,9 +676,38 @@ inductive MemOp where
   /-- `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`): constants
   of the target, opaque to proofs (D167). -/
   | sizeOf | alignOf
+  /-- Element stride of a slice, one for every other kind of source. -/
+  | viewStride
+  /-- The structural type keys are equal (types.same). -/
+  | sameType
+  /-- Copy the source representation into fresh storage of the target
+  type. The source can be a byte slice and need not be aligned for the
+  target. Validity and equal byte lengths are foundation's premises. -/
+  | transmute | common
+  /-- Rename parts without decoding bytes. Slice lengths count elements,
+  including when each part occupies no storage. -/
+  | coerce | coerceRef | coerceMut
+  /-- Change just the full permissions and the records they describe.
+  The pointer cast is a separate, ordinary operation. -/
+  | coerceCells | recast | grantsAligned
+  /-- Borrow the same extent at a different type. The mode of the loan
+  is preserved. Its proof obligations belong to the library signature. -/
+  | view | viewMut
+  /-- Initialize a value with the zero representation. -/
+  | zeroed
+  /-- The byte count of an actual borrowed slice fits a machine word.
+  The call has no result at run time. -/
+  | sliceBound
+  /-- Observe the numeric address without permitting the inverse. -/
+  | ptrAddress
+  | tagSet | tagClear | tagBits
   /-- `static_get<T>(h: static T) -> &T` (`types.static.read`): the place
   that `h` is the address of. No permission is needed to read it. -/
   | staticGet
+  /-- `X() -> &T`, with what it needs (`static.shared`): the place of the
+  shared static `x`. Its contract says nothing, so two calls are not known to
+  give places with one value. -/
+  | sharedStatic (x : String)
   /-- A cell's content (`cell.primitive`): a value put into one, taken out
   again, and the address of the one that a place lent with `&` holds. The
   first two change no byte. What may be done at the address is for a right

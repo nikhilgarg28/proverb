@@ -18,31 +18,31 @@ fn count(xs: &[bool]) -> usize {
 
 fn lent(xs: &[bool]) -> usize {
     let mut n = 0usize;
-    using xs.lend() as r { n = count(&r.deref()); }
+    using *xs.lend() as r { n = count(r.deref()); }
     n
 }
 
 fn lent_array(xs: &[bool; 2]) -> u32 {
     let mut n = 0u32;
-    using xs.lend() as _r { n = 1; }
+    using *xs.lend() as _r { n = 1; }
     n
 }
 
 fn pairs(xs: &[(bool, bool)]) -> u32 {
     let mut n = 0u32;
-    using xs.lend() as _r { n = 1; }
+    using *xs.lend() as _r { n = 1; }
     n
 }
 
 fn units(xs: &[()]) -> u32 {
     let mut n = 0u32;
-    using xs.lend() as _r { n = 1; }
+    using *xs.lend() as _r { n = 1; }
     n
 }
 
 fn nested(xs: &[[bool; 2]]) -> u32 {
     let mut n = 0u32;
-    using xs.lend() as _r { n = 1; }
+    using *xs.lend() as _r { n = 1; }
     n
 }
 

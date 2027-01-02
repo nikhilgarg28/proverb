@@ -129,7 +129,12 @@ impl Canon<'_> {
             Operand::Unit => json!("unit"),
             Operand::SizeOf(t) => tagged("sizeOf", self.ty(t)),
             Operand::AlignOf(t) => tagged("alignOf", self.ty(t)),
-            Operand::IsPointer(t) => tagged("isPointer", self.ty(t)),
+            Operand::OffsetOf(t, i) => tagged("offsetOf", json!([self.ty(t), i])),
+            Operand::EnumOf(t, i) => tagged("enumOf", json!([self.ty(t), i])),
+            Operand::SpareOf(t, part) => tagged(
+                "spareOf",
+                json!([self.ty(t), format!("{part:?}").to_lowercase()]),
+            ),
         })
     }
 
@@ -172,6 +177,7 @@ impl Canon<'_> {
                 json!([self.p.enums[*e].name, v, self.operands(os)?]),
             ),
             Value::Address(p) => tagged("address", self.place(p)?),
+            Value::SliceData(p) => tagged("sliceData", self.place(p)?),
             Value::Array(os) => tagged("array", self.operands(os)?),
             Value::ArrayRepeat(o) => tagged("arrayRepeat", self.operand(o)?),
             Value::Range(p, lo, hi) => tagged(
@@ -209,6 +215,13 @@ impl Canon<'_> {
             Value::SlotMark => json!("slotMark"),
             Value::IsNull(o) => tagged("isNull", self.operand(o)?),
             Value::NullPtr => json!("nullPtr"),
+            Value::PointerTag(p, n) => {
+                tagged("pointerTag", json!([self.operand(p)?, self.operand(n)?]))
+            }
+            Value::PointerClear(p, m) => {
+                tagged("pointerClear", json!([self.operand(p)?, self.operand(m)?]))
+            }
+            Value::PointerAddress(o) => tagged("pointerAddress", self.operand(o)?),
             Value::PointerCast(o, t) => {
                 tagged("pointerCast", json!([self.operand(o)?, self.ty(*t)]))
             }
@@ -385,11 +398,29 @@ impl Canon<'_> {
             .map(|e| e.name.as_str())
             .collect();
         untagged.sort_unstable();
-        // the integers that store the tags of the `extern enum`s, by name
+        // the integers that store the declared tags, by the name of the enum
         let mut tags: Vec<(&str, J)> = (self.p.enums.iter())
             .filter_map(|e| Some((e.name.as_str(), self.ty(e.tag?))))
             .collect();
+        let mut tag_values: Vec<_> = self
+            .p
+            .enums
+            .iter()
+            .filter(|e| e.tag.is_some())
+            .map(|e| (&e.name, &e.tag_values))
+            .collect();
+        tag_values.sort_unstable_by_key(|(name, _)| *name);
         tags.sort_unstable_by_key(|(name, _)| *name);
+        // the variants with a field of a type without values, by the name of the enum
+        let mut never: Vec<(&str, Vec<usize>)> = (self.p.enums.iter())
+            .map(|e| {
+                let variants = e.variants.iter().enumerate();
+                let never = variants.filter(|(_, v)| v.never).map(|(i, _)| i);
+                (e.name.as_str(), never.collect())
+            })
+            .filter(|(_, never): &(_, Vec<_>)| !never.is_empty())
+            .collect();
+        never.sort_unstable();
         // the declared alignments, by the name of the struct
         let mut aligned: Vec<(&str, u64)> = (self.p.structs.iter())
             .filter_map(|s| Some((s.name.as_str(), s.align?)))
@@ -401,14 +432,29 @@ impl Canon<'_> {
             .map(|s| s.name.as_str())
             .collect();
         shared.sort_unstable();
+        // the fields whose numbers a proof bounds, by the name of the struct
+        let mut numbers: Vec<(&str, J)> = (self.p.structs.iter())
+            .filter(|s| !s.numbers.is_empty())
+            .map(|s| {
+                let fields = s.numbers.iter().map(|(i, range)| match range {
+                    Some((a, b)) => json!([i, a.to_string(), b.to_string()]),
+                    None => json!([i]),
+                });
+                (s.name.as_str(), fields.collect())
+            })
+            .collect();
+        numbers.sort_unstable_by_key(|(name, _)| *name);
         Ok(json!({
             "statics": statics,
             "structs": structs.into_values().collect::<Vec<_>>(),
             "enums": enums.into_values().collect::<Vec<_>>(),
             "untagged": untagged,
             "tags": tags,
+            "tagValues": tag_values,
+            "never": never,
             "aligned": aligned,
             "shared": shared,
+            "numbers": numbers,
             "functions": functions.into_values().collect::<Vec<_>>(),
         }))
     }
@@ -698,7 +744,7 @@ mod tests {
             serde_json::to_vec(&empty).unwrap(),
         )
         .unwrap();
-        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[], "tags":[], "aligned":[], "shared":[]});
+        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[], "tags":[], "tagValues":[], "never":[], "aligned":[], "shared":[], "numbers":[]});
         let answer =
             |name: &str| json!({"name":name, "erased":ir, "shared":ir, "threshold":ir}).to_string();
         for name in ["first", "second"] {

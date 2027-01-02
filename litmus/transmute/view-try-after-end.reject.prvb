@@ -1,0 +1,11 @@
+//~ question: Is the result of `try_view` used after its lifetime?
+//~ spec: transmute.view.try, life.rules
+//~ rfc: 0111
+
+use std::lifetime::{Lifetime, Ref};
+
+fn late<k: Lifetime>(n: Ref<k, u32>) -> u32 {
+    n.get() //~ error[P0224]: `Alive`
+}
+
+fn main() {}

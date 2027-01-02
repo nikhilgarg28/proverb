@@ -29,7 +29,7 @@ fn shift<T: Shl<u32, Output = T>>(x: T) -> T needs(h: @(<T as Shl<u32>>::shl_ok(
 fn bump<T: AddAssign<T> + Copy>(x: &mut T, y: T)
     needs(h: @(<T as AddAssign<T>>::add_assign_ok(x, y)))
 {
-    x += y;
+    *x += y;
 }
 
 // the member call, with the bound passed by name (`ops.trait.forms`)
@@ -56,7 +56,7 @@ impl Not for Flag {
     type Output = u32;
     logic fn not_ok(a: ModelOf<Flag>) -> Prop { a.n === a.n }
     logic fn not_value(a: ModelOf<Flag>) -> Nat { a.n }
-    fn not<A: Assurance>(self) -> (r: u32)
+    fn not<A: ?Send + Assurance>(self) -> (r: u32)
         needs(&A::Token, bound: @(A::bound(Self::not_ok(self))))
         gives(@(Self::not_ok(self)), @(r === Self::not_value(self)))
     {
