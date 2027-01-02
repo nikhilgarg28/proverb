@@ -1,0 +1,1 @@
+logic fn f(x: Nat, y: Nat, h: @(y > 3), k: @(y < 2)) -> @(x > 7) { prove!(x > 7) by linear }

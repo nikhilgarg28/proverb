@@ -1,0 +1,2 @@
+fn g(n: u32) needs(@(n > 0)) {}
+fn f(n: u32) needs(@(n > 3)) { g(n); }

@@ -1,0 +1,2 @@
+use std::logical::{False};
+logic fn f(x: Nat, y: Nat, h: @(2 * x === 2 * y + 1)) -> @(False) { _ }

@@ -17,8 +17,12 @@ def checkOne (ks : Array String) (ts : Array Bool) (input : Json) : Except Strin
   let p ← obligation f
   let cert ← input.getObjValAs? (Option Certificate) "certificate"
   let witness := search p
+  let valid := cert.any fun c => ((do
+    let s ← c.statement.toNat?
+    let k ← c.steps.toNat?
+    pure (Lin.ok s k)) : Option Bool).getD false
   let outcome := decideEvidence p cert witness
-  return Json.mkObj [("verdict",toJson outcome), ("atoms",toJson p.atoms),
+  return Json.mkObj [("verdict",toJson outcome), ("validNumerals",toJson valid), ("atoms",toJson p.atoms),
     ("witness",toJson witness), ("facts",toJson (p.reached.map Prod.fst)),
     ("goal",toJson (reprStr p.goal))]
 

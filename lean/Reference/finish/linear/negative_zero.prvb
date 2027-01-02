@@ -1,0 +1,1 @@
+logic fn g(a: Nat, b: Nat, h: @(a < b)) -> @(a - b === 0) { _ }

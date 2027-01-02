@@ -1,0 +1,1 @@
+fn f(n: u8) { prove!(n <= 254) by linear; }

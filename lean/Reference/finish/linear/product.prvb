@@ -1,0 +1,1 @@
+logic fn f(x: Nat, y: Nat, h: @(x * y > 3)) -> @(y * x > 2) { prove!(y * x > 2) by linear }

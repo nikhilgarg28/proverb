@@ -99,11 +99,11 @@ def direct (p : Problem) : Bool :=
 
 -- spec: logic.hole.linear
 def decideEvidence (p : Problem) (c : Option Certificate) (w : Option (List Nat)) : String :=
-  let yes := c.any (replay p)
+  let yes := c.any (replay p) || (c.isNone && direct p)
   let no := w.any (counterexample p)
   if yes && no then "conflicting-evidence"
   else if c.isSome && !yes then "invalid-certificate"
-  else if yes || direct p then "accept"
+  else if yes then "accept"
   else if no then "reject"
   else "gap"
 
@@ -192,9 +192,12 @@ def obligation (f : File) : Except String Problem := do
       else do
         if op f n == "===" then throw "equality goal"
         pure (some (← comparison f env n))
+    unless stmts.length == 1 do throw "multiple logical statements"
     if f.kind e == "Hole" then return ⟨goal,facts,false⟩
     unless f.kind e == "ProveExpr" && (f.text e).endsWith "linear" do throw "expected linear"
-    let proof ← comparison f env (← unparen f e)
+    let written ← unparen f e
+    if op f written == "===" then throw "equality goal"
+    let proof ← comparison f env written
     unless some proof == goal do throw "different goal"
     return ⟨goal,facts,true⟩
   -- The reassignment probe asks about the final assertion only. A local
