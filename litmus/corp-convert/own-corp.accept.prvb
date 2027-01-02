@@ -1,0 +1,72 @@
+use foundation::corp::{Corp, Holding, convert_at, related, relabels};
+use foundation::logical::List;
+use foundation::mem::Loc;
+use foundation::option::Option;
+use foundation::perm::Charter;
+
+#[repr(C)]
+struct Local { a: u32, b: u32 }
+#[repr(C)]
+struct Wire { x: u32, y: u32 }
+
+logic fn cells<T: ?Discard + ?Send>(v: Snap<T>) -> List<Option<Snap<T>>> {
+    List::Cons(Option::Some(v), List::Nil)
+}
+
+logic fn image(l: Snap<Local>) -> Snap<Wire> { Wire { x: l.a, y: l.b } }
+
+logic fn is_image(l: Snap<Local>) -> Snap<Wire> -> Prop { |r: Snap<Wire>| r === image(l) }
+
+// The only list that the map allows is the one that holds the image.
+logic fn only<K: ?Send + Corp>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    v: Snap<Local>,
+    y: <K as Corp>::Stake,
+    books: @(relabels<K, Local, Wire>(x, a, cells<Local>(v), cells<Wire>(image(v)), y)),
+    new: List<Option<Snap<Wire>>>,
+    ok: @(related<Local, Wire>(cells<Local>(v), new, |l: Snap<Local>| is_image(l))),
+) -> @(relabels<K, Local, Wire>(x, a, cells<Local>(v), new, y)) {
+    match new {
+        List::Nil => unreachable(_),
+        List::Cons(c, rest) => match rest {
+            List::Nil => match c {
+                Option::None => unreachable(_),
+                Option::Some(_r) => _,
+            },
+            List::Cons(_, _) => unreachable(_),
+        },
+    }
+}
+
+#[attr(Erase)]
+fn send<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S>(
+    h: Holding<S, K, x>,
+    a: Loc,
+    v: Snap<Local>,
+    y: S,
+) -> (z: S, zt: @(z === y), h2: Holding<S, K, z>)
+    needs(
+        books: @(relabels<K, Local, Wire>(x, a, cells<Local>(v), cells<Wire>(image(v)), y)),
+    )
+{
+    let allows: @(
+        forall |new: List<Option<Snap<Wire>>>|
+            related<Local, Wire>(cells<Local>(v), new, |l: Snap<Local>| is_image(l))
+                ==> relabels<K, Local, Wire>(x, a, cells<Local>(v), new, y)
+    ) =
+        |new: List<Option<Snap<Wire>>>| |
+            ok: @(related<Local, Wire>(cells<Local>(v), new, |l: Snap<Local>| is_image(l))),
+        | only<K>(x, a, v, y, books, new, ok);
+    let (_new, z, _ok, h2) =
+        convert_at<Local, Wire, S, K, x>(
+            h,
+            a,
+            cells<Local>(v),
+            |l: Snap<Local>| is_image(l),
+            |_new: List<Option<Snap<Wire>>>| y,
+        );
+    (z, _, h2)
+}
+
+fn main() {}

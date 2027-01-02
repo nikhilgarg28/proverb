@@ -383,6 +383,8 @@ pub logic fn relabels_of<K: ?Send + Corp, T: ?Discard + ?Send, U: ?Discard + ?Se
 // The claim stays at the same place and covers the same bytes. Both types
 // have to fit the target's size limit, as a condition: this call is erased,
 // so no build would refuse a type that does not.
+// `new` and the stake come before the proofs, and those are one, because a
+// result's logical parts stand first and it has at most one proof.
 #[attr(Erase)]
 #[attr(Lang { item: "mem.convert" })]
 pub fn convert_at<
