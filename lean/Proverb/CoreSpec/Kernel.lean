@@ -8547,6 +8547,7 @@ where
     | .const n => lenOk P scope n
     | T => constArgsOk P scope T
 
+mutual
 /-- Every type and const parameter that the type names is one of `types`, and
 every variable of a term or logical type in it satisfies `known`, except for
 the binders of the trait value types around it (`anyBound`). -/
@@ -8568,61 +8569,103 @@ partial def tyScoped (types : List TyParam) (known : String → Bool) (T : Ty)
   | .array T n => len n && all inside [T]
   | .ptr T | .static T | .slice T => all inside [T]
   | .tuple Ts .. => all inside Ts
-  | .named _ Ts is _ | .assoc _ _ Ts is _ => all inside Ts && is.all fun t => !t.anyVar (out inside)
+  | .named _ Ts is es | .assoc _ _ Ts is es =>
+    all inside Ts && is.all (fun t => !t.anyVar (out inside)) && es.all (evScoped types known · inside)
   | .fnPtr _ Ts R | .externFn _ Ts R => all inside (R :: Ts)
   | .logical A f => !A.anyVar (out inside) && form f
   | .any bs ls body =>
-    let inside := (bs.length, ls.length) :: inside
-    (bs.all fun b => b.1.all fun e => all inside (e.2.1 ++ e.2.2.map Prod.snd)) &&
-      (ls.all fun A => !A.anyVar (out inside)) && all inside [body]
+    let types := bs.length
+    let under := (types, ls.length) :: inside
+    (bs.all fun b => b.1.all fun e => all under (e.2.1 ++ e.2.2.map Prod.snd)) &&
+      -- the type of a logical binder names only the ones before it
+      (ls.zipIdx.all fun (A, j) => !A.anyVar (out ((types, j) :: inside))) && all under [body]
   | _ => true
 
-/-- The types of a signature name only what it declares
-(`core.syntax.functions`): a type parameter or a variable of one, or a name it
-binds before the type. Any other name would mean one thing in the body, which
-may bind it, and another where the function is called. Each `final x` is
-known once all the parameters are, and the result's own name only after its
-type. `P.scope` is the scope of the signature. -/
-def signatureScoped (P : Program) (sig : FnSig KTm KTy) : Bool := Id.run do
+/-- The same for the evidence in a type. -/
+partial def evScoped (types : List TyParam) (known : String → Bool) (e : Ev)
+    (inside : List (Nat × Nat) := []) : Bool :=
+  match e with
+  | .impl _ Ts is reqs =>
+    Ts.all (tyScoped types known · inside) && is.all (fun t => !t.anyVar fun x => !(known x || anyBound inside x))
+      && reqs.all (evScoped types known · inside)
+  | .bound T .. => tyScoped types known T inside
+end
+
+/-- A part of a declaration, in the order in which its names are declared. -/
+inductive Part where
+  /-- From here on the variable is declared. -/
+  | name (x : String)
+  /-- From here on these are declared, in place of those of the last `within`. -/
+  | within (xs : List String)
+  | logical (A : KTy)
+  | type (T : Ty)
+  | term (t : KTm)
+  | ev (e : Ev)
+
+/-- The parts name only the type parameters in `P.scope` and their variables,
+and the names declared before them. Any other name would mean one thing in a
+function that binds it, and another in the next function. -/
+def partsScoped (P : Program) (parts : List Part) : Bool := Id.run do
   let mut known : Std.HashSet String := .ofList ((scopeContext P).map (·.1))
-  let tm (known : Std.HashSet String) (t : KTm) : Bool := !t.anyVar (!known.contains ·)
-  let lt (known : Std.HashSet String) (A : KTy) : Bool := !A.anyVar (!known.contains ·)
-  let ty (known : Std.HashSet String) (T : Ty) : Bool := tyScoped P.scope known.contains T
-  for (x, A) in sig.generic do
-    unless lt known A do return false
-    known := known.insert x
-  for q in P.scope do
-    for b in q.bounds do
-      unless b.args.all (ty known) && b.bindings.all (ty known ·.2) && b.indices.all (tm known) do
-        return false
-  for (x, _, T) in sig.params do
-    unless ty known T do return false
-    known := known.insert x
-  for q in sig.needs do
-    unless lt known q.ty do return false
-    known := known.insert q.name
-  for (x, m, _) in sig.params do
-    if m == .mut then known := known.insert (finalName x)
-  for (x, A) in sig.gives.take sig.results do
-    unless lt known A do return false
-    known := known.insert x
-  match sig.ret with
-  | .owned T => unless ty known T do return false
-  | .places cs =>
-    unless cs.all (ty known ·.2) do return false
-    known := known.insert (finalName sig.result)
-  known := known.insert sig.result
-  for (x, A) in sig.gives.drop sig.results do
-    unless lt known A do return false
-    known := known.insert x
+  let mut inner : List String := []
+  for part in parts do
+    let outer := known
+    let own := inner
+    let declared (x : String) : Bool := outer.contains x || own.contains x
+    let ok := match part with
+      | .name _ | .within _ => true
+      | .logical A => !A.anyVar (!declared ·)
+      | .type T => tyScoped P.scope declared T
+      | .term t => !t.anyVar (!declared ·)
+      | .ev e => evScoped P.scope declared e
+    unless ok do return false
+    match part with
+    | .name x => known := known.insert x
+    | .within xs => inner := xs
+    | _ => pure ()
   return true
+
+def logicalParts (xs : List (String × KTy)) : List Part := xs.flatMap fun (x, A) => [.logical A, .name x]
+
+def boundParts (bs : List Bound) : List Part := bs.flatMap fun b =>
+  b.args.map .type ++ b.bindings.map (.type ·.2) ++ b.indices.map .term
+
+/-- The logical parameters of a declaration, then the bounds of its type
+parameters, which may name them. -/
+def headParts (scope : List TyParam) (indices : List (String × KTy)) : List Part :=
+  logicalParts indices ++ boundParts (scope.flatMap (·.bounds))
+
+/-- The parts of a signature after its head (`core.syntax.functions`). Each
+`final x` is declared once all the parameters are, and the result's own name
+only after its type. -/
+def signatureParts (sig : FnSig KTm KTy) : List Part :=
+  sig.params.flatMap (fun (x, _, T) => [.type T, .name x]) ++
+  sig.needs.flatMap (fun q => [.logical q.ty, .name q.name]) ++
+  sig.params.filterMap (fun (x, m, _) => if m == .mut then some (.name (finalName x)) else none) ++
+  logicalParts (sig.gives.take sig.results) ++
+  (match sig.ret with
+    | .owned T => [.type T]
+    | .places cs => cs.map (.type ·.2) ++ [.name (finalName sig.result)]) ++
+  [.name sig.result] ++ logicalParts (sig.gives.drop sig.results)
+
+/-- The parts of a trait after its head, other than its members. -/
+def traitParts (t : TraitDecl) : List Part :=
+  boundParts (t.supers ++ t.superDicts ++ t.assocBounds.map (·.2)) ++
+  t.assocParams.flatMap fun (_, ps) => ps.zipIdx.flatMap fun ((_, T), i) => [.within ((ps.take i).map (·.1)), .type T]
+
+/-- The parts of an implementation after its head. The definition of an
+associated type may name the logical parameters that it binds. -/
+def implParts (i : Impl) : List Part :=
+  (i.ty :: i.args).map .type ++ i.traitIndices.map .term ++ (i.argumentEvidence ++ i.supers).map .ev ++
+  i.assocTys.flatMap fun (N, T) =>
+    [.within ((i.assocBinders.lookup N).getD []), .type T] ++ ((i.assocEvidence.lookup N).getD []).map .ev
 
 /-- Check constant arguments before admission and logical levels after
 admission. Both passes visit the same declarations and parameter scopes. -/
 def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
   let ok (decl : String) (scope : List TyParam) (indices : List (String × KTy)) (tys : List Ty) (args : List Ty := [])
       (signature : Option (FnSig KTm KTy) := none) (inBody := false)
-      (record? : Option StructDecl := none) : Chk Unit := do
+      (record? : Option StructDecl := none) (parts : List Part := []) : Chk Unit := do
     let bad (detail : String) : Chk Unit := throw { decl, rule := "core.check.const", detail }
     let bounds := scope.flatMap fun q => q.bounds.flatMap fun b => b.args ++ b.bindings.map (·.2)
     unless levels do
@@ -8632,9 +8675,10 @@ def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
         bad "a const argument that is not a number that fits usize or a const parameter in scope, or that stands for a type"
       return
     let under := { P with scope }
-    if let some sig := signature then
-      unless signatureScoped under sig do
-        throw { decl, rule := "core.syntax.functions", detail := "a type of the signature mentions a name that it doesn't declare before it" }
+    if !inBody then
+      unless partsScoped under (headParts scope indices ++ parts) do
+        throw { decl, rule := if signature.isSome then "core.syntax.functions" else "core.syntax.decls"
+                detail := "a type of the declaration mentions a name that it doesn't declare before it" }
     let fits := match signature with
       | none => match record? with
         | none => tys.all (typeLevelsOk under indices)
@@ -8660,17 +8704,19 @@ def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
           for (n, U) in b.bindings do
             unless assocLevelOk under indices t n U do
               throw { decl, rule := "core.level.check", detail := "a fixed associated type has the wrong level" }
-  for d in P.structs do ok d.name d.typeParams d.indices (d.fields.map (·.2)) (d.align.map .const).toList (record? := some d)
-  for d in P.enums do ok d.name d.typeParams [] (d.variants.flatMap (·.2))
-  for d in P.statics do ok d.name [] [] [d.ty]
+  for d in P.structs do
+    ok d.name d.typeParams d.indices (d.fields.map (·.2)) (d.align.map .const).toList (record? := some d)
+      (parts := d.fields.flatMap fun (x, T) => [.type T, .name x])
+  for d in P.enums do ok d.name d.typeParams [] (d.variants.flatMap (·.2)) (parts := d.variants.flatMap (·.2.map .type))
+  for d in P.statics do ok d.name [] [] [d.ty] (parts := [.type d.ty])
   for t in P.traits do
-    ok t.name t.lead t.indices []
+    ok t.name t.lead t.indices [] (parts := traitParts t)
     for (m, sig) in t.members do
       -- a default body has the member's parameters and types, and its own
       -- levels are checked with every function's
       unless levels && (t.defaults.lookup m).isSome do
         ok s!"{t.name}::{m}" (t.lead ++ sig.typeParams) (t.indices ++ sig.generic) (sigTys sig) []
-          (some { sig with generic := t.indices ++ sig.generic })
+          (some { sig with generic := t.indices ++ sig.generic }) (parts := signatureParts sig)
       -- a member table has one entry for a member, whatever its arguments
       if levels && sig.typeParams.any (·.anyLevel) then
         throw { decl := m, rule := "core.level", detail := "a member cannot introduce a level parameter" }
@@ -8678,7 +8724,8 @@ def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
         throw { decl := s!"{t.name}::{m}", rule := "core.check.const", detail := "a trait's member with a const parameter" }
   for i in P.impls do
     ok ((i.members.head?.map (·.2)).getD i.trait) i.typeParams i.indices (i.ty :: i.args ++ i.assocTys.map (·.2))
-  for (name, sig) in P.sigs do ok name sig.typeParams sig.generic (sigTys sig) [] (some sig)
+      (parts := implParts i)
+  for (name, sig) in P.sigs do ok name sig.typeParams sig.generic (sigTys sig) [] (some sig) (parts := signatureParts sig)
   let bodies := P.bodies ++ P.erasedFns.filterMap fun (name, _, body) => body.map (name, ·)
   for (name, body) in bodies do
     let sig := P.sigs.lookup name

@@ -6475,6 +6475,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
             t.name
         );
         let lead = super::kernel::lead(st, t);
+        trait_scoped(k, st, &lead, t).map_err(|e| e.in_decl(&t.name))?;
         k.declaration_levels(st, &t.name, &lead, &t.indices, [])?;
         for (m, sig) in &t.members {
             need!(
@@ -6663,6 +6664,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             fail!(Rule::CheckTrait, "no trait {}", i.r#trait)
         };
         {
+            impl_scoped(k, st, i)?;
             let under=k.scoped(i.type_params.clone());
             k.declaration_levels(st,&i.name,&i.type_params,&i.indices,std::iter::once(&i.ty).chain(&i.args).chain(i.assoc_tys.iter().map(|(_,t)|t)))?;
             let lead=super::kernel::lead(st,t);
@@ -10331,12 +10333,108 @@ fn in_rest(e: CoreError, n: u32) -> CoreError {
     e
 }
 
-/// The types of a signature name only what it declares
-/// (`core.syntax.functions`): one of its type parameters `params` or a variable
-/// of one, or a name it binds before the type (`Kernel.signatureScoped`). Any other name
-/// would mean one thing in the body, which may bind it, and another where the
-/// function is called. Each `final x` is known once all the parameters are,
-/// and the result's own name only after its type.
+/// A part of a declaration, in the order in which its names are declared
+/// (`Kernel.Part`).
+enum Part<'a> {
+    /// From here on the variable is declared.
+    Name(std::borrow::Cow<'a, str>),
+    /// From here on these are declared, in place of those of the last
+    /// `Within`.
+    Within(Vec<&'a str>),
+    Logical(&'a LogicalTy),
+    Type(&'a Ty),
+    Term(&'a super::Tm),
+    Ev(&'a super::Ev),
+}
+
+/// The parts of a declaration name only its type parameters `params` and their
+/// variables, and the names declared before them (`Kernel.partsScoped`). Any
+/// other name would mean one thing in a function that binds it, and another in
+/// the next function.
+fn parts_scoped<'a>(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    rule: Rule,
+    params: &[TyParam],
+    parts: impl IntoIterator<Item = Part<'a>>,
+) -> Chk<()> {
+    let found = std::cell::RefCell::new(vec![]);
+    let unknown_type = std::cell::Cell::new(false);
+    let mut known = crate::intern::FxSet::<std::borrow::Cow<'a, str>>::default();
+    let mut inner: Vec<&str> = vec![];
+    for part in parts {
+        let var = |x: &str| {
+            if !known.contains(x) && !inner.iter().any(|y| *y == x) {
+                found.borrow_mut().push(x.to_owned());
+            }
+        };
+        let name = |x: &str| {
+            if !params.iter().any(|q| q.name == *x) {
+                unknown_type.set(true);
+            }
+        };
+        // never satisfied, so that every name is read
+        let all = |x: &str| {
+            var(x);
+            false
+        };
+        match part {
+            Part::Name(x) => {
+                known.insert(x);
+            }
+            Part::Within(xs) => inner = xs,
+            Part::Logical(a) => {
+                a.any_var(st, &all);
+            }
+            Part::Type(t) => t.free_names(st, &[], &name, &var),
+            Part::Term(t) => {
+                t.any_var(st, &all);
+            }
+            Part::Ev(e) => e.free_names(st, &[], &name, &var),
+        }
+    }
+    let found = found.into_inner();
+    // most declarations name no variable of a type parameter
+    let declared = !unknown_type.get()
+        && (found.is_empty() || {
+            let scope = k.scoped(params.to_vec()).scope_context(st);
+            (found.iter()).all(|x| scope.iter().any(|e| e.0 == *x))
+        });
+    need!(
+        declared,
+        rule,
+        "a type of the declaration mentions a name that it doesn't declare before it"
+    );
+    Ok(())
+}
+
+fn logical_parts(xs: &[(String, LogicalTy)]) -> impl Iterator<Item = Part<'_>> {
+    xs.iter()
+        .flat_map(|(x, a)| [Part::Logical(a), Part::Name(x.into())])
+}
+
+fn bound_parts<'a>(
+    bounds: impl Iterator<Item = &'a super::Bound>,
+) -> impl Iterator<Item = Part<'a>> {
+    bounds.flat_map(|b| {
+        (b.args.iter().map(Part::Type))
+            .chain(b.bindings.iter().map(|(_, t)| Part::Type(t)))
+            .chain(b.indices.iter().map(Part::Term))
+    })
+}
+
+/// The logical parameters of a declaration, then the bounds of its type
+/// parameters, which may name them.
+fn head_parts<'a>(
+    params: &'a [TyParam],
+    indices: &'a [(String, LogicalTy)],
+) -> impl Iterator<Item = Part<'a>> {
+    logical_parts(indices).chain(bound_parts(params.iter().flat_map(|q| &q.bounds)))
+}
+
+/// What the types of a signature name (`core.syntax.functions`,
+/// `Kernel.signatureParts`). Each `final x` is declared once all the
+/// parameters are, and the result's own name only after its type.
 fn signature_scoped(
     k: &Kernel<'_>,
     st: &mut Store,
@@ -10344,87 +10442,63 @@ fn signature_scoped(
     indices: &[(String, LogicalTy)],
     sig: &FnSig,
 ) -> Chk<()> {
-    let found = std::cell::RefCell::new(vec![]);
-    let unknown_type = std::cell::RefCell::new(vec![]);
-    {
-        let st = &*st;
-        let mut known = crate::intern::FxSet::<std::borrow::Cow<'_, str>>::default();
-        // never satisfied, so that every name is read
-        let collect = |known: &crate::intern::FxSet<_>, x: &str| {
-            if !known.contains(x) {
-                found.borrow_mut().push(x.to_owned());
-            }
-            false
-        };
-        let read = |known: &crate::intern::FxSet<_>, t: &Ty| {
-            let name = |x: &str| {
-                if !params.iter().any(|q| q.name == *x) {
-                    unknown_type.borrow_mut().push(x.to_owned());
-                }
-            };
-            t.free_names(st, &[], &name, &|x| {
-                collect(known, x);
-            });
-        };
-        for (x, a) in indices.iter().chain(&sig.generic) {
-            a.any_var(st, &|y| collect(&known, y));
-            known.insert(x.as_str().into());
-        }
-        for b in params.iter().flat_map(|q| &q.bounds) {
-            for t in b.args.iter().chain(b.bindings.iter().map(|(_, t)| t)) {
-                read(&known, t);
-            }
-            for t in &b.indices {
-                t.any_var(st, &|y| collect(&known, y));
-            }
-        }
-        for (x, (_, t)) in &sig.params {
-            read(&known, t);
-            known.insert(x.as_str().into());
-        }
-        for q in &sig.needs {
-            q.ty.any_var(st, &|y| collect(&known, y));
-            known.insert(q.name.as_str().into());
-        }
-        for (x, (m, _)) in &sig.params {
-            if *m == Mode::Mut {
-                known.insert(super::kernel::final_name(x).into());
-            }
-        }
-        let (results, rest) = sig.gives.split_at(sig.results.min(sig.gives.len()));
-        for (x, a) in results {
-            a.any_var(st, &|y| collect(&known, y));
-            known.insert(x.as_str().into());
-        }
-        match &sig.ret {
-            FnResult::Owned { ty } => {
-                read(&known, ty);
-            }
-            FnResult::Places { components } => {
-                for (_, t) in components {
-                    read(&known, t);
-                }
-                known.insert(super::kernel::final_name(&sig.result).into());
-            }
-        }
-        known.insert(sig.result.as_str().into());
-        for (x, a) in rest {
-            a.any_var(st, &|y| collect(&known, y));
-            known.insert(x.as_str().into());
-        }
-    }
-    let found = found.into_inner();
-    let declared = unknown_type.into_inner().is_empty()
-        && (found.is_empty() || {
-            let scope = k.scoped(params.to_vec()).scope_context(st);
-            (found.iter()).all(|x| scope.iter().any(|e| e.0 == *x))
-        });
-    need!(
-        declared,
-        Rule::SyntaxFunctions,
-        "a type of the signature mentions a name that it doesn't declare before it"
-    );
-    Ok(())
+    let (results, rest) = sig.gives.split_at(sig.results.min(sig.gives.len()));
+    let (components, last) = match &sig.ret {
+        FnResult::Owned { ty } => (vec![Part::Type(ty)], None),
+        FnResult::Places { components } => (
+            components.iter().map(|(_, t)| Part::Type(t)).collect(),
+            Some(Part::Name(super::kernel::final_name(&sig.result).into())),
+        ),
+    };
+    let parts = (logical_parts(indices))
+        .chain(logical_parts(&sig.generic))
+        .chain(bound_parts(params.iter().flat_map(|q| &q.bounds)))
+        .chain((sig.params.iter()).flat_map(|(x, (_, t))| [Part::Type(t), Part::Name(x.into())]))
+        .chain(
+            (sig.needs.iter()).flat_map(|q| [Part::Logical(&q.ty), Part::Name((&q.name).into())]),
+        )
+        .chain(
+            (sig.params.iter().filter(|q| q.1.0 == Mode::Mut))
+                .map(|q| Part::Name(super::kernel::final_name(&q.0).into())),
+        )
+        .chain(logical_parts(results))
+        .chain(components)
+        .chain(last)
+        .chain([Part::Name((&sig.result).into())])
+        .chain(logical_parts(rest));
+    parts_scoped(k, st, Rule::SyntaxFunctions, params, parts)
+}
+
+/// `Kernel.traitParts`, after the trait's head.
+fn trait_scoped(k: &Kernel<'_>, st: &mut Store, lead: &[TyParam], t: &super::TraitDecl) -> Chk<()> {
+    let bounds = (t.supers.iter().chain(&t.super_dicts)).chain(t.assoc_bounds.iter().map(|b| &b.1));
+    let parts = (head_parts(lead, &t.indices))
+        .chain(bound_parts(bounds))
+        .chain(t.assoc_params.iter().flat_map(|(_, ps)| {
+            (ps.iter().enumerate()).flat_map(|(i, (_, t))| {
+                let before = ps[..i].iter().map(|(x, _)| x.as_str()).collect();
+                [Part::Within(before), Part::Type(t)]
+            })
+        }));
+    parts_scoped(k, st, Rule::SyntaxDecls, lead, parts)
+}
+
+/// `Kernel.implParts`, after the implementation's head. The definition of an
+/// associated type may name the logical parameters that it binds.
+fn impl_scoped(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
+    let assocs = i.assoc_tys.iter().flat_map(|(n, t)| {
+        let binders = i.assoc_binders.iter().find(|b| b.0 == *n).map(|b| &b.1);
+        let evidence = i.assoc_evidence.iter().find(|e| e.0 == *n).map(|e| &e.1);
+        let binders = binders.into_iter().flatten().map(String::as_str).collect();
+        ([Part::Within(binders), Part::Type(t)].into_iter())
+            .chain(evidence.into_iter().flatten().map(Part::Ev))
+    });
+    let parts = (head_parts(&i.type_params, &i.indices))
+        .chain(std::iter::once(&i.ty).chain(&i.args).map(Part::Type))
+        .chain(i.trait_indices.iter().map(Part::Term))
+        .chain((i.argument_evidence.iter().chain(&i.supers)).map(Part::Ev))
+        .chain(assocs);
+    parts_scoped(k, st, Rule::SyntaxDecls, &i.type_params, parts)
 }
 
 /// A dependent type argument in a signature can refer to the preceding
@@ -10497,6 +10571,10 @@ fn check_tuple_signature(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()>
 
 /// The types that a struct names, each field's under the ones before it.
 fn struct_levels(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
+    let fields = (d.fields.iter()).flat_map(|(x, t)| [Part::Type(t), Part::Name(x.into())]);
+    let parts = head_parts(&d.type_params, &d.indices).chain(fields);
+    parts_scoped(k, st, Rule::SyntaxDecls, &d.type_params, parts)
+        .map_err(|e| e.in_decl(&d.name))?;
     k.declaration_levels(st, &d.name, &d.type_params, &d.indices, [])?;
     let under = k.scoped(d.type_params.clone());
     let mut l = d.indices.clone();
@@ -10509,12 +10587,18 @@ fn struct_levels(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<(
 
 /// The types that an enum names.
 fn enum_levels(k: &Kernel<'_>, st: &mut Store, d: &super::EnumDecl) -> Chk<()> {
-    let fields = d.variants.iter().flat_map(|v| &v.1);
+    let fields = || d.variants.iter().flat_map(|v| &v.1);
+    let parts = head_parts(&d.type_params, &[]).chain(fields().map(Part::Type));
+    parts_scoped(k, st, Rule::SyntaxDecls, &d.type_params, parts)
+        .map_err(|e| e.in_decl(&d.name))?;
+    let fields = fields();
     k.declaration_levels(st, &d.name, &d.type_params, &[], fields)
 }
 
 /// The type of a static.
 fn static_levels(k: &Kernel<'_>, st: &mut Store, d: &super::StaticDecl) -> Chk<()> {
+    parts_scoped(k, st, Rule::SyntaxDecls, &[], [Part::Type(&d.ty)])
+        .map_err(|e| e.in_decl(&d.name))?;
     k.declaration_levels(st, &d.name, &[], &[], [&d.ty])
 }
 
