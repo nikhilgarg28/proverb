@@ -54,7 +54,7 @@ fn convert<
         ),
     )
 {
-    convert_at<T, U, S, K, x>(h, a, old, |l: Snap<T>| |r: Snap<U>| same_parts<T, U>(l, r), after)
+    convert_at<T, U, S, K, x>(h, a, old, |l: Snap<T>| |r: Snap<U>| same_parts<T, U>(l, r), after) //~ error[P0312]: cannot prove
 }
 
 fn main() {}
