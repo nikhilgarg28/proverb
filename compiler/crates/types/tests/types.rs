@@ -2119,7 +2119,8 @@ fn a_stored_body_follows_an_edit_above_it() {
             fn a_field(pair: &Pair) { same(&pair.x, &pair.x); }
             const FULL: Nat = 10;
             fn a_constant(of: &Of<FULL>) { same(&of, &of); }
-            fn a_scope<S: Scope<Inside = u32>>(s: &S) -> u32 { using s as v { v } }"
+            fn a_scope<S: Scope<Inside = u32>>(s: &S) -> u32
+                needs(&S::Needs, &mut S::NeedsMut, &mut S::Holds) { using s as v { v } }"
             .to_string(),
     )];
     for path in sorted(&here().join("tests/typed")) {

@@ -446,8 +446,10 @@ partial def directProjection (w : World) (s : FnSig) : Nat → Ty → Ty
       match args with
       | receiver :: rest =>
         let goal : TraitApplication := {key, receiver, arguments := rest.toArray}
-        let own (i : TraitInstance) : Bool := i.file == s.file && i.node < s.node &&
-          s.node < w.files[i.file]!.src.elems[i.node]!.next
+        -- the implementation that the function is part of, whose body may
+        -- lie in the other half of its module (`mod.spec.complete`)
+        let own (i : TraitInstance) : Bool :=
+          s.implementedTrait.isSome && s.traitContext == some i.application
         -- `impl DerefMut for T` requires `impl Deref for T` at its parameters
         let required (i : TraitInstance) : Bool := rest.isEmpty && w.instances.any fun o =>
           own o && o.application.receiver == receiver &&
@@ -1257,12 +1259,15 @@ def operator (f : SFile) (n : Nat) : String := Id.run do
       seen := true
   return out
 
-/-- Whether only `using` calls the function `name` of the trait `key`: those
-of the scope traits and of `Period` (`ops.using.only`, `ops.using.period.only`). -/
+/-- Whether the function `name` of the trait `key` is not called by name: only
+`using` calls those of the scope traits and of `Period` (`ops.using.only`,
+`ops.using.period.only`), and the end of a value's scope the one of `Drop`
+(`values.drop.contract`). -/
 def onlyUsing (w : World) (key : String) (name : String) : Bool :=
   let among (items : List String) := items.any (isLang w (.item key))
   (["enter", "exit"].contains name && among ["scope", "scope_mut", "during", "during_mut"]) ||
-    (["begin", "end"].contains name && among ["period"])
+    (["begin", "end"].contains name && among ["period"]) ||
+    (name == "drop" && among ["drop"])
 
 def blockLike : List String := ["IfExpr", "MatchExpr", "WhileExpr", "LoopExpr", "ForExpr", "UsingExpr", "TryBlockExpr", "AsmExpr", "Block"]
 
@@ -6536,6 +6541,10 @@ partial def selectedCall (n recv : Nat) (rt of : Ty) (choice : MethodChoice)
     report "P0203" tok
     return .error
   if ← illegalRuntimeCall n sig then return .unknown
+  if (sig.traitOwner.or sig.implementedTrait).any (onlyUsing w · sig.name) then
+    report "P0229" tok
+    unknownArgs n
+    return .unknown
   let vs ← callTypes n sig
   if let some bound := choice.bound then
     for (v,t) in vs.toList.zip (bound.receiver :: bound.arguments.toList) do

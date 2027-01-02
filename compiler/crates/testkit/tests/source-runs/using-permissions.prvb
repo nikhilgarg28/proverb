@@ -1,0 +1,160 @@
+//~ exit 42
+// Scopes that borrow a permission to enter and to leave, that keep one from
+// the block, and that lend the block one of their own (`ops.using.needs`).
+use std::lifetime::{Alive, Dead, During, Lifetime, ScopeMut};
+use std::logical::ModelOf;
+use std::marker::Phantom;
+use std::perm::Fungible;
+
+// A permission of the program's own, in place of `Suspend`.
+#[derive(!Discard, Phantom)]
+pub struct Wait {
+    _s: (),
+}
+
+impl Fungible for Wait {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+fn step(n: u32, by: u32) -> u32 needs(&mut Wait) {
+    n.wrapping_add(by)
+}
+
+// Counts what enters and leaves; the block may wait too.
+pub struct Counted {
+    entered: u32,
+    left: u32,
+}
+
+impl ScopeMut for Counted {
+    type Key = Nat;
+
+    type Inside<k: Nat> = u32;
+
+    type Held<k: Nat> = ();
+
+    type Needs = ();
+
+    type NeedsMut = Wait;
+
+    type Holds = ();
+
+    logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop {
+        true
+    }
+
+    fn enter(&mut self) -> (k: Nat, x: u32)
+        needs(&Needs, &mut NeedsMut, &mut Holds)
+        gives((), @(true))
+    {
+        self.entered = step(self.entered, 1);
+        (0, self.entered)
+    }
+
+    fn exit<k: Nat>(&mut self) needs(_h: (), &Needs, &mut NeedsMut, &mut Holds) {
+        self.left = step(self.left, 1);
+    }
+}
+
+// Keeps `Wait` from its block, and lends the block a `Locked`.
+#[derive(!Discard, Phantom)]
+pub struct Locked {
+    _s: (),
+}
+
+impl Fungible for Locked {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+pub struct Lock {
+    v: u32,
+}
+
+impl During for Lock {
+    type Key = Lifetime;
+
+    type Inside<k: Lifetime> = u32;
+
+    type Body = Locked;
+
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Holds = Wait;
+
+    type Kept = ();
+
+    logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop {
+        x === s.v
+    }
+
+    logic fn kept(s: ModelOf<Self>, v: ModelOf<()>) -> Prop {
+        true
+    }
+
+    fn enter<k: Lifetime>(&self) -> (x: u32, kept: ())
+        needs(&Alive<k>, &Needs, &mut NeedsMut, &mut Holds)
+        gives(Body, @(x === self.v), @true)
+    {
+        let l = Locked { _s: () };
+        (self.v, ()) # (l, _, _)
+    }
+
+    fn exit<k: Lifetime>(&self, kept: ())
+        needs(l: Body, @Dead(k), @(Self::kept(self, kept)), &Needs, &mut NeedsMut, &mut Holds)
+    {
+        let Locked { _s } = l;
+    }
+}
+
+fn inside(n: u32) -> u32 needs(&mut Locked) {
+    n
+}
+
+// 3 rounds, left by `continue`, by the end and by `return`.
+fn rounds(c: &mut Counted) -> u32 needs(&mut Wait) {
+    let mut i = 0u32;
+    while i < 10 {
+        i = i.wrapping_add(1u32);
+        using c as n {
+            if n == 1 {
+                continue;
+            }
+            i = step(i, 0);
+            if n == 3 {
+                return n;
+            }
+        }
+    }
+    0
+}
+
+// Two locks, one after the other in one function, with a wait between.
+fn locks(a: &Lock, b: &Lock) -> u32 needs(&mut Wait) {
+    let mut n = 0u32;
+    using a as x {
+        n = inside(x);
+    };
+    n = step(n, 1);
+    using b as y {
+        n = n.wrapping_add(inside(y));
+    };
+    step(n, 1)
+}
+
+fn main() -> u32 {
+    let mut w = Wait { _s: () };
+    let mut c = Counted { entered: 0, left: 0 };
+    let r = rounds(&mut c);
+    let a = Lock { v: 20 };
+    let b = Lock { v: 11 };
+    let l = locks(&a, &b);
+    let Wait { _s } = w;
+    // 3 + 3 + 3 + 33
+    r.wrapping_add(c.entered).wrapping_add(c.left).wrapping_add(l)
+}

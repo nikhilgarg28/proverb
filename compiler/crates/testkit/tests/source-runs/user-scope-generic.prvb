@@ -13,9 +13,12 @@ impl<T: Weight> Scope for Boxed<T> {
     type Key = Nat;
     type Inside<k: Nat> = u32;
     type Held<k: Nat> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
     logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.v }
-    fn enter(&self) -> (k: Nat, x: u32) gives((), @(x === self.v)) { (0, self.v) }
-    fn exit<k: Nat>(&self) needs(_h: ()) {}
+    fn enter(&self) -> (k: Nat, x: u32) needs(&Needs, &mut NeedsMut, &mut Holds) gives((), @(x === self.v)) { (0, self.v) }
+    fn exit<k: Nat>(&self) needs(_h: (), &Needs, &mut NeedsMut, &mut Holds) {}
 }
 
 struct Sized<n: Nat> { v: u32 }
@@ -24,20 +27,23 @@ impl<n: Nat> ScopeMut for Sized<n> {
     type Key = ();
     type Inside<k: ()> = u32;
     type Held<k: ()> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
     logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.v }
-    fn enter(&mut self) -> (k: (), x: u32) gives((), @(x === self.v)) {
+    fn enter(&mut self) -> (k: (), x: u32) needs(&Needs, &mut NeedsMut, &mut Holds) gives((), @(x === self.v)) {
         let x = self.v;
         self.v = x.wrapping_add(1u32);
         ((), x)
     }
-    fn exit<k: ()>(&mut self) needs(_h: ()) {}
+    fn exit<k: ()>(&mut self) needs(_h: (), &Needs, &mut NeedsMut, &mut Holds) {}
 }
 
-fn within<S: Scope>(s: &S, n: u32) -> u32 { using *s as _x { n } }
-fn within_mut<S: ScopeMut>(s: &mut S, n: u32) -> u32 { using *s as _x { n } }
+fn within<S: Scope>(s: &S, n: u32) -> u32 needs(&S::Needs, &mut S::NeedsMut, &mut S::Holds) { using *s as _x { n } }
+fn within_mut<S: ScopeMut>(s: &mut S, n: u32) -> u32 needs(&S::Needs, &mut S::NeedsMut, &mut S::Holds) { using *s as _x { n } }
 fn boxed<T: Weight>(b: &Boxed<T>) -> u32 { using *b as x { x.wrapping_add(b.item.weight()) } }
-fn both<A: Scope, B: Scope>(t: &(A, B)) -> u32 { within(t, 7u32) }
-fn beside<S: Scope, T: Weight>(t: &(S, Boxed<T>)) -> (r: u32) gives(@(r === t.1.v)) {
+fn both<A: Scope, B: Scope>(t: &(A, B)) -> u32 needs(&A::Needs, &mut A::NeedsMut, &mut A::Holds, &B::Needs, &mut B::NeedsMut, &mut B::Holds) { within(t, 7u32) }
+fn beside<S: Scope, T: Weight>(t: &(S, Boxed<T>)) -> (r: u32) needs(&S::Needs, &mut S::NeedsMut, &mut S::Holds) gives(@(r === t.1.v)) {
     using *t as (_x, y) { y }
 }
 

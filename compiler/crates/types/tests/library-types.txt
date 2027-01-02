@@ -15644,17 +15644,17 @@ std/iter/api.prvb:
   2791:9 s: @(..)
 std/mem_block.prvb:
   31:42 same: @(..)
-  44:30 s: <MemBlock<N, ALIGN> as Model>::M
-  44:48 p: <Ptr<u8> as Model>::M
-  48:19 self: MemBlock<N, ALIGN>, held by `&mut`
-  48:29 a: Loc
-  48:37 p: Ptr<u8>
-  54:14 a: Loc
-  54:17 p: Ptr<u8>
-  54:20 block: Fresh<a, N, ALIGN, INLINE>
-  54:27 at: @(..)
-  58:26 self: MemBlock<N, ALIGN>, held by `&mut`
-  58:38 block: Fresh<a, N, ALIGN, INLINE>
+  50:30 s: <MemBlock<N, ALIGN> as Model>::M
+  50:48 p: <Ptr<u8> as Model>::M
+  54:19 self: MemBlock<N, ALIGN>, held by `&mut`
+  54:29 a: Loc
+  54:37 p: Ptr<u8>
+  61:14 a: Loc
+  61:17 p: Ptr<u8>
+  61:20 block: Fresh<a, N, ALIGN, INLINE>
+  61:27 at: @(..)
+  65:26 self: MemBlock<N, ALIGN>, held by `&mut`
+  65:38 block: Fresh<a, N, ALIGN, INLINE>
 std/lifetime/api.prvb:
   41:20 s: Snap<Ref<k, T>>
   60:20 s: Snap<RefMut<k, T>>
@@ -15662,215 +15662,217 @@ std/lifetime/api.prvb:
   133:35 v: Snap<T>
   148:20 p: Snap<RefMut<k, T>>
   148:35 v: Snap<T>
-  443:19 k: Lifetime
-  459:35 s: <Lending<T> as Model>::M
-  459:53 x: <Ref<k, T> as Model>::M
-  477:35 s: <LendingMut<T> as Model>::M
-  477:53 x: <RefMut<k, T> as Model>::M
-  522:19 a: State
-  522:28 b: State
-  538:20 a: State
-  640:17 s: <At as Model>::M
-  640:35 w: <[T] as Model>::M
-  644:20 s: <At as Model>::M
-  644:38 w: <[T] as Model>::M
-  644:55 v: <T as Model>::M
-  645:17 a: @(..)
-  673:17 s: <Span as Model>::M
-  673:35 w: <[T] as Model>::M
-  677:20 s: <Span as Model>::M
-  677:38 w: <[T] as Model>::M
-  677:55 v: <[T] as Model>::M
-  701:17 s: <Uncons as Model>::M
-  701:35 w: <[T] as Model>::M
-  723:17 s: <Cut as Model>::M
-  723:35 w: <[T] as Model>::M
-  744:5 whole: Ref<k, T>
-  745:5 part: P
-  746:7 out: Ref<k, <P as Part<T>>::Out>
-  750:9 given: @(..)
-  751:9 s: T, held by `&`
-  752:9 link: @(..)
-  753:9 here: @(..)
-  754:27 z: <T as Model>::M
-  755:9 x: <P as Part<T>>::Out, held by `&`
-  756:9 shown: @(..)
-  757:9 known: @(..)
-  758:22 z: T
-  759:9 view: Lending<<P as Part<T>>::Out>, held by `&`
-  760:9 lent: @(..)
-  761:20 r: Ref<the key of a `using` block, <P as Part<T>>::Out>
-  762:13 entered: @(..)
-  763:13 same: @(..)
-  764:13 found: @(..)
-  767:18 v: <P as Part<T>>::Out
-  792:9 whole: RefMut<k, T>
-  793:5 part: P
-  798:13 s: T, held by `&mut`
-  800:17 x: <P as Part<T>>::Out, held by `&mut`
-  801:36 r: RefMut<the key of a `using` block, <P as Part<T>>::Out>
-  812:9 whole: RefMut<k, T>
-  813:5 part: P
-  818:13 s: T, held by `&mut`
-  820:18 x: <P as Split<T>>::Left, held by `&mut`
-  820:21 y: <P as Split<T>>::Right, held by `&mut`
-  821:36 a: RefMut<the key of a `using` block, <P as Split<T>>::Left>
-  822:40 b: RefMut<the key of a `using` block, <P as Split<T>>::Right>
-  887:5 a: <A as Model>::M
-  888:5 b: <B as Model>::M
-  890:13 x: Snap<A>
-  891:17 y: Snap<B>
-  925:81 a: A, held by `&`
-  925:92 ok: bool
-  928:9 align: usize
-  932:9 b: [u8], held by `&`
-  936:9 x: Snap<[u8]>
-  937:9 bs: List<Snap<u8>>
-  938:9 same: @(..)
-  939:9 result: bool
-  940:9 tested: @(..)
-  941:9 checked: @(..)
-  942:22 zs: List<Snap<u8>>
-  943:9 ready: @(..)
-  944:10 yes: @(..)
-  944:27 _n: @(..)
-  945:17 valid: @(..)
-  946:18 f: @(..)
-  947:25 _known: @(..)
-  958:53 self: Ref<k, A>
-  958:63 r: Option<Ref<k, B>>
-  963:26 b: Ref<k, B>
-  972:13 s: A, held by `&`
-  974:17 x: B, held by `&`
-  975:17 view: Lending<B>, held by `&`
-  976:27 r: Ref<the key of a `using` block, B>
-  977:21 a: Snap<A>
-  978:21 b: Snap<B>
-  979:21 lent: @(..)
-  980:21 entered: @(..)
-  981:21 same: @(..)
-  982:21 link: @(..)
-  983:21 accepted: @(..)
-  984:21 witnesses: @(..)
-  985:29 u: Snap<A>
-  986:33 v: Snap<B>
-  990:21 valid: @(..)
-  991:25 g: Goal
-  1002:65 self: RefMut<k, A>
-  1008:17 whole: RefMut<k, A>
-  1010:17 s: A, held by `&mut`
-  1012:21 back: @(..)
-  1013:29 y: Snap<B>
-  1015:22 y: Snap<B>
-  1015:35 n: @(..)
-  1016:29 bs: List<Snap<u8>>
-  1017:29 valid: @(..)
-  1020:21 x: B, held by `&mut`
-  1021:39 r: RefMut<the key of a `using` block, B>
-  1036:5 all: <[A] as Model>::M
-  1037:5 front: <[A] as Model>::M
-  1038:5 mid: <[B] as Model>::M
-  1039:5 back: <[A] as Model>::M
-  1041:13 i: Nat
-  1042:17 j: Nat
-  1054:39 self: Ref<k, [A]>
-  1055:9 front: Ref<k, [A]>
-  1056:9 mid: Ref<k, [B]>
-  1057:9 back: Ref<k, [A]>
-  1062:13 s: [A], held by `&`
-  1063:13 addr: usize
-  1064:13 i: usize
-  1065:13 n: usize
-  1066:13 j: usize
-  1067:13 left: [A], held by `&`
-  1068:13 source: [A], held by `&`
-  1069:13 right: [A], held by `&`
-  1070:13 bs: List<Snap<u8>>
-  1071:13 read: @(..)
-  1072:14 n: @(..)
-  1073:13 dest: [B], held by `&`
-  1074:13 a: Snap<[A]>
-  1075:13 b: Snap<[B]>
-  1076:13 l: Lending<[A]>, held by `&`
-  1077:13 m: Lending<[B]>, held by `&`
-  1078:13 r: Lending<[A]>, held by `&`
-  1079:20 x: Ref<the key of a `using` block, [A]>
-  1080:24 y: Ref<the key of a `using` block, [B]>
-  1081:28 z: Ref<the key of a `using` block, [A]>
-  1082:25 link: @(..)
-  1083:25 before: @(..)
-  1085:25 same: @(..)
-  1087:25 after: @(..)
-  1089:25 accepted: @(..)
-  1092:25 witnesses: @(..)
-  1095:25 valid: @(..)
-  1096:29 g: Goal
-  1097:25 xs: List<Snap<A>>
-  1098:25 ls: List<Snap<A>>
-  1099:25 ms: List<Snap<A>>
-  1100:25 rs: List<Snap<A>>
-  1101:25 p: usize
-  1102:25 q: usize
-  1103:25 first: @(..)
-  1104:25 run: @(..)
-  1105:25 last: @(..)
-  1106:25 w: List<<A as Model>::M>
-  1107:25 u: List<<A as Model>::M>
-  1107:60 v: Snap<A>
-  1109:25 to_model: @(..)
-  1110:25 len_eq: @(..)
-  1111:45 v: Snap<A>
-  1112:25 bound: @(..)
-  1113:25 b: @(..)
-  1113:68 m: Nat
-  1114:25 extent: @(..)
-  1115:42 t: List<<A as Model>::M>
-  1116:25 prefix: @(..)
-  1117:58 v: Snap<A>
-  1120:25 last_all: @(..)
-  1121:40 n: Nat
-  1122:25 suffix: @(..)
-  1123:58 v: Snap<A>
-  1125:52 t: List<<A as Model>::M>
-  1126:25 first_range: @(..)
-  1127:42 t: List<<A as Model>::M>
-  1128:25 middle: @(..)
-  1130:46 v: Snap<A>
-  1134:30 t: List<<A as Model>::M>
-  1137:25 last_range: @(..)
-  1138:42 t: List<<A as Model>::M>
-  1140:25 read: @(..)
-  1143:30 t: List<<A as Model>::M>
-  1146:25 first_ref: @(..)
-  1147:25 last_ref: @(..)
-  1148:25 ordered: @(..)
-  1149:25 pieces: @(..)
-  1150:33 lo: Nat
-  1151:37 hi: Nat
-  1159:25 cut: @(..)
-  1160:29 g: Goal
-  1175:51 self: RefMut<k, [A]>
-  1182:17 whole: RefMut<k, [A]>
-  1183:13 s: [A], held by `&mut`
-  1184:13 addr: usize
-  1185:13 i: usize
-  1186:14 left: [A], held by `&mut`
-  1186:20 rest: [A], held by `&mut`
-  1187:13 n: usize
-  1188:14 source: [A], held by `&mut`
-  1188:22 right: [A], held by `&mut`
-  1189:13 bs: List<Snap<u8>>
-  1190:13 read: @(..)
-  1191:14 n: @(..)
-  1192:13 back: @(..)
-  1193:21 y: Snap<[B]>
-  1197:14 y: Snap<[B]>
-  1197:29 n: @(..)
-  1198:21 bs: List<Snap<u8>>
-  1201:13 dest: [B], held by `&mut`
-  1202:34 x: RefMut<the key of a `using` block, [A]>
-  1203:38 y: RefMut<the key of a `using` block, [B]>
-  1204:43 z: RefMut<the key of a `using` block, [A]>
+  542:19 k: Lifetime
+  568:35 s: <Lending<T> as Model>::M
+  568:53 x: <Ref<k, T> as Model>::M
+  572:19 _s: <Lending<T> as Model>::M
+  572:38 _v: <() as Model>::M
+  603:35 s: <LendingMut<T> as Model>::M
+  603:53 x: <RefMut<k, T> as Model>::M
+  648:19 a: State
+  648:28 b: State
+  664:20 a: State
+  766:17 s: <At as Model>::M
+  766:35 w: <[T] as Model>::M
+  770:20 s: <At as Model>::M
+  770:38 w: <[T] as Model>::M
+  770:55 v: <T as Model>::M
+  771:17 a: @(..)
+  799:17 s: <Span as Model>::M
+  799:35 w: <[T] as Model>::M
+  803:20 s: <Span as Model>::M
+  803:38 w: <[T] as Model>::M
+  803:55 v: <[T] as Model>::M
+  827:17 s: <Uncons as Model>::M
+  827:35 w: <[T] as Model>::M
+  849:17 s: <Cut as Model>::M
+  849:35 w: <[T] as Model>::M
+  870:5 whole: Ref<k, T>
+  871:5 part: P
+  872:7 out: Ref<k, <P as Part<T>>::Out>
+  876:9 given: @(..)
+  877:9 s: T, held by `&`
+  878:9 link: @(..)
+  879:9 here: @(..)
+  880:27 z: <T as Model>::M
+  881:9 x: <P as Part<T>>::Out, held by `&`
+  882:9 shown: @(..)
+  883:9 known: @(..)
+  884:22 z: T
+  885:9 view: Lending<<P as Part<T>>::Out>, held by `&`
+  886:9 lent: @(..)
+  887:20 r: Ref<the key of a `using` block, <P as Part<T>>::Out>
+  888:13 entered: @(..)
+  889:13 same: @(..)
+  890:13 found: @(..)
+  893:18 v: <P as Part<T>>::Out
+  918:9 whole: RefMut<k, T>
+  919:5 part: P
+  924:13 s: T, held by `&mut`
+  926:17 x: <P as Part<T>>::Out, held by `&mut`
+  927:36 r: RefMut<the key of a `using` block, <P as Part<T>>::Out>
+  938:9 whole: RefMut<k, T>
+  939:5 part: P
+  944:13 s: T, held by `&mut`
+  946:18 x: <P as Split<T>>::Left, held by `&mut`
+  946:21 y: <P as Split<T>>::Right, held by `&mut`
+  947:36 a: RefMut<the key of a `using` block, <P as Split<T>>::Left>
+  948:40 b: RefMut<the key of a `using` block, <P as Split<T>>::Right>
+  1013:5 a: <A as Model>::M
+  1014:5 b: <B as Model>::M
+  1016:13 x: Snap<A>
+  1017:17 y: Snap<B>
+  1051:81 a: A, held by `&`
+  1051:92 ok: bool
+  1054:9 align: usize
+  1058:9 b: [u8], held by `&`
+  1062:9 x: Snap<[u8]>
+  1063:9 bs: List<Snap<u8>>
+  1064:9 same: @(..)
+  1065:9 result: bool
+  1066:9 tested: @(..)
+  1067:9 checked: @(..)
+  1068:22 zs: List<Snap<u8>>
+  1069:9 ready: @(..)
+  1070:10 yes: @(..)
+  1070:27 _n: @(..)
+  1071:17 valid: @(..)
+  1072:18 f: @(..)
+  1073:25 _known: @(..)
+  1084:53 self: Ref<k, A>
+  1084:63 r: Option<Ref<k, B>>
+  1089:26 b: Ref<k, B>
+  1098:13 s: A, held by `&`
+  1100:17 x: B, held by `&`
+  1101:17 view: Lending<B>, held by `&`
+  1102:27 r: Ref<the key of a `using` block, B>
+  1103:21 a: Snap<A>
+  1104:21 b: Snap<B>
+  1105:21 lent: @(..)
+  1106:21 entered: @(..)
+  1107:21 same: @(..)
+  1108:21 link: @(..)
+  1109:21 accepted: @(..)
+  1110:21 witnesses: @(..)
+  1111:29 u: Snap<A>
+  1112:33 v: Snap<B>
+  1116:21 valid: @(..)
+  1117:25 g: Goal
+  1128:65 self: RefMut<k, A>
+  1134:17 whole: RefMut<k, A>
+  1136:17 s: A, held by `&mut`
+  1138:21 back: @(..)
+  1139:29 y: Snap<B>
+  1141:22 y: Snap<B>
+  1141:35 n: @(..)
+  1142:29 bs: List<Snap<u8>>
+  1143:29 valid: @(..)
+  1146:21 x: B, held by `&mut`
+  1147:39 r: RefMut<the key of a `using` block, B>
+  1162:5 all: <[A] as Model>::M
+  1163:5 front: <[A] as Model>::M
+  1164:5 mid: <[B] as Model>::M
+  1165:5 back: <[A] as Model>::M
+  1167:13 i: Nat
+  1168:17 j: Nat
+  1180:39 self: Ref<k, [A]>
+  1181:9 front: Ref<k, [A]>
+  1182:9 mid: Ref<k, [B]>
+  1183:9 back: Ref<k, [A]>
+  1188:13 s: [A], held by `&`
+  1189:13 addr: usize
+  1190:13 i: usize
+  1191:13 n: usize
+  1192:13 j: usize
+  1193:13 left: [A], held by `&`
+  1194:13 source: [A], held by `&`
+  1195:13 right: [A], held by `&`
+  1196:13 bs: List<Snap<u8>>
+  1197:13 read: @(..)
+  1198:14 n: @(..)
+  1199:13 dest: [B], held by `&`
+  1200:13 a: Snap<[A]>
+  1201:13 b: Snap<[B]>
+  1202:13 l: Lending<[A]>, held by `&`
+  1203:13 m: Lending<[B]>, held by `&`
+  1204:13 r: Lending<[A]>, held by `&`
+  1205:20 x: Ref<the key of a `using` block, [A]>
+  1206:24 y: Ref<the key of a `using` block, [B]>
+  1207:28 z: Ref<the key of a `using` block, [A]>
+  1208:25 link: @(..)
+  1209:25 before: @(..)
+  1211:25 same: @(..)
+  1213:25 after: @(..)
+  1215:25 accepted: @(..)
+  1218:25 witnesses: @(..)
+  1221:25 valid: @(..)
+  1222:29 g: Goal
+  1223:25 xs: List<Snap<A>>
+  1224:25 ls: List<Snap<A>>
+  1225:25 ms: List<Snap<A>>
+  1226:25 rs: List<Snap<A>>
+  1227:25 p: usize
+  1228:25 q: usize
+  1229:25 first: @(..)
+  1230:25 run: @(..)
+  1231:25 last: @(..)
+  1232:25 w: List<<A as Model>::M>
+  1233:25 u: List<<A as Model>::M>
+  1233:60 v: Snap<A>
+  1235:25 to_model: @(..)
+  1236:25 len_eq: @(..)
+  1237:45 v: Snap<A>
+  1238:25 bound: @(..)
+  1239:25 b: @(..)
+  1239:68 m: Nat
+  1240:25 extent: @(..)
+  1241:42 t: List<<A as Model>::M>
+  1242:25 prefix: @(..)
+  1243:58 v: Snap<A>
+  1246:25 last_all: @(..)
+  1247:40 n: Nat
+  1248:25 suffix: @(..)
+  1249:58 v: Snap<A>
+  1251:52 t: List<<A as Model>::M>
+  1252:25 first_range: @(..)
+  1253:42 t: List<<A as Model>::M>
+  1254:25 middle: @(..)
+  1256:46 v: Snap<A>
+  1260:30 t: List<<A as Model>::M>
+  1263:25 last_range: @(..)
+  1264:42 t: List<<A as Model>::M>
+  1266:25 read: @(..)
+  1269:30 t: List<<A as Model>::M>
+  1272:25 first_ref: @(..)
+  1273:25 last_ref: @(..)
+  1274:25 ordered: @(..)
+  1275:25 pieces: @(..)
+  1276:33 lo: Nat
+  1277:37 hi: Nat
+  1285:25 cut: @(..)
+  1286:29 g: Goal
+  1301:51 self: RefMut<k, [A]>
+  1308:17 whole: RefMut<k, [A]>
+  1309:13 s: [A], held by `&mut`
+  1310:13 addr: usize
+  1311:13 i: usize
+  1312:14 left: [A], held by `&mut`
+  1312:20 rest: [A], held by `&mut`
+  1313:13 n: usize
+  1314:14 source: [A], held by `&mut`
+  1314:22 right: [A], held by `&mut`
+  1315:13 bs: List<Snap<u8>>
+  1316:13 read: @(..)
+  1317:14 n: @(..)
+  1318:13 back: @(..)
+  1319:21 y: Snap<[B]>
+  1323:14 y: Snap<[B]>
+  1323:29 n: @(..)
+  1324:21 bs: List<Snap<u8>>
+  1327:13 dest: [B], held by `&mut`
+  1328:34 x: RefMut<the key of a `using` block, [A]>
+  1329:38 y: RefMut<the key of a `using` block, [B]>
+  1330:43 z: RefMut<the key of a `using` block, [A]>
 std/mem.prvb:
   33:20 p: Snap<T>
   33:35 v: Snap<T>
@@ -36609,400 +36611,404 @@ std/lifetime/body.prvb:
   48:33 alive: Alive<k>
   54:28 self: Lending<T>, held by `&`
   54:38 x: Ref<k, T>
-  58:27 self: Lending<T>, held by `&`
-  62:32 self: LendingMut<T>, held by `&mut`
-  62:42 x: RefMut<k, T>
-  69:31 self: LendingMut<T>, held by `&mut`
-  74:9 a: State
-  75:9 predicate: State -> Prop
-  76:9 empty: @(..)
-  77:9 live: @(..)
-  78:9 ended: @(..)
-  79:9 conflict: @(..)
-  82:13 arm: @(..)
-  83:31 g: Goal
-  85:13 arm: @(..)
-  86:31 g: Goal
-  88:13 arm: @(..)
-  89:31 g: Goal
-  91:13 arm: @(..)
-  92:31 g: Goal
-  98:25 b: State
-  102:26 a: State
-  105:14 candidate: State
-  125:28 b: State
-  129:29 a: State
-  132:14 candidate: State
-  180:24 b: State
-  183:14 candidate: State
-  187:25 g: Goal
+  54:52 kept: ()
+  61:27 self: Lending<T>, held by `&`
+  61:33 kept: ()
+  67:32 self: LendingMut<T>, held by `&mut`
+  67:42 x: RefMut<k, T>
+  67:59 kept: ()
+  74:31 self: LendingMut<T>, held by `&mut`
+  74:37 _kept: ()
+  79:9 a: State
+  80:9 predicate: State -> Prop
+  81:9 empty: @(..)
+  82:9 live: @(..)
+  83:9 ended: @(..)
+  84:9 conflict: @(..)
+  87:13 arm: @(..)
+  88:31 g: Goal
+  90:13 arm: @(..)
+  91:31 g: Goal
+  93:13 arm: @(..)
+  94:31 g: Goal
+  96:13 arm: @(..)
+  97:31 g: Goal
+  103:25 b: State
+  107:26 a: State
+  110:14 candidate: State
+  130:28 b: State
+  134:29 a: State
+  137:14 candidate: State
+  185:24 b: State
+  188:14 candidate: State
   192:25 g: Goal
-  196:25 g: Goal
-  202:25 b: State
-  207:14 candidate: State
-  211:25 g: Goal
-  215:25 g: Goal
+  197:25 g: Goal
+  201:25 g: Goal
+  207:25 b: State
+  212:14 candidate: State
+  216:25 g: Goal
   220:25 g: Goal
-  228:9 a: State
-  229:9 b: State
-  230:9 c: State
-  231:9 ab: State
-  232:9 bc: State
-  233:9 result: State
-  234:9 left_inner: @(..)
-  235:9 right_inner: @(..)
-  236:9 left: @(..)
-  237:9 right: @(..)
-  239:23 g: Goal
-  242:30 c: State
-  248:14 candidate: State
-  251:31 g: Goal
-  282:31 g: Goal
-  287:31 c: State
-  293:14 candidate: State
-  296:31 g: Goal
-  327:31 g: Goal
-  332:25 b: State
-  332:35 c: State
-  337:14 candidate: State
-  341:25 g: Goal
-  347:25 g: Goal
-  353:31 c: State
-  359:14 candidate: State
-  362:31 g: Goal
-  393:31 g: Goal
-  398:32 c: State
-  404:14 candidate: State
-  407:31 g: Goal
-  438:31 g: Goal
-  443:26 b: State
-  443:36 c: State
-  449:14 candidate: State
-  453:25 g: Goal
-  459:25 g: Goal
-  466:29 f: State
-  466:39 live: @(..)
-  470:13 arm: @(..)
-  472:25 g: Goal
+  225:25 g: Goal
+  233:9 a: State
+  234:9 b: State
+  235:9 c: State
+  236:9 ab: State
+  237:9 bc: State
+  238:9 result: State
+  239:9 left_inner: @(..)
+  240:9 right_inner: @(..)
+  241:9 left: @(..)
+  242:9 right: @(..)
+  244:23 g: Goal
+  247:30 c: State
+  253:14 candidate: State
+  256:31 g: Goal
+  287:31 g: Goal
+  292:31 c: State
+  298:14 candidate: State
+  301:31 g: Goal
+  332:31 g: Goal
+  337:25 b: State
+  337:35 c: State
+  342:14 candidate: State
+  346:25 g: Goal
+  352:25 g: Goal
+  358:31 c: State
+  364:14 candidate: State
+  367:31 g: Goal
+  398:31 g: Goal
+  403:32 c: State
+  409:14 candidate: State
+  412:31 g: Goal
+  443:31 g: Goal
+  448:26 b: State
+  448:36 c: State
+  454:14 candidate: State
+  458:25 g: Goal
+  464:25 g: Goal
+  471:29 f: State
+  471:39 live: @(..)
   475:13 arm: @(..)
-  476:43 g: Goal
-  478:13 arm: @(..)
-  480:35 g: Goal
+  477:25 g: Goal
+  480:13 arm: @(..)
+  481:43 g: Goal
   483:13 arm: @(..)
-  484:31 g: Goal
-  490:17 f: State
-  493:10 f: State
-  493:13 live: @(..)
-  497:23 g: Goal
-  502:19 a: State
-  502:28 b: State
-  505:14 candidate: State
-  508:25 g: Goal
-  514:25 g: Goal
-  520:20 a: State
-  520:29 b: State
-  520:38 c: State
-  525:14 candidate: State
-  528:31 g: Goal
+  485:35 g: Goal
+  488:13 arm: @(..)
+  489:31 g: Goal
+  495:17 f: State
+  498:10 f: State
+  498:13 live: @(..)
+  502:23 g: Goal
+  507:19 a: State
+  507:28 b: State
+  510:14 candidate: State
+  513:25 g: Goal
+  519:25 g: Goal
+  525:20 a: State
+  525:29 b: State
+  525:38 c: State
+  530:14 candidate: State
   533:31 g: Goal
-  538:19 a: State
-  539:23 g: Goal
-  542:25 a: State
-  542:34 b: State
-  542:43 v: @(..)
-  546:13 arm: @(..)
-  547:31 g: Goal
-  549:13 arm: @(..)
-  550:31 g: Goal
-  552:13 arm: @(..)
-  553:31 g: Goal
-  555:13 arm: @(..)
-  556:31 g: Goal
-  562:23 g: Goal
-  571:10 asset: Asset<State>
-  571:17 live: Share<State, asset, State::Live>
-  575:23 s: State
-  575:33 is_live: @(..)
-  576:13 f: State
-  578:9 end: @(..)
-  579:19 g: Goal
-  584:5 live: Share<State, asset, s>
-  585:5 is_live: @(..)
-  586:7 e: State
-  586:17 ended: Share<State, asset, a tuple component>
-  587:9 ended: Share<State, asset, State::Ended>
-  593:60 parent: Ref<k, [T]>
-  593:81 i: usize
-  594:5 out: Option<Ref<k, T>>
-  600:22 value: Ref<k, T>
-  601:33 h: @(..)
-  607:9 part: At
-  608:9 w: List<<T as Model>::M>
-  610:14 r: Ref<k, T>
-  611:17 h: @(..)
-  612:17 got: @(..)
-  613:17 b: @(..)
-  613:77 p: Prop
-  614:17 all: @(..)
-  614:32 a: @(..)
-  615:69 p: Prop
-  616:17 found: @(..)
-  618:33 a: @(..)
-  623:17 h: @(..)
-  624:17 no: @(..)
-  624:81 p: Prop
-  625:17 far: @(..)
-  632:41 s: <At as Model>::M
-  632:57 w: <[T] as Model>::M
-  638:44 s: <At as Model>::M
-  638:60 w: <[T] as Model>::M
-  638:77 v: <T as Model>::M
-  640:26 a: @(..)
-  647:14 self: At
-  647:20 whole: [T], held by `&`
-  647:37 b: bool
-  653:13 xs: List<Snap<T>>
-  654:13 w: List<<T as Model>::M>
-  654:48 v: Snap<T>
-  655:13 size: @(..)
-  655:40 v: Snap<T>
-  656:13 i: usize
-  658:17 b: @(..)
-  659:17 c: @(..)
-  659:57 n: Nat
-  660:17 h: @(..)
-  661:60 p: Prop
-  664:17 b: @(..)
-  665:17 c: @(..)
-  665:60 n: Nat
-  666:17 h: @(..)
-  667:60 p: Prop
-  672:12 self: At
-  672:18 whole: [T], held by `&`
-  672:35 r: T
-  673:15 h: @(..)
-  676:13 xs: List<Snap<T>>
-  677:13 w: List<<T as Model>::M>
-  677:48 v: Snap<T>
-  678:13 size: @(..)
-  678:40 v: Snap<T>
-  679:13 i: usize
-  680:13 a: @(..)
-  680:73 p: Prop
-  681:13 b: @(..)
-  681:50 n: Nat
-  682:13 slot: T, held by `&`
-  683:13 same: @(..)
-  684:13 all: @(..)
-  684:28 a: @(..)
-  685:14 a: _
-  687:39 x: Snap<T>
-  689:13 got: @(..)
-  690:73 p: Prop
-  696:16 self: At
-  696:22 whole: [T], held by `&mut`
-  696:55 h: @(..)
-  697:13 xs: List<Snap<T>>
-  698:13 w: List<<T as Model>::M>
-  698:48 v: Snap<T>
-  699:13 size: @(..)
-  699:40 v: Snap<T>
-  700:13 i: usize
-  701:13 a: @(..)
-  701:73 p: Prop
-  702:13 b: @(..)
-  702:50 n: Nat
-  708:41 s: <Span as Model>::M
-  708:59 w: <[T] as Model>::M
-  714:44 s: <Span as Model>::M
-  714:62 w: <[T] as Model>::M
-  714:79 v: <[T] as Model>::M
-  723:14 self: Span
-  723:20 whole: [T], held by `&`
-  723:37 b: bool
-  729:13 xs: List<Snap<T>>
-  730:13 w: List<<T as Model>::M>
-  730:48 v: Snap<T>
-  731:13 size: @(..)
-  731:40 v: Snap<T>
-  732:13 start: usize
-  733:13 end: usize
-  735:17 no: @(..)
-  736:17 h: @(..)
-  737:62 p: Prop
-  740:13 ordered: @(..)
-  742:17 past: @(..)
-  743:17 beyond: @(..)
-  743:64 n: Nat
-  744:17 no: @(..)
-  745:17 h: @(..)
-  746:62 p: Prop
-  749:13 fits: @(..)
-  750:13 inside: @(..)
-  750:61 n: Nat
-  751:13 both: @(..)
-  752:13 h: @(..)
-  753:58 p: Prop
-  757:12 self: Span
-  757:18 whole: [T], held by `&`
-  757:35 r: [T]
-  758:15 h: @(..)
-  761:13 xs: List<Snap<T>>
-  762:13 w: List<<T as Model>::M>
-  762:48 v: Snap<T>
-  763:13 size: @(..)
-  763:40 v: Snap<T>
-  764:13 start: usize
-  765:13 end: usize
-  766:13 both: @(..)
-  767:53 p: Prop
-  768:13 ordered: @(..)
-  769:13 inside: @(..)
-  770:13 b: @(..)
-  770:53 n: Nat
-  771:13 r: [T], held by `&`
-  772:13 rs: List<<T as Model>::M>
-  773:46 v: Snap<T>
-  774:13 view: @(..)
-  775:60 v: Snap<T>
-  780:18 v: Snap<T>
-  786:13 seen: @(..)
-  787:60 v: Snap<T>
-  790:13 all: @(..)
-  791:13 got: @(..)
-  792:65 p: Prop
-  798:41 s: <Uncons as Model>::M
-  798:61 w: <[T] as Model>::M
-  806:14 self: Uncons
-  806:20 whole: [T], held by `&`
-  806:37 b: bool
-  809:13 xs: List<Snap<T>>
-  810:13 w: List<<T as Model>::M>
-  810:48 v: Snap<T>
-  811:13 size: @(..)
-  811:40 v: Snap<T>
-  813:17 b: @(..)
-  814:17 c: @(..)
-  814:57 n: Nat
-  815:17 h: @(..)
-  816:64 p: Prop
-  822:14 self: Uncons
-  822:20 whole: [T], held by `&mut`
-  822:41 a: T
-  822:52 b: [T]
-  823:15 h: @(..)
-  825:13 xs: List<Snap<T>>
-  826:13 w: List<<T as Model>::M>
-  826:48 v: Snap<T>
-  827:13 size: @(..)
-  827:40 v: Snap<T>
-  828:13 c: @(..)
-  828:77 p: Prop
-  829:13 b: @(..)
-  829:50 n: Nat
-  835:41 s: <Cut as Model>::M
-  835:58 w: <[T] as Model>::M
-  843:14 self: Cut
-  843:20 whole: [T], held by `&`
-  843:37 b: bool
-  846:13 xs: List<Snap<T>>
-  847:13 w: List<<T as Model>::M>
-  847:48 v: Snap<T>
-  848:13 size: @(..)
-  848:40 v: Snap<T>
-  849:13 mid: usize
-  851:17 b: @(..)
-  852:17 c: @(..)
-  852:60 n: Nat
-  853:17 h: @(..)
-  854:61 p: Prop
-  860:14 self: Cut
-  860:20 whole: [T], held by `&mut`
-  860:41 a: [T]
-  860:54 b: [T]
-  861:15 h: @(..)
-  863:13 xs: List<Snap<T>>
-  864:13 w: List<<T as Model>::M>
-  864:48 v: Snap<T>
-  865:13 size: @(..)
-  865:40 v: Snap<T>
-  866:13 mid: usize
-  867:13 c: @(..)
-  867:77 p: Prop
-  868:13 b: @(..)
-  868:53 n: Nat
-  875:5 whole: Ref<k, T>
-  876:5 part: P
-  877:7 out: Option<Ref<k, <P as Part<T>>::Out>>
-  882:22 r: Ref<k, <P as Part<T>>::Out>
-  888:9 s: T, held by `&`
-  889:9 link: @(..)
-  891:13 here: @(..)
-  892:13 h: @(..)
-  893:26 z: T
-  894:13 r: Ref<k, <P as Part<T>>::Out>
-  895:13 found: @(..)
-  898:9 here: @(..)
-  899:9 h: @(..)
-  900:22 z: T
-  906:9 parent: RefMut<k, [T]>
-  913:62 parent: RefMut<k, [T]>
-  919:12 parts: (RefMut<k, T>, RefMut<k, [T]>)
-  926:5 parent: Ref<k, [T]>
-  927:5 start: usize
-  928:5 end: usize
-  929:7 out: Option<Ref<k, [T]>>
-  935:22 value: Ref<k, [T]>
-  941:9 part: Span
-  942:9 w: List<<T as Model>::M>
-  944:14 r: Ref<k, [T]>
-  945:17 h: @(..)
-  946:17 got: @(..)
-  947:17 both: @(..)
-  948:57 p: Prop
-  949:17 same: @(..)
-  950:71 p: Prop
-  951:17 found: @(..)
-  958:17 h: @(..)
-  959:17 no: @(..)
-  960:57 p: Prop
-  961:17 past: @(..)
-  962:18 _b: _
-  963:25 both: @(..)
-  966:17 far: @(..)
-  973:9 parent: RefMut<k, [T]>
-  974:5 mid: usize
-  979:12 parts: (RefMut<k, [T]>, RefMut<k, [T]>)
-  986:18 address: usize
-  986:34 stride: usize
-  986:49 alignment: usize
-  986:67 n: usize
-  986:81 front: usize
-  992:13 i: usize
-  993:13 addr: usize
-  994:13 bound: @(..)
-  1008:17 a: usize
-  1008:27 b: usize
-  1008:37 n: usize
-  1008:51 span: usize
-  1009:13 x: usize
-  1010:13 y: usize
-  1012:13 r: usize
-  1019:9 width: usize
-  1023:9 rest: usize
-  1031:5 xs: List<Snap<A>>
-  1032:5 lo: Nat
-  1033:5 hi: Nat
-  1034:5 part: List<Snap<A>>
-  1035:5 ordered: @(..)
-  1036:5 bound: @(..)
-  1037:5 seen: @(..)
-  1038:52 v: Snap<A>
-  1039:32 v: Snap<A>
-  1042:46 v: Snap<A>
-  1043:28 v: Snap<A>
-  1045:9 view: @(..)
-  1045:34 v: Snap<A>
+  538:31 g: Goal
+  543:19 a: State
+  544:23 g: Goal
+  547:25 a: State
+  547:34 b: State
+  547:43 v: @(..)
+  551:13 arm: @(..)
+  552:31 g: Goal
+  554:13 arm: @(..)
+  555:31 g: Goal
+  557:13 arm: @(..)
+  558:31 g: Goal
+  560:13 arm: @(..)
+  561:31 g: Goal
+  567:23 g: Goal
+  576:10 asset: Asset<State>
+  576:17 live: Share<State, asset, State::Live>
+  580:23 s: State
+  580:33 is_live: @(..)
+  581:13 f: State
+  583:9 end: @(..)
+  584:19 g: Goal
+  589:5 live: Share<State, asset, s>
+  590:5 is_live: @(..)
+  591:7 e: State
+  591:17 ended: Share<State, asset, a tuple component>
+  592:9 ended: Share<State, asset, State::Ended>
+  598:60 parent: Ref<k, [T]>
+  598:81 i: usize
+  599:5 out: Option<Ref<k, T>>
+  605:22 value: Ref<k, T>
+  606:33 h: @(..)
+  612:9 part: At
+  613:9 w: List<<T as Model>::M>
+  615:14 r: Ref<k, T>
+  616:17 h: @(..)
+  617:17 got: @(..)
+  618:17 b: @(..)
+  618:77 p: Prop
+  619:17 all: @(..)
+  619:32 a: @(..)
+  620:69 p: Prop
+  621:17 found: @(..)
+  623:33 a: @(..)
+  628:17 h: @(..)
+  629:17 no: @(..)
+  629:81 p: Prop
+  630:17 far: @(..)
+  637:41 s: <At as Model>::M
+  637:57 w: <[T] as Model>::M
+  643:44 s: <At as Model>::M
+  643:60 w: <[T] as Model>::M
+  643:77 v: <T as Model>::M
+  645:26 a: @(..)
+  652:14 self: At
+  652:20 whole: [T], held by `&`
+  652:37 b: bool
+  658:13 xs: List<Snap<T>>
+  659:13 w: List<<T as Model>::M>
+  659:48 v: Snap<T>
+  660:13 size: @(..)
+  660:40 v: Snap<T>
+  661:13 i: usize
+  663:17 b: @(..)
+  664:17 c: @(..)
+  664:57 n: Nat
+  665:17 h: @(..)
+  666:60 p: Prop
+  669:17 b: @(..)
+  670:17 c: @(..)
+  670:60 n: Nat
+  671:17 h: @(..)
+  672:60 p: Prop
+  677:12 self: At
+  677:18 whole: [T], held by `&`
+  677:35 r: T
+  678:15 h: @(..)
+  681:13 xs: List<Snap<T>>
+  682:13 w: List<<T as Model>::M>
+  682:48 v: Snap<T>
+  683:13 size: @(..)
+  683:40 v: Snap<T>
+  684:13 i: usize
+  685:13 a: @(..)
+  685:73 p: Prop
+  686:13 b: @(..)
+  686:50 n: Nat
+  687:13 slot: T, held by `&`
+  688:13 same: @(..)
+  689:13 all: @(..)
+  689:28 a: @(..)
+  690:14 a: _
+  692:39 x: Snap<T>
+  694:13 got: @(..)
+  695:73 p: Prop
+  701:16 self: At
+  701:22 whole: [T], held by `&mut`
+  701:55 h: @(..)
+  702:13 xs: List<Snap<T>>
+  703:13 w: List<<T as Model>::M>
+  703:48 v: Snap<T>
+  704:13 size: @(..)
+  704:40 v: Snap<T>
+  705:13 i: usize
+  706:13 a: @(..)
+  706:73 p: Prop
+  707:13 b: @(..)
+  707:50 n: Nat
+  713:41 s: <Span as Model>::M
+  713:59 w: <[T] as Model>::M
+  719:44 s: <Span as Model>::M
+  719:62 w: <[T] as Model>::M
+  719:79 v: <[T] as Model>::M
+  728:14 self: Span
+  728:20 whole: [T], held by `&`
+  728:37 b: bool
+  734:13 xs: List<Snap<T>>
+  735:13 w: List<<T as Model>::M>
+  735:48 v: Snap<T>
+  736:13 size: @(..)
+  736:40 v: Snap<T>
+  737:13 start: usize
+  738:13 end: usize
+  740:17 no: @(..)
+  741:17 h: @(..)
+  742:62 p: Prop
+  745:13 ordered: @(..)
+  747:17 past: @(..)
+  748:17 beyond: @(..)
+  748:64 n: Nat
+  749:17 no: @(..)
+  750:17 h: @(..)
+  751:62 p: Prop
+  754:13 fits: @(..)
+  755:13 inside: @(..)
+  755:61 n: Nat
+  756:13 both: @(..)
+  757:13 h: @(..)
+  758:58 p: Prop
+  762:12 self: Span
+  762:18 whole: [T], held by `&`
+  762:35 r: [T]
+  763:15 h: @(..)
+  766:13 xs: List<Snap<T>>
+  767:13 w: List<<T as Model>::M>
+  767:48 v: Snap<T>
+  768:13 size: @(..)
+  768:40 v: Snap<T>
+  769:13 start: usize
+  770:13 end: usize
+  771:13 both: @(..)
+  772:53 p: Prop
+  773:13 ordered: @(..)
+  774:13 inside: @(..)
+  775:13 b: @(..)
+  775:53 n: Nat
+  776:13 r: [T], held by `&`
+  777:13 rs: List<<T as Model>::M>
+  778:46 v: Snap<T>
+  779:13 view: @(..)
+  780:60 v: Snap<T>
+  785:18 v: Snap<T>
+  791:13 seen: @(..)
+  792:60 v: Snap<T>
+  795:13 all: @(..)
+  796:13 got: @(..)
+  797:65 p: Prop
+  803:41 s: <Uncons as Model>::M
+  803:61 w: <[T] as Model>::M
+  811:14 self: Uncons
+  811:20 whole: [T], held by `&`
+  811:37 b: bool
+  814:13 xs: List<Snap<T>>
+  815:13 w: List<<T as Model>::M>
+  815:48 v: Snap<T>
+  816:13 size: @(..)
+  816:40 v: Snap<T>
+  818:17 b: @(..)
+  819:17 c: @(..)
+  819:57 n: Nat
+  820:17 h: @(..)
+  821:64 p: Prop
+  827:14 self: Uncons
+  827:20 whole: [T], held by `&mut`
+  827:41 a: T
+  827:52 b: [T]
+  828:15 h: @(..)
+  830:13 xs: List<Snap<T>>
+  831:13 w: List<<T as Model>::M>
+  831:48 v: Snap<T>
+  832:13 size: @(..)
+  832:40 v: Snap<T>
+  833:13 c: @(..)
+  833:77 p: Prop
+  834:13 b: @(..)
+  834:50 n: Nat
+  840:41 s: <Cut as Model>::M
+  840:58 w: <[T] as Model>::M
+  848:14 self: Cut
+  848:20 whole: [T], held by `&`
+  848:37 b: bool
+  851:13 xs: List<Snap<T>>
+  852:13 w: List<<T as Model>::M>
+  852:48 v: Snap<T>
+  853:13 size: @(..)
+  853:40 v: Snap<T>
+  854:13 mid: usize
+  856:17 b: @(..)
+  857:17 c: @(..)
+  857:60 n: Nat
+  858:17 h: @(..)
+  859:61 p: Prop
+  865:14 self: Cut
+  865:20 whole: [T], held by `&mut`
+  865:41 a: [T]
+  865:54 b: [T]
+  866:15 h: @(..)
+  868:13 xs: List<Snap<T>>
+  869:13 w: List<<T as Model>::M>
+  869:48 v: Snap<T>
+  870:13 size: @(..)
+  870:40 v: Snap<T>
+  871:13 mid: usize
+  872:13 c: @(..)
+  872:77 p: Prop
+  873:13 b: @(..)
+  873:53 n: Nat
+  880:5 whole: Ref<k, T>
+  881:5 part: P
+  882:7 out: Option<Ref<k, <P as Part<T>>::Out>>
+  887:22 r: Ref<k, <P as Part<T>>::Out>
+  893:9 s: T, held by `&`
+  894:9 link: @(..)
+  896:13 here: @(..)
+  897:13 h: @(..)
+  898:26 z: T
+  899:13 r: Ref<k, <P as Part<T>>::Out>
+  900:13 found: @(..)
+  903:9 here: @(..)
+  904:9 h: @(..)
+  905:22 z: T
+  911:9 parent: RefMut<k, [T]>
+  918:62 parent: RefMut<k, [T]>
+  924:12 parts: (RefMut<k, T>, RefMut<k, [T]>)
+  931:5 parent: Ref<k, [T]>
+  932:5 start: usize
+  933:5 end: usize
+  934:7 out: Option<Ref<k, [T]>>
+  940:22 value: Ref<k, [T]>
+  946:9 part: Span
+  947:9 w: List<<T as Model>::M>
+  949:14 r: Ref<k, [T]>
+  950:17 h: @(..)
+  951:17 got: @(..)
+  952:17 both: @(..)
+  953:57 p: Prop
+  954:17 same: @(..)
+  955:71 p: Prop
+  956:17 found: @(..)
+  963:17 h: @(..)
+  964:17 no: @(..)
+  965:57 p: Prop
+  966:17 past: @(..)
+  967:18 _b: _
+  968:25 both: @(..)
+  971:17 far: @(..)
+  978:9 parent: RefMut<k, [T]>
+  979:5 mid: usize
+  984:12 parts: (RefMut<k, [T]>, RefMut<k, [T]>)
+  991:18 address: usize
+  991:34 stride: usize
+  991:49 alignment: usize
+  991:67 n: usize
+  991:81 front: usize
+  997:13 i: usize
+  998:13 addr: usize
+  999:13 bound: @(..)
+  1013:17 a: usize
+  1013:27 b: usize
+  1013:37 n: usize
+  1013:51 span: usize
+  1014:13 x: usize
+  1015:13 y: usize
+  1017:13 r: usize
+  1024:9 width: usize
+  1028:9 rest: usize
+  1036:5 xs: List<Snap<A>>
+  1037:5 lo: Nat
+  1038:5 hi: Nat
+  1039:5 part: List<Snap<A>>
+  1040:5 ordered: @(..)
+  1041:5 bound: @(..)
+  1042:5 seen: @(..)
+  1043:52 v: Snap<A>
+  1044:32 v: Snap<A>
+  1047:46 v: Snap<A>
+  1048:28 v: Snap<A>
+  1050:9 view: @(..)
+  1050:34 v: Snap<A>
 std/loans_impl.prvb:
   3:15 a: Book
   3:24 b: Book

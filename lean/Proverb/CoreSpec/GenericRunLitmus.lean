@@ -701,6 +701,68 @@ def scopeProgram (P : Program) (tuple := false) : Program :=
   else
     program P u32 <| .var "x" u8 <| .assign (loc "x") (.use (int 3 8 false)) <| calls u8
 
+/-- A program whose `main` calls `within_lent` on a tuple of scopes that list
+what they borrow (`ops.using.needs`), here a number each:
+
+    trait Scope { type Inside; type Held; type Lent;
+        fn enter<k: Nat>(&self, by: &mut Self::Lent) -> (Self::Inside, Self::Held);
+        fn exit<k: Nat>(&self, p: Self::Held, by: &mut Self::Lent); }
+
+For `u8`, `enter` adds 10 to the number and `exit` doubles it. A tuple's
+members lend each component its own part, so 1, 2 and 3 become 22, 24 and
+26, whose sum `main` returns. -/
+def lentScopeProgram (P : Program) : Program :=
+  let assoc (N : String) (self : Ty) (ev : List Ev) : Ty := .assoc "Scope" N [self] [] ev
+  let self : Ty := .param "Self"
+  let lend (t : Ty) (sig : Sg) : Sg := { sig with params := sig.params ++ [("by", .mut, t)] }
+  let trait_ : TraitDecl :=
+    { name := "Scope", interface := .lam (.sort 1) (.lam (.sort 1) (.lam (.sort 1) (.lam (.sort 1) boolTy)))
+      assocs := ["Inside", "Held", "Lent"]
+      members := [("enter", lend (assoc "Lent" self []) (enterSig self (assoc "Inside" self []) (assoc "Held" self []))),
+        ("exit", lend (assoc "Lent" self []) (exitSig self (assoc "Held" self [])))] }
+  let becomes (r : RVal KTm KTy) (rest : S) : S :=
+    .var "n" u32 <| .assign (loc "n") r <| .clear (loc "by") <| .assign (loc "by") (.use (.copy (loc "n"))) rest
+  let bound : List Ev := [.bound T 0 []]
+  let member (m : String) : Target KTm KTy := { callee := .member "Scope" [T] m, evidence := bound }
+  let body : S :=
+    .hold "held" false (loc "x") [] <|
+    .enter "in" (member "enter") "held" [.mut (loc "by")] ["key"] <| .unpack (loc "in") <|
+    .var "u" (.tuple []) <| .assign (loc "u") (call "drop" [assoc "Inside" T bound] [.val (.move (.field (loc "in") "0"))]) <|
+    .var "out" (.tuple []) <|
+    .assign (loc "out") (.call { member "exit" with indices := [.var "key"] }
+      [.shr (loc "held"), .val (.move (.field (loc "in") "1")), .mut (loc "by")] [] [] []) <|
+    .release "held" [] <| .ret (.const .unit) []
+  let sig : Sg :=
+    { typeParams := [{ name := "T", bounds := ["Scope"] }]
+      params := [("x", .shr, T), ("by", .mut, assoc "Lent" T bound)], ret := .owned (.tuple []) }
+  let P := { P with
+    structs := P.structs ++ [pinDecl]
+    traits := P.traits ++ [trait_]
+    impls := P.impls ++ [{ scopeImpl with assocTys := scopeImpl.assocTys ++ [("Lent", u32)] }]
+    scopeTrait := some "Scope"
+    fns := P.fns ++ [("u8_enter", lend u32 (enterSig u8 u32 pinTy)), ("u8_exit", lend u32 (exitSig u8 pinTy)),
+      ("within_lent", sig)]
+    bodies := P.bodies ++ [
+      ("u8_enter", becomes (call "add" [] [.val (.copy (loc "by")), .val (int 10 32 false)]) enterBody),
+      ("u8_exit", becomes (call "add" [] [.val (.copy (loc "by")), .val (.copy (loc "by"))]) (.ret (.const .unit) [])),
+      ("within_lent", body)] }
+  let three := .const (.int 3 8 false false)
+  let n (k : Int) : Operand KTm KTy := .const (.int k 32 false false)
+  let sum (out : String) (a b : Operand KTm KTy) (rest : S) : S :=
+    .var out u32 <| .assign (loc out) (call "add" [] [.val a, .val b]) rest
+  let part (i j : Nat) : Operand KTm KTy := .copy (.field (.field (loc "n") (toString i)) (toString j))
+  let scopes : Ty := .tuple [.tuple [u8, u8], u8]
+  program P u32 <|
+    .var "y" (.tuple [u8, u8]) <| .assign (loc "y") (.tuple [three, three]) <|
+    .var "x" scopes <| .assign (loc "x") (.tuple [.copy (loc "y"), three]) <|
+    .var "m" (.tuple [u32, u32]) <| .assign (loc "m") (.tuple [n 1, n 2]) <|
+    .var "n" (.tuple [.tuple [u32, u32], u32]) <| .assign (loc "n") (.tuple [.copy (loc "m"), n 3]) <|
+    .var "u" (.tuple []) <|
+    .assign (loc "u") (.call { callee := .fn "within_lent", types := [scopes], evidence := [scopeEv scopes] }
+      [.shr (loc "x"), .mut (loc "n")] [] [] []) <|
+    sum "a" (part 0 0) (part 0 1) <| sum "b" (.copy (loc "a")) (.copy (.field (loc "n") "1")) <|
+    .ret (.copy (loc "b")) []
+
 /-! Nested tuples lent by `&mut` (`values.place.tuple`): the parts may lie
 apart at every depth, and each function writes them where they are. -/
 def inner : Ty := .tuple [u32, u64]
@@ -1028,6 +1090,7 @@ def programs (base : Program) : List (String × Program) :=
       ("generic runs, calls through the addresses of functions", pointerCallProgram base false),
       ("generic runs, a scope entered through a bound", scopeProgram base),
       ("generic runs, a tuple of scopes entered through a bound", scopeProgram base true),
+      ("generic runs, a tuple of scopes that borrow a number each", lentScopeProgram base),
       ("generic runs, two scopes entered for one key through a bound", duringProgram base),
       ("generic runs, types with no value at run time choose what runs", chosenProgram base),
       ("generic runs, types that look the same at run time choose what runs", alikeProgram base),

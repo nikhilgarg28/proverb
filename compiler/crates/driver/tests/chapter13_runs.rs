@@ -954,9 +954,11 @@ pub struct Table { rows: u32 }
 impl During for Table {
     type Key = Session;
     type Inside<s: Session> = u32;
+    type Body = (); type Needs = (); type NeedsMut = (); type Holds = (); type Kept = ();
     logic fn entered<s: Session>(t: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === t.rows }
-    fn enter<s: Session>(&self) -> (x: u32) needs(&Open<s>) gives(@(x === self.rows)) { let _ = putchar(110i32); self.rows }
-    fn exit<s: Session>(&self) needs(@(<Session as Period>::over(s))) { let _ = putchar(120i32); }
+    logic fn kept(t: ModelOf<Self>, v: ModelOf<()>) -> Prop { true }
+    fn enter<s: Session>(&self) -> (x: u32, kept: ()) needs(&Open<s>, &Needs, &mut NeedsMut, &mut Holds) gives(Body, @(x === self.rows), @true) { let _ = putchar(110i32); (self.rows, ()) }
+    fn exit<s: Session>(&self, kept: ()) needs(Body, @(<Session as Period>::over(s)), @(Self::kept(self, kept)), &Needs, &mut NeedsMut, &mut Holds) { let _ = putchar(120i32); }
 }
 struct R { tag: i32 }
 impl Drop for R { type Needs = (); type NeedsMut = (); type Gives = ();
@@ -1002,9 +1004,11 @@ pub struct Table { rows: u32 }
 impl During for Table {
     type Key = Session;
     type Inside<s: Session> = u32;
+    type Body = (); type Needs = (); type NeedsMut = (); type Holds = (); type Kept = ();
     logic fn entered<s: Session>(t: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === t.rows }
-    fn enter<s: Session>(&self) -> (x: u32) needs(&Open<s>) gives(@(x === self.rows)) { let _ = putchar(110i32); self.rows }
-    fn exit<s: Session>(&self) needs(@(<Session as Period>::over(s))) { let _ = putchar(120i32); }
+    logic fn kept(t: ModelOf<Self>, v: ModelOf<()>) -> Prop { true }
+    fn enter<s: Session>(&self) -> (x: u32, kept: ()) needs(&Open<s>, &Needs, &mut NeedsMut, &mut Holds) gives(Body, @(x === self.rows), @true) { let _ = putchar(110i32); (self.rows, ()) }
+    fn exit<s: Session>(&self, kept: ()) needs(Body, @(<Session as Period>::over(s)), @(Self::kept(self, kept)), &Needs, &mut NeedsMut, &mut Holds) { let _ = putchar(120i32); }
 }
 struct R { tag: i32 }
 impl Drop for R { type Needs = (); type NeedsMut = (); type Gives = ();
@@ -1026,9 +1030,10 @@ impl<c: Nat> Fungible for Tok<c> { fn same(a: &Self, b: &Self) -> @(snap!(a) ===
 pub struct Lock { n: u32 }
 impl Scope for Lock {
     type Key = Nat; type Inside<c: Nat> = u32; type Held<c: Nat> = Tok<c>;
+    type Needs = (); type NeedsMut = (); type Holds = ();
     logic fn entered<c: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.n }
-    fn enter(&self) -> (c: Nat, x: u32) gives(Tok<c>, @(x === self.n)) { let _ = putchar(108i32); let t: Tok<0> = Tok { _seal: () }; (0, self.n) # (t, _) }
-    fn exit<c: Nat>(&self) needs(o: Tok<c>) { let _ = putchar(117i32); let Tok { _seal: _ } = o; }
+    fn enter(&self) -> (c: Nat, x: u32) needs(&Needs, &mut NeedsMut, &mut Holds) gives(Tok<c>, @(x === self.n)) { let _ = putchar(108i32); let t: Tok<0> = Tok { _seal: () }; (0, self.n) # (t, _) }
+    fn exit<c: Nat>(&self) needs(o: Tok<c>, &Needs, &mut NeedsMut, &mut Holds) { let _ = putchar(117i32); let Tok { _seal: _ } = o; }
 }
 fn tmake<c: Nat>() -> Tok<c> { Tok { _seal: () } }
 fn ttake<c: Nat>() needs(o: Tok<c>) { let Tok { _seal: _ } = o; }

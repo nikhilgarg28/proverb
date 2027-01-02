@@ -7111,6 +7111,14 @@ def Program.tupleScopeFn (P : Program) (g : String) : Option (FnSig KTm KTy × S
   let of (N : String) (j : Nat) : Ty := .assoc I N [.param s!"A{j}"] [] [own j]
   let place (j : Nat) : Arg KTm KTy := .shr (.field (.loc self) (toString j))
   let out (j : Nat) : String := s!"part{j}"
+  -- what the member is lent (`ops.using.needs`), after its scope and what is
+  -- held: each component gets its own part
+  let lent (j : Nat) : List (Arg KTm KTy) :=
+    (sig.params.drop (if m == "enter" then 1 else 2)).map fun (x, mode, _) =>
+      let p : Place KTm KTy := .field (.loc x) (toString j)
+      match mode with
+      | .mut => .mut p
+      | _ => .shr p
   if m == "enter" then
     -- each component yields what is inside it and what is held; the tuple
     -- yields the tuple of the first and that of the second
@@ -7127,15 +7135,15 @@ def Program.tupleScopeFn (P : Program) (g : String) : Option (FnSig KTm KTy × S
             (.ret (.move (.loc "result")) []))))))
     let body := js.foldr (fun j rest =>
       .var (out j) (.tuple [of "Inside" j, of "Held" j])
-        (.assign (.loc (out j)) (.call (part j) [place j] [] [] []) rest)) done
+        (.assign (.loc (out j)) (.call (part j) (place j :: lent j) [] [] []) rest)) done
     pure ({ sig with ret := .owned R }, body)
   else
     -- each component is passed its own part of what is held
-    let [_, (held, _)] := sig.params | none
+    let _ :: (held, _) :: _ := sig.params | none
     let body := js.foldl (fun rest j =>
       .var (out j) (.tuple [])
         (.assign (.loc (out j))
-          (.call (part j) [place j, .val (.move (.field (.loc held) (toString j)))] [] [] []) rest))
+          (.call (part j) (place j :: .val (.move (.field (.loc held) (toString j))) :: lent j) [] [] []) rest))
       (.ret (.const .unit) [])
     pure (sig, body)
 
