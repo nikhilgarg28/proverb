@@ -247,6 +247,7 @@ mutual
       return {s with path := s.path ++ [toString n]}
     | .range .. => gap "range"
     | .fixed .. => gap "fixed-length view"
+    | .elemAt .. => gap "element at an address"
     | .stat .. => gap "static"
     | .anyPayload .. => gap "anyPayload"
 

@@ -1765,7 +1765,7 @@ def pointersOf (sig : FnSig Tm LT) : List (RPlace Tm × String) :=
 
 /-- The state a function's body starts from: its parameters whole at their own
 names, its `needs` block in `L`, and its named pointers. -/
-def entry : State Tm LT :=
+def bodyStart : State Tm LT :=
     { locals := sig.called.params.map fun q =>
         (q.1, { ty := q.2.2
                 access := (match q.2.1 with
@@ -1798,9 +1798,9 @@ parameters. An erased function's signature and body also meet
 def FnChecks (body : Stmt Tm LT) : Prop :=
   (D.sizedSignature sig = true ∧ (sig.erased = true → ErasedSig D sig ∧ ErasedBody D body)) ∧
   asmFault D {} body = none ∧
-  PointersNamed K D sig (entry K sig) ∧
+  PointersNamed K D sig (bodyStart K sig) ∧
   (∀ q ∈ sig.needs, q.form = none) ∧
-  Checks K D sig [] (entry K sig) body
+  Checks K D sig [] (bodyStart K sig) body
 
 /-- What a borrow that crosses may cover, in either direction
 (`foreign.borrow`, `foreign.borrow.result`): a plain value, an object, a slice

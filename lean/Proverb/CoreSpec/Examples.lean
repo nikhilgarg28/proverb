@@ -176,7 +176,7 @@ macro "side" : tactic => `(tactic| first
   | decide)
 
 example : FnChecks toy decls mainSig useOnce := by
-  unfold FnChecks useOnce mainSig callConsume entry pointersOf
+  unfold FnChecks useOnce mainSig callConsume bodyStart pointersOf
   refine ⟨⟨rfl, fun h => nomatch h⟩, rfl, by simp [PointersNamed, pointersOf],
     (by simp), ?_⟩
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte]
@@ -246,7 +246,7 @@ example : FnChecks toy decls mainSig useOnce := by
 /-- The second `consume` finds `k` moved-out: the first took it. -/
 example : ¬ FnChecks toy decls mainSig useTwice := by
   intro h
-  unfold FnChecks useTwice mainSig callConsume entry pointersOf at h
+  unfold FnChecks useTwice mainSig callConsume bodyStart pointersOf at h
   replace h := h.2.2.2.2
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte] at h
   cases h with | var _ _ _ h =>
@@ -288,7 +288,7 @@ example : ¬ FnChecks toy decls mainSig useTwice := by
 `Tok` is not plain. -/
 example : ¬ FnChecks toy decls mainSig leak := by
   intro h
-  unfold FnChecks leak mainSig entry pointersOf at h
+  unfold FnChecks leak mainSig bodyStart pointersOf at h
   replace h := h.2.2.2.2
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte] at h
   cases h with | var _ _ _ h =>
@@ -335,7 +335,7 @@ def packWithoutPut : Stmt String LTy :=
     (.pack (.loc "b") [] (.ret (.move (.loc "b")) []))))
 
 example : FnChecks toy decls cellSig roundTrip := by
-  unfold FnChecks roundTrip cellSig own entry pointersOf
+  unfold FnChecks roundTrip cellSig own bodyStart pointersOf
   refine ⟨⟨rfl, fun h => nomatch h⟩, rfl, by simp [PointersNamed, pointersOf],
     (by simp), ?_⟩
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte]
@@ -414,7 +414,7 @@ example : FnChecks toy decls cellSig roundTrip := by
 /-- `pack` finds the field `own` moved-out. -/
 example : ¬ FnChecks toy decls cellSig packWithoutPut := by
   intro h
-  unfold FnChecks packWithoutPut cellSig own entry pointersOf at h
+  unfold FnChecks packWithoutPut cellSig own bodyStart pointersOf at h
   replace h := h.2.2.2.2
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte] at h
   cases h with
@@ -479,7 +479,7 @@ def takeApart : Stmt String LTy :=
 def moveField : Stmt String LTy := .ret (.move (.field (.loc "p") "a")) []
 
 example : FnChecks toy decls pairSig takeApart := by
-  unfold FnChecks takeApart pairSig entry pointersOf
+  unfold FnChecks takeApart pairSig bodyStart pointersOf
   refine ⟨⟨rfl, fun h => nomatch h⟩, rfl, by simp [PointersNamed, pointersOf],
     (by simp), ?_⟩
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte]
@@ -568,7 +568,7 @@ example : FnChecks toy decls pairSig takeApart := by
 become moved-out. -/
 example : ¬ FnChecks toy decls pairSig moveField := by
   intro h
-  unfold FnChecks moveField pairSig entry pointersOf at h
+  unfold FnChecks moveField pairSig bodyStart pointersOf at h
   replace h := h.2.2.2.2
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte] at h
   cases h with | ret _ _ _ _ ho _ _ _ _ _ _ _ _ =>
@@ -617,7 +617,7 @@ theorem ArgsOk.mutElem {Tm LT} [DecidableEq Tm] {K : Logic Tm LT} {D : Decls Tm 
 /-- With the proof that the indices differ, both elements are passed by
 `&mut`, and afterwards `a` is its old content with the two parts replaced. -/
 example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
-  unfold FnChecks callBoth pickSig at_ entry pointersOf
+  unfold FnChecks callBoth pickSig at_ bodyStart pointersOf
   refine ⟨⟨rfl, fun h => nomatch h⟩, rfl, by simp [PointersNamed, pointersOf],
     (by simp), ?_⟩
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte]
@@ -694,7 +694,7 @@ example : FnChecks toy decls pickSig (callBoth ["pn"]) := by
 /-- Without it, the two elements overlap and neither is passed by `&`. -/
 example : ¬ FnChecks toy decls pickSig (callBoth []) := by
   intro h
-  unfold FnChecks callBoth pickSig at_ entry pointersOf at h
+  unfold FnChecks callBoth pickSig at_ bodyStart pointersOf at h
   replace h := h.2.2.2.2
   simp only [FnSig.called, Bool.false_eq_true, ↓reduceIte] at h
   cases h with | var _ _ _ h =>

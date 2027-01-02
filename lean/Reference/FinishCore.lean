@@ -330,6 +330,7 @@ macro "callProof " n:num : tactic => `(tactic| (
     · exact ⟨by emptyMem, by emptyMem⟩
     · exact fun _ _ h => nomatch h
     · intro h; cases h
+    · simp [Arg.instructionOnly]
     · first
       | (apply ArgsOk.val
          · opProof
@@ -344,6 +345,12 @@ macro "callProof " n:num : tactic => `(tactic| (
       | (oneElement $n; oneElement $n; exact ArgsOk.nil)
       | (repeat' first | exact ArgsOk.nil | borrowArg $n)
     · repeat' first | exact LArgsOk.nil | (apply LArgsOk.term; · exact Or.inr rfl)
+    · intro e h x w p
+      rw [(plainEntries _ _ _ (List.of_mem_zip h).1).1] at p
+      cases p
+    · intro e h x p
+      rw [(plainEntries _ _ _ (List.of_mem_zip h).1).2] at p
+      cases p
     · first
       | exact ApartAll.cons ApartFrom.nil ApartAll.nil
       | exact ApartAll.nil
@@ -399,12 +406,14 @@ theorem enterAt {ls xs ms} {ps : List (String × L)} {after : Flow T L}
   rw [eq]
   have keep : ∀ {α : Type} (l : List α), l.filter (fun _ => true) = l := by
     intro α l; exact List.filter_eq_self.mpr (fun _ _ => rfl)
+  have p := congrArg State.ptrs base
+  have l := congrArg State.located base
   have o := congrArg State.opened base
   have a := congrArg State.openParams base
   have c := congrArg State.closedVars base
   have m := congrArg State.module base
   simp [unlisted,holds,keep]
-  refine ⟨?_,?_,o,a,c,m⟩ <;> symm <;> apply List.filter_eq_self.mpr <;> intro e _ <;> cases e.1.root <;> rfl
+  refine ⟨?_,?_,p,l,o,a,c,m⟩ <;> symm <;> apply List.filter_eq_self.mpr <;> intro e _ <;> cases e.1.root <;> rfl
 
 macro "enterProof" : tactic => `(tactic| (
   apply enterAt
@@ -447,6 +456,8 @@ private theorem enterOwnedAt {ls xs ms shaped} {ps : List (String × L)} {after 
         | none => if e.1 ∈ xs then (e.1, {e.2 with content := .moved}) else e)
        holds := S.holds
        logic := S.logic ++ listedTypes K D S ls ++ shapedTypes K S shaped ++ ps
+       ptrs := S.ptrs
+       located := S.located
        known := after.known.filter fun e =>
         match e.1.root with | .loc x => x ∉ shaped.map Prod.fst | .stat _ => true
        payloads := after.payloads.filter fun e =>
@@ -526,7 +537,7 @@ macro "arriveProof" : tactic => `(tactic| (
     | (apply ListedWhole.cons
        · borrowPlace
        · first | exact True.intro | rfl)
-  refine ⟨?_, ?_, rfl, ?_, ?_, rfl⟩
+  refine ⟨?_, ?_, rfl, ?_, ?_, rfl, (fun _ h => nomatch h)⟩
   · repeat' first | exact JumpArgsOk.nil | (apply JumpArgsOk.term; · rfl)
   · eachMember (first
       | exact ⟨_,_,rfl,rfl,rfl,rfl,AgreeBut.listed (by decide)⟩
@@ -829,6 +840,13 @@ partial def proveBody (next : Nat) : TacticM Unit := do
 open Lean Elab Tactic in
 elab "coreSteps" : tactic => do
   evalTactic (← `(tactic| refine ⟨⟨sizedHeader _ _ _, (fun h => nomatch h)⟩, ?_⟩))
+  -- no asm code, so no pointer entries and no forms
+  evalTactic (← `(tactic| refine ⟨rfl, (fun _ m => ?pointers),
+    (fun q m => (plainEntries _ _ q m).2), ?_⟩))
+  evalTactic (← `(tactic| case pointers =>
+    obtain ⟨q,named,placed⟩ := List.mem_filterMap.mp m
+    rw [(plainEntries _ _ q named).1] at placed
+    cases placed))
   proveBody 0
 
 end Reference.Shared

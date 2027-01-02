@@ -43,6 +43,7 @@ theorem constantReturn [DecidableEq T] (K : Logic T L) (laws : LogicLaws K)
     (w : World) (result : Ty) (constant : Const) (ok : ConstOk constant (result.core : CTy T L)) :
     Valid K w {params := [], result} (.ret (.const constant) []) := by
   refine ⟨⟨sizedHeader K w _, (fun h => nomatch h)⟩, ?_⟩
+  refine ⟨rfl, (fun _ h => nomatch h), (fun _ h => nomatch h), ?_⟩
   apply Checks.ret
   · rfl
   · exact Nat.zero_le _

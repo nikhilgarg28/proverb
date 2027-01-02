@@ -285,8 +285,6 @@ jobs:
             printf '%s\n' "$changes"
             exit 1
           fi
-      - name: Install an emulator and a C library for ARM64 (for diff-instructions)
-        run: sudo apt-get update && sudo apt-get install -y lld qemu-user libc6-dev-{arm64,riscv64}-cross libgcc-13-dev-{arm64,riscv64}-cross
       # The other jobs' programs too, so that they start from this cache.
       - name: Build the rest of the model for the cache
         if: github.ref == 'refs/heads/main' && steps.validation.outputs.lean-hit != 'true'
@@ -313,6 +311,8 @@ jobs:
         id: validation
         with:
           base: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
+      - name: Install an emulator and a C library for ARM64 (for diff-instructions)
+        run: sudo apt-get update && sudo apt-get install -y lld qemu-user libc6-dev-{arm64,riscv64}-cross libgcc-13-dev-{arm64,riscv64}-cross
       - name: Explicit proof terms, and the proofs of std and the examples, against Lean's kernel
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
