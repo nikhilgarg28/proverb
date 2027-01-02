@@ -8,6 +8,8 @@ import Reference.FinishFourthReview
 import Reference.FinishFifthReview
 import Reference.FinishValidityTests
 import Reference.FinishOwnedTests
+import Reference.StraightWitness
+import Reference.StraightSearch
 
 namespace Reference.Shared.Sample
 set_option maxHeartbeats 1200000
