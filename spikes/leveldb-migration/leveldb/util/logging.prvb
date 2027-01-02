@@ -19,7 +19,7 @@ pub extern fn logging_put_decimal(dst: &mut [u8], num: u64) -> usize {
     end
 }
 
-#[derive(Copy, Discard)]
+#[derive(Copy)]
 pub extern struct Decimal {
     pub fits: bool,
     pub len: usize,

@@ -214,6 +214,39 @@ files.
 **One difference.** The log reader takes a record's type from a signed `char`, so its
 message for type 129 says "unknown record type 4294967169". The port says 129.
 
+## Chunk 5: the LRU cache
+
+`util/cache.cc`. The hash table, the two lists and the reference counts are in
+`util/cache.prvb`. C++ keeps the key, value and deleter of each entry, and holds
+each shard's `port::Mutex` around every call. Entries are slots of a vector and
+the lists link slot numbers, checked against the length on each use.
+
+LevelDB's tests pass. `compare/cache_trace.cc`, run against LevelDB with and
+without the change, does 1.5 million random inserts, lookups, releases, erases
+and capacity changes and prints the same trace (449,774 deletions, same order).
+With 20,000 keys and one thread it is slower: about 120 ns against 100 ns for a
+lookup and release, and 195 ns against 160 ns for an insert and release.
+
+Not proved: that the lists and counts are right. A wrong slot number stops the
+program instead of reading freed memory. Releasing a handle twice is still C++'s
+mistake to make.
+
+## Chunk 6: decoding manifest records
+
+`db/version_edit.cc`. `VersionEdit::DecodeFrom` reads a record of the manifest,
+which comes from disk. The decoder is now in `db/version_edit.prvb` and calls the
+public setters of `VersionEdit`. Every index into the record is proven in bounds.
+Encoding stays in C++.
+
+LevelDB's tests pass. `compare/edit_trace.cc` decodes a million random, damaged
+and truncated records with and without the change, and prints the same statuses
+and results.
+
+Version and compaction picking (`db/version_set.cc`) need no lock of their own,
+but they walk C++ vectors of files and compare keys through C++. Porting them
+before the file metadata moves to Proverb would add calls across the boundary
+and prove little.
+
 ## What stopped the rest
 
 - **Holding what C++ gave.** A C++ iterator, table or database keeps pointers to

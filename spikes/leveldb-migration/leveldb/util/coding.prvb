@@ -19,13 +19,13 @@ pub fn fixed64(s: &[u8], at: usize) -> u64 needs(@(at + 8 <= s.len())) {
 
 /// A number read from the front of a buffer. `len` is how many bytes it took,
 /// and 0 means that there was no number.
-#[derive(Copy, Discard)]
+#[derive(Copy)]
 pub extern struct Varint32 {
     pub len: usize,
     pub value: u32,
 }
 
-#[derive(Copy, Discard)]
+#[derive(Copy)]
 pub extern struct Varint64 {
     pub len: usize,
     pub value: u64,
@@ -102,7 +102,7 @@ pub extern fn coding_varint_length(v: u64) -> usize {
 
 /// A string stored behind its length, which starts at `start`. When `ok` is
 /// false the bytes after the length are missing, or the length itself is.
-#[derive(Copy, Discard)]
+#[derive(Copy)]
 pub extern struct Prefixed {
     pub ok: bool,
     pub start: usize,

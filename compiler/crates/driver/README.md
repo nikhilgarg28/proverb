@@ -19,6 +19,7 @@ proverb build app/ --profile dev --backend cranelift -o target/app
 proverb run app/ --profile release
 proverb build app/ --emit obj -o library.o
 proverb build app/ --emit header -o library.h
+proverb build pkg/ --lib --emit rust -o library-rust
 proverb build app/ --backend c --emit c -o library-c
 proverb build app/ --backend c --emit c -o library.c
 proverb build app/ --emit clif -o library.clif
@@ -134,7 +135,7 @@ newer set: `x86-64-v2`, `x86-64-v3`, `x86-64-v4`, or `native` for the features
 of the build machine. Cranelift always uses the features of the build machine.
 The flag is an error where LLVM generates no code.
 
-The default path is `target/<profile>/<first-input-name>` with `.o`, `-c`,
+The default path is `target/<profile>/<first-input-name>` with `.o`, `-c`, `-rust`,
 `.h`, `.clif` or `.ll` for non-executable artifacts. `-o` overrides it.
 For `--emit c`, a path ending in `.c` produces one translation unit.
 Other paths produce a directory of module sources and headers. Compile all
@@ -145,6 +146,19 @@ arguments are currently unsupported. On Unix, a signal is
 reported as `128 + signal`; ordinary nonzero program statuses are not compiler
 errors. Build failures return 1, usage errors 2. A `u32` entry supplies its low
 eight bits as POSIX status; a unit entry returns success.
+
+For [Rust output](../backend_rust/README.md), select a standalone library
+on the host. Proverb adds rustfmt to its private toolchain on demand.
+For offline use, set `PROVERB_RUST` to the folder printed by
+`rustc --print sysroot` for the pinned release with rustfmt. The driver checks the
+production and unit test sources, formats a Cargo workspace and runs
+`cargo check --workspace --locked` offline before publishing. Run
+`cargo test` in that workspace to execute the generated tests.
+
+Use a new or empty directory, or repeat the command on its previous
+output. `report.json` explains erasure and visibility changes. The driver
+checks paths and digests in `files.json`, preserves unchanged files and
+removes obsolete outputs. Save edits elsewhere before regenerating.
 
 ## Tools, errors and timing
 

@@ -1,0 +1,18 @@
+/// Read the byte at a proved index.
+pub fn at(bytes: &[u8], i: usize) -> u8 needs(@(i < bytes.len())) {
+    bytes[i]
+}
+
+pub extern fn byte(bytes: &[u8], i: usize) -> Option<u8> {
+    if i >= bytes.len() {
+        return None;
+    }
+    // The bound holds here.
+    Some(at(&bytes, i))
+}
+
+#[test]
+fn proved_read() needs(Abort) {
+    let data = [42u8];
+    assert(at(&data[0..1], 0) == 42u8);
+}

@@ -729,6 +729,15 @@ fn emit(
         return Ok(None);
     }
     let output = options.artifact();
+    if options.emit == Emit::Rust {
+        protect_inputs(&output, &loaded.inputs)?;
+        let source = loaded
+            .rust_source
+            .as_ref()
+            .ok_or_else(|| backend_error("Rust output requires source declarations".into()))?;
+        source.emit(options, timings, &output, verified)?;
+        return Ok(Some(output));
+    }
     let split_c = options.emit == Emit::C && output.extension().is_none_or(|ext| ext != "c");
     if split_c {
         // The directory may exist. Publishing checks what is in it.
@@ -1268,6 +1277,23 @@ pub fn command(mode: Mode, args: &[String], session: &mut Session) -> Outcome {
 }
 
 fn compile(options: &Options, mut live: Option<&mut Session>) -> Result<Outcome> {
+    // The test configuration must not be the only one checked. Its
+    // additional declarations are printed behind cfg(test).
+    if options.emit == Emit::Rust && !options.test_build && !options.ahead {
+        let production = Options {
+            mode: Mode::Check,
+            emit: Emit::Object,
+            timings_json: None,
+            trust_report: None,
+            ..options.clone()
+        };
+        compile(&production, live.as_deref_mut())?;
+        let with_tests = Options {
+            test_build: true,
+            ..options.clone()
+        };
+        return compile(&with_tests, live);
+    }
     let mode = options.mode;
     let mut timings = Timings::new();
     let resolution = timings.measure("package-resolution", || Resolution::load(options))?;
@@ -1277,6 +1303,7 @@ fn compile(options: &Options, mut live: Option<&mut Session>) -> Result<Outcome>
     let mut roots = resolution.select_packages(options)?;
     if roots.len() > 1
         && (mode == Mode::Run
+            || options.emit == Emit::Rust
             || options.output.is_some()
             || options.timings_json.is_some()
             || options.trust_report.is_some())
@@ -1328,6 +1355,19 @@ fn execute(
     let mode = options.mode;
     let reports = [&options.timings_json, &options.trust_report];
     let artifact = (mode != Mode::Check).then(|| normalized(&options.artifact()));
+    if options.emit == Emit::Rust
+        && let Some(dir) = &artifact
+        && reports
+            .into_iter()
+            .flatten()
+            .any(|p| normalized(p).starts_with(dir))
+    {
+        return Err(Failure::new(
+            903,
+            "a report would change the generated Rust workspace",
+            "Place --timings-json and --trust-report outside the output directory.",
+        ));
+    }
     let mut outputs = std::collections::BTreeSet::new();
     outputs.extend(artifact);
     if reports

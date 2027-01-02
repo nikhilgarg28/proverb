@@ -25,7 +25,7 @@ const BAD_DELETE: u8 = 2;
 const BAD_TAG: u8 = 3;
 
 /// `found` counts the changes, the bad one included.
-#[derive(Copy, Discard)]
+#[derive(Copy)]
 pub extern struct BatchEnd {
     pub how: u8,
     pub found: u32,
