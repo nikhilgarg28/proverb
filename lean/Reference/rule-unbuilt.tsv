@@ -75,7 +75,7 @@ ops.deref.auto	0229	A reference kept in a value, which needs RFC 0227. The compi
 ops.deref.coerce	0229	The build comes in steps, and none has finished this rule.
 ops.deref.explicit	0229	It goes when `ops.deref.coerce` is built.
 ops.deref.limit	0229	At an argument, with `ops.deref.coerce`. The shared model has no limit yet.
-ops.deref.operand	0229	Unary and compound operators, other number types, trait selection with a reference type and the shared model remain.
+ops.deref.operand	0229	Named and returned shared integer and Boolean borrows work in binary operations. Explicit borrow operands, unary and compound operations, other number types, trait selection on references and the shared model remain.
 ops.deref.star	0229	A reference kept in a value, which needs RFC 0227.
 ops.deref.std	0227	The build comes in steps, and none has finished this rule. RFC 0229 changes it too.
 ops.deref.trait	0229	The build comes in steps, and none has finished this rule.

@@ -17317,6 +17317,81 @@ fn returns_42_everywhere(name: &str, source: &str) {
     }
 }
 
+/// A written value type cannot silently make a shared or writable alias.
+#[test]
+fn value_annotation_requires_reading_the_borrow() {
+    let w = Workspace::new();
+    for source in [
+        "fn get(x: &u32) -> u32 { let y: u32 = x; *y }",
+        "fn overwrite(x: &mut u32) { let y: u32 = x; *y = 77; }",
+        "fn copy(x: &u32) -> u32 { let y: u32 = x; y }",
+        "fn read(x: u32) -> u32 { let y: u32 = &x; *y }",
+    ] {
+        w.write("main.prvb", source);
+        let out = w.run(&["check", "main.prvb"]);
+        assert_eq!(out.status.code(), Some(1), "{source}: {}", text(&out));
+        assert!(
+            text(&out).contains("error[P0200]"),
+            "{source}: {}",
+            text(&out)
+        );
+    }
+    w.write(
+        "main.prvb",
+        "fn inferred(x: &u32) -> u32 { let y = x; *y }
+         fn copy(x: &u32) -> u32 { let y: u32 = *x; y }
+         fn bump(n: &mut u32) { *n = (*n).wrapping_add(1); }",
+    );
+    success(w.run(&["check", "main.prvb"]));
+}
+
+/// A tuple of places keeps the mode of each result (`fn.accessor.one`).
+#[test]
+fn mixed_accessor_results_keep_their_modes() {
+    let w = Workspace::new();
+    let split = "struct P { a: u32, b: u32 }
+        fn split(p: &mut P) -> (&u32, &mut u32) { (&p.a, &mut p.b) }
+        fn reversed(p: &mut P) -> (&mut u32, &u32) { (&mut p.b, &p.a) }";
+    w.write(
+        "main.prvb",
+        format!(
+            "{split}
+        fn use_it(p: &mut P) {{ let (a, b) = split(p); *b = *a; }}
+        fn rev(p: &mut P) {{ let (b, a) = reversed(p); *b = *a; }}
+        fn both(p: &mut P) -> (&mut u32, &mut u32) {{ (&mut p.a, &mut p.b) }}
+        fn reset(p: &mut P) {{ let (a, b) = both(p); *a = 42; *b = 0; }}
+        fn main() -> u32 {{
+            let mut p = P {{ a: 42, b: 0 }};
+            use_it(&mut p);
+            if p.b != 42 {{ return 1; }}
+            reset(&mut p);
+            rev(&mut p);
+            p.b
+        }}"
+        ),
+    );
+    let out = w.run(&["run", "main.prvb"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    // Holding the accessor tuple across a match join is unsupported by elaboration.
+    // Check the modes in this arm up to type checking.
+    w.write(
+        "main.prvb",
+        format!(
+            "{split}\nfn assign(p: &mut P) {{ match split(p) {{ (a, b) => {{ *b = *a; }} }} }}"
+        ),
+    );
+    success(w.run(&["typecheck", "main.prvb"]));
+    for binding in ["(a, b) = split(p)", "(b, a) = reversed(p)"] {
+        w.write(
+            "main.prvb",
+            format!("{split}\nfn bad(p: &mut P) {{ let {binding}; *a = *b; }}"),
+        );
+        let out = w.run(&["check", "main.prvb"]);
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        assert!(text(&out).contains("error[P0210]"), "{}", text(&out));
+    }
+}
+
 /// RFC 0136, with proofs in nested tuples, in the middle and about a unit.
 #[test]
 fn tuples_of_places_carry_proofs() {

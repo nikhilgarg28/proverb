@@ -484,8 +484,11 @@ impl<'a> Finder<'a> {
                         }
                         // a name for the place, which a `let` makes of `&p`
                         _ if names && mode.is_some() => self.walk(c, Use::Subject(mode)),
-                        // a name for the borrow
-                        _ if names && self.borrow(c).is_some() => self.walk(c, Use::Either),
+                        // A wildcard can discard the borrow. A name with
+                        // value mode must actually be initialized by a value.
+                        _ if pattern.kind() == K::WildPat && self.borrow(c).is_some() => {
+                            self.walk(c, Use::Either)
+                        }
                         _ if names => self.walk(c, Use::Value),
                         _ => self.subject(c, mode),
                     }
