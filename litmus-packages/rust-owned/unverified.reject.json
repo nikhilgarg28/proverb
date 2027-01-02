@@ -1,0 +1,17 @@
+{
+  "question": "Is the trust fact required for this target?",
+  "spec": [
+    "rust.owned.target"
+  ],
+  "rfc": "0252",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nstd = true\n",
+    "app/src/main.prvb": "use rust::std::vec::Vec as RustVec;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let mut v: Vec<u32, Malloc> = Vec::new();\n    v.push(7).or_abort();\n    let r: RustVec<u32> = RustVec::from(v);\n    let w: Vec<u32, Malloc> = Vec::from(r);\n    if w.len() == 1 && w[0] == 7 { 0 } else { 1 }\n}\n",
+    "app/target.txt": "Rust std and the default System allocator are available. The selected toolchain and target lack the audited allocation compatibility fact.\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "target"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "What is stored for zero-sized elements?",
+  "spec": [
+    "rust.owned.capacity"
+  ],
+  "rfc": "0252",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nstd = true\n",
+    "app/src/main.prvb": "use std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let v: Vec<(), Malloc> = Vec::new();\n    if v.capacity() == usize::MAX { 0 } else { 1 }\n}\n",
+    "app/candidate.txt": "The public capacity is usize::MAX. The stored capacity is usize::MAX.\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "capacity"
+  }
+}

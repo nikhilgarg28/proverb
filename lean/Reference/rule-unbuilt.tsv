@@ -102,6 +102,12 @@ refs.shorter	0227	The build comes in steps, and none has finished this rule.
 refs.type	0227	The build comes in steps, and none has finished this rule.
 refs.use	0227	The build comes in steps, and none has finished this rule.
 refs.value	0227	The build comes in steps, and none has finished this rule.
+rust.owned	0252	Model the owned container boundary after acceptance.
+rust.owned.allocator	0252	Model the owned container boundary after acceptance.
+rust.owned.capacity	0252	Model the owned container boundary after acceptance.
+rust.owned.map	0252	Model the owned container boundary after acceptance.
+rust.owned.parts	0252	Model the owned container boundary after acceptance.
+rust.owned.target	0252	Model the owned container boundary after acceptance.
 rust.toolchain	0248	Rust publication and validation remain unbuilt.
 rustout.abort	0248	Rust publication and validation remain unbuilt.
 rustout.agreement	0248	Rust publication and validation remain unbuilt.

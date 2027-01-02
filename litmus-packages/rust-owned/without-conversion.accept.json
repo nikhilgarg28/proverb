@@ -1,0 +1,16 @@
+{
+  "question": "Can a crate still select an allocator if no allocation crosses?",
+  "spec": [
+    "rust.owned.allocator"
+  ],
+  "rfc": "0252",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nparent = { path = \"parent\" }\n",
+    "app/src/main.prvb": "use rust::std::vec::Vec as RustVec;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let mut r = RustVec<u32>::new();\n    r.push(rust::parent::one());\n    0\n}\n",
+    "app/parent/Cargo.toml": "[package]\nname = \"parent\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\npool = { path = \"../pool\" }\n",
+    "app/parent/src/lib.rs": "pub use pool::one;\n",
+    "app/pool/Cargo.toml": "[package]\nname = \"pool\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/pool/src/lib.rs": "#[global_allocator]\nstatic A: std::alloc::System = std::alloc::System;\npub fn one() -> u32 { 1 }\n"
+  }
+}
