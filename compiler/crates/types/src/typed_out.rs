@@ -9765,7 +9765,9 @@ pub fn emit_adt(
                 field
             })();
             t::DeclKind::Struct(t::StructDecl {
-                fixed_layout: adt.fixed_repr.is_some() || adt.foreign,
+                fixed_layout: adt.fixed_repr.is_some()
+                    || adt.foreign
+                    || crate::objects::imported(decl),
                 coerce_field,
                 ambient: adt.ambient,
                 align,
@@ -9822,7 +9824,9 @@ pub fn emit_adt(
             t::DeclKind::Enum(t::EnumDecl {
                 byte_writers,
                 byte_fields,
-                fixed_layout: adt.fixed_repr.is_some() || adt.foreign,
+                fixed_layout: adt.fixed_repr.is_some()
+                    || adt.foreign
+                    || crate::objects::imported(decl),
                 type_params,
                 variants,
                 tag: adt.tag.map(int_ty),

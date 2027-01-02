@@ -299,3 +299,10 @@ each call: 176 to 204 ns for a call that matches an `Option`, against 18 to 19 n
 - **Still computed when the function starts**, as for enums: a type that only the body of a shared function names, one in an entry of a
   member table that serves several types, and the spare values of a generic struct with a fixed layout.
 - The size of a struct may now be smaller than the sum of its parts in the order declared. Of the tests, `layout-sizes` asserted such a size.
+- The short range loop on Linux x86-64 gave the same Cranelift IR and instructions before and after the change.
+  Over twelve paired runs of nine million additions, alternating the first executable, the medians were 21.42 and
+  21.38 ns per item for ranges of three, and 14.10 and 14.39 ns for ranges of 300. The short loop pays for starting
+  and ending a range a hundred times as often. The earlier difference on the Mac remains unexplained.
+- A shared body has to preserve the outer type constructor of an argument such as `Ptr<T>` in `Slot<Ptr<T>>`.
+  Replacing the whole argument by a byte gave the wrong stride. Removing the fix makes the new test fail in C.
+- On the joined tree the two erasers agreed on 1,183 programs for each of the three sharing policies.

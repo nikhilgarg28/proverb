@@ -262,6 +262,7 @@ impl<'r> Eval<'_, 'r> {
         let (file, node) = self.reader.unrecorded().world.attributed(id);
         let text = self.reader.text(file);
         own.child(K::Extern).is_some()
+            || crate::objects::imported(own)
             || proverb_syntax::fixed_repr(self.reader.node(file, node), text).is_some()
     }
 

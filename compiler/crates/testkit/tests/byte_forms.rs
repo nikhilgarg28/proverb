@@ -6,7 +6,7 @@
 use proverb_erase::*;
 use proverb_testkit::{run_ir_c, run_ir_native};
 
-/// `Pair { a: u8, b: u64 }` copied byte by byte, then its `b` read through
+/// A fixed-order `Pair { a: u8, b: u64 }` copied byte by byte, then its `b` read through
 /// a pointer at byte offset 8 (the layout rule's offset of `b`); `main`
 /// returns `b + size_of(Pair) + align_of(Pair)` = 40 + 16 + 8.
 fn program() -> Program {
@@ -39,7 +39,7 @@ fn program() -> Program {
         foreign: false,
         align: None,
         shared_writes: false,
-        fixed: false,
+        fixed: true,
         numbers: vec![],
         fields: vec![
             Field {

@@ -2106,7 +2106,8 @@ partial def layout (c : ConstCx) (want : Want) : Eval Layout := do
         throw (if circle.all (·.2) then .sizes (circle.map (·.1)) else .declared)
     let (si, spec) := c.w.structSpecs.getD at_ at_
     -- whether the fields lie as they are declared (`layout.repr`)
-    let fixed := (c.w.files[si]!.src.fixedRepr spec).isSome || c.w.files[fi]!.src.has decl "Extern"
+    let fixed := (c.w.files[si]!.src.fixedRepr spec).isSome || c.w.files[fi]!.src.has decl "Extern" ||
+      c.w.adts[key]?.any (·.imported)
     let product (parts : List Want) (least : Nat := 1) := do
       let parts ← parts.mapM c.layout
       fits (if fixed then SpareValues.fixed parts least else SpareValues.product parts least)

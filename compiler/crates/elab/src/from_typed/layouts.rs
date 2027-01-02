@@ -112,17 +112,35 @@ impl Read {
 /// that are not all known.
 fn limit(st: &Store, t: Tm) -> Option<Tm> {
     match spine(st, t)? {
-        ("Layout.whole" | "Layout.array", _, args) => args.first().copied(),
+        ("Layout.whole" | "Layout.array" | "Layout.repeated", _, args) => args.first().copied(),
         _ => None,
     }
+}
+
+/// For extent proofs only. A repeated field has the extent of an array.
+/// The choice of spare value can differ, even for two identical fields.
+pub(super) fn array(st: &Store, t: Tm) -> Option<[Tm; 3]> {
+    args_of(st, t, "Layout.array").or_else(|| {
+        let [m, _, elem, n] = args_of(st, t, "Layout.repeated")?;
+        Some([m, elem, n])
+    })
+}
+
+/// A fixed row chooses between two spare values. Its offsets and extent
+/// always come from the first row. This does not hold for `Layout.ordered`.
+pub(super) fn fixed_row(st: &Store, parts: Tm) -> Tm {
+    args_of(st, parts, "Layout.better").map_or(parts, |[_, first, _]| first)
 }
 
 /// The layout `t` with each struct of one field, and each union of one
 /// payload, as that part, and a proof that it has the extent of `t`: none
 /// where there is no such part.
 fn plain(st: &mut Store, m: Tm, t: Tm) -> Option<(Tm, Tm)> {
-    if let Some([_, elem, n]) = args_of(st, t, "Layout.array") {
-        let (u, same) = plain(st, m, elem)?;
+    if let Some([_, elem, n]) = array(st, t) {
+        let Some((u, same)) = plain(st, m, elem) else {
+            let to = tm!(st, ["Layout.array" m elem n]);
+            return (to != t).then(|| (to, tm!(st, ["Layout.same_refl" m to])));
+        };
         let to = tm!(st, ["Layout.array" m u n]);
         return Some((to, tm!(st, ["Layout.array_same" m elem u n same])));
     }
@@ -133,9 +151,16 @@ fn plain(st: &mut Store, m: Tm, t: Tm) -> Option<(Tm, Tm)> {
             Some((u, rest)) => (u, tm!(st, ["Layout.same_trans" m t part u same rest])),
         });
     }
-    let (q, same) = plain_parts(st, m, p)?;
+    let row = fixed_row(st, p);
+    let Some((q, same)) = plain_parts(st, m, row) else {
+        if row == p {
+            return None;
+        }
+        let to = tm!(st, ["Layout.whole" m row]);
+        return Some((to, tm!(st, ["Layout.same_refl" m to])));
+    };
     let to = tm!(st, ["Layout.whole" m q]);
-    Some((to, tm!(st, ["Layout.whole_same" m p q same])))
+    Some((to, tm!(st, ["Layout.whole_same" m row q same])))
 }
 
 /// The one field or payload of `t`, which places the parts `p`, with a proof
