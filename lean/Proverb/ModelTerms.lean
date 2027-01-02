@@ -95,10 +95,7 @@ def telescopeRest (rest : List (Term × ProofKernel.Univ)) (value : Term) : List
   rest.mapIdx fun j (t, u) => (instantiateAt j value t, u)
 
 def productLevel (fields : List (Term × ProofKernel.Univ)) : ProofKernel.Univ :=
-  fields.foldl (fun v (_,u) =>
-    match v, u with
-    | .num a, .num b => .num (max a b)
-    | _, _ => .max v u) 1
+  fields.foldl (fun v (_,u) => v.join u) 1
 
 def telescopeType : List (Term × ProofKernel.Univ) → Term → Term
   | [], tail => tail
