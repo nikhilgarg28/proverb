@@ -64,9 +64,15 @@ impl<'p> Emit<'p> {
                     indirect = Some(format!("({out})"));
                     dereferenced
                 }
-                Proj::Element(ix) => match base {
-                    Some(base) => format!("{base}->data[{}]", self.index(ix)),
-                    None => format!("{out}.data[{}]", self.index(ix)),
+                // A generic loop can still contain a checked index after
+                // specializing N to zero. Its body is unreachable, but C
+                // needs an lvalue and the empty array has no declaration.
+                Proj::Element(ix) => match (&self.p.types[ty.0], base) {
+                    (Type::Array(t, 0), _) if !self.p.zero_sized(*t) => {
+                        format!("(({}){{0}})", c_type(self.p, *t))
+                    }
+                    (_, Some(base)) => format!("{base}->data[{}]", self.index(ix)),
+                    (_, None) => format!("{out}.data[{}]", self.index(ix)),
                 },
                 Proj::Field(field) => {
                     let Type::Struct(s) = self.p.types[ty.0] else {
