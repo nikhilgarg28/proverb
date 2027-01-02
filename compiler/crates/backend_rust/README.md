@@ -50,8 +50,10 @@ to verify that the client detects a wrong translation.
 
 ## The foreign entry
 
-A library with only register-sized integer and boolean arguments (at
-most eight) and scalar or unit results can enable `c-api`. The driver uses
+The `c-api` feature accepts integer and boolean arguments, borrowed
+integer slices, and scalar, unit or integer record results. For an empty
+slice the adapter creates an empty Rust loan without reading the pointer.
+The driver uses
 the verified export list and emits the C backend's header as `api.h`.
 An unsupported signature blocks the feature for the whole library.
 The reason is in `report.json`. The default Rust interface is unchanged.
@@ -68,7 +70,11 @@ pending x87 flags before loading a control word. On ARM64 macOS and
 Linux, save FPCR. Each invocation uses its own stack frame. Both paths
 keep all argument and result registers intact. SysV passes a seventh
 and eighth integer on the stack. Forward just the slots the caller supplied.
-A hidden result pointer needs its own ABI classification.
+An integer record over 16 bytes uses a hidden result pointer in the
+first SysV integer slot. ARM64 passes that address in x8. The printer
+refuses signatures beyond the supported eight slots. A final static
+library can supply the panic implementation by depending on the printed
+library with `c-api` enabled, as in `record_results_and_empty_slices`.
 
 The driver's `controls_on_entry_and_callback` test instruments the printed
 body to read the registers. A C host changes the controls twice, including

@@ -20,10 +20,59 @@ fn scalar(d: &TypedDecl, t: TyId) -> Option<&'static str> {
     }
 }
 
-/// Only one integer slot per argument. No
-/// hidden result pointer, argument splitting or ABI conversions. Unsupported
-/// exports disable the whole feature rather than publishing a partial ABI.
-fn entry(d: &TypedDecl) -> Result<String> {
+// Integer-only repr(C) records are classified as INTEGER or MEMORY
+// on SysV. On ARM64 any indirect result address uses the dedicated x8.
+fn record(d: &TypedDecl, t: TyId, records: &BTreeMap<&str, &TypedDecl>) -> Option<String> {
+    let Ty::Adt {
+        path,
+        args,
+        indices,
+    } = d.ty(t)
+    else {
+        return None;
+    };
+    let path = d.path_of(*path);
+    let decl = records.get(path)?;
+    let DeclKind::Struct(info) = &decl.kind else {
+        return None;
+    };
+    if !args.is_empty()
+        || !indices.is_empty()
+        || !info.c_abi
+        || info.fields.is_empty()
+        || !info
+            .fields
+            .iter()
+            .all(|f| scalar(decl, f.ty).is_some() || record(decl, f.ty, records).is_some())
+    {
+        return None;
+    }
+    Some(format!("crate::{}", path.split_once("::")?.1))
+}
+
+// A zero-length loan can arrive with any pointer. In particular, even
+// forming a Rust slice of length zero from a null pointer is invalid.
+fn slice(i: usize, mutable: bool) -> String {
+    let borrow = if mutable { "&mut " } else { "&" };
+    let method = if mutable {
+        "from_raw_parts_mut"
+    } else {
+        "from_raw_parts"
+    };
+    format!(
+        r#"
+        let a{i} = if n{i} == 0 {{
+            {borrow}[]
+        }} else {{
+            // SAFETY: foreign.caller requires a live, aligned, initialized
+            // array of this length and excludes conflicts for the whole loan.
+            unsafe {{ core::slice::{method}(a{i}, n{i}) }}
+        }};
+"#
+    )
+}
+
+fn entry(d: &TypedDecl, records: &BTreeMap<&str, &TypedDecl>) -> Result<String> {
     let DeclKind::Fn(f) = &d.kind else {
         return Err("expected a function".into());
     };
@@ -31,12 +80,10 @@ fn entry(d: &TypedDecl) -> Result<String> {
     let id = name(leaf(path))?;
     let unsupported = || {
         format!(
-            "C entry `{id}` needs an adapter beyond eight scalar arguments and a scalar or unit result"
+            "unsupported C entry `{id}`. Expected scalar or slice parameters and a plain result"
         )
     };
-    let words = f.params.len();
-    if words > 8
-        || !f.ret_mode.is_val()
+    if !f.ret_mode.is_val()
         || !f.attrs.c_abi
         || f.attrs.trusted
         || f.attrs.erased
@@ -47,22 +94,42 @@ fn entry(d: &TypedDecl) -> Result<String> {
     }
     let mut params = Vec::new();
     let mut args = Vec::new();
+    let mut setup = String::new();
     for (i, p) in f.params.iter().enumerate() {
-        if !p.mode.is_val() {
+        if p.mode.is_val() {
+            let ty = scalar(d, p.ty).ok_or_else(unsupported)?;
+            params.push(format!("a{i}: {ty}"));
+        } else if let Ty::Slice(elem) = d.ty(p.ty) {
+            let ty = scalar(d, *elem).ok_or_else(unsupported)?;
+            let mutable = p.mode == proverb_typed::Mode::Mut;
+            let ptr = if mutable { "*mut" } else { "*const" };
+            params.push(format!("a{i}: {ptr} {ty}"));
+            params.push(format!("n{i}: usize"));
+            setup.push_str(&slice(i, mutable));
+        } else {
             return Err(unsupported());
         }
-        let ty = scalar(d, p.ty).ok_or_else(unsupported)?;
-        params.push(format!("a{i}: {ty}"));
         args.push(format!("a{i}"));
     }
-    let ret = match d.ty(f.ret) {
-        Ty::Tuple(ts) if ts.is_empty() => "",
-        _ => scalar(d, f.ret).ok_or_else(unsupported)?,
-    };
-    let result = if ret.is_empty() {
-        String::new()
+    let slots = params.len();
+    let (result, words) = if slots > 8 {
+        return Err(format!(
+            "too many integer argument slots for C entry `{id}`"
+        ));
+    } else if matches!(d.ty(f.ret), Ty::Tuple(ts) if ts.is_empty()) {
+        (String::new(), slots.to_string())
+    } else if let Some(ret) = scalar(d, f.ret) {
+        (format!(" -> {ret}"), slots.to_string())
+    } else if let Some(ret) = record(d, f.ret, records)
+        && slots < 8
+    {
+        // A SysV indirect return shifts the integer arguments one slot.
+        (
+            format!(" -> {ret}"),
+            format!("{slots} + (core::mem::size_of::<{ret}>() > 16) as usize"),
+        )
     } else {
-        format!(" -> {ret}")
+        return Err(unsupported());
     };
     let params = params.join(", ");
     let args = args.join(", ");
@@ -71,7 +138,7 @@ fn entry(d: &TypedDecl) -> Result<String> {
         r#"
 // SAFETY: the header reserves this name. The C caller supplies valid
 // arguments. The trampoline preserves the C registers and stack and calls
-// a non-unwinding body with the identical scalar signature.
+// a non-unwinding body with the identical C signature.
 #[unsafe(no_mangle)]
 #[unsafe(naked)]
 unsafe extern "C" fn {id}({params}){result} {{
@@ -79,7 +146,8 @@ unsafe extern "C" fn {id}({params}){result} {{
 }}
 
 mod {id} {{
-    pub(super) extern "C" fn call({params}){result} {{
+    pub(super) unsafe extern "C" fn call({params}){result} {{
+        {setup}
         crate::{target}({args})
     }}
 }}
@@ -89,7 +157,11 @@ mod {id} {{
 
 pub fn adapters<'a>(trees: &[TypedDecl], exports: impl Iterator<Item = &'a str>) -> Result<String> {
     let mut candidates = BTreeMap::new();
+    let mut records = BTreeMap::new();
     for d in trees {
+        if matches!(d.kind, DeclKind::Struct(_)) {
+            records.insert(d.path_of(d.path), d);
+        }
         if matches!(&d.kind, DeclKind::Fn(f) if f.attrs.c_abi) {
             let id = leaf(d.path_of(d.path));
             if candidates.insert(id, d).is_some() {
@@ -102,7 +174,7 @@ pub fn adapters<'a>(trees: &[TypedDecl], exports: impl Iterator<Item = &'a str>)
         let d = candidates
             .get(symbol)
             .ok_or_else(|| format!("no matching C entry for `{symbol}`"))?;
-        entries.push_str(&entry(d)?);
+        entries.push_str(&entry(d, &records)?);
     }
     if entries.is_empty() {
         return Err("no named C entries".into());

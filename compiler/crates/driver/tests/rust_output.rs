@@ -121,7 +121,16 @@ pub extern fn low(x: u32, n: u64) -> u32 { x >> n }
         &[
             (
                 "lib.prvb",
-                "pub mod util { pub mod coding; pub mod hash; }\n#[test] fn lengths() needs(Abort) { assert(util::coding::coding_varint_length(128u64) == 2usize); }\n",
+                r#"pub mod util { pub mod coding; pub mod hash; }
+#[test] fn lengths() needs(Abort) { assert(util::coding::coding_varint_length(128u64) == 2usize); }
+
+#[derive(Copy)]
+pub extern struct Wide { pub first: usize, pub tail: usize, pub len: usize }
+
+pub extern fn describe(s: &[u8], a: usize, b: usize, c: usize, d: usize, e: usize) -> Wide {
+    Wide { first: a | b | c, tail: d | e, len: s.len() }
+}
+"#,
             ),
             ("util/hash.prvb", include_str!("rust-output/hash.prvb")),
             ("util/coding.prvb", include_str!("rust-output/coding.prvb")),
@@ -136,8 +145,13 @@ pub extern fn low(x: u32, n: u64) -> u32 { x >> n }
             "{report}"
         );
         assert!(report.contains("\"core\""), "{report}");
-        assert!(report.contains("c-api unavailable"), "{report}");
-        assert!(!out.join(name).join("api.h").exists());
+        if name == "bytes" {
+            assert!(report.contains("c-api unavailable"), "{report}");
+            assert!(!out.join(name).join("api.h").exists());
+        } else {
+            assert!(report.contains("c-api available"), "{report}");
+            assert!(out.join(name).join("api.h").is_file());
+        }
         for profile in ["dev", "release"] {
             cargo(
                 &out,
@@ -207,6 +221,18 @@ leveldb = { path = "../leveldb-out/leveldb" }
         assert!(log.contains("3 passed"), "{log}");
     }
     compare_with_c(root, &client);
+    if cfg!(all(
+        target_pointer_width = "64",
+        any(
+            all(target_arch = "x86_64", target_os = "linux"),
+            all(
+                target_arch = "aarch64",
+                any(target_os = "linux", target_os = "macos")
+            )
+        )
+    )) {
+        record_results_and_empty_slices(root);
+    }
     write(
         &tests,
         "#![forbid(unsafe_code)]\npub fn direct() -> u8 { bytes::at(&[], 0) }",
@@ -601,4 +627,62 @@ pub extern fn eight(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u
     let damaged = original.replace(restore, "nop");
     assert_ne!(original, damaged);
     check(&damaged, false);
+}
+
+// The final link supplies the panic implementation. Keep the generated
+// library on core, with no edits to its files.
+fn record_results_and_empty_slices(root: &Path) {
+    let link = root.join("link");
+    write(
+        link.join("Cargo.toml"),
+        r#"[package]
+name = "hostlib"
+version = "1.0.0"
+edition = "2024"
+
+[lib]
+crate-type = ["staticlib"]
+
+[profile.release]
+panic = "abort"
+
+[dependencies]
+leveldb = { path = "../leveldb-out/leveldb", features = ["c-api"] }
+"#,
+    );
+    write(link.join("src/lib.rs"), "extern crate leveldb;\n");
+    cargo(&link, &["build", "--release"], true);
+    write(
+        root.join("records.c"),
+        r#"#include "api.h"
+#include <assert.h>
+#include <stddef.h>
+int main(void) {
+    assert(coding_put_varint(NULL, 0, 128) == 0);
+    assert(coding_get_varint64(NULL, 0).len == 0);
+    uint8_t b[3] = {0};
+    assert(coding_put_varint(b, 3, 128) == 2);
+    assert(b[0] == 128 && b[1] == 1);
+    assert(coding_get_varint64(b, 2).value == 128);
+    assert(coding_get_prefixed(b + 1, 2).ok);
+    Wide w = describe(b, 3, 1, 2, 4, 8, 16);
+    assert(w.first == 7 && w.tail == 24 && w.len == 3);
+}
+"#,
+    );
+    run(
+        Command::new("cc").current_dir(root).args([
+            "-std=c11",
+            "-Ileveldb-out/leveldb",
+            "records.c",
+            "target/release/libhostlib.a",
+            "-lm",
+            "-lpthread",
+            "-ldl",
+            "-o",
+            "records",
+        ]),
+        true,
+    );
+    run(&mut Command::new(root.join("records")), true);
 }
