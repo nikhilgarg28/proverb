@@ -226,6 +226,9 @@ LevelDB's tests pass. `compare/cache_trace.cc`, run against LevelDB with and
 without the change, does 1.5 million random inserts, lookups, releases, erases
 and capacity changes. It compares deletion counts and order-sensitive hashes
 and checks that handles remain usable when their entry is replaced or erased.
+The trace also checks that an erase waits for a sleeping deleter to finish.
+On Linux, build the ported trace with `-DCHECK_CACHE_CALLBACK_BOUNDARY` and
+`-Wl,--wrap=cache_entry_retire` to check that deleters run outside the import.
 The pointer-owning version measured about 120 ns against 100 ns for lookup
 and release, and 195 ns against 160 ns for insert and release in one thread
 with 20,000 keys. The slot interface uses a separate C++ payload table.
@@ -234,18 +237,20 @@ The cache crosses the C boundary with these explicit trust claims:
 
 - The shard owns `cache_entries` and its mutex serializes concurrent calls.
   The constructor and destructor have exclusive access.
-- `cache_entry_matches` reads the live payload at the supplied slot and
-  compares its key with the borrowed bytes. It aborts if the payload is absent.
-- `cache_entry_delete` clears the C++ slot, invokes its deleter and frees
-  the C++ payload.
+- `cache_entry_matches` compares the payload's key with the borrowed bytes.
+  It aborts for an empty or out-of-range slot.
+- `cache_entry_retire` clears the slot and appends its payload to a list of
+  retired entries. It aborts for an empty or out-of-range slot.
 
-C++ installs each inserted payload in the returned slot before releasing the
-lock. Proverb increments the slot's reference count on a lookup and asks C++
-to delete the payload when the last reference goes away.
+Proverb increments the slot's reference count on a lookup and asks C++ to
+retire the payload when the last reference goes away. After Proverb returns,
+C++ installs any new payload, then invokes the retired entries' deleters in
+order and frees their payloads before releasing the shard lock. During
+destruction, C++ does the same with exclusive access to the shard.
 
-Not proved: that the lists and counts are right. A wrong slot number stops the
-program instead of reading freed memory. Releasing a handle twice is still C++'s
-mistake to make.
+The tests check the lists and counts. The slot check catches empty and
+out-of-range slots. An incorrect slot that still names a live payload passes
+that check. C++ callers must release each handle exactly once.
 
 ## Chunk 6: decoding manifest records
 

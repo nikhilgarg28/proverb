@@ -18,9 +18,9 @@ import c "cache_entry_c.h" {
     fn cache_entry_matches(entries: &cache_entries, slot: usize, key: &[u8]) -> bool
         needs(&Abort);
 
-    trusted "clears the C++ slot, calls its deleter, and frees its payload"
-    fn cache_entry_delete(entries: &mut cache_entries, slot: usize)
-        needs(&Heap, &Abort);
+    trusted "clears the C++ slot and queues its payload for deletion after the call, or aborts if it is absent"
+    fn cache_entry_retire(entries: &mut cache_entries, slot: usize)
+        needs(&Abort);
 }
 
 /// The head of the list of entries that only the cache refers to, oldest next.
@@ -132,8 +132,8 @@ fn acquire(c: &mut LruCache, i: usize) needs(&Abort) {
     c.slots[i].refs = c.slots[i].refs.wrapping_add(1);
 }
 
-/// Drops one reference. The last one deletes the entry and frees its slot.
-fn unref(c: &mut LruCache, entries: &mut cache_entries, i: usize) needs(&Heap, &Abort) {
+/// Drops one reference. The last one retires the payload and frees its slot.
+fn unref(c: &mut LruCache, entries: &mut cache_entries, i: usize) needs(&Abort) {
     let i = slot(&c, i);
     let refs = c.slots[i].refs;
     if refs == 0 {
@@ -141,7 +141,7 @@ fn unref(c: &mut LruCache, entries: &mut cache_entries, i: usize) needs(&Heap, &
     }
     c.slots[i].refs = refs - 1;
     if refs == 1 {
-        cache_entry_delete(&mut entries, i);
+        cache_entry_retire(&mut entries, i);
         let i = slot(&c, i);
         c.slots[i].next_hash = c.free;
         c.free = i;
@@ -156,7 +156,7 @@ fn unref(c: &mut LruCache, entries: &mut cache_entries, i: usize) needs(&Heap, &
 }
 
 /// Takes an entry that is no longer in the table out of the cache.
-fn finish_erase(c: &mut LruCache, entries: &mut cache_entries, i: usize) needs(&Heap, &Abort) {
+fn finish_erase(c: &mut LruCache, entries: &mut cache_entries, i: usize) needs(&Abort) {
     unlink(&mut c, i);
     let i = slot(&c, i);
     c.slots[i].in_cache = false;
@@ -286,7 +286,7 @@ fn new_slot(c: &mut LruCache) -> usize needs(&Heap, &Abort) {
     }
 }
 
-fn evict(c: &mut LruCache, entries: &mut cache_entries) needs(&Heap, &Abort) {
+fn evict(c: &mut LruCache, entries: &mut cache_entries) needs(&Abort) {
     while c.usage > c.capacity {
         let head = slot(&c, LRU);
         let old = c.slots[head].next;
@@ -362,14 +362,14 @@ pub extern fn lru_lookup(
 
 /// Gives back a reference that `lru_insert` or `lru_lookup` left.
 pub extern fn lru_release(c: &mut LruCache, entries: &mut cache_entries, i: usize)
-    needs(&Heap, &Abort)
+    needs(&Abort)
 {
     unref(&mut c, &mut entries, i);
 }
 
 pub extern fn lru_erase(
     c: &mut LruCache, entries: &mut cache_entries, key: &[u8], hash: u32,
-) needs(&Heap, &Abort) {
+) needs(&Abort) {
     let at = find(&c, &entries, &key, hash);
     if at.found != NONE {
         take_out(&mut c, hash, at);
@@ -377,7 +377,7 @@ pub extern fn lru_erase(
     }
 }
 
-pub extern fn lru_prune(c: &mut LruCache, entries: &mut cache_entries) needs(&Heap, &Abort) {
+pub extern fn lru_prune(c: &mut LruCache, entries: &mut cache_entries) needs(&Abort) {
     let head = slot(&c, LRU);
     let mut old = c.slots[head].next;
     while old != LRU {
@@ -389,7 +389,7 @@ pub extern fn lru_prune(c: &mut LruCache, entries: &mut cache_entries) needs(&He
 }
 
 pub extern fn lru_set_capacity(c: &mut LruCache, entries: &mut cache_entries, capacity: usize)
-    needs(&Heap, &Abort)
+    needs(&Abort)
 {
     c.capacity = capacity;
     evict(&mut c, &mut entries);
@@ -399,7 +399,7 @@ pub extern fn lru_total_charge(c: &LruCache) -> usize {
     c.usage
 }
 
-/// Deletes what the cache holds. No handle may be left.
+/// Retires what the cache holds. No handle may be left.
 pub extern fn lru_free(c: Box<LruCache, Malloc>, entries: &mut cache_entries)
     needs(&Heap, &Abort)
 {

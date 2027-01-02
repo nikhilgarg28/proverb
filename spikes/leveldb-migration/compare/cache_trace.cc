@@ -4,11 +4,58 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 #include "leveldb/cache.h"
 using namespace leveldb;
+
+#ifdef CHECK_CACHE_CALLBACK_BOUNDARY
+struct cache_entries;
+static bool inside_retirement_import = false;
+static size_t retirements = 0;
+
+extern "C" void __real_cache_entry_retire(cache_entries*, size_t);
+extern "C" void __wrap_cache_entry_retire(cache_entries* entries, size_t slot) {
+  inside_retirement_import = true;
+  __real_cache_entry_retire(entries, slot);
+  inside_retirement_import = false;
+  ++retirements;
+}
+#endif
+
+static void CheckCallbackBoundary() {
+#ifdef CHECK_CACHE_CALLBACK_BOUNDARY
+  if (inside_retirement_import) {
+    std::fputs("cache deleter ran inside cache_entry_retire\n", stderr);
+    std::exit(EXIT_FAILURE);
+  }
+#endif
+}
+
+static void SleepThenMarkReleased(const Slice&, void* value) {
+  CheckCallbackBoundary();
+  std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  *static_cast<bool*>(value) = true;
+}
+
+static void CheckSleepingDeleter() {
+  bool released = false;
+  std::unique_ptr<Cache> cache(NewLRUCache(64));
+  cache->Release(cache->Insert("slow", &released, 1, SleepThenMarkReleased));
+  if (released) std::abort();
+#ifdef CHECK_CACHE_CALLBACK_BOUNDARY
+  const size_t before = retirements;
+#endif
+  cache->Erase("slow");
+  if (!released) std::abort();
+#ifdef CHECK_CACHE_CALLBACK_BOUNDARY
+  if (retirements != before + 1) std::abort();
+#endif
+}
+
 static unsigned long long deleted_sum = 0, deleted_n = 0, mix = 0;
 static void del(const Slice& k, void* v) {
+  CheckCallbackBoundary();
   deleted_n++;
   for (size_t i = 0; i < k.size(); i++) mix = mix * 1099511628211ULL + (unsigned char)k[i];
   mix = mix * 1099511628211ULL + reinterpret_cast<uintptr_t>(v);
@@ -19,6 +66,7 @@ static unsigned rnd(unsigned n) { s ^= s << 13; s ^= s >> 7; s ^= s << 17; retur
 static std::vector<void*> released_values;
 
 static void RecordRelease(const Slice&, void* value) {
+  CheckCallbackBoundary();
   released_values.push_back(value);
 }
 
@@ -48,6 +96,7 @@ static void CheckHandles() {
 int main(int argc, char** argv) {
   bool bench = argc > 1;
   if (!bench) {
+    CheckSleepingDeleter();
     CheckHandles();
     for (int round = 0; round < 3000; round++) {
       size_t cap = rnd(3) == 0 ? rnd(20) : rnd(2000);

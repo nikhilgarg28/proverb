@@ -28,6 +28,7 @@ namespace {
 struct LRUHandle {
   void* value;
   void (*deleter)(const Slice&, void* value);
+  LRUHandle* retired_next;
   size_t slot;    // Where the entry is in the Proverb cache
   uint32_t hash;  // Hash of key(); used for sharding
   size_t key_length;
@@ -43,6 +44,8 @@ struct LRUHandle {
 // for their entire lifetime.
 struct cache_entries {
   std::vector<leveldb::LRUHandle*> handles;
+  leveldb::LRUHandle* retired_head = nullptr;
+  leveldb::LRUHandle* retired_tail = nullptr;
 
   leveldb::LRUHandle* At(size_t slot) const {
     if (slot >= handles.size() || handles[slot] == nullptr) std::abort();
@@ -56,6 +59,30 @@ struct cache_entries {
     if (handles[slot] != nullptr) std::abort();
     handles[slot] = handle;
   }
+
+  // The import can detach a payload without allocating or calling its deleter.
+  void Retire(size_t slot) {
+    auto* handle = At(slot);
+    handles[slot] = nullptr;
+    handle->retired_next = nullptr;
+    if (retired_tail == nullptr) {
+      retired_head = handle;
+    } else {
+      retired_tail->retired_next = handle;
+    }
+    retired_tail = handle;
+  }
+
+  // Called after Proverb returns, with the shard locked or exclusively owned.
+  void DrainRetired() {
+    while (retired_head != nullptr) {
+      auto* handle = retired_head;
+      retired_head = handle->retired_next;
+      if (retired_head == nullptr) retired_tail = nullptr;
+      (*handle->deleter)(handle->key(), handle->value);
+      free(handle);
+    }
+  }
 };
 
 bool cache_entry_matches(const cache_entries* entries, size_t slot,
@@ -64,11 +91,8 @@ bool cache_entry_matches(const cache_entries* entries, size_t slot,
          leveldb::Slice(reinterpret_cast<const char*>(key), key_len);
 }
 
-void cache_entry_delete(cache_entries* entries, size_t slot) {
-  auto* handle = entries->At(slot);
-  entries->handles[slot] = nullptr;
-  (*handle->deleter)(handle->key(), handle->value);
-  free(handle);
+void cache_entry_retire(cache_entries* entries, size_t slot) {
+  entries->Retire(slot);
 }
 
 namespace leveldb {
@@ -78,11 +102,15 @@ namespace {
 class LRUCache {
  public:
   LRUCache() : rep_(lru_new(0)) {}
-  ~LRUCache() { lru_free(rep_, &entries_); }
+  ~LRUCache() {
+    lru_free(rep_, &entries_);
+    entries_.DrainRetired();
+  }
 
   // Separate from constructor so caller can easily make an array of LRUCache
   void SetInitialCapacity(size_t capacity) {
     lru_set_capacity(rep_, &entries_, capacity);
+    entries_.DrainRetired();
   }
 
   // Like Cache methods, but with an extra "hash" parameter.
@@ -95,10 +123,12 @@ class LRUCache {
   void Prune() {
     MutexLock l(&mutex_);
     lru_prune(rep_, &entries_);
+    entries_.DrainRetired();
   }
   void SetCapacity(size_t capacity) {
     MutexLock l(&mutex_);
     lru_set_capacity(rep_, &entries_, capacity);
+    entries_.DrainRetired();
   }
   size_t TotalCharge() const {
     MutexLock l(&mutex_);
@@ -126,6 +156,7 @@ Cache::Handle* LRUCache::Lookup(const Slice& key, uint32_t hash) {
 void LRUCache::Release(Cache::Handle* handle) {
   MutexLock l(&mutex_);
   lru_release(rep_, &entries_, reinterpret_cast<LRUHandle*>(handle)->slot);
+  entries_.DrainRetired();
 }
 
 Cache::Handle* LRUCache::Insert(const Slice& key, uint32_t hash, void* value,
@@ -146,12 +177,14 @@ Cache::Handle* LRUCache::Insert(const Slice& key, uint32_t hash, void* value,
       lru_insert(rep_, &entries_, Bytes(key), key.size(), hash, charge);
   e->slot = slot;
   entries_.Install(slot, e);
+  entries_.DrainRetired();
   return reinterpret_cast<Cache::Handle*>(e);
 }
 
 void LRUCache::Erase(const Slice& key, uint32_t hash) {
   MutexLock l(&mutex_);
   lru_erase(rep_, &entries_, Bytes(key), key.size(), hash);
+  entries_.DrainRetired();
 }
 
 static const int kNumShardBits = 4;

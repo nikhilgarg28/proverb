@@ -15,7 +15,7 @@ struct cache_entries;  // The C++ table of payloads, indexed by Proverb slot.
 
 bool cache_entry_matches(const struct cache_entries* entries, size_t slot,
                          const uint8_t* key, size_t key_len);
-void cache_entry_delete(struct cache_entries* entries, size_t slot);
+void cache_entry_retire(struct cache_entries* entries, size_t slot);
 
 #ifdef __cplusplus
 }
