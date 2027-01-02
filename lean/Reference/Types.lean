@@ -693,6 +693,10 @@ def metByEvery (w : World) (key : String) : Bool :=
 type meets by its structure. -/
 def isTyped (w : World) (key : String) : Bool := w.lang.get? "typed" == some key
 
+/-- A blanket would replace evidence supplied by the compiler. -/
+def structuralTrait (w : World) (key : String) : Bool :=
+  ["typed", "model", "drop", "scope", "scope_mut", "fungible"].any (fun n => w.lang.get? n == some key)
+
 /-- `Typed` by a type's structure (`logic.typeid`): none when `t` has no
 key, else the type parameters and associated types it is made of, which
 must have keys of their own. A type with a logical index, a function
@@ -3744,6 +3748,7 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
             let tok ← (segments f path).1.back?
             let .item key ← tf.names[tok]? | none
             if w.kinds[key]? == some "TraitItem" then some key else none
+        if (selfTy matches .param _) && implementedTrait.any (structuralTrait w) then continue
         let traitContext := implementedTrait.map fun key =>
           let (_, args) := segments f tys[0]!
           {key,receiver := selfTy,arguments := (argNodes f args).map (readTy w sc) : TraitApplication}

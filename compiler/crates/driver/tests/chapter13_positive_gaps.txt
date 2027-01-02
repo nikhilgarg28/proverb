@@ -28,10 +28,6 @@ life-final/smaller-mut.accept.prvb P0201
 life-lend/mutable-scopes-restore-referent.accept.prvb P0312
 life-lend/using-lend-mut.accept.prvb P0210
 logic-call-infer/nested-call.accept.prvb P0100
-logic-capture/inherent-snapshot-first.accept.prvb P0200
-logic-capture/receiver-and-argument.accept.prvb P0200
-logic-capture/two-forms.accept.prvb P0219
-logic-capture/type-before-view.accept.prvb P0200
 logic-decide/derived-with-fields.accept.prvb P0300
 logic-fn/recursion-inside-part-of-body.accept.prvb P0300
 logic-hole/constructor-facts.accept.prvb P0017

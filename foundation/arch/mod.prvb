@@ -2,7 +2,7 @@
 // architecture, with its registers and its instructions, and here what does
 // not depend on the architecture.
 
-use foundation::logical::pow;
+use foundation::logical::{ModelOf, pow};
 
 // 1 for `true` and 0 for `false`, for contracts that count with a flag.
 pub logic fn num(b: bool) -> Nat {
@@ -25,7 +25,7 @@ pub union Mem<T: Copy> {
 // The number that a place in memory holds in logical code, one method for each
 // width. Of one that is `Unset` nothing is known.
 impl Mem<u64> {
-    pub logic fn u64(self) -> Nat {
+    pub logic fn u64(self: ModelOf<Self>) -> Nat {
         match self {
             Mem::Set(v) => v,
             Mem::Unset => unset_memory(),
@@ -34,7 +34,7 @@ impl Mem<u64> {
 }
 
 impl Mem<u32> {
-    pub logic fn u32(self) -> Nat {
+    pub logic fn u32(self: ModelOf<Self>) -> Nat {
         match self {
             Mem::Set(v) => v,
             Mem::Unset => unset_memory(),
@@ -43,7 +43,7 @@ impl Mem<u32> {
 }
 
 impl Mem<u16> {
-    pub logic fn u16(self) -> Nat {
+    pub logic fn u16(self: ModelOf<Self>) -> Nat {
         match self {
             Mem::Set(v) => v,
             Mem::Unset => unset_memory(),
@@ -52,7 +52,7 @@ impl Mem<u16> {
 }
 
 impl Mem<u8> {
-    pub logic fn u8(self) -> Nat {
+    pub logic fn u8(self: ModelOf<Self>) -> Nat {
         match self {
             Mem::Set(v) => v,
             Mem::Unset => unset_memory(),
@@ -97,7 +97,7 @@ pub struct Address {
 }
 
 impl Address {
-    pub logic fn get(self) -> Nat {
+    pub logic fn get(self: ModelOf<Self>) -> Nat {
         self.sum
     }
 }

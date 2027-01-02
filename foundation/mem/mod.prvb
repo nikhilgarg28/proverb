@@ -1,5 +1,4 @@
 // Memory, in `foundation` (RFC 0085 `mod.foundation.basics`).
-//
 // `Ptr` is declared by `mod.std.builtin` and has no source; it is found
 // here, and at `std::mem`, by rule. The machine model's typed memory (RFC
 // 0082 layer 1) will be written here.
@@ -15,6 +14,7 @@ use foundation::logical::{
     trans,
     congr,
     Nat,
+    ModelOf,
     Snap,
     drop_list,
     get,
@@ -179,11 +179,11 @@ logic fn base(blk: Nat) -> Nat;
 // A pointer's logical description (RFC 0082 `mach.model`): `p.loc`, with
 // `p.loc.block_addr() === p.block_addr()`.
 impl<T: ?Discard + ?Send> Ptr<T> {
-    pub logic fn loc(self) -> Loc {
+    pub logic fn loc(self: ModelOf<Self>) -> Loc {
         ..
     }
 
-    pub logic fn block_addr(self) -> BlockAddr {
+    pub logic fn block_addr(self: ModelOf<Self>) -> BlockAddr {
         self.loc().block_addr()
     }
 
@@ -191,12 +191,12 @@ impl<T: ?Discard + ?Send> Ptr<T> {
     // pointers have equal ones, and the converse has no proof. It is not yet
     // tied to `addr` (issues/asm-register-address.md).
     #[attr(Lang { item: "ptr.addr" })]
-    pub logic fn register_address(self) -> u64 {
+    pub logic fn register_address(self: ModelOf<Self>) -> u64 {
         ..
     }
 
     #[attr(Lang { item: "mem.ptr_addr" })]
-    pub logic fn addr(self) -> Nat {
+    pub logic fn addr(self: ModelOf<Self>) -> Nat {
         (base(self.block_addr().blk) + self.block_addr().off) % (USIZE_MAX + 1)
     }
 
@@ -206,7 +206,7 @@ impl<T: ?Discard + ?Send> Ptr<T> {
 
 // The same, and 0 where there is no pointer.
 impl<T: ?Discard> Option<Ptr<T>> {
-    pub logic fn register_address(self) -> u64 {
+    pub logic fn register_address(self: ModelOf<Self>) -> u64 {
         match self {
             Option::None => 0,
             Option::Some(p) => p.register_address(),
@@ -216,7 +216,7 @@ impl<T: ?Discard> Option<Ptr<T>> {
 
 impl<T: ?Discard + ?Send> Option<Ptr<T>> {
     #[attr(Lang { item: "mem.option_addr" })]
-    pub logic fn addr(self) -> Nat {
+    pub logic fn addr(self: ModelOf<Self>) -> Nat {
         match self {
             Some(p) => p.addr(),
             None => 0,
@@ -10038,11 +10038,11 @@ pub struct Tagged<T: ?Discard + ?Send, const MASK: usize> {
 }
 
 impl<T: ?Discard + ?Send, const MASK: usize> Tagged<T, MASK> {
-    pub logic fn ptr(self) -> Option<Ptr<T>> {
+    pub logic fn ptr(self: ModelOf<Self>) -> Option<Ptr<T>> {
         self.original.pointer
     }
 
-    pub logic fn tag(self) -> Nat {
+    pub logic fn tag(self: ModelOf<Self>) -> Nat {
         self.number
     }
 

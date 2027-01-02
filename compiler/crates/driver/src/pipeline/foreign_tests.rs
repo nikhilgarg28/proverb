@@ -1071,6 +1071,7 @@ int main(void) {{ puts(answer() == 42 ? "correct" : "incorrect"); return 0; }}
 /// block uses up, and one that it leaves alone. The sum of two numbers and
 /// its carry come out only if each is in its place at the right time.
 #[test]
+#[cfg(target_arch = "x86_64")] // it runs x86-64 instructions
 fn an_asm_block_runs_with_its_registers_in_place() {
     use proverb_erase::{Asm, AsmRegister, Place, Stmt};
     let source = "

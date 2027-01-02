@@ -1088,6 +1088,11 @@ impl<'a, 'k> Scope<'a, 'k> {
             let size_bound = tm!(st, ["Nat.le" size max]);
             let end = tm!(st, ["Nat.succ" max]);
             let align_bound = tm!(st, ["Nat.le" align end]);
+            // a slot is as large as its payload, and a record or an array of
+            // slots as one of the payloads
+            if let Some((plain, h)) = super::layouts::measured(st, size_query, max, layout) {
+                eq_facts(st, a, plain, h, taken);
+            }
             let facts = tm!(st, ["Layout.fits" max layout]);
             if size_query {
                 let proof = tm!(st, ["And.left" size_bound align_bound facts]);

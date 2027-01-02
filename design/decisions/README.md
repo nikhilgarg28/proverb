@@ -68,6 +68,7 @@ when it is out of date.
 | [Nikhil: an associated type's logical arguments are part of its type, so `S::Inside<{k}>` and `S::Inside<{j}>` are one type only when `k` and `j` are the same term](associated-index-arguments-are-identity.md) | 2026-12-19 15:38Z | ch7 `gen.assoc`; ch6 `ops.using.key`; the type checker's projections | — |
 | [An atomic instruction in asm code promises what one call of std does, its order included](atomic-instructions-promise-one-std-call.md) | 2026-12-25 22:54Z | `asm.instr.atomic` (proposed) | — |
 | [Atomics have all orders from the start, and one that is too weak is a compile error](atomics-have-all-orders.md) | 2026-12-25 07:41Z | `mach.atomic`, `mach.atomic.step` (proposed) | — |
+| [A blanket impl stays in the module that declares its trait for now](blankets-stay-with-the-trait.md) | 2027-01-01 | `gen.impl.no-blanket`, `mod.coherence` | — |
 | [A labeled block gives a value, beside the proofs of its `gives`](blocks-give-values.md) | 2026-12-25 04:24Z | `ops.block.label` (proposed) | — |
 | [`trait Corp` has no law that the books hold with a stake missing, and the Heap's books account for all of its live memory](books-account-for-every-claim.md) | 2026-12-24 00:47Z | `corp.trait`, `mach.model`, `env.birth` | — |
 | [Decision 9: borrowed bindings use place syntax; `*` only for dereference](borrowed-bindings-use-place-syntax.md) | 2026-12-15 | ch31 | D93 |
@@ -135,6 +136,7 @@ when it is out of date.
 | [`#[decreases]` recursion = fuel + generated equation](decreases-is-fuel-plus-equation.md) | 2026-12-10 04:53Z | Core | D44 |
 | [RFC 0080's build renames `Deed` to `Share` and holders to Corps](deed-renamed-share-holders-corps.md) | 2026-12-16 18:26Z | ch08, `corp.trait` | D152 |
 | [Default layout stays opaque to proofs; exact layout only under `repr(C)` and similar, as in Rust](default-layout-opaque.md) (superseded by [type-sizes-are-computed-in-proofs](type-sizes-are-computed-in-proofs.md)) | 2026-12-16 16:26Z | `mach.value` | D150 |
+| [Keep refusing the blanket conversion from `From` to `Into` for now](defer-blanket-receiver-swaps.md) | 2027-01-01 | `core.check.impl.founded` | — |
 | [A hole that knows `p ==> q` and `!q` knows `!p`](denied-conclusion-denies-the-premise.md) | 2026-12-24 02:55Z | `logic.hole.fact` | — |
 | [A denied `\|\|`, `&&` or comparison is read by its form, and feeds the next fact](denied-is-read-by-form.md) | 2026-12-24 03:28Z | `logic.hole.fact` | — |
 | [Dependent snapshot products in Core; shapes gain a proof form; a field's type may name earlier fields; proof-ness is a flag set by elaboration](dependent-snapshot-products-in-core.md) | 2026-12-16 06:09Z, 06:54Z, 07:26Z | Core | D108 |
@@ -470,6 +472,7 @@ when it is out of date.
 | [RFC 0234 is accepted: generic Rust functions and types, and program types that implement Rust traits](rfc-0234-accepted.md) | 2027-01-01 01:40Z | all rules of chapter 234, and the rules of RFC 0228 that it changes | — |
 | [RFC 0241 is accepted: a shared static is the value itself](rfc-0241-accepted.md) | 2027-01-01 17:37Z | `static.shared`, `static.shared.globals`, `static.shared.class`, `static.lazy` | — |
 | [RFC 0243 is accepted: constants, statics and array elements may call a `const fn`](rfc-0243-accepted.md) | 2027-01-01 18:27Z | `const.fn`, `const.fn.call`, `const.fn.value`, `const.fn.bounds`, `const.fn.order`, `const.fn.dependents`, `static.made`, `types.array.repeat.const`, `core.syntax.static.made`, `core.check.run`, `core.check.static.made`, `core.check.array.made` | — |
+| [RFC 0244 is accepted: blanket implementations by header](rfc-0244-accepted.md) | 2027-01-01 | `gen.impl.no-blanket`, `gen.impl.coherence`, `mod.coherence`, `mod.method.clash`, `life.lend`, `gen.any.no-impl`, `core.check.impl.founded`, `core.check.impl.founded.assoc`, `core.check.trait.acyclic`, `core.check.evidence`, `core.check.trait`, `core.ty.assoc` | — |
 | [RFC 0249 is accepted: Rust's `std` without a crate](rfc-0249-accepted.md) | 2027-01-01 20:04Z | `rust.std`, `rust.names`, `rust.package`, `rust.toolchain`, `rust.generic.bytes` | — |
 | [RFCs 0004-0007, 0009, 0010 accepted (spellings, numerics, organisation, generic declarations, i128, shared reference models)](rfcs-0004-0007-0009-0010-accepted.md) | before 2026-12-08 | ch02-07, 16, 17 | D2 |
 | [RFC 0008 (explicit unfolding) and RFC 0011 (local proof assumptions) proposed, never accepted; ch11/ch16/ch22 cite them](rfcs-0008-0011-proposed-not-accepted.md) | before 2026-12-08 | ch11, 16, 22 | D3 |

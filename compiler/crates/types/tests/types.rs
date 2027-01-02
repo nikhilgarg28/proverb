@@ -3589,3 +3589,41 @@ fn closed<T: Format + Closed>(x: Marker<T>) -> Message { Any(tag(x)) }
     assert_eq!(checked.errors(), 2, "{rendered}");
     assert_eq!(rendered.matches("is not `Closed`").count(), 2, "{rendered}");
 }
+
+#[test]
+fn a_pointer_model_receiver_is_already_a_logical_value() {
+    use proverb_typed::{DeclKind, ExprKind};
+    let (std, types) = prefix();
+    let sources = PackageSource::from_example(
+        "use std::logical::ModelOf;
+         use std::mem::Ptr;
+         impl Ptr<u8> {
+             logic fn read(self: Snap<Self>) -> Nat { 1 }
+             logic fn inspect(self: ModelOf<Self>) -> Nat { self.read() }
+         }",
+    );
+    let parsed = parse_all(&sources, 1);
+    let resolved = proverb_resolve::resolve_beside(std, sources, parsed, 1);
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let checked = proverb_types::check_beside_prefix(
+        types,
+        &resolved,
+        1,
+        true,
+        proverb_target::Target::host(),
+    );
+    assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
+    let tree = proverb_types::typed_out::emit_all(&resolved, &checked)
+        .into_iter()
+        .map(|(_, tree)| tree.unwrap())
+        .find(|d| d.path_of(d.path).ends_with("::inspect"))
+        .unwrap();
+    let DeclKind::LogicFn(f) = &tree.kind else {
+        panic!()
+    };
+    let tail = f.body.as_ref().unwrap().tail.as_ref().unwrap();
+    let ExprKind::Call { args, .. } = &tail.kind else {
+        panic!("{tail:?}")
+    };
+    assert!(matches!(args[0].kind, ExprKind::Local(_)), "{args:?}");
+}

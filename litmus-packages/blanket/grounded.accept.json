@@ -1,0 +1,13 @@
+{
+  "question": "Does an independent premise ground the supertrait?",
+  "spec": [
+    "core.check.trait.acyclic",
+    "logic.fn.total"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Ground {}\nimpl Ground for u8 {}\ntrait B { logic fn law() -> @(0 === 0); }\ntrait A: B {}\nimpl<T: Ground> B for T { logic fn law() -> @(0 === 0) { prove!(0 === 0) } }\nimpl A for u8 {}\n"
+  }
+}

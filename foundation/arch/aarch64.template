@@ -115,7 +115,7 @@ pub use foundation::arch::{
     adjacent, consecutive, mem_aligned, no_constant, no_memory, only_constant, only_memory,
     only_register, signed, swap16, swap32, swap64,
 };
-use foundation::logical::{bit, bit_and, bit_or, bit_xor, pow, pred};
+use foundation::logical::{ModelOf, bit, bit_and, bit_or, bit_xor, pow, pred};
 
 // One empty struct for each register, so each has a type of its own.
 pub mod names {
@@ -157,7 +157,7 @@ pub union Flag<R: Status> {
 // What a register holds in logical code. Of one that is `Unset` nothing is
 // known.
 impl<R: General> Gpr<R> {
-    pub logic fn get(self) -> Nat {
+    pub logic fn get(self: ModelOf<Self>) -> Nat {
         match self {
             Gpr::Set(v) => v,
             Gpr::Unset => unset_number(),
@@ -165,21 +165,21 @@ impl<R: General> Gpr<R> {
     }
 
     // The lowest 4, 2 and 1 bytes.
-    pub logic fn u32(self) -> Nat {
-        self.get() % 4294967296
+    pub logic fn u32(self: ModelOf<Self>) -> Nat {
+        Self::get(self) % 4294967296
     }
 
-    pub logic fn u16(self) -> Nat {
-        self.get() % 65536
+    pub logic fn u16(self: ModelOf<Self>) -> Nat {
+        Self::get(self) % 65536
     }
 
-    pub logic fn u8(self) -> Nat {
-        self.get() % 256
+    pub logic fn u8(self: ModelOf<Self>) -> Nat {
+        Self::get(self) % 256
     }
 }
 
 impl<R: Status> Flag<R> {
-    pub logic fn get(self) -> bool {
+    pub logic fn get(self: ModelOf<Self>) -> bool {
         match self {
             Flag::Set(v) => v,
             Flag::Unset => unset_flag(),
