@@ -136,6 +136,8 @@ pub extern fn low(x: u32, n: u64) -> u32 { x >> n }
             "{report}"
         );
         assert!(report.contains("\"core\""), "{report}");
+        assert!(report.contains("c-api unavailable"), "{report}");
+        assert!(!out.join(name).join("api.h").exists());
         for profile in ["dev", "release"] {
             cargo(
                 &out,
@@ -488,4 +490,115 @@ fn main() {
         log.contains("constant `TAG`") && log.contains("literal initializer"),
         "{log}"
     );
+}
+
+// This target set mirrors the assembly entries. On other targets the
+// generated library remains usable without the C feature.
+#[cfg(all(
+    target_pointer_width = "64",
+    any(
+        all(target_arch = "x86_64", target_os = "linux"),
+        all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"))
+    )
+))]
+#[test]
+fn controls_on_entry_and_callback() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fixture(
+        root,
+        "controls",
+        &[(
+            "lib.prvb",
+            r#"
+pub extern fn observe(depth: u64) -> u64 { depth }
+pub extern fn eight(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64) -> u64 {
+    a | b | c | d | e | f | g | h.wrapping_mul(2)
+}
+"#,
+        )],
+    );
+    run(&mut command(root, "controls"), true);
+    let out = root.join("controls-out");
+    let package = out.join("controls");
+    run(
+        Command::new(env!("CARGO_BIN_EXE_proverb"))
+            .current_dir(root)
+            .args([
+                "build",
+                "controls",
+                "--offline",
+                "--emit",
+                "header",
+                "-o",
+                "expected.h",
+            ]),
+        true,
+    );
+    assert_eq!(
+        fs::read(root.join("expected.h")).unwrap(),
+        fs::read(package.join("api.h")).unwrap()
+    );
+    let source = package.join("src/lib.rs");
+    let printed = fs::read_to_string(&source).unwrap();
+    assert!(
+        printed.contains("#[cfg(feature = \"c-api\")]\nmod proverb_c_api;"),
+        "{printed}"
+    );
+    let instrumented = printed.replace("    depth\n", "    inspect(depth)\n");
+    assert_ne!(printed, instrumented, "{printed}");
+    let probe = format!(
+        "{instrumented}\n{}",
+        include_str!("rust-output/controls.rs")
+    );
+    write(root.join("host.c"), include_str!("rust-output/controls.c"));
+    write(&source, probe);
+    let entry = package.join("src/proverb_c_api.rs");
+    let original = fs::read_to_string(&entry).unwrap();
+    let check = |text: &str, ok| {
+        write(&entry, text);
+        cargo(
+            &out,
+            &[
+                "rustc",
+                "-p",
+                "controls",
+                "--locked",
+                "--release",
+                "--features",
+                "c-api",
+                "--lib",
+                "--crate-type",
+                "staticlib",
+            ],
+            true,
+        );
+        run(
+            Command::new("cc").current_dir(root).args([
+                "-std=c11",
+                "-O2",
+                "-Icontrols-out/controls",
+                "host.c",
+                "target/release/libcontrols.a",
+                "-lm",
+                "-lpthread",
+                "-ldl",
+                "-o",
+                "host",
+            ]),
+            true,
+        );
+        let log = run(&mut Command::new(root.join("host")), ok);
+        assert!(log.contains("visits=2 result=383"), "{log}");
+    };
+    check(&original, true);
+    // Damage only restoration. Rust still runs with normal controls.
+    let restore = if cfg!(target_arch = "x86_64") {
+        "ldmxcsr [rsp + 16]"
+    } else {
+        "msr fpcr, x9"
+    };
+    let damaged = original.replace(restore, "nop");
+    assert_ne!(original, damaged);
+    check(&damaged, false);
 }

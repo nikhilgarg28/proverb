@@ -1,0 +1,67 @@
+// Nothing compiled as ordinary Rust may run under the caller's controls.
+// The body is a non-unwinding C function with the same integer ABI.
+// Foreign callees preserve the controls. Sticky flags are unspecified.
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_pointer_width = "64"))]
+macro_rules! enter {
+    ($body:path, $words:expr) => {
+        core::arch::naked_asm!(
+            "endbr64",
+            // SysV: align rsp to 16 before call. Leave all six integer
+            // arguments intact. Save SSE and x87 controls independently.
+            // Before the subtraction, the return address is at rsp
+            // and any seventh and eighth integer slots follow it.
+            "sub rsp, 40",
+            ".if {words} > 6",
+            "mov r10, [rsp + 48]",
+            "mov [rsp], r10",
+            ".endif",
+            ".if {words} > 7",
+            "mov r10, [rsp + 56]",
+            "mov [rsp + 8], r10",
+            ".endif",
+            "stmxcsr [rsp + 16]",
+            "fnstcw [rsp + 20]",
+            // Mask exceptions, keep subnormals, round to nearest even.
+            "mov dword ptr [rsp + 24], 0x1f80",
+            "ldmxcsr [rsp + 24]",
+            "mov word ptr [rsp + 24], 0x037f",
+            // No waiting x87 instruction with pending unmasked exceptions.
+            "fnclex",
+            "fldcw [rsp + 24]",
+            "call {body}",
+            "fnclex",
+            "fldcw [rsp + 20]",
+            "ldmxcsr [rsp + 16]",
+            "add rsp, 40",
+            "ret",
+            words = const $words,
+            body = sym $body,
+        )
+    };
+}
+
+#[cfg(all(target_arch = "aarch64", any(target_os = "linux", target_os = "macos"), target_pointer_width = "64"))]
+macro_rules! enter {
+    ($body:path, $words:expr) => {
+        core::arch::naked_asm!(
+            "bti c",
+            // AAPCS64 and Darwin: keep sp aligned and preserve the frame
+            // chain. Only the caller-saved scratch register x9 is used.
+            "stp x29, x30, [sp, #-32]!",
+            "mov x29, sp",
+            "mrs x9, fpcr",
+            "str x9, [sp, #16]",
+            // Nearest even, traps disabled, no input or output flushing.
+            "msr fpcr, xzr",
+            "isb",
+            "bl {body}",
+            "ldr x9, [sp, #16]",
+            "msr fpcr, x9",
+            "isb",
+            "ldp x29, x30, [sp], #32",
+            "ret",
+            body = sym $body,
+        )
+    };
+}

@@ -148,7 +148,13 @@ overflow-checks = true
 "#;
 
 impl Source {
-    pub fn emit(&self, options: &Options, timings: &mut Timings, output: &Path) -> Result<()> {
+    pub fn emit(
+        &self,
+        options: &Options,
+        timings: &mut Timings,
+        output: &Path,
+        verified: &proverb_codegen::VerifiedProgram,
+    ) -> Result<()> {
         let Library {
             root,
             folder,
@@ -156,7 +162,7 @@ impl Source {
             version,
         } = &self.library;
         let trees = self.trees.as_ref().map_err(unsupported)?;
-        let printed = timings
+        let mut printed = timings
             .measure("emit-rust", || {
                 proverb_backend_rust::emit(
                     &self.resolved,
@@ -172,6 +178,19 @@ impl Source {
         if !printed.files.contains_key(&lib) {
             return Err(unsupported("could not locate the selected library root"));
         }
+        // The C surface is all or nothing. Only publish a feature when
+        // the complete named interface has an entry adapter.
+        let adapters = proverb_backend_rust::adapters(
+            trees,
+            verified.exported_functions().map(|(_, name)| name),
+        );
+        let features = if adapters.is_ok() {
+            let root_text = printed.files.get_mut(&lib).unwrap();
+            root_text.push_str("\n#[cfg(feature = \"c-api\")]\nmod proverb_c_api;\n");
+            "[features]\nc-api = []\n"
+        } else {
+            ""
+        };
         let Some(lib) = lib.to_str() else {
             return Err(unsupported("library path is not UTF-8"));
         };
@@ -208,6 +227,7 @@ autoexamples = false
 autotests = false
 autobenches = false
 
+{features}
 [lib]
 doctest = false
 path = {path}
@@ -218,7 +238,23 @@ path = {path}
         for (path, bytes) in printed.files {
             write(&stage, &member.join(path), bytes, &mut files)?;
         }
-        let report = serde_json::json!({"package":name,"library":"core","notes":printed.notes});
+        let c_api = match adapters {
+            Ok(code) => {
+                let path = member.join(root.with_file_name("proverb_c_api.rs"));
+                if files.contains(&path) {
+                    return Err(unsupported(
+                        "a module already uses the name `proverb_c_api`",
+                    ));
+                }
+                write(&stage, &path, code, &mut files)?;
+                let header = proverb_backend_c::header_prepared(verified.interface())
+                    .map_err(backend_error)?;
+                write(&stage, &member.join("api.h"), header, &mut files)?;
+                "c-api available with api.h".to_owned()
+            }
+            Err(why) => format!("c-api unavailable: {why}"),
+        };
+        let report = serde_json::json!({"package":name,"library":"core","notes":printed.notes,"c_api":c_api});
         write(
             &stage,
             Path::new("report.json"),
