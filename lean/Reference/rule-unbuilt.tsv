@@ -1,7 +1,7 @@
 rule	rfc	left
 const.eval.order	0243	Order initializers using transitive body dependencies.
 const.expr	0243	Check arguments and available permissions at constant call sites.
-const.fn	0243	The source mark and local check are in place. Integrate calls into constant expressions.
+const.fn	0243	The reference parser recognizes the mark. The shared type model still lacks checks of calls and implicit drops in const bodies.
 const.fn.bounds	0243	Apply evaluator limits to each constant expression and diagnose failures.
 const.fn.call	0243	Check arguments and available permissions at constant call sites.
 const.fn.dependents	0243	Track computed values and array lengths across module edits.
