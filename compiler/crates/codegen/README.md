@@ -255,8 +255,14 @@ closed layouts and field offsets with the layout used by the backends. A
 fixed seed generates 10,000 nested types per target. Each batch starts at
 the four unsigned integer widths, a pointer and an empty array. Later types
 can refer to earlier declarations. Cases include generic records, logical
-fields, raised alignments, nullable pointers in both variant orders and
-sparse three-way tags with signed, unsigned and pointer-sized types.
+fields, raised alignments, enums around spare values with up to four
+variants, and sparse three-way tags with signed, unsigned and pointer-sized
+types. Equal layouts have the same spare values and the same number for each
+variant, and not only the same size.
+
+The rule itself is in `proverb-target` (`layout.rs`). Its test
+`tests/rustc.rs` compares 15,000 random enums and structs with `rustc`, also
+where each number lies and the bytes of each variant.
 
 The model job in CI also checks the same layouts against Lean and C11
 static assertions. To run it locally, use Clang with the x86, Arm and SystemZ targets

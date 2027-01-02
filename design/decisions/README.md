@@ -251,6 +251,7 @@ when it is out of date.
 | [Impls may restate contracts with their own logic fns unfolded (same contract); concrete callers see it](impls-restate-contracts-unfolded.md) | 2026-12-09 | ch41 | D33 |
 | [Impls restate full trait signatures, contracts included](impls-restate-full-trait-signatures.md) | 2026-12-09 | ch07 | D22 |
 | [Facts that already contradict each other at a proof hole prove only `False`](inconsistent-facts-prove-only-false.md) | 2026-12-30 | `logic.hole.fact`, `logic.hole.equal`, `logic.hole.ruled-out`, `elab.hole` | — |
+| [A hole can use a given disjunction and a denial beside an unrelated contradiction](independent-disjunction.md) | 2027-01-02 03:07Z | `logic.hole.fact`, `logic.hole.ruled-out` | — |
 | [IndexMut must prove preservation of every other valid element](index-mut-preserves-elements.md) | 2026-12-21 | ops.index | — |
 | [PROVISIONAL (agent): an indexed associated type of a type parameter (`type Inside<k: Self::Key>`) is a family over its indices' model types, as the trait's interface and a logical result of that type take them; an implementation's witness is checked the same way](indexed-associated-indices-at-models.md) | 2026-12-19 | Core `core.check.trait`, `Kernel.scopeContext`; RFC 0030 `gen.scope.tuple`, `ops.using` | — |
 | [Induction on a proof is recursion on a part that the pattern `Arm @ (h1, .., hn)` names](induction-recurses-on-a-named-part.md) | 2026-12-13 04:22Z | logic.prop.match.parts, logic.fn.total.prop | — |

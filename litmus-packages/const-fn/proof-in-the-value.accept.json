@@ -8,8 +8,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "#[derive(Literal)]\npub struct Percent { n: u32, ok: @(n <= 100) }\n\nimpl Percent {\n    pub const fn new(n: u32) -> Percent needs(@(n <= 100)) { Percent { n, ok: _ } }\n}\n\nconst HALF: Percent = Percent::new(50);\nfn half() -> (r: u32) gives(@(r === 50)) { HALF.n }\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
   }
 }

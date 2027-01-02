@@ -89,9 +89,9 @@ fn equal(x: usize, y: usize; h: Eq.{1} (PSigma.{1, 0} Nat u64.fits) x y) -> (res
 
 fn main() -> (result: val bool) {
     var a: usize;
-    a := size_of<Tagged<(Ptr<u8>, Ptr<u8>)>>();
+    a := size_of<Tagged<bool>>();
     var b: usize;
-    b := size_of<[u64; 3]>();
+    b := size_of<[u8; 1]>();
     var r: bool;
     r := equal(copy a, copy b; Eq.refl.{1} (PSigma.{1, 0} Nat u64.fits) %0);
     return (copy r)
