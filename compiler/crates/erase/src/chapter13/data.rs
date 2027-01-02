@@ -55,7 +55,13 @@ pub(super) struct Common {
 /// A default can ask more of its receiver than the trait does, and whether a
 /// type meets that is known only there. The entries of the others differ in
 /// nothing but the type arguments of their implementation.
-fn common(cx: &Cx<'_>, r#trait: &str, member: &str, e: &c::Ev) -> Option<Common> {
+pub(super) fn common(
+    cx: &Cx<'_>,
+    r#trait: &str,
+    member: &str,
+    e: &c::Ev,
+    opened: bool,
+) -> Option<Common> {
     let c::Ev::Impl { name, .. } = e else {
         return None;
     };
@@ -71,7 +77,13 @@ fn common(cx: &Cx<'_>, r#trait: &str, member: &str, e: &c::Ev) -> Option<Common>
     };
     let sig = cx.signature(g)?;
     let params = &sig.type_params;
-    if params.len() != lead.len() + own.len() || !cx.shares_any(g, &sig) {
+    if params.len() != lead.len() + own.len()
+        || (if opened {
+            cx.forced(g)
+        } else {
+            !cx.shares_any(g, &sig)
+        })
+    {
         return None;
     }
     // One body can't borrow a `Merged` whose parts lie apart.
@@ -162,7 +174,7 @@ impl Members {
     /// The shared body that every table of its implementation, or of the
     /// trait, can have one entry for.
     pub fn common(&self, cx: &Cx<'_>, member: &str) -> Option<Common> {
-        common(cx, &self.family, member, self.evidence.first()?)
+        common(cx, &self.family, member, self.evidence.first()?, false)
     }
 
     /// Whether a shared body can have the type arguments that it reads

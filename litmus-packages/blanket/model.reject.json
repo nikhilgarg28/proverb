@@ -1,0 +1,16 @@
+{
+  "question": "Can one implementation replace every structural model?",
+  "spec": [
+    "gen.impl.no-blanket"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "impl<T> Model for T { type M = Nat; logic fn model(s: Snap<Self>) -> Nat { 0 } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "Model"
+  }
+}

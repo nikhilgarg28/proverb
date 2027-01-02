@@ -1,0 +1,16 @@
+{
+  "question": "May that output be treated as bool?",
+  "spec": [
+    "core.ty.assoc"
+  ],
+  "rfc": "0244",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "trait Out { type O; }\nimpl<T> Out for T { type O = u32; }\nfn f<T>(y: <T as Out>::O) -> bool { y }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "u32"
+  }
+}

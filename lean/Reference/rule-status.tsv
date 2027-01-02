@@ -150,7 +150,7 @@ core.check.enter.exclusive	outside the fragment
 core.check.enter.key	outside the fragment
 core.check.enter.pinned	outside the fragment
 core.check.enter.tuple	outside the fragment
-core.check.evidence	outside the fragment
+core.check.evidence	partly	Proverb.CoreSpec.Kernel.checkEvidence	Core checks named evidence and nested premises at abstract receivers. The shared source model searches for witnesses but does not produce explicit Core evidence.
 core.check.float	outside the fragment
 core.check.fn-address	outside the fragment
 core.check.fn-address.lifetime	outside the fragment
@@ -160,8 +160,8 @@ core.check.generic-logic	outside the fragment
 core.check.hold	outside the fragment
 core.check.hold.exit	partly	Reference.Shared.holdExit	Empty holds at returns and arrivals. Aliases are outside this fragment.
 core.check.impl	outside the fragment
-core.check.impl.founded	outside the fragment
-core.check.impl.founded.assoc	outside the fragment
+core.check.impl.founded	partly	Reference.Types.Founded.check	Checks nondecreasing receiver edges and rejects cycles through a blanket step. The source graph omits requirements without represented trait metadata.
+core.check.impl.founded.assoc	partly	Reference.Types.Founded.check	Checks same-receiver forwarding and nested projections. The graph does not include logical witnesses for associated bounds.
 core.check.impl.founded.limit	outside the fragment
 core.check.instance	outside the fragment
 core.check.intrinsic	outside the fragment
@@ -191,8 +191,8 @@ core.check.static-mut	outside the fragment
 core.check.static.made	outside the fragment
 core.check.step	outside the fragment
 core.check.take	outside the fragment
-core.check.trait	outside the fragment
-core.check.trait.acyclic	outside the fragment
+core.check.trait	partly	Reference.Types.Founded.search	Selects a supplied bound or an applicable implementation at an abstract receiver. Core checks member dictionaries and logical indices separately.
+core.check.trait.acyclic	partly	Reference.Types.Founded.requirements	Follows implementations used to meet trait requirements and rejects cycles. The graph lacks proof dependencies from associated bounds in logic.
 core.check.unpack	partly	Proverb.CoreSpec.Checks.unpack	Certified for the covered one-field case.
 core.ctx	outside the fragment
 core.ctx.content	outside the fragment
@@ -241,7 +241,7 @@ core.syntax.static.made	outside the fragment
 core.syntax.steps	outside the fragment
 core.syntax.terms	outside the fragment
 core.syntax.types	outside the fragment
-core.ty.assoc	outside the fragment
+core.ty.assoc	partly	Proverb.CoreSpec.Kernel.Program.evAssoc	Core reduces projections justified by named evidence and preserves opaque bound outputs. The shared source types do not carry explicit projection dictionaries.
 core.type.exact	outside the fragment
 core.type.logical	outside the fragment
 corp.adopt	outside the fragment
@@ -415,7 +415,7 @@ gen.any.held	outside the fragment
 gen.any.keys	outside the fragment
 gen.any.layout	outside the fragment
 gen.any.model	outside the fragment
-gen.any.no-impl	outside the fragment
+gen.any.no-impl	partly	Reference.Types.anyWitnesses	Checks the scope of hidden witnesses separately from obligations on the packed type. The shared model lacks the runtime representation of repacked dictionaries.
 gen.any.scope	outside the fragment
 gen.any.type	outside the fragment
 gen.assoc	outside the fragment
@@ -436,10 +436,10 @@ gen.derive.shape	outside the fragment
 gen.derive.shape.borrowed	outside the fragment
 gen.derive.shape.no-mut	outside the fragment
 gen.impl	outside the fragment
-gen.impl.coherence	outside the fragment
+gen.impl.coherence	partly	Reference.Types.coherenceErrors	Compares represented heads with shared variables across receiver and arguments. Structural head extraction omits projections and generated closure heads.
 gen.impl.conditional	outside the fragment
 gen.impl.const	outside the fragment
-gen.impl.no-blanket	outside the fragment
+gen.impl.no-blanket	partly	Reference.Types.checkAll	Checks the declaring module and excludes structural traits at a bare receiver. The shared model lacks the complete set of compiler-generated implementations.
 gen.impl.no-specialization	outside the fragment
 gen.infer.known	outside the fragment
 gen.member.qualified	outside the fragment
@@ -507,7 +507,7 @@ life.alive-explicit	outside the fragment
 life.block	outside the fragment
 life.final	outside the fragment
 life.final.loops	outside the fragment
-life.lend	outside the fragment
+life.lend	partly	Reference.Types.hasMethod	Recognizes the implicit lending methods. The shared model lacks the implementation of the trusted place operations.
 life.lend.final	outside the fragment
 life.lend.several	outside the fragment
 life.one-lifetime	outside the fragment
@@ -521,9 +521,9 @@ life.types	outside the fragment
 logic.call.infer	outside the fragment
 logic.call.infer.agree	outside the fragment
 logic.call.infer.proposition	outside the fragment
-logic.capture	partly	Reference.Shared.logicVersion	Uses snapshots of the current contents in the represented calls and bounds. Explicit forms and other capture sites are deferred.
+logic.capture	partly	Reference.Shared.logicVersion	Uses snapshots of the current contents in the represented calls and bounds. The shared fragment lacks explicit capture and dot calls. Reference.Types.logicalDot selects the receiver in the surface reference.
 logic.capture.perm	outside the fragment
-logic.capture.written	outside the fragment
+logic.capture.written	outside the fragment		The shared fragment has no explicit model or snapshot expressions or logic method calls. Reference.Types.expect and Reference.Types.logicalDot check the surface forms.
 logic.choice	outside the fragment
 logic.classical	outside the fragment
 logic.classify	partly	Reference.Shared.Sample.oracle	Separates the fragment's snapshot types and proposition types. General logical and permission classes are deferred.
@@ -554,7 +554,7 @@ logic.fn.opaque	outside the fragment
 logic.fn.open	outside the fragment		No logical function declarations or bodies.
 logic.fn.open.privacy	outside the fragment		No logical function bodies or cross-module visibility.
 logic.fn.recursive	outside the fragment		No recursion in logical functions.
-logic.fn.signature	outside the fragment
+logic.fn.signature	outside the fragment		The shared fragment imports only drop methods. Reference.Types.validLogicReceiver checks logic receiver declarations in the surface reference.
 logic.fn.step.calls	outside the fragment
 logic.fn.step.results	outside the fragment
 logic.fn.total	outside the fragment
@@ -594,7 +594,7 @@ logic.match.refine	outside the fragment
 logic.match.rest	outside the fragment
 logic.matches	outside the fragment
 logic.matches.use	outside the fragment
-logic.method.lookup	outside the fragment
+logic.method.lookup	outside the fragment		The shared fragment has no logic methods, trait lookup or user models. Reference.Types.logicalDot checks dot calls in the surface reference.
 logic.ops.total	outside the fragment
 logic.prop	partly	Reference.Shared.Header.sig	Models needs propositions and proof parameters. First-class proof values are deferred.
 logic.prop.build	outside the fragment
@@ -706,7 +706,7 @@ mem.retype	outside the fragment
 mem.trusted	outside the fragment
 mem.vacate	outside the fragment
 mod.check	outside the fragment
-mod.coherence	outside the fragment
+mod.coherence	partly	Reference.Types.coherenceErrors	Checks overlaps across supplied packages. The model receives the selected modules and does not resolve or deduplicate manifests.
 mod.coherence.orphan	outside the fragment
 mod.cycles	outside the fragment
 mod.declaration.complete	outside the fragment
@@ -719,7 +719,7 @@ mod.dependency.visibility	outside the fragment
 mod.impl.package	outside the fragment
 mod.import	outside the fragment
 mod.import.language	outside the fragment
-mod.method.clash	outside the fragment
+mod.method.clash	partly	Reference.Types.methodOn	Prefers parameter bounds and checks applicability among blanket candidates. The shared model lacks method candidates for unrepresented trait metadata.
 mod.method.outside	outside the fragment
 mod.method.own	outside the fragment
 mod.module	outside the fragment
