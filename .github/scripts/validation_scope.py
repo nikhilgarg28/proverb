@@ -14,7 +14,7 @@ import subprocess
 CORPORA = ('litmus', 'litmus-packages', 'diagnostics')
 DESIGN = ('spec/', 'design/', 'litmus/', 'litmus-packages/')
 # Nothing outside `spikes/` depends on one (AGENTS.md).
-ALLOWED = DESIGN + ('issues/', 'diagnostics/', 'examples/', 'spikes/', '.github/')
+ALLOWED = DESIGN + ('changelog/', 'issues/', 'diagnostics/', 'examples/', 'spikes/', '.github/')
 DOCUMENTS = {'AGENTS.md', 'README.md', 'CHANGELOG.md', 'QUESTIONS.md',
              'lean/Reference/rule-status.tsv', 'lean/Reference/rule-revisions.tsv',
              'lean/Reference/rule-unbuilt.tsv'}

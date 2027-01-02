@@ -26,7 +26,7 @@ fn typed_trees_are_as_recorded() {
         // A file is a package of one module, as a script is (RFC 0026).
         let resolved = resolve(vec![PackageSource::read_file(&case).unwrap()]);
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-        // the library's own trees are `std_coverage_is_as_recorded`'s
+        // The library's own trees are checked in `std_typed_tree_coverage_meets_its_floor`.
         let checked = check_beside_checked_std(&resolved, 1, true, proverb_target::Target::host());
         assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
         let mut out = String::new();
@@ -122,16 +122,16 @@ fn litmus_coverage_is_as_recorded() {
     }
 }
 
-/// What of the standard library has a typed tree, and why the rest has
-/// none. Elaboration takes the standard library's trees once.
+/// Every emitted standard-library declaration must have a typed tree.
+/// The floor detects declarations disappearing from the emitter's output.
 #[test]
-fn std_coverage_is_as_recorded() {
+fn std_typed_tree_coverage_meets_its_floor() {
     let resolved = resolve(PackageSource::from_example("fn main() {}"));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());
     let checked = check_with_locals(&resolved, 1);
     assert_eq!(checked.errors(), 0, "{}", checked.render(&resolved));
     let mut trees = 0usize;
-    let mut reasons = std::collections::BTreeMap::<String, Vec<String>>::new();
+    let mut reasons = std::collections::BTreeMap::<String, usize>::new();
     for (file, name, tree) in typed_out::emit_std_named(&resolved, &checked, 1) {
         match tree {
             Ok(_) => trees += 1,
@@ -142,22 +142,26 @@ fn std_coverage_is_as_recorded() {
                     let at = f.parsed.tree.node(why.node);
                     eprintln!("{name}: {}", at.text(&f.text).lines().next().unwrap_or(""));
                 }
-                reasons.entry(why.what).or_default().push(String::new())
+                *reasons.entry(why.what).or_default() += 1;
             }
         }
     }
-    let mut out = format!("trees: {trees}\n");
-    let mut by_count: Vec<_> = reasons.into_iter().map(|(w, v)| (w, v.len())).collect();
-    by_count.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    for (what, n) in by_count {
-        out += &format!("{n}: {what}\n");
-    }
-    let recorded = here().join("tests/typed/std-coverage.txt");
-    if std::env::var_os("BLESS").is_some() {
-        fs::write(&recorded, &out).unwrap();
-    } else {
-        assert_eq!(fs::read_to_string(&recorded).unwrap_or_default(), out);
-    }
+    let recorded = fs::read_to_string(here().join("tests/typed/std-coverage.txt"))
+        .expect("read the standard-library typed tree floor");
+    let floor: usize = recorded
+        .trim()
+        .strip_prefix("minimum trees: ")
+        .expect("std-coverage.txt must start with `minimum trees: `")
+        .parse()
+        .expect("std-coverage.txt must give a numeric minimum tree count");
+    assert!(
+        reasons.is_empty(),
+        "standard-library trees missing: {reasons:?}"
+    );
+    assert!(
+        trees >= floor,
+        "standard-library typed trees: {trees}, minimum: {floor}"
+    );
 }
 
 #[test]

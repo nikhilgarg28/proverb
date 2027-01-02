@@ -247,7 +247,7 @@ fn usage() -> bool {
          \x20 check                     every repository check\n\
          \x20 context <rule-id>         a rule with its examples and issues; a prefix lists all under it\n\
          \x20 coverage [--all]          rules without examples; what happens to error marks\n\
-         \x20 decisions                 write design/decisions/README.md, the index of owner decisions
+         \x20 decisions                 write the local design/decisions/INDEX.md\n\
          \x20 messages [--record]       diagnostics use no word of diagnostics/banned-words.txt\n\
          \x20 questions                 write QUESTIONS.md: every open question for the owner\n\
          \x20 rfcs                      list numbered RFCs and their decision status\n\
@@ -1042,12 +1042,18 @@ fn pr_check(
     let mut errors = Vec::new();
     let mut expectation = Vec::new();
 
-    // A branch changes the design or builds, not both. A landing step, which
-    // replays already reviewed history onto main, may carry both.
+    // A branch changes the design or builds, not both. The register guides
+    // describe repository process. Landing steps may replay both kinds of changes.
     let design: Vec<&String> = changed
         .iter()
         .map(|(_, p)| p)
-        .filter(|p| p.starts_with("spec/") || p.starts_with("design/"))
+        .filter(|p| {
+            (p.starts_with("spec/") || p.starts_with("design/"))
+                && !matches!(
+                    p.as_str(),
+                    "design/decision-register.md" | "design/decisions/README.md"
+                )
+        })
         .collect();
     let build: Vec<&String> = changed
         .iter()

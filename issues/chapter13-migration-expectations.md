@@ -469,7 +469,7 @@ unchanged.
 ## Matching a generic enum
 
 [The original issue](core-case-consume.md) left K2 open. The later
-[owner decision](../CHANGELOG.md#moves-on-some-paths-only-owner-decisions)
+[owner decision](../changelog/2026-12-09-moves-on-some-paths-only-owner-decisions.md)
 and [chapter 3](../spec/03-values-and-places.md) require every arm to
 consume the non-plain scrutinee if one arm moves it. The
 [generic enum rejection](../litmus/core-case-consume/generic-enum-matched.reject.prvb)

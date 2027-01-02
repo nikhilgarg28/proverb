@@ -1,4 +1,6 @@
 # Generated from issues/ by `cargo xtask questions`; not kept in the repository.
 /QUESTIONS.md
+# Generated from the individual decisions by `cargo xtask decisions`.
+/design/decisions/INDEX.md
 __pycache__/
 /target/
