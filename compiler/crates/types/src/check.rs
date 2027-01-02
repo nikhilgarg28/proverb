@@ -16500,8 +16500,32 @@ impl<'c, 'r> Fcx<'c, 'r> {
             format!("`{op}` on `{shown}`"),
         )
         .note(what.to_string());
-        if let Some(help) = operand.and_then(|e| self.operand_step(e, t)) {
-            d = d.help(help);
+        if let Some(e) = operand
+            && let Some((help, value)) = self.operand_step(e, t)
+        {
+            if self.borrowed(e).is_some() {
+                // Point at the borrow so readings::refuse doesn't propose
+                // just one star in front of the two-star repair.
+                d.primary.span = e.span();
+                d.primary.text = format!("this borrows a `{shown}`");
+                d = d
+                    .also(span, format!("`{op}` needs the value"))
+                    .fix(help, e.span(), value);
+                // The rejected left operand cannot determine the type on
+                // the right. Keep errors there with any other cause.
+                if let Some(binary) = e.parent().filter(|p| p.kind() == K::BinExpr)
+                    && let Some(rhs) = exprs(binary).get(1)
+                {
+                    self.diags.retain(|(file, error)| {
+                        *file != self.file
+                            || error.code != codes::MISMATCH
+                            || error.primary.span != rhs.span()
+                            || !error.secondary.iter().any(|why| why.span == e.span())
+                    });
+                }
+            } else {
+                d = d.help(help);
+            }
         } else if let Kind::Adt(id, _) = self.kind(t)
             && matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=")
         {

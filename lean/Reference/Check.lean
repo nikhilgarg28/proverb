@@ -8257,7 +8257,8 @@ def partsSized (w : World) (a : Adt) : BSt :=
 
 /-- What checking a body does once the body is walked: defaults, numbers
 nothing fixed, comparisons, literals and call requirements. -/
-def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : B Unit := do
+def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope)
+    (checkBorrows : B Unit := pure ()) : B Unit := do
   let f := w.files[s.file]!.src
   -- explicit parameters the body left unfixed take their defaults
   -- (`gen.param.default.call`)
@@ -8340,6 +8341,8 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
     if !ok && !failed.contains group then
       report "P0206" n
       failed := group :: failed
+  -- The operand check uses the resolved types and comparison verdicts.
+  checkBorrows
   derivedEquations w tb s
   for (n, t) in (← get).negations do
     if let some name := literalInt (← zonk t) then
@@ -8834,6 +8837,21 @@ def bindsBorrows (p : Nat) : B (Option Mode) := do
   let modes := (binderToks (← file) p).filterMap fun t => (st.locals[t]?).map (·.mode)
   return if modes.contains .mut then some .mut else if modes.contains .shr then some .shr else none
 
+/-- The operator error on a borrowed handle explains both steps to the
+value. Discard mismatches caused by expecting the result type on the
+handle or its type on the right. Shift counts have their own type. -/
+def explainedOperand (n c : Nat) (op : String) : B Bool := do
+  let st ← get
+  let errors := st.errorNodes.zip st.errors
+  unless errors.any (fun (at_, e) => at_ == n && e.1 == "P0206") do return false
+  let some t ← recorded c | return false
+  let .to _ _ _ ← leadOf t | return false
+  let f ← file
+  let rhs := if f.kind n == "BinExpr" && op != "<<" && op != ">>" then (f.nodes n)[1]? else none
+  let keep := errors.filter fun (at_, e) => e.1 != "P0200" || (at_ != c && rhs != some at_)
+  modify fun s => {s with errorNodes := keep.map Prod.fst, errors := keep.map Prod.snd}
+  return true
+
 /-- The errors for a borrow where the value is needed, for the value where a
 borrow is, and for a borrow of a borrow, in the run-time code `n`. `returns`
 and `places` are how the function returns its result (`refs.value`). -/
@@ -8948,7 +8966,9 @@ partial def borrowsAsValues (returns : Mode) (places : List Mode) (n : Nat) (use
         | _ => primitive := false
     for (c, i) in parts.toList.zipIdx do
       let operand := primitive && (!assignment || i != 0)
-      go c (if operand && (← borrowedMode c) == some .shr then .either else .value)
+      let mode ← borrowedMode c
+      let explained ← if i == 0 && mode.isSome && !primitive then explainedOperand n c op else pure false
+      go c (if explained || (operand && mode == some .shr) then .either else .value)
   | "FieldInit" =>
     match parts[0]? with
     | some e => go e .value
@@ -9079,11 +9099,12 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
           if entriesAfterValue f t then
             modify fun st => { st with returnTails := [t] }
         let _ ← exprR b (some ret) true
-        -- In the test of a proof field, the name of a field is its place and
-        -- not a borrow of it. A derive writes such a test.
+    let checkBody := if logicBody then none else runtime
+    finishChecks w tb s sc do
+      if let some b := checkBody then
+        -- A derive's proof field test names a place directly.
         unless f.generatedFrom.any (· ≤ f.elems[s.node]!.start) do
           borrowsAsValues s.retMode s.retPlaces b .result
-    finishChecks w tb s sc
     -- the hidden types of `let`s' and of a result's `Some` types
     -- (`gen.some.let`, `gen.some.result`)
     let lets ← letHidden w

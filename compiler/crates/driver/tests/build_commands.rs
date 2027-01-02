@@ -14690,7 +14690,7 @@ fn main() -> u32 {
     w.write("main.prvb", "fn negate(x: &i32) -> i32 { -x }");
     let out = w.run(&["check", "main.prvb"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
-    assert!(text(&out).contains("cannot prove"), "{}", text(&out));
+    assert!(text(&out).contains("error[P0312]"), "{}", text(&out));
 }
 
 /// The examples of RFC 0229. Those pending need the part of it that is not

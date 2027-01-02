@@ -119,3 +119,7 @@ fn inferred(b: &Box<u32, Malloc>) -> u32 {
     let j = copy_value<u32>(b);
     after(i, b).wrapping_add(j)
 }
+
+// Neither operator reads through both the reference and the box.
+fn add_box(b: &Box<u32, Malloc>) -> u32 { b + 1 }
+fn compare_box(b: &Box<u32, Malloc>) -> bool { b == 3 }

@@ -244,3 +244,27 @@ error[P0225]: nothing was found in 128 steps from `Grow<u32>`
     |
     = a borrow follows `Deref` until it reaches the expected type
 
+error[P0206]: `+` is not defined for `Box<u32, Malloc>`
+   --> app/main.prvb:124:43
+    |
+124 | fn add_box(b: &Box<u32, Malloc>) -> u32 { b + 1 }
+    |                                           ^ this borrows a `Box<u32, Malloc>`
+    |                                             - `+` needs the value
+    |
+    = the arithmetic operators are defined on integers and floats of one type
+help: write `**b`, which is a `u32`
+    |
+124 | fn add_box(b: &Box<u32, Malloc>) -> u32 { **b + 1 }
+
+error[P0206]: `==` is not defined for `Box<u32, Malloc>`
+   --> app/main.prvb:125:48
+    |
+125 | fn compare_box(b: &Box<u32, Malloc>) -> bool { b == 3 }
+    |                                                ^ this borrows a `Box<u32, Malloc>`
+    |                                                  -- `==` needs the value
+    |
+    = equality is defined on primitive types, and on types that implement `PartialEq`
+help: write `**b`, which is a `u32`
+    |
+125 | fn compare_box(b: &Box<u32, Malloc>) -> bool { **b == 3 }
+
