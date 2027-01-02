@@ -1,0 +1,52 @@
+//~ exit 42
+// As `member-bounds-in-another-order`, with one trait bounding the parameter
+// twice, at different arguments. A repeated bound says nothing more.
+trait Part<K> {
+    type Out;
+
+    fn digit(&self) -> u32;
+
+    fn out(&self) -> Self::Out;
+}
+
+struct Tens {}
+struct Ones {}
+struct Pair { tens: u32, ones: u32 }
+
+impl Part<Tens> for Pair {
+    type Out = u32;
+
+    fn digit(&self) -> u32 { 0 }
+
+    fn out(&self) -> u32 { self.tens }
+}
+
+impl Part<Ones> for Pair {
+    type Out = u8;
+
+    fn digit(&self) -> u32 { self.ones }
+
+    fn out(&self) -> u8 { 7 }
+}
+
+trait Reader<X> {
+    fn read<D: Part<X, Out = u32> + Part<Ones>>(&self, d: &D) -> u32;
+}
+
+struct Decimal<T> { t: T }
+
+impl<T> Reader<Tens> for Decimal<T> {
+    fn read<E: Part<Ones> + Part<Tens, Out = u32> + Part<Ones>>(&self, d: &E) -> u32 {
+        <E as Part<Tens>>::out(&d).wrapping_mul(10).wrapping_add(<E as Part<Ones>>::digit(&d))
+    }
+}
+
+fn read_with<R: Reader<Tens>>(r: &R, p: &Pair) -> u32 {
+    r.read(&p)
+}
+
+fn main() -> u32 {
+    let r = Decimal { t: true };
+    let p = Pair { tens: 4, ones: 2 };
+    if r.read(&p) == 42 { read_with(&r, &p) } else { 1 }
+}

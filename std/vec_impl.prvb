@@ -4570,7 +4570,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
 }
 
 impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Index<usize> for Vec<T, A> {
-    fn index<S: Assurance>(&self, i: usize) -> (r: &Self::Output)
+    fn index<S: ?Send + Assurance>(&self, i: usize) -> (r: &Self::Output)
         needs(&Self::Needs, &S::Token, bound: @(S::bound(Self::in_bounds(self, i))))
         gives(valid: @(Self::in_bounds(self, i)), @(r === Self::index_value(self, i, valid)))
     {
@@ -4608,7 +4608,9 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Index<usize> for Vec<
 }
 
 impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> IndexMut<usize> for Vec<T, A> {
-    fn index_mut<S: Assurance>(&mut self, i: usize) -> (r: &mut <Self as Index<usize>>::Output)
+    fn index_mut<S: ?Send + Assurance>(&mut self, i: usize) -> (
+        r: &mut <Self as Index<usize>>::Output,
+    )
         needs(
             &<Self as Index<usize>>::Needs,
             &S::Token,

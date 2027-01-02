@@ -1,0 +1,14 @@
+{
+  "question": "Can a caller replace a valid private key?",
+  "spec": [
+    "rustout.moves"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn id(x: u32) -> u32 { x }\n",
+    "app/request.txt": "Two keys have the same Rust type. Each must stay paired with its lock.\n",
+    "app/candidate.txt": "Return a read-only view with immutable fields.\n"
+  }
+}

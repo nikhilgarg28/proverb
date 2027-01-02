@@ -290,6 +290,7 @@ fn cached_library_requires_its_declarations_and_store() {
     // library functions. It still has to name an actual trait.
     let mut client = p;
     client.impls.push(c::Impl {
+        closed: vec![],
         name: "client_impl".into(),
         r#trait: "UnknownTrait".into(),
         ty: c::Ty::Bool,
