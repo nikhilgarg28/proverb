@@ -8934,18 +8934,21 @@ partial def borrowsAsValues (returns : Mode) (places : List Mode) (n : Nat) (use
         else if (← borrowedMode c).isSome then go c .either
         else go c .value
       else subject c mode
-  | "BinExpr" =>
-    -- Built-in binary arithmetic reads one shared reference (ops.deref.operand).
-    let arithmetic := ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"].contains (operator f n)
-    let mut primitive := arithmetic
+  | "BinExpr" | "PrefixExpr" | "AssignExpr" =>
+    -- Only the right side of a compound assignment is an operand (ops.deref.operand).
+    let assignment := kind == "AssignExpr"
+    let op := operator f n
+    let mut primitive := if kind == "PrefixExpr" then f.has n "Minus" || f.has n "Bang"
+      else ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"].contains
+        (if assignment then (op.dropEnd 1).toString else op)
     for c in parts do
       if primitive then
         match ← recorded c with
         | some (.int _) | some .bool => pure ()
         | _ => primitive := false
-    for c in parts do
-      let shared := (← borrowedMode c) == some .shr
-      go c (if primitive && shared then .either else .value)
+    for (c, i) in parts.toList.zipIdx do
+      let operand := primitive && (!assignment || i != 0)
+      go c (if operand && (← borrowedMode c) == some .shr then .either else .value)
   | "FieldInit" =>
     match parts[0]? with
     | some e => go e .value

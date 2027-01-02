@@ -319,17 +319,27 @@ impl<'a> Finder<'a> {
 
     /// Built-in arithmetic reads a shared integer or boolean reference
     /// directly. A trait call still takes its operands as written.
-    fn primitive_binary(&self, n: Node<'_>) -> bool {
+    fn primitive_operator(&self, n: Node<'_>) -> bool {
         let mut tokens = n.children().filter(|c| c.is_token());
         let Some(first) = tokens.next() else {
             return false;
         };
         let last = tokens.last().unwrap_or(first);
         let op = self.text(Span::new(first.span().start, last.span().end));
-        if !matches!(
-            op,
-            "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>"
-        ) {
+        let builtin = if n.kind() == K::PrefixExpr {
+            matches!(op, "-" | "!")
+        } else {
+            let op = if n.kind() == K::AssignExpr {
+                op.strip_suffix('=').unwrap_or(op)
+            } else {
+                op
+            };
+            matches!(
+                op,
+                "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>"
+            )
+        };
+        if !builtin {
             return false;
         }
         let view = View {
@@ -491,15 +501,12 @@ impl<'a> Finder<'a> {
                     }
                 }
             }
-            K::BinExpr if self.primitive_binary(n) => {
-                for c in n.children().filter(|c| !c.is_token()) {
-                    let shared = matches!(self.borrow(c), Some((_, Mode::Shr)));
+            K::BinExpr | K::PrefixExpr | K::AssignExpr if self.primitive_operator(n) => {
+                for (i, c) in n.children().filter(|c| !c.is_token()).enumerate() {
+                    // The place written by `op=` still requires an explicit star.
+                    let operand = n.kind() != K::AssignExpr || i != 0;
+                    let shared = operand && matches!(self.borrow(c), Some((_, Mode::Shr)));
                     self.walk(c, if shared { Use::Either } else { Use::Value });
-                }
-            }
-            K::AssignExpr => {
-                for c in n.children().filter(|c| !c.is_token()) {
-                    self.walk(c, Use::Value);
                 }
             }
             K::TryExpr => {

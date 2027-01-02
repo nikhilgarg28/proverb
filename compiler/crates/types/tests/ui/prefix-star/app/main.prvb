@@ -28,3 +28,9 @@ fn returned(n: &u32) -> (r: u32) gives(@(r === n)) { return *n # (_); }
 
 // A built-in binary operation reads the integers in shared references.
 fn bits(x: &u32, y: &u32) -> u32 { x ^ y }
+fn invert(x: &bool) -> bool { !x }
+fn negate(x: &i32) -> i32 needs(@(0 <= x)) { -x }
+fn update(x: &mut u32, y: &u32, shift: &u8) {
+    *x ^= y;
+    *x >>= shift;
+}

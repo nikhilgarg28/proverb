@@ -14663,6 +14663,36 @@ fn main() -> u32 { let x = 43u32; let y = 1u32; bits(&x, &y) }
     );
 }
 
+/// A unary operator reads its operand, and a compound assignment reads
+/// the right operand. The place being updated still needs a star.
+#[test]
+fn shared_operands_in_unary_and_compound_operations() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"
+fn update(x: &mut u32, mask: &u32, skip: &bool) {
+    if !skip { *x ^= mask; }
+}
+fn negate(x: &i32) -> i32 needs(@(0 <= x)) { -x }
+fn main() -> u32 {
+    let mut x = 43u32;
+    let mask = 1u32;
+    let skip = false;
+    let n = 7i32;
+    update(&mut x, &mask, &skip);
+    if negate(&n) == -7i32 { x } else { 0 }
+}
+"#,
+    );
+    let out = w.run(&["run", "main.prvb"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+    w.write("main.prvb", "fn negate(x: &i32) -> i32 { -x }");
+    let out = w.run(&["check", "main.prvb"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("cannot prove"), "{}", text(&out));
+}
+
 /// The examples of RFC 0229. Those pending need the part of it that is not
 /// built, or a reference as a type (RFC 0227).
 #[test]
@@ -14673,9 +14703,6 @@ fn packages_that_follow_as_rust_does_reach_their_verdicts() {
         "computed-in-a-let.accept.json",
         // A reference stored in Both<'a, T> also needs RFC 0227.
         "expected-result-decides.accept.json",
-        // `ops.deref.operand`
-        "arithmetic-through-two.reject.json",
-        "operand.reject.json",
         // `ops.deref.trait.shows`
         "default-not-opened-generically.reject.json",
         "ever-larger-types.reject.json",
@@ -14690,7 +14717,7 @@ fn packages_that_follow_as_rust_does_reach_their_verdicts() {
     ];
     assert_eq!(
         packages_reach_their_verdicts("deref-as-in-rust", &pending),
-        15
+        17
     );
 }
 

@@ -796,7 +796,7 @@ ops.deref.explicit	outside the fragment		Superseded by ops.deref.coerce. The sha
 ops.deref.index	outside the fragment
 ops.deref.limit	outside the fragment		The shared model has no search for a chain of Deref implementations.
 ops.deref.logic	outside the fragment
-ops.deref.operand	outside the fragment
+ops.deref.operand	outside the fragment		The shared model lacks operator selection on reference types.
 ops.deref.star	partly	Reference.Shared.writtenDeref	Written steps through shared and mutable parameters. Trait selection and aliases remain outside.
 ops.deref.std	outside the fragment
 ops.deref.trait	outside the fragment

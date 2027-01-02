@@ -39,6 +39,24 @@ fn each_form_that_changes_is_found() {
             "fn f(x: &mut u32) { x = 1; }",
             "fn f(x: &mut u32) { *x = 1; }",
         ),
+        // Only a shared operand of a built-in operation is read implicitly.
+        ("fn f(x: &i32) -> i32 { -x }", "fn f(x: &i32) -> i32 { -x }"),
+        (
+            "fn f(x: &mut bool) -> bool { !x }",
+            "fn f(x: &mut bool) -> bool { !*x }",
+        ),
+        (
+            "fn f(x: &mut u32, y: &u32) { x ^= y; }",
+            "fn f(x: &mut u32, y: &u32) { *x ^= y; }",
+        ),
+        (
+            "fn f(x: &mut u32, y: &mut u32) { *x += y; }",
+            "fn f(x: &mut u32, y: &mut u32) { *x += *y; }",
+        ),
+        (
+            "fn f(x: &mut u32, y: &u32) { *x = y; }",
+            "fn f(x: &mut u32, y: &u32) { *x = *y; }",
+        ),
         (
             "fn f(x: &u32) -> P { P { x } }",
             "fn f(x: &u32) -> P { P { x: *x } }",
