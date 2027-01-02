@@ -58,6 +58,7 @@ pub(super) fn structure(d: &StructDecl) -> Chk<()> {
     check(&d.name, |f| {
         type_params(&d.type_params, f);
         typed(&d.indices, f);
+        d.fields.iter().for_each(|(x, _)| f(x));
     })
 }
 

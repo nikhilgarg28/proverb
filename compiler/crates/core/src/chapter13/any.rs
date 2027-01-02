@@ -418,95 +418,6 @@ impl Ty {
         self.any_part(&|_| false, &|t| t.any_var(st, p), &|a| a.any_var(st, p))
     }
 
-    /// Gives `name` every type and const parameter that the type names, and
-    /// `var` every variable of a term or logical type in it, except for the
-    /// binders of the trait value types around it, `inside` the outer ones
-    /// (`tyScoped`).
-    pub(super) fn free_names(
-        &self,
-        st: &Store,
-        inside: &[(usize, usize)],
-        name: &dyn Fn(&str),
-        var: &dyn Fn(&str),
-    ) {
-        let read = |inside: &[(usize, usize)], f: &dyn Fn(&str), x: &str| {
-            if !super::any_bound(inside, x) {
-                f(x);
-            }
-            // never satisfied, so that every name is read
-            false
-        };
-        let all = |ts: &[Ty]| ts.iter().for_each(|t| t.free_names(st, inside, name, var));
-        match self {
-            Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => {
-                t.free_names(st, inside, name, var);
-            }
-            Ty::Array { elem, len } => {
-                len.param().map(|x| read(inside, name, x));
-                elem.free_names(st, inside, name, var);
-            }
-            Ty::Const { arg } => {
-                arg.param().map(|x| read(inside, name, x));
-            }
-            Ty::Tuple { elems, .. } => all(elems),
-            Ty::Named {
-                args,
-                indices,
-                evidence,
-                ..
-            }
-            | Ty::Assoc {
-                args,
-                indices,
-                evidence,
-                ..
-            } => {
-                all(args);
-                for t in indices {
-                    t.any_var(st, &|x| read(inside, var, x));
-                }
-                for e in &evidence.0 {
-                    e.free_names(st, inside, name, var);
-                }
-            }
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
-                all(params);
-                ret.free_names(st, inside, name, var);
-            }
-            Ty::Param { name: a } => {
-                read(inside, name, a);
-            }
-            Ty::Logical { ty, form } => {
-                ty.any_var(st, &|x| read(inside, var, x));
-                form.any(&mut |t| {
-                    t.free_names(st, inside, name, var);
-                    false
-                });
-            }
-            Ty::Any {
-                binders,
-                logicals,
-                body,
-            } => {
-                let under = |logicals| [inside, &[(binders.len(), logicals)]].concat();
-                // the type of a logical binder names only the ones before it
-                for (j, a) in logicals.iter().enumerate() {
-                    a.any_var(st, &|x| read(&under(j), var, x));
-                }
-                let inside = &under(logicals.len())[..];
-                for t in binders
-                    .iter()
-                    .flat_map(|b| b.0.iter())
-                    .flat_map(|e| e.types())
-                {
-                    t.free_names(st, inside, name, var);
-                }
-                body.free_names(st, inside, name, var);
-            }
-            _ => {}
-        }
-    }
-
     /// The type mentions an earlier element of a tuple type that it stands in,
     /// or is a tuple type with an element that does.
     pub(super) fn names_element(&self, st: &Store) -> bool {
@@ -557,38 +468,127 @@ impl Ty {
     }
 }
 
-impl Ev {
-    /// [`Ty::free_names`] of the evidence (`evScoped`).
-    pub(super) fn free_names(
-        &self,
-        st: &Store,
-        inside: &[(usize, usize)],
-        name: &dyn Fn(&str),
-        var: &dyn Fn(&str),
-    ) {
-        match self {
+/// Type parameters and the logical binders of enclosing trait values, with
+/// the innermost count last. Only a type binder supplies derived variables,
+/// and only the ones its bounds put in the kernel's scope.
+pub(super) struct DeclarationScope<'a, 'p> {
+    kernel: &'a Kernel<'p>,
+    types: &'a [TyParam],
+    logicals: Vec<usize>,
+    variables: &'a [(String, LogicalTy)],
+}
+
+impl<'a, 'p> DeclarationScope<'a, 'p> {
+    pub(super) fn new(kernel: &'a Kernel<'p>, types: &'a [TyParam]) -> Self {
+        Self {
+            kernel,
+            types,
+            logicals: vec![],
+            variables: &[],
+        }
+    }
+
+    /// Report ordinary variables to the declaration, which knows their order.
+    /// Check trait value variables here, at their exact depth (`outside`).
+    fn outside(&self, x: &str, var: &dyn Fn(&str)) -> bool {
+        if let Some(rest) = x.strip_prefix("%anyl") {
+            // Parsing alone would accept leading zeroes that substitution misses.
+            !super::level_and_index(rest).is_some_and(|(d, j)| {
+                self.logicals.iter().rev().nth(d).is_some_and(|&n| j < n) && x == any_logical(d, j)
+            })
+        } else if x.starts_with("%any") {
+            !self.variables.iter().any(|(name, _)| name == x)
+        } else {
+            var(x);
+            false
+        }
+    }
+
+    /// Every type parameter is in scope, and the terms name only variables
+    /// of that scope or the surrounding declaration (`tyScoped`).
+    pub(super) fn ty(&self, st: &mut Store, t: &Ty, var: &dyn Fn(&str)) -> bool {
+        let name = |x: &str| self.types.iter().any(|p| p.name == x);
+        let out = |x: &str| self.outside(x, var);
+        let all = |st: &mut Store, ts: &[Ty]| ts.iter().all(|t| self.ty(st, t, var));
+        match t {
+            Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => {
+                self.ty(st, t, var)
+            }
+            Ty::Array { elem, len } => len.param().is_none_or(name) && self.ty(st, elem, var),
+            Ty::Const { arg } => arg.param().is_none_or(name),
+            Ty::Tuple { elems, .. } => all(st, elems),
+            Ty::Named {
+                args,
+                indices,
+                evidence,
+                ..
+            }
+            | Ty::Assoc {
+                args,
+                indices,
+                evidence,
+                ..
+            } => {
+                all(st, args)
+                    && !indices.iter().any(|t| t.any_var(st, &out))
+                    && evidence.0.iter().all(|e| self.ev(st, e, var))
+            }
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
+                all(st, params) && self.ty(st, ret, var)
+            }
+            Ty::Param { name: a } => name(a),
+            Ty::Logical { ty, form } => {
+                !ty.any_var(st, &out) && !form.any(&mut |t| !self.ty(st, t, var))
+            }
+            Ty::Any {
+                binders,
+                logicals,
+                body,
+            } => {
+                let kernel = self.kernel.scoped(in_any(self.types, binders));
+                let variables = kernel.scope_context(st);
+                let mut under = DeclarationScope {
+                    kernel: &kernel,
+                    types: &kernel.scope,
+                    logicals: self.logicals.clone(),
+                    variables: &variables,
+                };
+                let depth = under.logicals.len();
+                under.logicals.push(0);
+                // Each logical binder's type sees only the preceding ones.
+                for a in logicals {
+                    if a.any_var(st, &|x| under.outside(x, var)) {
+                        return false;
+                    }
+                    under.logicals[depth] += 1;
+                }
+                binders
+                    .iter()
+                    .flat_map(|b| &b.0)
+                    .flat_map(|e| e.types())
+                    .all(|t| under.ty(st, t, var))
+                    && under.ty(st, body, var)
+            }
+            _ => true,
+        }
+    }
+
+    /// The same for the evidence in a type (`evScoped`).
+    pub(super) fn ev(&self, st: &mut Store, e: &Ev, var: &dyn Fn(&str)) -> bool {
+        match e {
             Ev::Impl {
                 types,
                 indices,
                 reqs,
                 ..
             } => {
-                for t in types {
-                    t.free_names(st, inside, name, var);
-                }
-                for t in indices {
-                    t.any_var(st, &|x| {
-                        if !super::any_bound(inside, x) {
-                            var(x);
-                        }
-                        false
-                    });
-                }
-                for e in reqs {
-                    e.free_names(st, inside, name, var);
-                }
+                types.iter().all(|t| self.ty(st, t, var))
+                    && !indices
+                        .iter()
+                        .any(|t| t.any_var(st, &|x| self.outside(x, var)))
+                    && reqs.iter().all(|e| self.ev(st, e, var))
             }
-            Ev::Bound { recv, .. } => recv.free_names(st, inside, name, var),
+            Ev::Bound { recv, .. } => self.ty(st, recv, var),
         }
     }
 }

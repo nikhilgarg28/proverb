@@ -31,7 +31,7 @@ impl Flag for Pair {
     get = pair_get;
 }
 
-static LOOSE: Tag<; N> = true;
+static LOOSE: Tag<; N> = (true);
 
 fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
 

@@ -68,7 +68,7 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 }
 
 fn f() -> (result: val bool; pf: Eq.{1} Bool x Bool.true, x: Bool) {
-    return (true)
+    return (true; Eq.refl.{1} Bool Bool.true, Bool.true)
 }
 
 fn main() -> (result: val bool) {

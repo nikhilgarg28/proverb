@@ -10659,18 +10659,14 @@ fn parts_scoped<'a>(
     parts: impl IntoIterator<Item = Part<'a>>,
 ) -> Chk<()> {
     let found = std::cell::RefCell::new(vec![]);
-    let unknown_type = std::cell::Cell::new(false);
+    let scope = super::any::DeclarationScope::new(k, params);
+    let mut scoped = true;
     let mut known = crate::intern::FxSet::<std::borrow::Cow<'a, str>>::default();
     let mut inner: Vec<&str> = vec![];
     for part in parts {
         let var = |x: &str| {
             if !known.contains(x) && !inner.contains(&x) {
                 found.borrow_mut().push(x.to_owned());
-            }
-        };
-        let name = |x: &str| {
-            if !params.iter().any(|q| q.name == *x) {
-                unknown_type.set(true);
             }
         };
         // never satisfied, so that every name is read
@@ -10686,16 +10682,19 @@ fn parts_scoped<'a>(
             Part::Logical(a) => {
                 a.any_var(st, &all);
             }
-            Part::Type(t) => t.free_names(st, &[], &name, &var),
+            Part::Type(t) => scoped = scope.ty(st, t, &var),
             Part::Term(t) => {
                 t.any_var(st, &all);
             }
-            Part::Ev(e) => e.free_names(st, &[], &name, &var),
+            Part::Ev(e) => scoped = scope.ev(st, e, &var),
+        }
+        if !scoped {
+            break;
         }
     }
     let found = found.into_inner();
     // most declarations name no variable of a type parameter
-    let declared = !unknown_type.get()
+    let declared = scoped
         && (found.is_empty() || {
             let scope = k.scoped(params.to_vec()).scope_context(st);
             (found.iter()).all(|x| scope.iter().any(|e| e.0 == *x))

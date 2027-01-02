@@ -5578,6 +5578,15 @@ def signatureScopeCases : List TraitCase :=
     { name, sig := { ret := .owned .bool }, traits, fns := [("pair_get", pairGetSig), ("f", sig)]
       bodies := [("pair_get", pairGetBody), ("f", body)], body := yes, expect }
   let lemma_ (A : KTy) (params : List (String × Mode × Ty) := []) : Sig := { params, ret := .owned .bool, gives := [("pf", A)] }
+  let facts (name : String) (later : Bool) (expect : String) : TraitCase :=
+    let gives := [("x", KTy.ty boolTy), ("pf", isTrue (v "x"))]
+    let terms := [T, refl boolTy T]
+    declared name { ret := .owned .bool, gives := if later then gives.reverse else gives }
+      (.ret (.const (.bool true)) ((if later then terms.reverse else terms).map fun t => .term t)) expect
+  let hidden (name : String) (U : Ty) (expect := scope) : TraitCase :=
+    declared name { params := [("x", .shr, U)], ret := .owned .bool } yes expect
+  let logical (body : Ty) : Ty := .any [] [nat] body
+  let bound (body : Ty) : Ty := .any [([("Flag", [], [])], {})] [] body
   [ { name := "a result's fact names a variable of the body, and the caller has another", expect := scope
       sig := lemma_ (isTrue F), fns := [("pair_get", pairGetSig), ("bad", lemma_ (isTrue (v "Z")))]
       bodies := [("pair_get", pairGetBody), ("bad", .letE "Z" (.ty boolTy) T (.ret (.const (.bool true)) [.term (refl boolTy T)]))]
@@ -5598,7 +5607,8 @@ def signatureScopeCases : List TraitCase :=
       { params := [("p", .shr, tag (v "n")), ("n", .val, .logical nat .plain)], ret := .owned .bool } yes,
     declared "a logical parameter's type names a later one" { generic := [("h", isTrue (v "x")), ("x", .ty boolTy)], ret := .owned .bool } yes,
     declared "a need names the result" { needs := [{ name := "h", ty := isTrue (v "result") }], ret := .owned .bool } yes,
-    declared "a fact names a later one" { lemma_ (isTrue (v "x")) with gives := [("pf", isTrue (v "x")), ("x", .ty boolTy)] } yes,
+    facts "a fact names a later one" true scope,
+    facts "a fact names an earlier one" false "ok",
     declared "a fact names the final value of a parameter passed by `&`"
       (lemma_ (isTrue (v "final x")) [("x", .shr, .bool)]) yes,
     declared "a fact names the final value of a parameter passed by `&mut`, and the result"
@@ -5608,10 +5618,16 @@ def signatureScopeCases : List TraitCase :=
     declared "a parameter's type names an undeclared type" { params := [("x", .shr, .ptr (.param "U"))], ret := .owned .bool } yes,
     declared "a parameter's type is the snapshot of an undeclared type"
       { params := [("x", .shr, .logical (.ty (c "Nat")) (.snap (.param "U")))], ret := .owned .bool } yes,
-    declared "a trait value type's body names its logical binder"
-      { params := [("x", .shr, .any [] [nat] (tag (v (anyLogical 0 0))))], ret := .owned .bool } yes "ok",
-    declared "a trait value type's body names a logical binder that it doesn't have"
-      { params := [("x", .shr, .any [] [nat] (tag (v (anyLogical 0 1))))], ret := .owned .bool } yes,
+    hidden "a trait value type's body names its logical binder" (logical (tag (v (anyLogical 0 0)))) "ok",
+    hidden "a trait value type's body names a logical binder that it doesn't have" (logical (tag (v (anyLogical 0 1)))),
+    hidden "a logical binder with an extra suffix" (logical (tag (v "%anyl0.0::missing"))),
+    hidden "a logical binder with a leading zero" (logical (tag (v "%anyl00.0"))),
+    hidden "a logical binder used as a type" (logical (.ptr (.param (anyLogical 0 0)))),
+    hidden "a type binder with a leading zero" (bound (.ptr (.param "%any0.00"))),
+    hidden "a type binder with an undeclared associated name"
+      (bound (.tuple [.ptr (.param (anyBinder 0 0)), tag (v "%any0.0::Flag::Missing")])),
+    hidden "a nested trait value names the outer logical binder"
+      (logical (.any [] [] (tag (v (anyLogical 1 0))))) "ok",
     { name := "a body binds a name that belongs to its type parameter, and its type names that", expect := scope
       structs := [{ name := "Pf", indices := [("i", .ty boolTy)], fields := [("b", .bool), ("pf", .logical (isTrue (v "i")) .plain)], proofs := ["pf"] }]
       impls := [{ flagImpl with witness := F }], sig := lemma_ (isTrue F)
@@ -5676,6 +5692,10 @@ def declarationScopeCases : List TraitCase :=
   -- a declaration that nothing uses
   let plain (name : String) (expect := scope) : TraitCase := { name, sig := { ret := .owned .bool }, body := yes, expect }
   let holder (f : Ty) : StructDecl := { name := "Hold", fields := [("t", f)] }
+  let earlier (name x expect : String) : TraitCase :=
+    { plain name expect with structs := [{ name := "Hold", fields := [(x, .logical nat .plain), ("t", tag (v x))] }] }
+  let staticTag (name : String) (k : KTm) (expect : String) : TraitCase :=
+    { plain name expect with statics := [{ name := "LOOSE", ty := tag k, init := .fields [.const (.bool true)] }] }
   let indexed : TraitDecl := { name := "Tagged", interface := .lam (.sort 1) (.lam (c "Nat") boolTy), indices := [("k", nat)] }
   let loose (t : TraitDecl) : TraitDecl := { t with name := "Loose", interface := .lam (.sort 1) boolTy }
   -- `trait Family { type A<n: Nat>: Tagged<n>; }`, and the index that the evidence gives
@@ -5764,13 +5784,14 @@ def declarationScopeCases : List TraitCase :=
     { plain "a field names an undeclared type" with structs := [holder (.ptr (.param "U"))] },
     { plain "a field names a later field" with
       structs := [{ name := "Hold", fields := [("t", tag (v "n")), ("n", .logical nat .plain)] }] },
-    { plain "a field names an earlier field" "ok" with
-      structs := [{ name := "Hold", fields := [("n", .logical nat .plain), ("t", tag (v "n"))] }] },
+    earlier "a field names an earlier field" "n" "ok",
+    earlier "a field binds a name reserved for a type" "T::Flag" "core.syntax.functions",
+    earlier "a field binds a trait value binder name" "%any0.0" "core.syntax.functions",
     { plain "a payload names an undeclared type" with enums := [{ name := "Hold", variants := [("A", [.ptr (.param "U")])] }] },
     { plain "a union's field names an undeclared variable" with
       enums := [{ name := "Hold", union := true, variants := [("a", [tag (v "N")])] }] },
-    { plain "a static's type names an undeclared variable" with
-      statics := [{ name := "LOOSE", ty := tag (v "N"), init := .const (.bool true) }] },
+    staticTag "a static's type names an undeclared variable" (v "N") scope,
+    staticTag "a static's type has a literal index" (.nat 1) "ok",
     { plain "an implementation's trait index names an undeclared variable" with
       traits := [indexed], impls := [flagImpl, { name := "tagged_bool", ty := .bool, trait := "Tagged", witness := c "Bool.true", traitIndices := [v "Z"] }] },
     { plain "an associated type names a logical parameter of another one" with
