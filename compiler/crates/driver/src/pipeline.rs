@@ -172,6 +172,7 @@ pub struct Metadata {
     pending_std: PendingStd,
     pub files: Vec<SourceFile>,
     pub c_sources: proverb_backend_c::Sources,
+    pub rust_source: Option<Box<crate::rust_output::Source>>,
     /// Those of the program's functions.
     pub origins: Origins,
     pub tests: std::sync::Arc<crate::testing::TestList>,
@@ -1365,6 +1366,7 @@ pub fn load_in(
                 pending_std: Default::default(),
                 files: vec![],
                 c_sources: Default::default(),
+                rust_source: None,
                 origins: Default::default(),
                 tests: Default::default(),
                 inputs: SourcePaths::from_iter([path.clone()]),
@@ -1395,6 +1397,9 @@ pub fn load_in(
     let mut added_from = None;
     let mut link_arguments = vec![];
     let mut rust = None;
+    let rust_output = (options.emit == crate::build_options::Emit::Rust && !options.ahead)
+        .then(|| crate::rust_output::Library::select(package.as_ref()))
+        .transpose()?;
     let (resolved, inputs) = if let Some(package) = package {
         let graph = package.graph.reachable(package.root);
         link_arguments = crate::native::link_arguments(&graph.units)?;
@@ -1728,6 +1733,9 @@ pub fn load_in(
         }
     }
     source_entry(&resolved, &checked, options)?;
+    let rust_output = rust_output
+        .zip(added_from.as_ref().map(|(source, _)| source))
+        .map(|(library, source)| (library, source.clone()));
     let additions = match (&session, added_from, proverb_types::MadeCalls::of(&checked)) {
         (Some((_, state)), Some((source, files)), Some(calls)) if options.test_build => {
             Some(additions::TestBuild {
@@ -1844,6 +1852,11 @@ pub fn load_in(
             }
         }
     }
+    let rust_source = rust_output.map(|(library, source)| {
+        timings.measure("rust-typed", || {
+            Box::new(library.capture(&resolved, &checked, source, &report_wrappers))
+        })
+    });
     let report_positions = replay.as_ref().map(|_| checked.sigs.fns.position_work());
     // When `main` or a test takes roots, the host calls an entry that has
     // `start` grant them (RFC 0080 D7).
@@ -2074,6 +2087,7 @@ pub fn load_in(
             pending_std,
             files: source_files(resolved),
             c_sources,
+            rust_source,
             origins,
             tests,
             inputs,
