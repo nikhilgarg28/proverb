@@ -114,3 +114,8 @@ fn finish_after_separate_writes() {
     );
     runs::refused(&source.replace("a[1].write(6);", ""), "P0312", "let one");
 }
+
+#[test]
+fn fill_array_and_reborrow_after_a_write() {
+    runs::runs(include_str!("slot-image/array-loop.prvb"));
+}

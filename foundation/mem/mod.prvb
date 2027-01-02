@@ -1157,7 +1157,7 @@ pub logic fn map_slice<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     )
 }
 
-logic fn map_slice_at<A: ?Discard + ?Send, B: ?Discard + ?Send>(
+pub logic fn map_slice_at<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     x: Snap<[A]>,
     f: Snap<A> -> Snap<B>,
     bound: @(length(snapshots(x)) <= USIZE_MAX),
@@ -1536,8 +1536,17 @@ logic fn whole_lens<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     one: @(forall |y: Snap<B>| forall |z: Snap<B>| write(y) === write(z) ==> y === z),
     back: @(forall |y: Snap<B>| reinterprets<B, A>(y, write(y))),
     front: @(forall |y: Snap<B>| reinterprets<A, B>(write(y), y)),
-) -> @(whole_edit<A, B>(a, |x: Snap<A>| |y: Snap<B>| x === write(y))) {
-    let _same: @(forall |x: Snap<A>| forall |y: Snap<B>| x === write(y) <==> x === write(y)) = _;
+    post: Snap<A> -> Snap<B> -> Prop,
+    law: @(forall |x: Snap<A>| forall |y: Snap<B>| x === write(y) ==> post(x)(y)),
+) -> @(whole_edit<A, B>(a, |x: Snap<A>| |y: Snap<B>| x === write(y) && post(x)(y))) {
+    let _same: @(forall |x: Snap<A>| forall |y: Snap<B>| (x === write(y) && post(x)(y)) <==> x === write(y)) =
+        |x: Snap<A>, y: Snap<B>| {
+            let add: @(x === write(y) ==> (x === write(y) && post(x)(y))) = |e| {
+                let _p = law(x, y, e);
+                _
+            };
+            _
+        };
     let _law: @(
         exists |initial: Snap<B>|
             exists |setter: Snap<B> -> Snap<A>|
@@ -1545,7 +1554,7 @@ logic fn whole_lens<A: ?Discard + ?Send, B: ?Discard + ?Send>(
                     && (forall |y: Snap<B>| forall |z: Snap<B>| setter(y) === setter(z) ==> y === z)
                     && (forall |y: Snap<B>| reinterprets<B, A>(y, setter(y)))
                     && (forall |y: Snap<B>| reinterprets<A, B>(setter(y), y))
-                    && (forall |x: Snap<A>| forall |y: Snap<B>| x === write(y) <==> x === setter(y))
+                    && (forall |x: Snap<A>| forall |y: Snap<B>| (x === write(y) && post(x)(y)) <==> x === setter(y))
     ) = Exists::Witness(start) @ (Exists::Witness(write) @ _);
     prove!(_) by |g: Goal| g.open(names!(whole_edit)).check()
 }
@@ -1557,21 +1566,58 @@ logic fn whole_entry<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     first: @(write(start) === a),
     one: @(forall |y: Snap<B>| forall |z: Snap<B>| write(y) === write(z) ==> y === z),
     front: @(forall |y: Snap<B>| reinterprets<A, B>(write(y), y)),
+    post: Snap<A> -> Snap<B> -> Prop,
+    law: @(forall |x: Snap<A>| forall |y: Snap<B>| x === write(y) ==> post(x)(y)),
 ) -> @(
     layout_fits<A>()
         ==> layout_fits<B>()
-            ==> request<B>(|y: Snap<B>| reinterprets<A, B>(a, y), |y: Snap<B>| a === write(y))
+            ==> request<B>(|y: Snap<B>| reinterprets<A, B>(a, y), |y: Snap<B>| a === write(y) && post(a)(y))
 ) {
     let _h = subst(first, |x: Snap<A>| reinterprets<A, B>(x, start), front(start));
     let _equal = logical::sym(first);
-    let _one: @(forall |y: Snap<B>| a === write(y) ==> start === y) =
-        |y: Snap<B>| |h: @(a === write(y))| one(start)(y)(logical::trans(first, h));
+    let _valid = law(a, start, _equal);
+    let _one: @(forall |y: Snap<B>| (a === write(y) && post(a)(y)) ==> start === y) =
+        |y: Snap<B>| |h: @(a === write(y) && post(a)(y))| {
+            let eq: @(a === write(y)) = _;
+            one(start)(y)(logical::trans(first, eq))
+        };
     let here: @(
         exists |y: Snap<B>|
-            reinterprets<A, B>(a, y) && a === write(y)
-                && (forall |z: Snap<B>| a === write(z) ==> y === z)
+            reinterprets<A, B>(a, y) && (a === write(y) && post(a)(y))
+                && (forall |z: Snap<B>| (a === write(z) && post(a)(z)) ==> y === z)
     ) = Exists::Witness(start) @ _;
     prove!(_) by |g: Goal| g.open(names!(request)).check()
+}
+
+// Carry a consequence of the setter equation through both ends of
+// the loan. The conversion still has to prove the equation itself.
+pub fn view_mut_proved<A: ?Discard + ?Send, B: ?Discard + ?Send>(
+    owner: &mut A,
+    start: Snap<B>,
+    write: Snap<B> -> Snap<A>,
+    post: Snap<A> -> Snap<B> -> Prop,
+) -> (out: &mut B)
+    needs(
+        aligned: @(layout_align<B>() === layout_align<A>()),
+        first: @(write(start) === snap!(owner)),
+        one: @(forall |y: Snap<B>| forall |z: Snap<B>| write(y) === write(z) ==> y === z),
+        back: @(forall |y: Snap<B>| reinterprets<B, A>(y, write(y))),
+        front: @(forall |y: Snap<B>| reinterprets<A, B>(write(y), y)),
+        proof: @(forall |x: Snap<A>| forall |y: Snap<B>| x === write(y) ==> post(x)(y)),
+    )
+    gives(
+        @(post(snap!(owner))(snap!(out))),
+        @(post(snap!(final!(owner)))(snap!(final!(out)))),
+    )
+{
+    let a = snap!(owner);
+    let law = whole_lens<A, B>(a, start, write, aligned, first, one, back, front, post, proof);
+    let can: @(
+        parts_edit<A, B>(|x: Snap<A>| |y: Snap<B>| x === write(y) && post(x)(y))
+            || whole_edit<A, B>(a, |x: Snap<A>| |y: Snap<B>| x === write(y) && post(x)(y))
+    ) = Or::Right @ law;
+    edit_image<A, B>(&mut owner, |x: Snap<A>| |y: Snap<B>| x === write(y) && post(x)(y))
+        # (can, whole_entry<A, B>(a, start, write, first, one, front, post, proof))
 }
 
 pub fn view_mut_from<A: ?Discard + ?Send, B: ?Discard + ?Send>(
@@ -1591,14 +1637,8 @@ pub fn view_mut_from<A: ?Discard + ?Send, B: ?Discard + ?Send>(
         @(snap!(final!(owner)) === write(snap!(final!(out)))),
     )
 {
-    let a = snap!(owner);
-    let law = whole_lens<A, B>(a, start, write, aligned, first, one, back, front);
-    let can: @(
-        parts_edit<A, B>(|x: Snap<A>| |y: Snap<B>| x === write(y))
-            || whole_edit<A, B>(a, |x: Snap<A>| |y: Snap<B>| x === write(y))
-    ) = Or::Right @ law;
-    edit_image<A, B>(&mut owner, |x: Snap<A>| |y: Snap<B>| x === write(y))
-        # (can, whole_entry<A, B>(a, start, write, first, one, front))
+    view_mut_proved<A, B>(&mut owner, start, write, |x: Snap<A>| |y: Snap<B>| x === write(y))
+        # (aligned, first, one, back, front, _)
 }
 
 pub fn view_mut_with<A: ?Discard + ?Send, B: ?Discard + ?Send>(
@@ -2168,7 +2208,7 @@ logic fn text_bytes(x: Snap<str>) -> List<Snap<u8>> {
 }
 
 #[attr(Lang { item: "bytes.elements" })]
-logic fn elements<T: ?Discard + ?Send, const N: usize>(x: Snap<[T; N]>) -> List<Snap<T>> {
+pub logic fn elements<T: ?Discard + ?Send, const N: usize>(x: Snap<[T; N]>) -> List<Snap<T>> {
     ..
 }
 
@@ -2838,7 +2878,7 @@ pub logic fn sequence<T: ?Send + IntoBytes>(xs: List<Snap<T>>) -> List<Snap<u8>>
 
 // Each array snapshot carries the count of its list.
 #[attr(Lang { item: "bytes.element_count" })]
-logic fn element_count<T: ?Discard + ?Send, const N: usize>(x: Snap<[T; N]>) -> @(
+pub logic fn element_count<T: ?Discard + ?Send, const N: usize>(x: Snap<[T; N]>) -> @(
     len(elements<T, N>(x)) === N
 ) {
     ..
@@ -7744,7 +7784,7 @@ logic fn same_elements<T: ?Discard + ?Send, const N: usize>(
 }
 
 // Equal array snapshots follow from pointwise equality, including N = 0.
-logic fn same_array<T: ?Discard + ?Send, const N: usize>(
+pub logic fn same_array<T: ?Discard + ?Send, const N: usize>(
     x: Snap<[T; N]>,
     y: Snap<[T; N]>,
     at: @(forall |i: Nat| i < N ==> x[i] === y[i]),
@@ -10665,4 +10705,12 @@ pub logic fn empty_array<T: ?Discard + ?Send, const N: usize>(
     zero: @(N === 0),
 ) -> Snap<[T; N]> {
     array_of<T, N>(List::Nil, sym(zero))
+}
+
+pub logic fn same_slice_at<T: ?Discard + ?Send>(
+    x: Snap<[T]>, y: Snap<[T]>,
+    size: @(length(snapshots(x)) === length(snapshots(y))),
+    at: @(forall |i: Nat| i < length(snapshots(x)) ==> i < length(snapshots(y)) ==> x[i] === y[i]),
+) -> @(x === y) {
+    same_slice<T>(x, y, same_list(snapshots(x))(snapshots(y), size, at))
 }
