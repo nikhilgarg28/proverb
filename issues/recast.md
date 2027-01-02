@@ -20,12 +20,12 @@ unchanged remains an alternative.
    consider it with this RFC. The latter blocks acceptance on the
    outstanding representation and trust questions. Neither choice
    follows from the proofs for parts 1–7.
-2. **Order.** Start with proof fields and facts from conditions, then
-   library entry points on current evidence, then data and padding,
-   then pointers, loans and cells (recommended). Alternatively start
-   with the model of byte descriptions and defer all API work. The
-   first order tests the interface sooner. The second avoids a temporary
-   adapter. Both require explicit authorization before any build.
+2. **First API milestone.** [Use current primitives first](../design/decisions/recast-api-first.md).
+   Address proof fields and integer snapshot facts together before the
+   first usable API (recommended), or start with maps that apply to
+   every value and defer branch-dependent conversions. The latter
+   exposes fewer cases to early callers. The detailed gates and start
+   of implementation still need approval.
 3. **Protection and alignment.** Use `lent` on each conversion for an
    ordered subsequence, require `keeps` for exact uses and prove
    `aligned` at the place (recommended). Alternatively put both
@@ -82,3 +82,8 @@ unchanged remains an alternative.
 Added proposed rules and paired examples. The sequential proof experiment
 distinguishes exact restoration of storage and duties from the mutable
 lens laws. The choices above are open.
+
+### 2027-01-02, implementation order
+
+Exercise the library APIs over current primitives before changing the
+compiler's representation primitives. This settles the order only.

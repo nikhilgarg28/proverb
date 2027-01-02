@@ -25,7 +25,7 @@ The design discussion settled on a library value with `when`, `map` and
 `Vec::transmute_by`, operations on whole storage runs, and a separate
 check with a fact. This is the working direction, pending acceptance.
 The precise protection and alignment evidence, mutable restoration laws,
-the fallible vector method, the word *slot*, part 8 and the build order
+the fallible vector method, the word *slot*, part 8 and individual build gates
 remain proposals. The [decision issue](../../issues/recast.md) separates them.
 
 **Decisions affected.** Part 7 would replace the split between
@@ -572,7 +572,18 @@ For containers with holes, first try a library proof by induction over
 uniform runs. If a Corp cannot admit the intermediate states, the
 single-run operation does not authorize that change.
 
-Proposed build gates, subject to a separate decision:
+## Build order
+
+[API first](../decisions/recast-api-first.md). Make the library interface
+usable with current compiler primitives so callers can exercise it before
+changing representation evidence. Keep the existing restrictions visible.
+For example, the first version can express a conversion between two
+records with matching fields. It cannot promise the mixed-width example
+until it can prove the required byte relation. Do not silently strengthen
+what the current primitives authorize.
+
+The individual gates below remain proposals. The two general proof gaps
+in the first gate require separate approval.
 
 1. Proof fields and facts about integer snapshots. Check a logical
    record with a dependent proof and a conversion guarded by a branch

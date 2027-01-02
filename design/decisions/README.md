@@ -383,6 +383,7 @@ when it is out of date.
 | [Generics and Proverb types that implement Rust traits are designed before either is built](proverb-types-in-rust-first.md) | 2027-01-01 00:45Z | RFC 0234, which is a draft | — |
 | [Quality first; no hacks; general patterns, never per-case patches](quality-first-no-hacks.md) | 2026-12-08 | all | D4 |
 | [Built-in integer range `for` retired; always std `Range` iterator (RFC 0041)](range-for-via-std-range.md) | 2026-12-09 18:44Z | ch41 | D30 |
+| [Exercise the Recast library APIs on existing compiler primitives before improving those primitives](recast-api-first.md) | 2027-01-02 08:46Z | RFC 0258 build order | — |
 | [Lending sugar applies only to method receivers and general scope access syntax is deferred](receiver-lending.md) | 2026-12-20 | ops.deref.dot, fn.method.receiver | — |
 | [PROVISIONAL (agent): `&R` logic parameter = snapshot only (coordinator, under delegation)](ref-logic-parameter-is-snapshot.md) | 2026-12-16 02:11Z | ch05 | D104 |
 | [`RefCell` is not added for now, and `Cell<T>` is used as in Rust and has no borrow methods](refcell-is-left-for-later.md) | 2026-12-31 06:50Z | `std.cell.local` (proposed) | — |
