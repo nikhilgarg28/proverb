@@ -11570,6 +11570,28 @@ mod graph_tests {
         }
     }
 
+    /// The entries that a type parameter brings read a model. The same entries
+    /// as a judgement's own do not, whichever of the two is asked about first.
+    #[test]
+    fn a_model_is_read_only_through_a_type_in_scope() {
+        let st = &mut crate::chapter13::new_store();
+        let k = Kernel::new(st, crate::chapter13::prelude());
+        let param: TyParam = serde_json::from_str(r#"{"name": "T"}"#).unwrap();
+        let within = k.scoped(vec![param]);
+        let (t, model) = (mk::var(st, "T"), mk::var(st, &model_name("T")));
+        let x = mk::var(st, "x");
+        let read = mk::model(st, x, model);
+        let (of_t, of_model) = (LogicalTy::Ty { r#type: t }, LogicalTy::Ty { r#type: model });
+        let own = [("x".to_string(), of_t.clone())];
+        let mut all = within.scope_context(st).to_vec();
+        all.extend(own.iter().cloned());
+        for _ in 0..2 {
+            assert!(within.has_type(st, &own, &read, &of_model));
+            assert!(k.has_type(st, &all, &x, &of_t));
+            assert!(!k.has_type(st, &all, &read, &of_model));
+        }
+    }
+
     /// Two bodies each have a store over the library's, so an id one gave a
     /// term can be another term's in the other.
     #[test]
