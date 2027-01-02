@@ -522,8 +522,8 @@ loses ordinary discovery.
 [Cargo discovery](https://doc.rust-lang.org/cargo/reference/cargo-targets.html#target-auto-discovery)
 and [nextest isolation](https://nexte.st/docs/design/how-it-works/).
 
-## Decision
+## Unresolved questions
 
-Nikhil [accepted RFC 0248](../decisions/print-checked-crates-as-rust.md)
+None. Nikhil [accepted RFC 0248](../decisions/print-checked-crates-as-rust.md)
 on 2027-01-02, including ambient `Malloc` and the test unwind exception.
 [All questions are closed.](../../issues/readable-rust-output.md)
