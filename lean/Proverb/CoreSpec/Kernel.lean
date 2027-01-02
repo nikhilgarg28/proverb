@@ -6058,7 +6058,8 @@ def isSend (P : Program) (t : Ty) : Bool :=
 /-- The type has the classes the parameter `q` asks for
 (`core.check.instance`). -/
 def hasClasses (P : Program) (q : TyParam) (t : Ty) : Bool :=
-  q.const || ((!q.copy || isCopy P t) && (q.maybeLinear || isDiscardF P 64 t) && (q.maybeLocal || isSend P t))
+  q.const || ((!q.phantom || isPhantom P t) && (!q.copy || isCopy P t) &&
+    (q.maybeLinear || isDiscardF P 64 t) && (q.maybeLocal || isSend P t))
 
 /-- The types an evidence gives to the parameters of the implementations it
 names have the classes those ask for (`core.check.evidence`). -/
