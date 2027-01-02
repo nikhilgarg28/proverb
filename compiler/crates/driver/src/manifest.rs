@@ -7,7 +7,7 @@ mod lockfile;
 mod patches;
 mod resolution;
 pub mod rust_crates;
-mod rust_toolchain;
+pub(crate) mod rust_toolchain;
 mod script;
 mod sources;
 mod workspace;
