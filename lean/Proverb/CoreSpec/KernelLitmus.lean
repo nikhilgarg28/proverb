@@ -5254,11 +5254,13 @@ def declarationScopeCases : List TraitCase :=
     { plain "an implementation's trait index names an undeclared variable" with
       traits := [indexed], impls := [flagImpl, { name := "tagged_bool", ty := .bool, trait := "Tagged", witness := c "Bool.true", traitIndices := [v "Z"] }] },
     { plain "an associated type names a logical parameter of another one" with
-      traits := [loose { name := "", interface := star, assocs := ["A", "B"], assocParams := [("A", [("k", .logical nat .plain)])] }]
-      impls := [flagImpl, { name := "loose_bool", ty := .bool, trait := "Loose", witness := c "Bool.true",
+      traits := [loose { name := "", interface := star, assocs := ["A", "B"], assocParams := [("A", [("k", .logical nat .plain)])] }],
+      impls := [flagImpl, {
+        name := "loose_bool", ty := .bool, trait := "Loose", witness := c "Bool.true"
         assocTys := [("A", tag (v "k")), ("B", tag (v "k"))], assocBinders := [("A", ["k"])] }] },
     { plain "the type of an associated type's logical parameter names one of another" with
-      traits := [loose { name := "", interface := star, assocs := ["A", "B"],
+      traits := [loose {
+        name := "", interface := star, assocs := ["A", "B"]
         assocParams := [("A", [("k", .logical nat .plain)]), ("B", [("t", tag (v "k"))])] }] },
     { plain "an implementation's receiver names an undeclared type" with
       traits := [loose { name := "", interface := star }],
