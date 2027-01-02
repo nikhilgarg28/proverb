@@ -1,0 +1,18 @@
+logic fn f(x: bool) -> bool {
+    if x {
+        x
+    } else {
+        x
+    }
+}
+
+logic fn t(a: bool) -> @(
+    unfold!(f(a))
+        === if a {
+            true
+        } else {
+            false
+        }
+) {
+    _
+}

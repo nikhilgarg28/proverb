@@ -408,11 +408,11 @@ impl Sigs {
         let reader = Reader::new(resolved);
         let mut revised = Revised::default();
         let old = self.rows_of(positions, known.iter().chain(&changes.gone))?;
-        let impl_equalities = |sigs: &Self| {
+        let impl_conditions = |sigs: &Self| {
             let mut impls = sigs.impls.unrecorded().iter();
-            impls.any(|imp| !imp.equalities.is_empty())
+            impls.any(|imp| !imp.equalities.is_empty() || imp.generics.iter().any(|g| g.closed))
         };
-        let had_equalities = impl_equalities(self);
+        let had_conditions = impl_conditions(self);
 
         let generated = |sigs: &Self, i: usize| {
             let receiver = sigs.impls.unrecorded()[i].self_ty;
@@ -505,7 +505,7 @@ impl Sigs {
             self.index_impl(i);
             revised.reaches(self.sets_of(i), generated(self, i));
         }
-        if (!old.impls.is_empty() || !impls.is_empty()) && impl_equalities(self) != had_equalities {
+        if (!old.impls.is_empty() || !impls.is_empty()) && impl_conditions(self) != had_conditions {
             return None;
         }
         revised.settle();

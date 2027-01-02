@@ -1,0 +1,13 @@
+//~ exit 42
+use std::marker::Closed;
+struct W<T> { t: T }
+trait Tr { fn go(&self) -> u32; }
+trait Sub: Tr {}
+impl<T: Closed> Tr for W<T> { fn go(&self) -> u32 { 42 } }
+impl<T: Closed> Sub for W<T> {}
+fn use_it<S: Sub>(s: &S) -> u32 { s.go() }
+fn through<T: Closed>(t: T) -> u32 { let w = W { t }; let _a = w.go(); use_it(&w) }
+struct D<T: Closed> { t: T }
+impl<T: Closed> Drop for D<T> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }
+fn made<T: Closed>(t: T) -> u32 { let _d = D { t }; 1 }
+fn main() -> u32 { let _n = made(3u32); let _b = through(true); through(1u32) }

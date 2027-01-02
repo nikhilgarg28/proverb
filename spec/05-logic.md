@@ -129,8 +129,9 @@ logic fn lt_trans(a: Int, b: Int, c: Int, ab: @(a < b), bc: @(b < c)) -> @(a < c
 ```
 
 r[logic.fn.total]
-Every recursive call of a logic fn is on a structurally smaller part of a
-parameter, exposed by a `match`, or it decreases a measure declared with
+For a logic fn that calls itself, one fixed order of its parameters must give
+structural descent at every recursive call ([logic.fn.total.nested](33-proposed-recursive-logical-types.md)),
+or every recursive call must decrease a measure declared with
 `#[decreases(e)]`, where `e` is a `Nat` or an `Int`. At each recursive call
 the measure must be smaller, and for an `Int` non-negative; both are proof
 obligations. There is no mutual recursion for now. Recursion on a proof of a
@@ -486,6 +487,16 @@ An equation `x === y` between two values of one struct also gives
 `x`, of `y`, or of a value that such equations link to them. A field that
 nothing reads gives no fact, and neither does one whose type depends on
 another field.
+
+A known `p || q`, `p ==> q`, `p <==> q` or `!(p && q)` can decide one
+part from the other even if unrelated facts contradict each other.
+A step that uses a denial of one part needs a proof of the formula
+that did not use that part. A step that uses a part likewise needs a
+proof that did not use its denial. For example, a proof of `p || q` built
+from `p` cannot be used with `!p` to give `q`. An equation transporting
+that proof preserves this restriction. A separate proof of the formula
+suffices even if the hole first built it from a part.
+[RFC 0255](../design/rfcs/0255-independent-facts.md)
 
 Facts that contradict each other prove the goal `False` and no other
 goal. A fact of type proposition `False` in scope has the same effect.

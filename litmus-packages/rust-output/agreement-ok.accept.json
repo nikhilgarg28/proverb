@@ -1,0 +1,14 @@
+{
+  "question": "Can a feature change the contract a checked call uses?",
+  "spec": [
+    "rustout.agreement"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "fn id(x: u32) -> u32 { x }\n",
+    "app/request.txt": "A dependency's compact feature changes the upper bound from 8 to 4. The caller uses 6.\n",
+    "app/candidate.txt": "Require a compile-time match of the checked bound. Stop when the consumer selects compact.\n"
+  }
+}

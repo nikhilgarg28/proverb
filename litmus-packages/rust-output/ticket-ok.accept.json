@@ -1,0 +1,16 @@
+{
+  "question": "Can a safe Rust client receive this plain ticket number?",
+  "spec": [
+    "rustout.forget"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "#[derive(Copy)]\npub extern \"C\" struct Ticket { pub n: u32 }\npub extern \"C\" fn make() -> Ticket { Ticket { n: 1 } }\n",
+    "app/client.rs": "fn main() { assert_eq!(demo::make().n, 1); }\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "RFC 0248 proposes an explicit language after extern. Its grammar is pending."
+  }
+}
