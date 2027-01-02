@@ -6528,7 +6528,13 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
             t.name
         );
         let lead = super::kernel::lead(st, t);
-        k.declaration_levels(st, &t.name, &lead, &t.indices, [])?;
+        let fixed_types = t
+            .supers
+            .iter()
+            .chain(&t.super_dicts)
+            .chain(t.assoc_bounds.iter().map(|(_, bound)| bound))
+            .flat_map(|bound| bound.bindings.iter().map(|(_, ty)| ty));
+        k.declaration_levels(st, &t.name, &lead, &t.indices, fixed_types)?;
         for (m, sig) in &t.members {
             need!(
                 !sig.type_params.iter().any(|p| p.any_level),

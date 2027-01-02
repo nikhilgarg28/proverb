@@ -2249,6 +2249,62 @@ def lawCases : List TraitCase :=
         traits := [{ faithful with params := ["A"], modelFns := [], interface := .lam (.sort 1) (.lam (.sort 1) (c "Bool")) }]
         impls := [flagImpl, { forBool with args := [.const (.lit 4)], witness := c "Bool.true" }] } ]
 
+/-- A trait's own bounds give types that must be well formed in its scope. -/
+def fixedBoundLevelCases : List TraitCase :=
+  let wrap : StructDecl :=
+    { name := "LevelArgument", typeParams := [{ name := "A" }], fields := [("b", .bool)], plain := true }
+  let base : TraitDecl :=
+    { name := "FixedLevel", assocs := ["Item"], interface := .lam (.sort 1) (.lam (.sort 1) boolTy) }
+  let fixed (argument : Ty) : Bound :=
+    { trait := base.name, bindings := [("Item", .named wrap.name [argument] [] [])] }
+  let sub : TraitDecl := { name := "FixedLevelSub", interface := .lam (.sort 1) boolTy }
+  let case (name : String) (t : TraitDecl) (expect : String) : TraitCase :=
+    { name := "fixed bound level, " ++ name, traits := [base, t], structs := [wrap]
+      sig := callerSig, body := retBool true, expect }
+  let bad := fixed (.logical (.ty (.sort 1)) .plain)
+  let err := "core.level.check"
+  [ case "a supertrait fixes a well-formed type" { sub with supers := [fixed .bool] } "ok",
+    case "a supertrait fixes a type with an argument at the wrong level" { sub with supers := [bad] } err,
+    case "a dictionary fixes a type with an argument at the wrong level"
+      { sub with supers := [{ trait := base.name }], superDicts := [bad]
+                 interface := .lam (.sort 1) (.lam boolTy boolTy) } err,
+    case "an associated type bound fixes a type with an argument at the wrong level"
+      { sub with assocs := ["Other"], assocBounds := [("Other", bad)]
+                 interface := .lam (.sort 1) (.lam (.sort 1) boolTy) } err ]
+
+/-- A term binder for `Measure` uses the argument's snapshot type. The
+interface also receives the model function of the associated type `Item`
+and the const argument `N`. -/
+def interfaceOrderCases : List TraitCase :=
+  let nat := c "Nat"
+  let law (A I M model measure n : KTm) : KTm :=
+    let up (i : Nat) (t : KTm) := t.lift i 0
+    let item : KTm := .app (up 2 model) (.bound 0)
+    .pi A (.pi (up 1 I) (.pi (eq (up 2 M) item item)
+      (eq nat (.app (up 3 measure) (.bound 2)) (up 3 n))))
+  let sort := KTm.sort 1
+  let fits : KTm := .app (c (fitsName 64 false)) (.bound 0)
+  let contract := law (.bound 7) (.bound 3) (.bound 4) (.bound 2) (.bound 5) (.bound 1)
+  let constArgs : KTm := .lam nat (.lam fits contract)
+  let itemArgs : KTm := .lam sort (.lam sort (.lam (.pi (.bound 0) (.bound 2)) constArgs))
+  let assocArgs : KTm := .lam (.pi (.bound 1) nat) itemArgs
+  let interface : KTm := .lam sort (.lam sort (.lam sort (.lam (.pi (.bound 0) (.bound 2)) assocArgs)))
+  let measured : TraitDecl :=
+    { name := "Measured", params := ["A", "N"], paramDecls := [{ name := "A" }, { name := "N", const := true }]
+      assocs := ["Measure", "Item"], modelFns := ["A", "Item"], interface }
+  let item := assocName "T" measured.name "Item"
+  let measure := assocName "T" measured.name "Measure"
+  let bound : Bound := { trait := measured.name, args := [.param "A", .const (.lit 4)] }
+  let case (name : String) (n : Nat) (expect : String) : TraitCase :=
+    { name := "interface order, " ++ name, traits := [measured]
+      sig := { typeParams := [{ name := "A" }, { name := "T", bounds := [bound] }]
+               params := [], ret := .owned .bool
+               gives := [("pf", .ty (law (v "A") (v item) (v (modelName item)) (v (modelFnName item))
+                 (v (modelName measure)) (.nat n)))] }
+      body := .ret (.const (.bool true)) [.term (v (dictName "T" measured.name))], expect }
+  [case "a measure over an argument snapshot and a model of an associated type" 4 "ok",
+   case "a measure at a different const argument" 5 "core.check.join"]
+
 /-- The structural model of a value (`KTm.model`) is not its model when it
 is modeled through a struct with its own model, wherever that struct is. -/
 def ownModelCases : List TraitCase :=
@@ -2677,7 +2733,7 @@ def traitCases : List TraitCase := blanketCases ++ openedBoundCases ++ projected
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ askCases ++ genericImplCases ++ standInCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ superProjectionCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ dictBindingCases ++ defaultCases ++ indexCases ++ recursiveCases ++ selfFactCases ++ groupFactCases ++ lawCases
+    expect := "fn.erase" }] ++ binderCases ++ askCases ++ genericImplCases ++ standInCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ superProjectionCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ dictBindingCases ++ defaultCases ++ indexCases ++ recursiveCases ++ selfFactCases ++ groupFactCases ++ lawCases ++ fixedBoundLevelCases ++ interfaceOrderCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/
