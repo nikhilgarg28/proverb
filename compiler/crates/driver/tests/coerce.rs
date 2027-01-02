@@ -2182,6 +2182,64 @@ fn record_slice_views_keep_the_count_including_at_zero_stride() {
 }
 
 #[test]
+fn exclusive_slices_and_nested_arrays_of_records_change_in_place() {
+    runs::runs(include_str!("coerce/record-grids.prvb"));
+}
+
+#[test]
+fn rows_of_records_with_another_layout_are_refused() {
+    // Another field type, and another order.
+    for fields in ["x: u32, y: bool", "y: u8, x: u32"] {
+        for (from, to, method) in [
+            ("&mut [Local]", "&mut [Wire]", "coerce_mut"),
+            ("[[Local; 2]; 3]", "[[Wire; 2]; 3]", "coerce"),
+        ] {
+            runs::refused(
+                &format!(
+                    "use foundation::mem::Coerce;\n\
+                     #[repr(C)] struct Local {{ a: u32, b: u8 }}\n\
+                     #[repr(C)] struct Wire {{ {fields} }}\n\
+                     fn turn(xs: {from}) -> {to} {{ xs.{method}() }}\n\
+                     fn main() {{}}\n"
+                ),
+                "P0312",
+                "do not match",
+            );
+        }
+    }
+}
+
+#[test]
+fn a_mutable_slice_cannot_expose_a_field_with_a_proof() {
+    runs::refused(
+        r#"
+use foundation::mem::Coerce;
+#[repr(C)] struct Owner { n: u32, ok: @(n !== 0) }
+#[repr(C)] struct Raw { n: u32 }
+fn open(xs: &mut [Owner]) -> &mut [Raw] { xs.coerce_mut() }
+fn main() {}
+"#,
+        "P0312",
+        "",
+    );
+}
+
+#[test]
+fn rows_of_another_length_do_not_match() {
+    runs::refused(
+        r#"
+use foundation::mem::Coerce;
+#[repr(C)] struct Local { a: u32 }
+#[repr(C)] struct Wire { x: u32 }
+fn turn(xs: [[Local; 2]; 3]) -> [[Wire; 3]; 2] { xs.coerce() }
+fn main() {}
+"#,
+        "P0312",
+        "",
+    );
+}
+
+#[test]
 fn a_symbolic_slice_needs_stride_agreement_even_with_an_element_proof() {
     // A pointwise image and an alignment bound cannot certify an
     // arbitrary stride, particularly for an empty slice.
