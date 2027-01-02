@@ -8691,7 +8691,8 @@ def Program.names (P : Program) : List (String × List String × List String) :=
   let ofBody (b : Stmt KTm KTy) := (stmtNames b (types := true), stmtNames b)
   P.sigs.map (fun f => (f.1, sigNames f.2, [])) ++ P.bodies.map (fun b => (b.1, ofBody b.2))
     ++ P.erasedFns.map (fun e => (e.1, (e.2.2.map ofBody).getD ([], [])))
-    ++ List.map (fun (d, xs) => (d, xs, [])) ( P.structs.map (fun d => (d.name, d.typeParams.map (·.name) ++ d.indices.map (·.1)))
+    ++ List.map (fun (d, xs) => (d, xs, [])) ( P.structs.map (fun d =>
+      (d.name, d.typeParams.map (·.name) ++ d.indices.map (·.1) ++ d.fields.map (·.1)))
     ++ P.enums.map (fun d => (d.name, d.typeParams.map (·.name)))
     ++ P.traits.map (fun t => (t.name, t.params ++ t.indices.map (·.1) ++ t.members.flatMap (sigNames ·.2)
       ++ t.assocParams.flatMap (·.2.map (·.1))))
@@ -8877,48 +8878,56 @@ where
     | .const n => lenOk P scope n
     | T => constArgsOk P scope T
 
+/-- The logical binders of enclosing trait values, innermost first. A logical
+binder supplies just its own variable. A type binder supplies the variables
+of its actual bounds, like any other type parameter in `scopeContext`. -/
+private def outside (P : Program) (known : String → Bool) (inside : List Nat) (x : String) : Bool :=
+  if !x.startsWith "%any" then !known x
+  else if x.startsWith "%anyl" then
+    !inside.zipIdx.any fun (n, d) => (List.range n).any fun j => x == anyLogical d j
+  else !(scopeContext P).any (·.1 == x)
+
 mutual
-/-- Every type and const parameter that the type names is one of `types`, and
-every variable of a term or logical type in it satisfies `known`, except for
-the binders of the trait value types around it (`anyBound`). -/
-partial def tyScoped (types : List TyParam) (known : String → Bool) (T : Ty)
-    (inside : List (Nat × Nat) := []) : Bool :=
-  let name (a : String) : Bool := types.any (·.name == a) || anyBound inside a
-  let out (inside : List (Nat × Nat)) (x : String) : Bool := !(known x || anyBound inside x)
-  let all (inside : List (Nat × Nat)) (Ts : List Ty) : Bool := Ts.all (tyScoped types known · inside)
+/-- Type positions name only type parameters. Entering a trait value adds
+its type binders to the scope and shifts enclosing ones one level out. -/
+partial def tyScoped (P : Program) (known : String → Bool) (T : Ty)
+    (inside : List Nat := []) : Bool :=
+  let name (a : String) : Bool := P.scope.any (·.name == a)
+  let out := outside P known inside
+  let all (Ts : List Ty) : Bool := Ts.all (tyScoped P known · inside)
   let len : Len → Bool
     | .lit _ => true
     | .param a => name a
   let rec form : Form KTm KTy → Bool
     | .plain => true
-    | .snap T | .model T | .self T => tyScoped types known T inside
+    | .snap T | .model T | .self T => tyScoped P known T inside
     | .parts fs => fs.all form
   match T with
   | .param a => name a
   | .const n => len n
-  | .array T n => len n && all inside [T]
-  | .ptr T | .static T | .slice T => all inside [T]
-  | .tuple Ts .. => all inside Ts
+  | .array T n => len n && all [T]
+  | .ptr T | .static T | .slice T => all [T]
+  | .tuple Ts .. => all Ts
   | .named _ Ts is es | .assoc _ _ Ts is es =>
-    all inside Ts && is.all (fun t => !t.anyVar (out inside)) && es.all (evScoped types known · inside)
-  | .fnPtr _ Ts R | .externFn _ Ts R => all inside (R :: Ts)
-  | .logical A f => !A.anyVar (out inside) && form f
+    all Ts && is.all (fun t => !t.anyVar out) && es.all (evScoped P known · inside)
+  | .fnPtr _ Ts R | .externFn _ Ts R => all (R :: Ts)
+  | .logical A f => !A.anyVar out && form f
   | .any bs ls body =>
-    let types := bs.length
-    let under := (types, ls.length) :: inside
-    (bs.all fun b => b.1.all fun e => all under (e.2.1 ++ e.2.2.map Prod.snd)) &&
+    let under := P.inAny bs
+    let ok (T : Ty) := tyScoped under known T (ls.length :: inside)
+    (bs.all fun b => b.1.all fun e => (e.2.1 ++ e.2.2.map Prod.snd).all ok) &&
       -- the type of a logical binder names only the ones before it
-      (ls.zipIdx.all fun (A, j) => !A.anyVar (out ((types, j) :: inside))) && all under [body]
+      (ls.zipIdx.all fun (A, j) => !A.anyVar (outside under known (j :: inside))) && ok body
   | _ => true
 
 /-- The same for the evidence in a type. -/
-partial def evScoped (types : List TyParam) (known : String → Bool) (e : Ev)
-    (inside : List (Nat × Nat) := []) : Bool :=
+partial def evScoped (P : Program) (known : String → Bool) (e : Ev)
+    (inside : List Nat := []) : Bool :=
   match e with
   | .impl _ Ts is reqs =>
-    Ts.all (tyScoped types known · inside) && is.all (fun t => !t.anyVar fun x => !(known x || anyBound inside x))
-      && reqs.all (evScoped types known · inside)
-  | .bound T .. => tyScoped types known T inside
+    Ts.all (tyScoped P known · inside) && is.all (fun t => !t.anyVar (outside P known inside))
+      && reqs.all (evScoped P known · inside)
+  | .bound T .. => tyScoped P known T inside
 end
 
 /-- A part of a declaration, in the order in which its names are declared. -/
@@ -8945,9 +8954,9 @@ def partsScoped (P : Program) (parts : List Part) : Bool := Id.run do
     let ok := match part with
       | .name _ | .within _ => true
       | .logical A => !A.anyVar (!declared ·)
-      | .type T => tyScoped P.scope declared T
+      | .type T => tyScoped P declared T
       | .term t => !t.anyVar (!declared ·)
-      | .ev e => evScoped P.scope declared e
+      | .ev e => evScoped P declared e
     unless ok do return false
     match part with
     | .name x => known := known.insert x
