@@ -1518,6 +1518,24 @@ fn fields_lie_where_every_kind_of_code_looks_for_them() {
     assert_source_returns_42(include_str!("source-runs/field-order.prvb"));
 }
 
+/// A parameter behind a pointer can use a byte as its pointee. The whole
+/// pointer still takes a word when it is the argument of another struct.
+#[test]
+fn shared_layout_preserves_a_pointer_inside_a_type_argument() {
+    assert_source_returns_42(
+        "use foundation::mem::size_of; \
+         struct Slot<U> { mark: u8, value: U } \
+         fn check<T>(s: &Slot<Option<Ptr<T>>>) -> u32 { \
+             if size_of<Slot<Ptr<T>>>() != size_of<Slot<Ptr<u8>>>() { return 1; } \
+             s.mark as u32 \
+         } \
+         fn main() -> u32 { \
+             let s: Slot<Option<Ptr<u32>>> = Slot { mark: 42, value: Option::None }; \
+             check(&s) \
+         }",
+    );
+}
+
 /// No function works out the order of fields when it runs where every type gives the
 /// same, as in `Vec`, or where the caller knows it.
 #[test]

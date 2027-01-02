@@ -1098,6 +1098,11 @@ partial def form (isOpen : Kernel.Ty → Bool) (t : Kernel.Ty) : Except String (
       else (·.flatMap (·.2)) <$> enumVariants P t
     for u in parts do
       if (← form isOpen u).isNone then return none
+    -- A parameter can stand for a byte here, but a compound argument can
+    -- itself be stored inline. Preserve its shape, e.g. Wrap (Ptr T).
+    -- If it has no closed runtime type, use the dynamic layout instead.
+    if args.any (fun a => isOpen a && !(a matches .param _)) then
+      return (rty P t).toOption
     let args ← args.mapM fun a => if isOpen a then pure byte else rty P a
     pure (some (.named n args []))
   | _ => pure none

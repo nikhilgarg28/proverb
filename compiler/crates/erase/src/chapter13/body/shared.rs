@@ -198,6 +198,15 @@ fn form(cx: &Cx<'_>, t: &Ty, open: &dyn Fn(&Ty) -> bool) -> Result<Option<RTy>> 
                     return Ok(None);
                 }
             }
+            // In Slot<Ptr<T>> the pointer itself is stored inline. Only
+            // its pointee may shrink to a byte. Keep compound arguments
+            // intact or fall back to a dynamic layout if still open.
+            if args
+                .iter()
+                .any(|a| open(a) && !matches!(a, Ty::Param { .. }))
+            {
+                return Ok(cx.rty(t).ok());
+            }
             let args = args.iter().map(|a| match open(a) {
                 true => Ok(byte),
                 false => cx.rty(a),
