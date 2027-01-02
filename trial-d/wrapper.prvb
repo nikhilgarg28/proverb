@@ -1,0 +1,4 @@
+use std::partial::Partible;
+#[derive(Partible)]
+struct Wrap { x: u32, y: u64 }
+fn main() {}

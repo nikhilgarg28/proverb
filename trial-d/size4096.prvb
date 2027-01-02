@@ -1,0 +1,7 @@
+use std::partial::{Partible, finish, open};
+#[derive(Partible)]
+struct Packet<T> { data: T }
+fn through(x: Packet<[u32; 4096]>) -> Packet<[u32; 4096]> {
+    let p = open(x);
+    finish<Packet<[u32; 4096]>>(p)
+}

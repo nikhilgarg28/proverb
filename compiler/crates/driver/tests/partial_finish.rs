@@ -25,3 +25,61 @@ fn main() {}
         runs::refused(&bad, "P0312", "(_, _, _)");
     }
 }
+
+const THROUGH: &str = r#"
+use std::partial::{Partible, finish, open, finish_mut, finish_ref, open_ref};
+
+#[derive(Partible)]
+struct Pair<T> { x: T, y: u32 }
+
+#[derive(Partible)]
+struct Record { pair: Pair<u32> }
+
+fn through<T: Partible>(x: T) -> T {
+    let p = open(x);
+    finish(p)
+}
+
+fn read<T: Partible>(x: &T) -> &T {
+    let p = &open_ref(&x);
+    finish_ref<T>(&p)
+}
+
+fn change(r: &mut Record) { r.pair.y = 25; }
+
+fn main() -> u32 {
+    let mut p = Record::uninit();
+    p.pair.x.write(17);
+    p.pair.y.write(2);
+    change(finish_mut<Record>(&mut p));
+    prove!(Record::full(snap!(p)));
+    let r: Record = finish(p);
+    let v = through(r);
+    read<Record>(&v).pair.x.wrapping_add(v.pair.y)
+}
+"#;
+
+#[test]
+fn loan_leaves_the_nested_record_full() {
+    runs::runs(THROUGH);
+    let empty = THROUGH.replace("p.pair.y.write(2);", "");
+    runs::refused(&empty, "P0312", "change(finish_mut<Record>");
+}
+
+#[test]
+fn a_taken_slot_prevents_finishing() {
+    runs::refused(
+        r#"
+use std::partial::{Partible, finish, open};
+#[derive(Partible)]
+struct Pair { x: u32, y: u32 }
+fn f(v: Pair) -> Pair {
+    let mut p = open(v);
+    p.y.take();
+    finish(p)
+}
+"#,
+        "P0312",
+        "finish(p)",
+    );
+}

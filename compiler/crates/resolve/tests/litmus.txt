@@ -87,21 +87,10 @@ name-binding/widened-helper.reject.prvb: P0101
 ops-deref/deref-argument.reject.prvb: add_one
 ops-float/float-bits-round-trip.accept.prvb: bits_round_trip
 ops-union/union-unknown-variant.reject.prvb: Full
-partial/array-of-structs.accept.prvb: std::partial
-partial/array-of-structs.reject.prvb: std::partial
-partial/derive-with-enum-field.accept.prvb: std::partial
 partial/drop.accept.prvb: std
-partial/finish-borrowed.accept.prvb: std::partial std::partial
 partial/finish-box.accept.prvb: std::partial
 partial/finish-slice.accept.prvb: len
-partial/finish.accept.prvb: std::partial
-partial/finish.reject.prvb: std::partial
-partial/generic.accept.prvb: std::partial std::partial
-partial/generic.reject.prvb: std::partial
-partial/lookalike.reject.prvb: std::partial
-partial/nested.accept.prvb: std::partial std
-partial/no-implementation.reject.prvb: std::partial
-partial/tuple.reject.prvb: std::partial
+partial/nested.accept.prvb: std
 perm-record/declared.reject.prvb: P0017
 perm-record/struct-with-indices.reject.prvb: P0017
 perm-struct/entry-fungible.accept.prvb: Fungible

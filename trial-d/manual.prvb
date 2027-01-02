@@ -1,0 +1,35 @@
+
+use std::partial::{Partible, Slot};
+use foundation::mem::{reinterpret, reinterprets};
+
+use foundation::mem::{layout_size, layout_align};
+
+#[repr(C)]
+pub struct Manual {}
+impl Partible for Manual {
+    type Partial = Manual;
+    fn uninit() -> (p: Manual) gives(@(snap!(p) === Self::nothing())) { Manual {} }
+    open logic fn nothing() -> Snap<Manual> { Manual {} }
+    open logic fn full(p: Snap<Manual>) -> Prop { true }
+    open logic fn opened(v: Snap<Manual>) -> Snap<Manual> { v }
+    open logic fn value(p: Snap<Manual>, h: @(Self::full(p))) -> Snap<Manual> { p }
+    logic fn opens(v: Snap<Manual>) -> @(Self::full(Self::opened(v))) { _ }
+    logic fn closes(p: Snap<Manual>, h: @(Self::full(p))) -> @(Self::opened(Self::value(p, h)) === p) { _ }
+    logic fn returns(v: Snap<Manual>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) { _ }
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Manual>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Manual, Self>(Self::opened(v), v)),
+        size: @(layout_size<Manual>() === layout_size<Self>()),
+        align: @(layout_align<Manual>() === layout_align<Self>()),
+    ) {
+        let _ # (id) = std::partial::internal_images<Manual, Manual, Manual>(
+            |v: Snap<Manual>| v, |v: Snap<Manual>| v);
+        let sz: @(layout_size<Manual>() === layout_size<Self>()) = _;
+        let al: @(layout_align<Manual>() === layout_align<Self>()) = _;
+        let to: @(forall |v: Snap<Self>| reinterprets<Self, Manual>(v, Self::opened(v))) = _;
+        let from: @(forall |v: Snap<Self>| reinterprets<Manual, Self>(Self::opened(v), v)) = _;
+        (to, from, sz, al)
+    }
+}
+fn main() {}

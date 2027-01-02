@@ -1,0 +1,12 @@
+use std::partial::{Partible, finish, open, open_ref, finish_ref};
+#[derive(Partible)]
+struct Point { x: u32, y: u64 }
+
+fn through<T: Partible>(v: T) -> T {
+    let p = open(v);
+    finish<T>(p)
+}
+fn read<T: Partible>(v: &T) -> &T {
+    let p = &open_ref(&v);
+    finish_ref<T>(&p)
+}

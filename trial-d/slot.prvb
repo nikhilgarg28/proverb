@@ -1,0 +1,9 @@
+use std::partial::{Slot,slot_image};
+use foundation::mem::reinterprets;
+#[attr(Erase)]
+fn test() {
+    let _images = slot_image<u8>();
+    let to: @(forall |x: Snap<u8>| reinterprets<u8, Slot<u8>>(x, Slot::Init(x))) = _;
+    let from: @(forall |x: Snap<u8>| reinterprets<Slot<u8>, u8>(Slot::Init(x), x)) = _;
+}
+fn main() {}

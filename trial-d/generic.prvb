@@ -1,0 +1,9 @@
+use std::partial::{Partible, finish, open, open_ref, finish_ref};
+fn through<T: Partible>(v: T) -> T {
+    let p = open(v);
+    finish(p)
+}
+fn read<T: Partible>(v: &T) -> &T {
+    let p = &open_ref(&v);
+    finish_ref<T>(&p)
+}

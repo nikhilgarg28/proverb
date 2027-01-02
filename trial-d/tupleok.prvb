@@ -1,0 +1,6 @@
+
+#[attr(Erase)]
+fn laws() -> (a: @(true), b: @(true), c: @(true)) {
+    let t: @(true) = _; (t, t, t)
+}
+fn main() {}

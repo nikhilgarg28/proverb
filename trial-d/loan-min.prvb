@@ -1,0 +1,4 @@
+use std::partial::Partible;
+#[derive(Partible)]
+struct Point { x: u32, y: u64 }
+fn main() {}

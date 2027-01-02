@@ -182,6 +182,9 @@ fn a_bound_or_handwritten_impl_does_not_supply_layout() {
 use std::partial::{Partible, Slot};
 use foundation::mem::{reinterpret, reinterprets};
 
+use foundation::mem::{layout_size, layout_align};
+
+#[repr(C)]
 pub struct Manual {}
 impl Partible for Manual {
     type Partial = Manual;
@@ -193,29 +196,37 @@ impl Partible for Manual {
     logic fn opens(v: Snap<Manual>) -> @(Self::full(Self::opened(v))) { _ }
     logic fn closes(p: Snap<Manual>, h: @(Self::full(p))) -> @(Self::opened(Self::value(p, h)) === p) { _ }
     logic fn returns(v: Snap<Manual>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) { _ }
+    #[attr(Erase)]
+    fn converts() -> (
+        to: @(forall |v: Snap<Self>| reinterprets<Self, Manual>(v, Self::opened(v))),
+        from: @(forall |v: Snap<Self>| reinterprets<Manual, Self>(Self::opened(v), v)),
+        size: @(layout_size<Manual>() === layout_size<Self>()),
+        align: @(layout_align<Manual>() === layout_align<Self>()),
+    ) {
+        let _ # (id) = std::partial::internal_images<Manual, Manual, Manual>(
+            |v: Snap<Manual>| v, |v: Snap<Manual>| v);
+        let sz: @(layout_size<Manual>() === layout_size<Self>()) = _;
+        let al: @(layout_align<Manual>() === layout_align<Self>()) = _;
+        (id, id, sz, al)
+    }
 }
-#[derive(Partible)]
-struct Bound<T: Partible> { x: T }
-#[derive(Partible)]
-struct Custom { x: Manual }
 fn main() {}
 "#;
-    let (_, p) = checked::finished(source, target, &lib).unwrap();
-    for (name, args, ty) in [("Bound", "<u32>", "u32"), ("Custom", "", "Manual")] {
+    checked::finished(source, target, &lib).unwrap();
+    for (name, fields) in [
+        ("Bound", "<T: Partible> { x: T }"),
+        ("Custom", " { x: Manual }"),
+    ] {
+        let derived = format!("{source}\n#[derive(Partible)]\nstruct {name}{fields}");
+        // Without the link even the derive's own image proof must fail.
+        let (_, p) = checked::elaborated(&derived, target).unwrap();
         let d = p
             .structs
             .iter()
             .find(|d| d.name.ends_with(&format!("::{name}Partial")))
             .unwrap();
         assert!(d.partial_of.is_none());
-        let bad = format!(
-            "{source}
-fn convert(p: {name}Partial{args}, v: Snap<{name}{args}>) -> {name}{args}
-    needs(h: @(reinterprets<Slot<{ty}>, {ty}>(snap!(p).x, v.x))) {{
-    reinterpret(p, v)
-}}"
-        );
-        let error = checked::finished(&bad, target, &lib).err().unwrap();
+        let error = checked::finished(&derived, target, &lib).err().unwrap();
         assert!(error.contains("elab.hole"), "{error}");
     }
 }

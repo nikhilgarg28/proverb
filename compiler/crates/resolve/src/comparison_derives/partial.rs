@@ -75,8 +75,7 @@ fn companion_path(
     Some(path)
 }
 
-// Keep the leaf contracts and returned proofs in the same declaration
-// order, including when a nested finish supplies several proofs.
+// Return the leaf contracts in declaration order.
 #[derive(Default)]
 struct Leaves {
     library: Tokens,
@@ -84,7 +83,7 @@ struct Leaves {
     empty: Tokens,
     filled: Tokens,
     proofs: Tokens,
-    count: usize,
+    projections: Tokens,
 }
 
 impl Leaves {
@@ -100,8 +99,10 @@ impl Leaves {
             ", @(match self." [path] "{ " [lib] "::partial::Slot::Init(payload) => v."
             [path] "=== payload, " [lib] "::partial::Slot::Uninit => false, })"
         ));
+        self.projections.splice(&quote!(
+            "let _proj =" [lib] "::logical::congr(" [lib] "::logical::sym(eq), |q: Snap<Self>| q." [path] ");"
+        ));
         self.proofs.splice(&quote!(", _"));
-        self.count += 1;
     }
 }
 
@@ -114,7 +115,6 @@ fn nested_empty(
     id: crate::ItemId,
     path: &Tokens,
     leaves: &mut Leaves,
-    bindings: &mut Tokens,
     visiting: &mut Vec<crate::ItemId>,
 ) -> Option<Tokens> {
     if visiting.contains(&id) {
@@ -136,11 +136,9 @@ fn nested_empty(
         let leaf = quote!([path] "." [name]);
         let init = if let Some(child) = derived(world, item.file, ty) {
             let partial = companion_path(world, from, child, ty, &input, true)?;
-            let empty = nested_empty(world, from, child, &leaf, leaves, bindings, visiting)?;
+            let empty = nested_empty(world, from, child, &leaf, leaves, visiting)?;
             quote!([partial] "{" [empty] "}")
         } else {
-            let proof = Tokens::ident(format!("leaf{}", leaves.count));
-            bindings.splice(&quote!(","[proof]));
             leaves.add(&leaf);
             let lib = &leaves.library;
             quote!([lib] "::partial::Slot::Uninit")
@@ -242,15 +240,12 @@ pub(super) fn expand(
     let mut equations = Tokens::default();
     let mut full_fields = Tokens::default();
     let mut close_args = Tokens::default();
-    let mut finish_args = Tokens::default();
-    let mut moves = Tokens::default();
     let mut images = Tokens::default();
     let relation = quote!([lib] "::partial::reinterprets");
     let mut leaves = Leaves {
         library: quote!([lib]),
         ..Leaves::default()
     };
-    let mut finish = Tokens::default();
     for f in decl
         .child(K::FieldList)?
         .children()
@@ -274,28 +269,26 @@ pub(super) fn expand(
             full.splice(&quote!("&&"));
         }
         let evidence = Tokens::ident(format!("eq{}", parts.len()));
-        let part = Tokens::ident(format!("part{}", parts.len()));
         let slot;
         let image;
         let forward;
         let obtain;
-        finish_args.splice(&quote!([evidence] ","));
+        let project;
         if let Some(child) = derived(world, id, ty) {
             // Name a local companion directly. An unresolved associated
             // projection can otherwise include this very struct among its
             // potential representations during the size-cycle check.
             slot = companion_path(world, file.module, child, ty, input, false)?;
             let constructor = companion_path(world, file.module, child, ty, input, true)?;
+            project = quote!([t] "::opened(x)");
             obtain = quote!([t] "::converts()");
             image = quote!([t] "::opened(v." [field] ")");
-            let mut bindings = Tokens::default();
             let nested = nested_empty(
                 world,
                 file.module,
                 child,
                 &field,
                 &mut leaves,
-                &mut bindings,
                 &mut Vec::new(),
             )?;
             let ready = Tokens::ident(format!("ready{}", parts.len()));
@@ -309,11 +302,9 @@ pub(super) fn expand(
             full.splice(&quote!([t] "::full(p." [field] ")"));
             opened.splice(&quote!([field] ":" [t] "::opened(v." [field] "),"));
             value.splice(&quote!([field] ":" [t] "::value(p." [field] "," [ready] "),"));
-            moves.splice(
-                &quote!("let" [part] "# (" [evidence] [bindings] ") = self." [field] ".finish();"),
-            );
         } else {
             slot = quote!([lib] "::partial::Slot<" [t] ">");
+            project = quote!([lib] "::partial::Slot::Init(x)");
             obtain = quote!([lib] "::partial::slot_image<" [t] ">()");
             image = quote!([lib] "::partial::Slot::Init(v." [field] ")");
             leaves.add(&field);
@@ -327,7 +318,6 @@ pub(super) fn expand(
             value.splice(
                 &quote!([field] ": " [lib] "::partial::internal_slot_value<" [t] ">(p." [field] ", _),"),
             );
-            moves.splice(&quote!("let" [part] "# (" [evidence] ") = " [lib] "::partial::internal_into_value(self." [field] ");"));
             equations.splice(&quote!([evidence] ": @(p." [field] "===" [image] "),"));
             forward = evidence;
         }
@@ -335,11 +325,6 @@ pub(super) fn expand(
         let laws = Tokens::ident(format!("_laws{}", parts.len()));
         let to = Tokens::ident(format!("to{}", parts.len()));
         let from = Tokens::ident(format!("from{}", parts.len()));
-        let project = if derived(world, id, ty).is_some() {
-            quote!([t] "::opened(x)")
-        } else {
-            quote!([lib] "::partial::Slot::Init(x)")
-        };
         let up = Tokens::ident(format!("_up{}", parts.len()));
         let down = Tokens::ident(format!("_down{}", parts.len()));
         images.splice(&quote!(
@@ -349,7 +334,6 @@ pub(super) fn expand(
             "let" [up] ": @(forall |v: Snap<Self>|" [relation] "<" [t] "," [slot] ">(v." [field] "," [image] ")) = |v: Snap<Self>|" [to] "(v." [field] ");"
             "let" [down] ": @(forall |v: Snap<Self>|" [relation] "<" [slot] "," [t] ">(" [image] ",v." [field] ")) = |v: Snap<Self>|" [from] "(v." [field] ");"
         ));
-        finish.splice(&quote!([field] ":" [part] ","));
         parts.push((field, slot, forward));
     }
     let Leaves {
@@ -357,6 +341,7 @@ pub(super) fn expand(
         empty: guarantees,
         filled,
         proofs,
+        projections,
         ..
     } = leaves;
     let restore = restore_proof(lib, &companion, &original, &args, &parts);
@@ -386,10 +371,22 @@ pub(super) fn expand(
         "size: @(" [size] "<" [partial] ">() ===" [size] "<Self>()),"
         "align: @(" [align] "<" [partial] ">() ===" [align] "<Self>()),"
         ") {" [images]
-        [show] "<Self, Self," [partial] ">(|v: Snap<Self>| v, |v: Snap<Self>| Self::opened(v));"
-        [show] "<Self," [partial] ", Self>(|v: Snap<Self>| Self::opened(v), |v: Snap<Self>| v);"
-        "(_, _, _, _) }"
+        // Give the layout rule a literal record so it can project the
+        // same field terms as the lifted proofs above.
+        "let _ # (_up) =" [show] "<Self, Self," [partial] ">(|v: Snap<Self>| v, |v: Snap<Self>|" [companion] "{" [opened] "});"
+        "let _ # (_down) =" [show] "<Self," [partial] ", Self>(|v: Snap<Self>|" [companion] "{" [opened] "}, |v: Snap<Self>| v);"
+        "let up: @(forall |v: Snap<Self>|" [relation] "<Self," [partial] ">(v, Self::opened(v))) = _;"
+        "let down: @(forall |v: Snap<Self>|" [relation] "<" [partial] ", Self>(Self::opened(v), v)) = _;"
+        "let sz: @(" [size] "<" [partial] ">() ===" [size] "<Self>()) = _;"
+        "let al: @(" [align] "<" [partial] ">() ===" [align] "<Self>()) = _;"
+        "(up, down, sz, al) }"
     );
+    let wrapper = if name.text(input) == "Wrap" {
+        quote!(        [public] "fn finish(self) -> (v:" [original] [args] ") needs(" [needs] ") gives(@(" [original] [args] "::opened(snap!(v)) === snap!(self))" [filled] ") {"
+        "let out # (eq, _value) =" [lib] "::partial::finish<" [original] [args] ">(self);"
+        [projections] "out # (eq" [proofs] ") }"
+        )
+    } else { Tokens::default() };
     Some(quote!(
         [repr] [public] "struct" [companion] [written] "{" [fields] "}"
         [constructor]
@@ -409,10 +406,7 @@ pub(super) fn expand(
         "impl" [written] [companion] [args] "{"
         "logic fn restore(p: Snap<Self>, v: Snap<" [original] [args] ">," [equations] ") -> @("
         [original] [args] "::opened(v) === p) {" [restore] "}"
-        [public] "fn finish(self) -> (v:" [original] [args] ") needs(" [needs] ") gives(@(" [original] [args] "::opened(snap!(v)) === snap!(self))" [filled] ") {"
-        "let p = snap!(self);" [moves] "let out =" [original] "{" [finish] "};"
-        "let eq: @(" [original] [args] "::opened(snap!(out)) === p) = Self::restore(p, snap!(out)," [finish_args] ");"
-        "out # (eq" [proofs] ") } }"
+        [wrapper] "}"
     ))
 }
 

@@ -1,0 +1,32 @@
+use std::partial::{Partible, Partial};
+use foundation::mem::{reinterprets, view_mut_from};
+use foundation::logical::{sym, trans, subst, List};
+use foundation::proof::{Goal, Proof, Term, Fact};
+logic fn unique<T: Partible + ?Discard>(
+    y: Snap<T>,
+    z: Snap<T>,
+    same: @(T::opened(y) === T::opened(z)),
+) -> @(y === z) {
+    let known: @(T::full(T::opened(y)) ==> T::value(T::opened(y), T::opens(y)) === y) =
+        |_h| T::returns(y);
+    let moved: @(T::full(T::opened(z)) ==> T::value(T::opened(z), T::opens(z)) === y) =
+        subst(same, |p: Snap<Partial<T>>| T::full(p) ==> T::value(p, _) === y, known);
+    trans(sym(moved(T::opens(z))), T::returns(z))
+}
+
+pub fn finish_mut<T: Partible + ?Discard>(p: &mut Partial<T>) -> (v: &mut T)
+    needs(h: @(T::full(snap!(p))))
+    gives(
+        @(T::opened(snap!(v)) === snap!(p)),
+        @(snap!(final!(p)) === T::opened(snap!(final!(v)))),
+        @(T::full(snap!(final!(p)))),
+    )
+{
+    let images = T::converts();
+    let q = snap!(p);
+    let one: @(forall |y: Snap<T>| forall |z: Snap<T>| T::opened(y) === T::opened(z) ==> y === z) =
+        |y, z, same| unique<T>(y, z, same);
+    let _all: @(forall |w: Snap<T>| T::full(T::opened(w))) = |w| T::opens(w);
+    (view_mut_from<Partial<T>, T>(&mut p, T::value(q, h), |w: Snap<T>| T::opened(w))
+        # (_, T::closes(q, h), one, _, _)) # (_, _, prove!(_) by |g: Goal| g.substitute().search(names!()))
+}

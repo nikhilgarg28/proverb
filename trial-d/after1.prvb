@@ -1,0 +1,18 @@
+//~ question: Does a struct whose fields were all written become the struct?
+//~ spec: partial.finish
+//~ rfc: 0216
+
+use std::partial::{Partible, finish};
+
+#[derive(Partible)]
+struct Point { x: u32, y: u64 }
+
+fn f() -> (p: Point) gives(@(p.x === 4)) {
+    let mut p = Point::uninit();
+    p.y.write(3);
+    p.x.write(4);
+    let q = snap!(p);
+    let out # (eq,val) = finish<Point>(p);
+    let _tx = std::logical::congr(val, |v: Snap<Point>| v.x);
+    out
+}

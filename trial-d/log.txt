@@ -1,0 +1,6 @@
+.inspect_err(|_| {
+            for (n,b) in l.iter() {
+                if let Some(t)=prop_of(b) {eprintln!("FACT {n} {:?}", c::tree::tree(st,t));}
+            }
+            if let Some(t)=prop_of(a) {eprintln!("FAIL {:?}", c::tree::tree(st,t));}
+        })
