@@ -1,0 +1,92 @@
+use proverb_testkit::litmus;
+
+fn check(source: &str, code: Option<&str>) -> String {
+    let report = litmus::report(source);
+    let first = report.all().next();
+    let message = first.map_or_else(String::new, |e| e.rendered.clone());
+    assert_eq!(first.map(|e| e.code.as_str()), code, "{source}\n{message}");
+    message
+}
+
+#[test]
+fn zero_needs_still_checks_positional_arity() {
+    for entry in ["x", "p", "_"] {
+        let source =
+            format!("fn g(x: u32) {{}} fn f(x: u32) needs(p: @(x > 0)) {{ g(x) # ({entry}); }}");
+        check(&source, Some("P0201"));
+    }
+    check("fn g(x: u32) {} fn f(x: u32) { g(x); }", None);
+}
+
+#[test]
+fn named_entries_report_the_declared_needs() {
+    for entries in ["wrong: p", "pos: p, pos: p", "pos: p"] {
+        let source = format!(
+            "fn g(x: u32) needs(pos: @(x > 0)) {{}} fn f(x: u32) needs(p: @(x > 0)) {{ g(x) # {{{entries}}}; }}"
+        );
+        let message = check(&source, (entries != "pos: p").then_some("P0224"));
+        if entries == "wrong: p" {
+            assert!(
+                message.contains("pos") && message.contains("needs"),
+                "{message}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_denied_conjunct_does_not_refute_its_sibling() {
+    for (facts, goal, expected) in [
+        ("h: @(p), a: @(q), n: @(!q)", "!p", Some("P0312")),
+        ("h: @(p && q), n: @(!q)", "!p", Some("P0312")),
+        ("n: @(!q), h: @(q && p)", "!p", Some("P0312")),
+        ("h: @(p && q), n: @(!q)", "p ==> r", Some("P0312")),
+        ("h: @(p && q), n: @(!q)", "r", Some("P0312")),
+        ("h: @(p ==> q), n: @(!q), a: @(q)", "!p", None),
+        ("h: @(!(p && q)), a: @(q), b: @(p)", "!p", None),
+    ] {
+        check(
+            &format!("logic fn f(p: Prop, q: Prop, r: Prop, {facts}) -> @({goal}) {{ _ }}"),
+            expected,
+        );
+    }
+}
+
+#[test]
+fn a_checked_copy_survives_each_arrival_at_a_join() {
+    let pre = "fn g(x: u32) needs(@(x > 0)) {} fn id(x: u32) -> u32 { x }
+        fn f(n: u32, m: u32, c: bool) { let mut y: u32 = 0;";
+    for (a, b) in [("n", "m"), ("id(n)", "id(m)")] {
+        check(
+            &format!(
+                "{pre} if c {{ y = {a}; if y > 0 {{}} else {{ return; }} }}
+            else {{ y = {b}; if y > 0 {{}} else {{ return; }} }} g(y); }}"
+            ),
+            None,
+        );
+        check(
+            &format!(
+                "{pre} loop {{ y = {b}; if y > 0 {{ break; }}
+            y = {a}; if y > 0 {{ break; }} }} g(y); }}"
+            ),
+            None,
+        );
+    }
+    for arg in ["n", "y", "z"] {
+        check(
+            &format!(
+                "{pre} let mut z: u32 = 0;
+            if c {{ y = n; if y > 0 {{}} else {{ return; }} }}
+            else {{ z = n; if z > 0 {{}} else {{ return; }} }} g({arg}); }}"
+            ),
+            (arg != "n").then_some("P0312"),
+        );
+    }
+    check(
+        &format!(
+            "{pre} if c {{ y = n; if y > 0 {{ y = m; }} else {{ return; }} }}
+        else {{ y = m; if y > 0 {{}} else {{ return; }} }} g(y); }}"
+        ),
+        Some("P0312"),
+    );
+}

@@ -96,6 +96,19 @@ struct Node {
 struct Known {
     node: NodeId,
     proof: Tm,
+    // A denial introduced by projecting one side of a conjunction
+    // must not be used backwards to deny its other side.
+    from_conjunct: bool,
+}
+
+impl Known {
+    fn new(node: NodeId, proof: Tm) -> Self {
+        Self {
+            node,
+            proof,
+            from_conjunct: false,
+        }
+    }
 }
 
 /// `from = to`.
@@ -530,18 +543,26 @@ impl Table {
         if self.of(class).holds.is_some() {
             return;
         }
-        self.nodes[class as usize].holds = Some(Known { node: n, proof });
+        self.nodes[class as usize].holds = Some(Known::new(n, proof));
         self.undo.push(Undo::Holds(class));
         self.decided(st, class);
     }
 
     /// `proof` proves that the term of `n` is false.
     fn fail(&mut self, st: &mut Store, n: NodeId, proof: Tm) {
+        self.record_failure(st, n, proof, false);
+    }
+
+    fn record_failure(&mut self, st: &mut Store, n: NodeId, proof: Tm, from_conjunct: bool) {
         let class = self.class(n);
         if self.of(class).fails.is_some() {
             return;
         }
-        self.nodes[class as usize].fails = Some(Known { node: n, proof });
+        self.nodes[class as usize].fails = Some(Known {
+            node: n,
+            proof,
+            from_conjunct,
+        });
         self.undo.push(Undo::Fails(class));
         let term = self.term(n);
         if compares(st, term) {

@@ -269,11 +269,31 @@ fn edge_facts(st: &mut Store, e: &c::check::CommonEdge<'_>, reading: &Reading) -
         if x.starts_with(super::search::END_FACT) || has_ended(&ended, x) {
             continue;
         }
+        let read = reading.read(st, *r#type);
         out.push(Known {
             name: x.clone(),
-            read: reading.read(st, *r#type),
+            read,
             stated: *r#type,
         });
+        // A copy of a still-visible variable has two names. Keep the
+        // original reading above and also try each listed place whose
+        // final content is that variable. Never chain substitutions
+        // through a place that was overwritten on the way to the join.
+        for (value, place) in e.contents {
+            let View::Var { x: source } = st.tm_view(*value) else {
+                continue;
+            };
+            let source = st.name(source);
+            if source == place || !read.any_var(st, &|v| v == source) {
+                continue;
+            }
+            let binding = (source.to_owned(), mk::var(st, place));
+            out.push(Known {
+                name: x.clone(),
+                read: read.subst(st, &[binding]),
+                stated: *r#type,
+            });
+        }
     }
     out
 }

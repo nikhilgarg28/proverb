@@ -648,10 +648,18 @@ impl Table {
         let (whole, a, b) = (self.term(n), self.term(p), self.term(q));
         let state = self.of(self.class(n));
         let (holds, fails) = (state.holds.is_some(), state.fails.is_some());
+        let projected = state
+            .fails
+            .is_some_and(|no| no.from_conjunct && no.node == n);
         let (hp, hq) = (self.holds(st, p), self.holds(st, q));
         if !holds && let (Some(x), Some(y)) = (hp, hq) {
             let proof = tm!(st, ["And.intro" a b x y]);
             self.hold(st, n, proof);
+        }
+        if projected {
+            // !q entails !(p && q), but combining that with an already
+            // known q would export the existing contradiction as !p.
+            return;
         }
         if fails {
             let no = self.fails(st, n).unwrap();
@@ -665,10 +673,10 @@ impl Table {
             }
         } else if let Some(no) = self.fails(st, p) {
             let proof = tm!(st, [fun whole [no ["And.left" a b {0}]]]);
-            self.fail(st, n, proof);
+            self.record_failure(st, n, proof, true);
         } else if let Some(no) = self.fails(st, q) {
             let proof = tm!(st, [fun whole [no ["And.right" a b {0}]]]);
-            self.fail(st, n, proof);
+            self.record_failure(st, n, proof, true);
         }
     }
 

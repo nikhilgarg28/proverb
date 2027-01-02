@@ -5312,7 +5312,8 @@ fn found_at<T: ?Discard + ?Send + Model + Ord>(x: &T, key: &T) -> (r: bool)
     match x.cmp(key) {
         Ordering::Less => false,
         Ordering::Equal => true,
-        Ordering::Greater => false,
+        // The precondition says x <= key. Greater rules that out.
+        Ordering::Greater => unreachable(_),
     }
 }
 

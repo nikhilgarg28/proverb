@@ -63,7 +63,11 @@ fn-contract/mutable-primitive-requirements-variant-7.accept.prvb: P0334 P0334
 fn-contract/result-index-not-from-scope.reject.prvb: P0201
 fn-contract/return-entries-count.reject.prvb: P0201
 fn-contract/sparse-named-inputs-outputs-variant-2.reject.prvb: P0224
+fn-contract/sparse-named-inputs-outputs-variant-3.reject.prvb: P0224
+fn-contract/sparse-named-inputs-outputs-variant-4.reject.prvb: P0224
 fn-contract/sparse-named-inputs-outputs-variant-5.reject.prvb: P0224
+fn-contract/sparse-unit-arguments-variant-2.reject.prvb: P0224
+fn-contract/sparse-unit-arguments-variant-3.reject.prvb: P0224
 fn-pointer/fn-pointer-compare.reject.prvb: P0206
 fn-pointer/fn-pointer-contract.reject.prvb: P0226
 fn-result/index-own-names.reject.prvb: P0200
