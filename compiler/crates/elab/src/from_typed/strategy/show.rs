@@ -307,6 +307,12 @@ impl<'s, 'a, 'p> Show<'s, 'a, 'p> {
                 }
                 // a number is written the same way as either type
                 ("Int.ofNat", &[n]) | ("Int.toNat", &[n, _]) => return self.written(n),
+                // An array after a write can reach the goal as its update
+                // history alone, with no binding for the current value.
+                ("List.modify", &[_, _, _, _]) | ("List.replicate", &[_, _, _]) => {
+                    self.cut = true;
+                    return ("_".into(), Tight::Whole);
+                }
                 ("List.get", &[_, list, i, _]) => {
                     let (list, i) = (self.at(list, Tight::Whole), self.term(i));
                     return (format!("{list}[{i}]"), Tight::Whole);

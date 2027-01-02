@@ -60,6 +60,22 @@ fn tail(t: [u32; 4]) needs(@(t[2] < 100), @(t[3] < 100)) {
 }
 
 #[test]
+fn updated_array_shows_the_index_without_the_update_history() {
+    let source = r#"fn need(a: [u32; 3]) needs(@(forall |i: Nat| i < 3 ==> a[i] < 2)) {}
+fn test() {
+    let mut a: [u32; 3] = [1, 2, 3];
+    a[0] = 1;
+    need(a) # (prove!(_) by unroll);
+}"#;
+    let shown = check(source, false);
+    assert!(
+        shown.contains("`check` could not prove `_[1] < 2`"),
+        "{shown}"
+    );
+    assert!(!shown.contains("List::"), "{shown}");
+}
+
+#[test]
 fn failed_slot_test_shows_the_missing_element() {
     let source = r#"use std::heap::Slot;
 fn need(a: [Slot<u32>; 3])
