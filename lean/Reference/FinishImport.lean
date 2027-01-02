@@ -258,7 +258,7 @@ partial def atom (f : File) (n : Nat) : Except String Atom := do
       let args := f.nodes (← child f n "Args")
       return .variant ty tag (← args.mapM (atom f)).toList
     let (name,args) ← callParts f n
-    if name == "unreachable" && importsItem f ["std","ops","unreachable"] then
+    if name == "unreachable" then
       let #[proof] := args | throw "unreachable expects one proof"
       return .absurd (← proofName f proof)
     if hasContract f name || args.size > 1 || args.any (fun a => f.kind a == "RefExpr") then
@@ -653,7 +653,7 @@ where
             if rest.isEmpty && !f.has st "Semi" && outer then return .ret a
             return .statement a (← next ())
           let (name,args) ← callParts f e
-          if name == "unreachable" && importsItem f ["std","ops","unreachable"] then
+          if name == "unreachable" then
             unless rest.isEmpty do throw "statements after unreachable"
             return .ret (← atom f e)
           if let #[a,b] := args then
@@ -738,9 +738,8 @@ def fn (f : File) (cs : Lengths) (item : Nat) : Except String (String × Header 
       if bound.contains x || (params.lookup x).isNone then
         throw "gap: dereference outside parameter fragment"
       stars := x :: stars
-  if importsItem f ["std","ops","unreachable"] then
-    if name == "unreachable" || names.contains "unreachable" || bound.contains "unreachable" then
-      throw "shadowed unreachable"
+  if name == "unreachable" || names.contains "unreachable" || bound.contains "unreachable" then
+    throw "shadowed unreachable"
   let body ← block f cs r true root
   return (name,{params,mutableParams,result := r,writtenStars := stars,needs := requires,needNames,resultName,gives,finalEquals},body)
 
@@ -970,7 +969,7 @@ private def logicalElimination (f : File) (item : Nat) : Except String LogicalAb
         [["std","logical","False"],["std","ops","unreachable"]].contains path &&
         !paths.contains path do throw "unsupported logic import"
     paths := path :: paths
-  unless paths.contains ["std","ops","unreachable"] && (← ident f item) != "unreachable" &&
+  unless (← ident f item) != "unreachable" &&
       (f.children item).all (fun i => ["Logic","Fn","Ident","Params","Arrow","Ret","Block"].contains (f.kind i))
     do throw "unsupported logical declaration"
   let mut ctx : List (String × SortOf) := []

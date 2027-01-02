@@ -462,6 +462,10 @@ private def contradictionProof (ctx : Counter.Ctx) : Option Term := do
   for (proof,q) in (ctx.map fun e => (Term.var e.1,e.2)) ++ branchFacts ctx do
     if let .ne a b := q then
       if let some eq := indexChain ctx a b then return .clash eq proof
+      for (eq,fact) in branchFacts ctx do
+        if let .equal x y := fact then
+          if x.index = a ∧ y.index = b then return .clash eq proof
+          if x.index = b ∧ y.index = a then return .clash (.symmetry eq) proof
     if let .neg (.lt a b) := q then
       if let some pos := rewriteBound ctx a b then return .clash pos proof
   let literals := ctx.flatMap fun e => match Counter.constraint e with
@@ -620,6 +624,14 @@ private def guardedEquality (ctx : Counter.Ctx) (q : SortOf) : Option Term := do
     if fact == q then some proof else if fact == reverse then some (.symmetry proof) else none
 
 def search : Search Term SortOf where
+  -- Conversion of adjacent inclusive and strict bounds is pending.
+  -- Do not substitute a different proof when the caller wrote a name.
+  pendingConversion
+    | .lt (.numeral n) x, .neg (.lt y (.numeral m))
+    | .neg (.lt y (.numeral m)), .lt (.numeral n) x
+    | .lt x (.numeral m), .neg (.lt (.numeral n) y)
+    | .neg (.lt (.numeral n) y), .lt x (.numeral m) => x == y && m == n + 1
+    | _,_ => false
   pendingRule := pendingDisjunction
   checks w ctx t goal := decide (inferIn w ctx t = some goal)
   fact ctx q := lookup ctx q <|> guardedEquality ctx q <|> formProof ctx q <|> (match q with
@@ -699,22 +711,26 @@ instance : JoinOps Term SortOf where
       | .var x => (base.lookup x).isSome
       | .numeral _ | .value _ => true
       | _ => false
-    -- Preserve the subject of an outer fact even when another place
-    -- receives a copy. Only rebase snapshots leaving scope (loop heads).
-    let rename := fun t => if visible t then t else match names.find? (fun pair => decide (pair.1 = t)) with
-      | some (_,x) => Term.var x
-      | none => t
-    (localFacts ++ branchFacts edge).filterMap fun (proof,q) => do
+    -- A copy can witness both the original subject and any listed
+    -- place whose whole value on this edge is that same snapshot.
+    let subjects := fun t =>
+      (if visible t then [t] else []) ++ names.filterMap fun (value,x) =>
+        if value == t then some (Term.var x) else none
+    let pairs := fun (form : Term → Term → SortOf) a b =>
+      (subjects a).flatMap fun x => (subjects b).map (form x)
+    (localFacts ++ branchFacts edge).flatMap fun (proof,q) =>
       let negative := match proof with
         | .guardFact _ (.var arm) => (edge.lookup arm matches some (.arm _ "false"))
         | .var name => name.startsWith "$exitFact.neg."
         | _ => false
-      let goal := q.mapTerms rename
-      match goal with
-      | .arm a _ => guard (visible a)
-      | .equal a b | .ne a b | .lt a b | .neg (.lt a b) => guard (visible a && visible b)
-      | _ => none
-      return (proof,negative,goal)
+      let goals := match q with
+        | .arm a tag => (subjects a).map (SortOf.arm · tag)
+        | .equal a b => pairs .equal a b
+        | .ne a b => pairs .ne a b
+        | .lt a b => pairs .lt a b
+        | .neg (.lt a b) => pairs (fun x y => .neg (.lt x y)) a b
+        | _ => []
+      goals.map fun goal => (proof,negative,goal)
   renameTerm := Term.rename
   renameSort f := SortOf.mapTerms (Term.rename f)
   scope base edge t :=

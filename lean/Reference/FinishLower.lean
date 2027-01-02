@@ -9,6 +9,7 @@ structure Search (T L : Type) where
   fact : List (String × L) → L → Option T
   compute : L → Option T
   linear : List (String × L) → L → Option T
+  pendingConversion : L → L → Bool := fun _ _ => false
   pendingRule : List (String × L) → L → Option String := fun _ _ => none
   world : World := {}
   checks : World → List (String × L) → T → L → Bool
@@ -313,7 +314,10 @@ def proofAt (K : Logic T L) (s : Search T L) (p rule : String) (flow : Flow T L)
       return ← RuleSite.modelError .lower p "invalid proof candidate"
     return ← Build.evidence (lowerAt p rule) (K.hasType flow.logic t goal) (.done t)
   let t := K.var x
-  unless s.checks s.world flow.logic t goal do return ← .reject (lowerAt p rule)
+  unless s.checks s.world flow.logic t goal do
+    if (flow.logic.lookup x).any (fun written => s.pendingConversion written goal) then
+      return ← .blocked (lowerAt p rule) "bound conversion"
+    return ← .reject (lowerAt p rule)
   Build.evidence (lowerAt p rule) (K.hasType flow.logic t goal) (.done t)
 
 -- Exec.fresh is global within a function. A call binds its mutable
