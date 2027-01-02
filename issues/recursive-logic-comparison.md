@@ -51,7 +51,7 @@ P0312 for the first and accepts the second. Both equalities are true
 on evaluation. The difference concerns what a hole can use from a
 single written opening.
 
-## Open question for Nikhil: may two parameters decrease in order?
+## Structural descent on two parameters
 
 ```rust
 #[derive(Logical)]
@@ -75,8 +75,23 @@ Rust accepts `lexgrow`. Lean refuses it under `logic.fn.total` because
 `logic.fn.total.nested` requires one parameter to decrease at every
 recursive call. The first call keeps `x` and shortens `y`. The second
 shortens `x` but grows `y`. The pair decreases lexicographically, so
-the function terminates. Should the rule also allow this ordering?
-The fixture records the difference pending Nikhil’s decision.
+the function terminates.
+
+[Nikhil decided](https://github.com/nikhilgarg28/proverb/pull/1354#issuecomment-8299047199)
+to allow this pair of calls on 2 January 2027 at 04:33 UTC.
+[RFC 0257](../design/rfcs/0257-structural-order.md) proposes extending
+the rule to any number of parameters. That choice blocks the general
+rule and its implementation.
+
+### Compiler gap in match order
+
+The two calls in `lexgrow2` have the same changes to their arguments
+as in `lexgrow`. Matching `y` first leaves the order `x, y` valid.
+Rust nevertheless refuses `lexgrow2` with P0300. In `loop1` neither
+order works. Rust refuses that case too, currently with P0300.
+The draft requires P0312 for that missing justification. Lean currently
+refuses all three at `logic.fn.total`. The comparison retains its
+existing expectation until the build.
 
 ## Log
 
