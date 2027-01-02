@@ -1,0 +1,311 @@
+# RFC 0258: Conversions as values (`Recast`)
+
+- **Status:** draft
+- **Issue:** issues/recast.md
+- **Supersedes:** none
+
+## Summary
+
+Changing a value's type without changing its bytes becomes one idea: a `Recast<A, B>`, a logical value that holds a map from
+`A` to `B` and the proof that the map agrees with the bytes. Library functions make such values for numbers, arrays,
+slices and references, and combine them. Six functions use them: by value, for `&`, for `&mut`, for both kinds of slice
+borrow, and for values stored in a `Corp`'s memory.
+
+Under it, the relation `reinterprets`, which only the core checker can prove, is replaced by `bytes`, which says what
+the bytes of a value are. The library can then prove what the checker proves today, and more.
+
+**State.** This is a first draft of a design discussion. Nothing in it is accepted, no rule or chapter is written and no
+Lean proof is made. Signatures are sketches: bounds such as `?Discard + ?Send` are left out, and a few spellings differ
+from what the compiler takes today. *What has been tried* says what ran. If accepted, it would replace the functions of
+RFC 0187 (`reinterpret`, `view_as`, `view_mut_from`, `coerce`), the contract of `convert_at` in RFC 0247, and the byte
+functions of RFC 0111 that say the same with less.
+
+## Motivation
+
+```proverb
+#[repr(C)] struct A { a: u8, b: u8, c: u8, d: u32 }   // one byte of padding after `c`
+#[repr(C)] struct B { x: u16, y: u8, z: u32 }         // one byte of padding after `y`
+```
+
+The bytes of an `A` are those of a `B`. Main has two ways to say so, and neither works:
+
+- `reinterpret` compares the layouts field by field. `x` has no single field of `A` at its offset, so it is refused.
+  So is `[u8; 2]` in place of `a` and `b`.
+- `transmute` goes by bytes and needs a type without padding. With a named `u8` in place of the padding it is accepted,
+  and then `_` proves neither `x === a + 256 * b` nor `y === c` afterwards.
+
+The cause is that `reinterprets<A, B>(x, y)` is opaque. Only the core checker makes evidence of it, by one fixed walk
+over two layouts. The library can't add a case, and can't even prove that two conversions follow one another.
+
+A trait with one `impl` per pair of types, tried next, has a different fault. Going from `[[T; M]; N]` to `[T; K]` is a
+conversion like any other, but as an `impl` it overlaps with the one that converts arrays by element. A chain from `A`
+to `C` would have to guess the type between. That bytes agree is a fact that can have many proofs, and a trait allows one.
+
+## Design
+
+### 1. What the compiler says
+
+```proverb
+logic fn layout_size<T>() -> Nat;                       // as today
+logic fn layout_align<T>() -> Nat;                      // as today
+logic fn bytes<T: ?Sized>(x: Snap<T>) -> List<Byte>;    // new
+logic fn lends<A, B>(x: Snap<A>, y: Snap<B>) -> Prop;   // new: `y` has no protected part that `x` lacks
+logic fn keeps<A, B>(x: Snap<A>, y: Snap<B>) -> Prop;   // new: `y` has exactly the protected parts of `x`
+logic fn aligned<A: ?Sized>(a: &A, n: Nat) -> Prop;     // new: the address of `a` is a multiple of `n`
+```
+
+The length of `bytes(x)` is the size of `x`, padding included. The bytes of an array or slice are those of its elements
+in a row, and the bytes of a struct with a fixed layout are those of its fields at their offsets with padding between.
+Protected parts are permissions, borrows, and values that are `!Discard` or have a `Drop`.
+
+```proverb
+enum Byte {
+    Data(Snap<u8>),
+    Pad,
+    Ptr(Loc, Nat),      // byte `i` of a pointer
+    Ref(..),            // byte `i` of a `&T`, and the bytes of what it leads to
+    Cell(CellId, ..),   // byte `i` of a cell, and what may be stored in it
+}
+```
+
+`covers(xs, ys)` is a definition of the library: each byte of `ys` may lie over the byte of `xs` at its place, and `ys` is
+no longer than `xs`.
+
+| A byte of the target | may lie over |
+|---|---|
+| `Data` | the same data byte |
+| `Pad` | any byte |
+| `Ptr` | the same byte of the same pointer, at any type |
+| `Ref` | the same byte of a reference, if what it leads to converts and the alignment fits |
+| `Cell` | the same byte of the same cell, if the contents convert both ways for every value |
+
+Using a pointer takes a permission that names the type, so `Ptr` asks for nothing. A cell may be written from either
+side, so it needs both ways even behind `&`.
+
+### 2. `Recast`
+
+```proverb
+struct Recast<A: ?Sized, B: ?Sized> {
+    when: Snap<A> -> Prop,
+    map:  |x: Snap<A>, h: @(when(x))| -> Snap<B>,
+    same: @(forall |x, h| covers(bytes(x), bytes(map(x, h)))),
+    lent: @(forall |x, h| lends(x, map(x, h))),
+}
+
+// For this `x` nothing is lost: same size, same protected parts.
+logic fn exact<A: ?Sized, B: ?Sized>(c: Recast<A, B>, x: Snap<A>) -> Prop;
+// Both apply to every value, and are `exact` for it.
+logic fn two_way<A, B>(c: Recast<A, B>, back: Recast<B, A>) -> Prop;
+```
+
+`Recast` is logical and has no run-time form. It is not unique: two of them for one pair of types are no conflict.
+
+`when` is for conversions that depend on the value, such as `u8` to a struct that holds one below 2. By value one can
+build that struct first. From `&u8` to a `&` of it without a copy, some step has to take the fact about the value, and
+`when` is that step.
+
+### 3. The functions that use it
+
+```proverb
+fn transmute_by<A, B>(a: A, c: Recast<A, B>) -> (b: B)
+    needs(ok: @(c.when(snap!(a))), @(exact(c, snap!(a))))
+    gives(@(snap!(b) === c.map(snap!(a), ok)));
+
+fn transmute_ref_by<A: ?Sized, B>(a: &A, c: Recast<A, B>) -> (b: &B)
+    needs(ok: @(c.when(snap!(a))), @(aligned(a, layout_align<B>())))
+    gives(@(snap!(b) === c.map(snap!(a), ok)));
+
+fn transmute_mut_by<A: ?Sized, B>(a: &mut A, c: Recast<A, B>, back: Recast<B, A>) -> (b: &mut B)
+    needs(
+        ok: @(c.when(snap!(a))),
+        @(aligned(a, layout_align<B>())),
+        @(exact(c, snap!(a))),
+        all: @(forall |z: Snap<B>| returns(back, z, snap!(a))),
+    )
+    gives(
+        @(snap!(b) === c.map(snap!(a), ok)),
+        @(snap!(final!(a)) === back.map(snap!(final!(b)), _)),
+    );
+
+fn transmute_slice_by<A: ?Sized, U>(a: &A, n: usize, c: Recast<A, [U]>) -> (b: &[U]);
+fn transmute_slice_mut_by<A: ?Sized, U>(a: &mut A, n: usize, c: Recast<A, [U]>, back: Recast<[U], A>) -> (b: &mut [U]);
+
+fn transmute_slots_by<K: Corp, A, B, x, y>(
+    h: Holding<K, x>, at: Loc, old: List<Option<Snap<A>>>, c: Recast<A, B>,
+) -> Holding<K, y>;
+```
+
+`returns(back, z, x)` says that `back` applies to `z` and is `exact` for it, and that for a slice it gives as many
+elements as `x` has. That last part matters for elements of size zero.
+
+**Why slices take `n`.** A `&[U]` is an address and a length. `map` exists only in proofs, so the program can't ask it for
+the length. The caller passes it, with the proof that it is the length of `c.map(..)`. Only the target matters: `&[T]` to
+`&[T; 4]` needs no length. `str` is the one other unsized target and gets a function of its own in std.
+
+**What each form adds.** By value, alignment doesn't matter and nothing may be lost. Behind `&` the target may be smaller
+and nothing can be lost. Behind `&mut` every value that may be written has to convert back.
+
+**Stored values.** A `Vec<A>` doesn't contain its elements. It holds a pointer and a permission that says that there are
+`A`s. `transmute_slots_by` changes that statement. It is `convert_at` of RFC 0247, whose relation `post` and function
+`after` a `Recast` replaces. It needs equal size and alignment, `exact` for each full slot, and that `K`'s books accept
+the new type. Only authors of containers call it, and `Vec` and `Box` offer `v.transmute_by(c)` on top.
+
+**Alignment.** When the types alone settle it, `_` proves `aligned`. Otherwise a program asks:
+
+```proverb
+fn is_aligned_to<B, A: ?Sized>(a: &A) -> (ok: bool) gives(@(ok ==> aligned(a, layout_align<B>())));
+```
+
+### 4. What the library makes
+
+```proverb
+logic fn same<T>() -> Recast<T, T>;
+logic fn then<A, B, C>(c: Recast<A, B>, d: Recast<B, C>) -> Recast<A, C>;
+
+logic fn u32_to_bytes() -> Recast<u32, [u8; 4]>;         // and the other widths, and back
+logic fn f32_to_u32() -> Recast<f32, u32>;
+logic fn bool_to_u8() -> Recast<bool, u8>;
+logic fn utf8() -> Recast<[u8], str>;                    // when: valid UTF-8
+
+logic fn each<A, B, const N: usize>(c: Recast<A, B>) -> Recast<[A; N], [B; N]>      needs(equal element size);
+logic fn flatten<T, const M: usize, const N: usize, const K: usize>() -> Recast<[[T; M]; N], [T; K]>   needs(K == M * N);
+logic fn unflatten<T, const M: usize, const N: usize, const K: usize>() -> Recast<[T; K], [[T; M]; N]> needs(K == M * N);
+logic fn prefix<T, const N: usize, const K: usize>() -> Recast<[T; N], [T; K]>      needs(K <= N);
+
+logic fn each_slice<A, B>(c: Recast<A, B>) -> Recast<[A], [B]>                      needs(equal element size);
+logic fn flatten_slice<T, const M: usize>() -> Recast<[[T; M]], [T]>;
+logic fn chunks<T, const M: usize>() -> Recast<[T], [[T; M]]>;                      // when: M divides the length
+logic fn whole<T, const N: usize>() -> Recast<[T], [T; N]>;                         // when: the length is N
+
+logic fn ptr<A, B>() -> Recast<Ptr<A>, Ptr<B>>;
+logic fn by_ref<A, B>(c: Recast<A, B>) -> Recast<&A, &B>                            needs(alignment of B fits);
+logic fn cell<A, B>(c: Recast<A, B>, back: Recast<B, A>) -> Recast<PrimitiveCell<A>, PrimitiveCell<B>> needs(two_way(c, back));
+```
+
+Regrouping arrays is ordinary here. Today the checker does it for `coerce`.
+
+`Cell` and `Atomic` convert by their fields, because the right that each stores names the cell and not its content type. A
+bare `PrimitiveCell` keeps its `Right<i, A>` outside, so a method converts both at once:
+
+```proverb
+impl<A> PrimitiveCell<A> {
+    fn transmute_ref_by<i, B>(&self, r: Right<i, A>, c: Recast<A, B>, back: Recast<B, A>) -> (b: &PrimitiveCell<B>, s: Right<i, B>)
+        needs(@(self.id() === i), @(two_way(c, back)))
+        gives(@(b.id() === i), @(s.value === c.map(r.value, _)));
+}
+```
+
+### 5. The default of a pair
+
+```proverb
+trait Transmute<B> { logic fn recast() -> Recast<Self, B>; }
+
+fn transmute<A: Transmute<B>, B>(a: A) -> B;
+fn transmute_ref<A: Transmute<B>, B>(a: &A) -> &B;
+fn transmute_mut<A: Transmute<B>, B: Transmute<A>>(a: &mut A) -> &mut B;
+```
+
+Each is its `_by` function with `A::recast()`. A macro writes the `impl` where fields match one to one.
+
+```proverb
+impl Transmute<B> for A {
+    logic fn recast() -> Recast<A, B> {
+        Recast {
+            when: |_| true,
+            map: |a, _| snap!(B { x: u16_of(a.a, a.b), y: a.c, z: a.d }),
+            same: |a, _| { let h = u16_of_bytes(a.a, a.b); _ },
+            lent: _,
+        }
+    }
+}
+
+let b: B = transmute(a);
+let r = transmute_ref_by(&grid, then(flatten(), each(A::recast())));
+```
+
+`u16_of(a, b)` follows the byte order of the target.
+
+### Who proves what
+
+| Fact | Who |
+|---|---|
+| size, alignment, `bytes` of structs, arrays and numbers | the compiler |
+| `lends` and `keeps` for known types | the compiler |
+| `covers`, `then`, arrays, slices, number lemmas | the library, proved |
+| `map` | the author, or a macro |
+| `same` | `_` where fields line up, else the author with lemmas |
+| `exact` and alignment in generic code | the author, as a condition passed on |
+
+### Names
+
+What a `Corp` keeps track of is called a *cell* today, and RFC 0217 gave that word to values that change behind `&`. Here it
+is a *slot*, whose state is the `Slot<T>` that `Heap` already has. The rename of `cell_of`, `move_cells` and the rest is
+mechanical and would be a PR of its own.
+
+### What stays out
+
+- **`&mut` inside a struct.** Take the struct apart, convert the field and build it again. `[&mut A; N]` has no way.
+- **A pointer as an integer.** `addr()` stays, since a pointer is more than its number.
+- **`&mut u64` to `&Atomic<u64>`.** That makes a new cell, so it is a function of std.
+- **Function pointers, `dyn`, `void*` of C, lifetimes.** Other rules cover them.
+
+## What has been tried
+
+Small programs on main, 2027-01-02:
+
+| Program | Result |
+|---|---|
+| A struct `{ when, map }` with `then` over logical parameters | accepted |
+| `transmute_by` for any `A`, `B` over today's `reinterprets`, with `when`, the proof passed beside the struct | accepted |
+| `same` as a field of the struct | P0300. No logical struct can hold a proof yet, not even `{ n: Nat, ok: @(n < 2) }` |
+| `covers` over lists of `Data` and `Pad`, and that it is transitive, which is what `then` needs | accepted, the proof is 25 lines |
+| `(a + 256 * b) % 256 === a` and `(a + 256 * b) / 256 === b` with `a < 256` | `_` proves both |
+
+## How common this is
+
+From a survey of Rust code, sorted by hand and by kind, so these are estimates. In a sample of 172 pointer casts that
+change a value's type, from 84 crates, this design covers about 106, and 6 more with `aligned`. 52 belong to other tools
+and 8 are unclear. Of 140 `transmute`-like calls in Rust's own libraries it covers about 79, and 10 more with `aligned`.
+Both counts assume that SIMD types and `Slot` get conversions of their own.
+
+## Rules
+
+Not written yet. They come with the chapter and its examples, before this RFC is `proposed`.
+
+## Interactions
+
+| Area | Effect |
+|---|---|
+| Types and interfaces | `Recast` is an ordinary logical struct. Types that hide their fields give conversions from inside their module |
+| Contracts, logic and proofs | Logical structs need proof fields, also ones about earlier fields |
+| Ownership and permissions | `keeps` and `lends` replace the list of protected parts inside `reinterprets` |
+| Erasure and runtime behavior | No change. Bytes are copied or an address is used again, as today |
+| Modules, compilation and caching | The walk over known layouts stays as the fast proof of `covers`, so that `[T; 4096]` is never written out |
+| C interoperability | The same conversions, for `extern struct` too |
+| Diagnostics | A refused conversion names the first offset where the bytes differ |
+| Trust model and Lean model | The checker's own relation goes. New to trust are `bytes`, `lends`, `keeps`, `aligned` and six functions. All need Lean proofs |
+
+## Alternatives
+
+- **Keep RFC 0187.** No new trust. Conversions don't compose, and mixed widths stay refused.
+- **One trait per pair with `when` and `becomes`.** Shorter for one pair. Arrays and chains overlap, and compiler rules
+  would have to choose between `impl`s.
+- **The target and a proof as arguments, without `Recast`.** One concept less. Every use repeats both, and
+  nothing combines.
+
+## Prior art
+
+Rust's `bytemuck` and `zerocopy` mark single types as plain bytes. Rust's unstable `TransmuteFrom` asks the compiler about a
+pair of types and trusts it. Neither says what the new value is. Here that is the map, and the author proves it.
+
+## Unresolved questions
+
+1. Are `bytes`, `covers`, `lends` and `keeps` sound, above all for `Ref` and `Cell`? They need Lean proofs.
+2. `bytes` of a reference: the snapshot of a `&T` is that of its value and has no address. `Ref` must be defined without
+   claiming one.
+3. Must `map` and `back` of `transmute_mut_by` undo each other? The final value depends only on `back`, so it seems not.
+4. What the walk costs in compile time, and how `_` uses it.
+
+Proposed order: proof fields in logical structs. Then the API over today's `reinterprets`, for numbers, arrays and structs
+whose fields line up. Then `bytes` and `covers` in Lean and the checker, with `Data` and `Pad`. Then pointers, references
+and cells.
